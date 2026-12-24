@@ -31,7 +31,7 @@ static MsgData *itemNames, *moveNames, *moveDescriptions;
 static Uint16 pendingKeys, previousKeys;
 static int pendingChoice = -1, pendingPocket = -1, pendingTab = -1;
 static u32 heldFrames, shownParty;
-static bool backView;
+static bool backView, placed;
 static unsigned inputPhase;
 static PcBagViewCache bagCache;
 static const char *const pockets[] = { "HP / PP", "STATUS", "POKÉ BALLS", "BATTLE ITEMS" };
@@ -61,7 +61,7 @@ static void Reset(BBagWork *bag, BPlistWork *party) {
     pendingKeys = previousKeys = 0;
     pendingChoice = pendingPocket = pendingTab = -1;
     heldFrames = shownParty = 0;
-    backView = false;
+    backView = placed = false;
 }
 
 static u32 PartyButtons(BPlistNativePhase phase) {
@@ -144,6 +144,16 @@ Uint16 PcBattleMenu_FilterKeys(Uint16 keys) {
     } else {
         BPlistNativePhase phase = BPlistMain_GetNativePhase(party);
         u32 count = PartyButtons(phase);
+        // A list opened to switch starts on the first Pokémon that can come in, not on the one leaving
+        if (!placed && phase == BPLIST_NATIVE_PARTY) {
+            placed = true;
+            for (u32 i = 0; i < 6 && party->param->unk1F < 3; i++) {
+                if (BPlistMain_CheckPos(party, i) == 2 && party->pokemon[BPlistMain_GetPartySlot(party, i)].hp) {
+                    BPlistMain_SetNativeCursor(party, i);
+                    break;
+                }
+            }
+        }
         if (party->param->unk1F != 3 && (pressed & (PAD_BUTTON_L | PAD_BUTTON_R)))
             pendingTab = (pressed & PAD_BUTTON_R) ? 1 : 0;
         if (count && !CursorMove_IsCursorVisible(party->cursorMove))
