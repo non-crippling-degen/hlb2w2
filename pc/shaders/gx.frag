@@ -199,6 +199,7 @@ vec3 applyBrightness(vec3 color, uint engine, uint plane) {
 }
 void main() {
     uint param = attributes.x, poly = attributes.z, format = (param >> 26u) & 7u;
+    gl_FragDepth = gl_FragCoord.z;
     if ((poly & 10485760u) == 10485760u) {
         float edge = clamp(wipeProgress, 0.0, 1.0);
         bool covered = false;
@@ -238,6 +239,13 @@ void main() {
         outColor.rgb = applyBrightness(outColor.rgb, attributes.y, param == 4u ? 5u : param);
         return;
     }
+    // The scene shares the depth buffer with the 2D layers and has only a thin slice of it. Spent as the projection
+    // spends it, nearly all of that goes to what is nearest the camera, and surfaces that lie close together further
+    // off, such as the button on a Poké Ball, tear. Spend it evenly by distance instead, as the console's W-buffer
+    // does: by the logarithm of the distance, from 1/16 of a unit to 4096.
+    float distance = 1.0 / gl_FragCoord.w;
+    if (sceneDepth.z != 0 && (poly & 8388608u) == 0u && abs(distance - 1.0) > 0.00001)
+        gl_FragDepth = mix(sceneDepth.x, sceneDepth.y, clamp((log2(max(distance, 0.0625)) + 4.0) / 16.0, 0.0, 1.0));
     if (sceneDepth.z != 0 && (poly & 8388608u) == 0u) {
         ivec2 pixel = clamp(ivec2((gl_FragCoord.xy - sceneRect.xy) / sceneRect.zw * vec2(256, 192)),
                            ivec2(0), ivec2(255, 191));
