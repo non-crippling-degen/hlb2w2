@@ -9,7 +9,10 @@
 #include "gfl/proc.h"
 #include "gfl/rtc_cache.h"
 #include "gx_backend.h"
+#include "party_view.h"
 #include "settings.h"
+#include "system/game_data.h"
+#include "ui_frame.h"
 #include "system/app_taskmenu.h"
 #include "system/game_system.h"
 #include "ui_components.h"
@@ -110,6 +113,10 @@ static Uint16 StarterKeys(Uint16 keys) {
 
 Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
     Overlay overlay = Current();
+    if (overlay == LAYER_FIELD_MENU) {
+        keys |= pendingKeys;
+        pendingKeys = 0;
+    }
     keys = FieldKeys(keys, overlay == LAYER_FIELD_MENU);
     if (overlay == LAYER_STARTER)
         keys = StarterKeys(keys);
@@ -175,12 +182,22 @@ static void DrawFieldMenu(void) {
     FieldMenuNativeState menu;
     if (!FieldMenu_GetNativeState(&menu))
         return;
-    PcUiRect rect = { PC_UI_WIDTH - 288, 40, 264, 58 };
+    PcMenuSkin_Add(PC_MENU_FIELD_SHADE, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
+    float y = 54;
     for (u32 slot = 0; slot < 6; slot++) {
         if (menu.items[slot] == FIELD_MENU_ITEM_NONE)
             continue;
-        PcUi_SkinControl(PC_MENU_BUTTON, rect, menu.cursor == slot, (PcUiAction){ PC_UI_ACTION_ROW, (int)slot });
+        int extension = menu.cursor == slot ? 18 : 0;
+        PcUiRect rect = { 916 - extension, y, 346 + extension, 88 };
+        PcUi_SkinControl(PC_MENU_FIELD_COMMAND, rect, menu.cursor == slot,
+                         (PcUiAction){ PC_UI_ACTION_ROW, (int)slot });
         int item = menu.items[slot];
+        if (item == FIELD_MENU_ITEM_POKEMON && g_GameSystem) {
+            GameData *data = GSYS_GetGameData(g_GameSystem);
+            PokeParty *party = data ? GameData_GetParty(data) : NULL;
+            if (party)
+                PcPartyView_DrawPreview(menu.font, party);
+        }
         bool shared = item == FIELD_MENU_ITEM_POKEMON || item == FIELD_MENU_ITEM_BAG;
         bool icon = shared || item == FIELD_MENU_ITEM_POKEDEX || item == FIELD_MENU_ITEM_TRAINER_CARD ||
                     item == FIELD_MENU_ITEM_SAVE || item == FIELD_MENU_ITEM_OPTIONS;
@@ -191,12 +208,15 @@ static void DrawFieldMenu(void) {
                              : item == FIELD_MENU_ITEM_TRAINER_CARD ? 1
                              : item == FIELD_MENU_ITEM_SAVE         ? 2
                                                                     : 3;
-            PcMenuSkin_Add(shared ? PC_BATTLE_ICON : PC_MENU_FIELD_ICON, rect.x + 14, rect.y + 9, 40, 40, index);
+            PcMenuSkin_Add(shared ? PC_BATTLE_ICON : PC_MENU_FIELD_ICON, rect.x + 16, rect.y + 16, 56, 56, index);
         }
-        PcUi_RoleCenteredText(menu.font, menu.names[slot], rect.x + (icon ? 58 : 12), rect.y + 13,
-                              rect.x + rect.width - 12, rect.y + 55, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        rect.y += rect.height + 4;
+        PcUi_RoleText(menu.font, menu.names[slot], rect.x + (icon ? 92 : 28), y + 27, 1215, y + 75, PC_UI_WHITE,
+                      PC_UI_TEXT_CARD_TITLE);
+        y += 98;
     }
+    float right = PcUiFrame_DirectionHint(menu.font, "Move", 440, 699) - PC_UI_KEY_GROUP_GAP;
+    right = PcUiFrame_KeyHint(menu.font, "Z", "Open", right, 699, 28, PAD_BUTTON_A) - PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_KeyHint(menu.font, "X", "Close", right, 699, 28, PAD_BUTTON_B);
 }
 
 bool PcOverlayUi_HasStarterPrompt(void) {

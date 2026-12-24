@@ -50,7 +50,7 @@ void PcPartyView_ReadMember(PcPartyMember *member, PartyPkm *pkm) {
     }
 }
 
-static void DrawIcon(PartyPkm *pkm, u32 slot, float y, bool selected) {
+static void DrawIcon(PartyPkm *pkm, u32 slot, float x, float y, bool selected) {
     u32 file = PokeIcon_GetFileOfPkm(PokeParty_GetBoxPkm(pkm));
     u32 paletteIndex = PokeIcon_GetPaletteOfPkm(PokeParty_GetBoxPkm(pkm));
     if (!icons[slot].loaded || icons[slot].file != file || icons[slot].palette != paletteIndex) {
@@ -78,7 +78,8 @@ static void DrawIcon(PartyPkm *pkm, u32 slot, float y, bool selected) {
         if (paletteFile)
             GFL_HeapFree(paletteFile);
     }
-    u32 tx = slot * 32;
+    // Leave the first two tiles free for the gender signs on the field overlay.
+    u32 tx = 32 + slot * 32;
     u32 frame = selected && GetStatusCond(pkm) == 0 && PokeParty_GetParam(pkm, PKM_PARAM_HP, NULL)
                     ? (animationFrame / 15) % 2
                     : 0;
@@ -86,7 +87,7 @@ static void DrawIcon(PartyPkm *pkm, u32 slot, float y, bool selected) {
     for (u32 row = 0; row < 32; row++)
         SDL_memcpy(atlas + (160 + row) * PC_UI_ATLAS_WIDTH + tx, icons[slot].pixels + (row + frame * 32) * 32,
                    32 * sizeof(u16));
-    PcUi_Quad(48, y + 13, 64, 64, -0.45f, 1, 1, 1, PcUi_FontTexture(), tx, 160, 32, 32);
+    PcUi_Quad(x, y, 64, 64, -0.45f, 1, 1, 1, PcUi_FontTexture(), tx, 160, 32, 32);
 }
 
 static const char *Status(const PcPartyMember *member) {
@@ -102,6 +103,49 @@ static const char *Status(const PcPartyMember *member) {
 
 static u32 HpColor(u32 hp, u32 maximum) {
     return hp * 5 <= maximum ? PC_UI_DANGER : hp * 2 <= maximum ? PC_UI_WARNING : 0x58dc54;
+}
+
+void PcPartyView_DrawPreview(Font *font, PokeParty *party) {
+    unsigned count = SDL_min(PokeParty_GetPkmCount(party), PARTY_SIZE);
+    if (!count)
+        return;
+    animationFrame++;
+    char value[24];
+    PcMenuSkin_Add(PC_MENU_FIELD_HEADING, 18, 22, 372, 48, 0);
+    PcUi_RoleLabel(font, "PARTY", 55, 30, 265, 69, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+    SDL_snprintf(value, sizeof(value), "%u/%u", count, (unsigned)PARTY_SIZE);
+    PcUi_RightLabel(font, value, 316, 32, 372, 68, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    for (u32 slot = 0; slot < count; slot++) {
+        PartyPkm *pkm = PokeParty_GetPkm(party, slot);
+        float y = 78 + slot * 82;
+        PcMenuSkin_Add(PC_MENU_FIELD_MEMBER, 18, y, 372, 76, 0);
+        SDL_snprintf(value, sizeof(value), "%u", slot + 1);
+        PcUi_RoleCenteredLabel(font, value, 23, y + 24, 49, y + 59, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        DrawIcon(pkm, slot, 48, y - 1, true);
+        if (PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL)) {
+            PcUi_RoleLabel(font, "Egg", 117, y + 10, 290, y + 44, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+            continue;
+        }
+        u16 name[32];
+        PokeParty_GetParam(pkm, PKM_PARAM_NICKNAME_RAW, name);
+        PcUi_RoleText(font, name, 117, y + 9, 267, y + 43, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        PcUi_BattleGender(PokeParty_GetParam(pkm, PKM_PARAM_SEX, NULL), 270, y + 13, 21);
+        SDL_snprintf(value, sizeof(value), "Lv.%u", PokeParty_GetParam(pkm, PKM_PARAM_LEVEL, NULL));
+        PcUi_RightLabel(font, value, 298, y + 10, 375, y + 41, PC_UI_WHITE, PC_UI_TEXT_BODY);
+        u32 hp = PokeParty_GetParam(pkm, PKM_PARAM_HP, NULL);
+        u32 maxHp = PokeParty_GetParam(pkm, PKM_PARAM_MAX_HP, NULL);
+        if (hp && maxHp) {
+            float width = 144.0f * SDL_min(hp, maxHp) / maxHp;
+            PcUi_Solid(119, y + 50, SDL_max(2.0f, width), 8, HpColor(hp, maxHp), 1);
+        }
+        u32 status = GetStatusCond(pkm);
+        static const char *const conditions[] = { "", "PAR", "SLP", "FRZ", "BRN", "PSN" };
+        if (!hp || (status && status < SDL_arraysize(conditions)))
+            PcUi_RoleLabel(font, hp ? conditions[status] : "FNT", 270, y + 43, 302, y + 68,
+                           hp ? PC_UI_WARNING : PC_UI_DANGER, PC_UI_TEXT_CAPTION);
+        SDL_snprintf(value, sizeof(value), "%u/%u", hp, maxHp);
+        PcUi_RightLabel(font, value, 296, y + 43, 371, y + 68, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+    }
 }
 
 static void DrawRoster(const PcPartyView *view) {
@@ -121,7 +165,7 @@ static void DrawRoster(const PcPartyView *view) {
         const PcPartyMember *member = &view->members[slot];
         PartyPkm *pkm = member->pkm;
         u16 name[32];
-        DrawIcon(pkm, slot, y, slot == view->selected);
+        DrawIcon(pkm, slot, 48, y + 13, slot == view->selected);
         bool egg = PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL);
         if (egg)
             PcUi_RoleLabel(font, "Egg", 122, y + 8, 281, y + 35, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);

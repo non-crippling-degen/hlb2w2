@@ -24,6 +24,7 @@ typedef struct {
 } PcPartyView;
 
 void PcPartyView_ReadMember(PcPartyMember *member, PartyPkm *pkm);
+void PcPartyView_DrawPreview(Font *font, PokeParty *party);
 bool PcPartyView_Draw(const PcPartyView *view);
 void PcPartyView_DrawDetails(const PcPartyView *view);
 void PcPartyView_DrawMoves(const PcPartyView *view);
