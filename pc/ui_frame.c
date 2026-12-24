@@ -29,11 +29,15 @@ float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float ri
 
 float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float centerY) {
     static const u16 buttons[] = { PAD_KEY_UP, PAD_KEY_DOWN, PAD_KEY_LEFT, PAD_KEY_RIGHT };
-    float groupWidth = 3 * PC_UI_KEY_STEP + PC_UI_KEY_WIDTH;
+    // With the controller in use the four arrow keys give way to one picture of its D-pad
+    bool pad = PcSettings_UsingController();
+    float groupWidth = pad ? PC_UI_KEY_HEIGHT : 3 * PC_UI_KEY_STEP + PC_UI_KEY_WIDTH;
     float width = PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
     float x = right - width - PC_UI_KEY_GAP - groupWidth;
     float top = centerY - PC_UI_KEY_HEIGHT / 2;
-    for (u32 i = 0; i < SDL_arraysize(buttons); i++) {
+    if (pad)
+        PcMenuSkin_Add(PC_BATTLE_KEY, x, top, PC_UI_KEY_HEIGHT, PC_UI_KEY_HEIGHT, 6);
+    for (u32 i = 0; i < SDL_arraysize(buttons) && !pad; i++) {
         PcUi_SkinControl(PC_BATTLE_KEY, (PcUiRect){ x + i * PC_UI_KEY_STEP, top, PC_UI_KEY_WIDTH, PC_UI_KEY_HEIGHT },
                          i + 1, (PcUiAction){ PC_UI_ACTION_KEY, buttons[i] });
     }

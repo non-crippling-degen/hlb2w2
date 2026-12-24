@@ -1,4 +1,5 @@
 #include "boot.h"
+#include "start_ui.h"
 #include "box_ui.h"
 #include "app/bag.h"
 #include "app/boot_screens.h"
@@ -547,7 +548,7 @@ void PcBoot_Stop(void) {
 void PcBoot_Draw(void) {
     PcViewport scene = { 48, 0, 288, 216 };
     // The name entry is drawn whole by the port, from the game's own keyboard
-    if (PcNamingUi_Draw())
+    if (PcNamingUi_Draw() || PcStartUi_Draw())
         return;
     BOOL calling = PcXtransceiverUi_IsActive();
     if (PcBoxUi_IsActive())

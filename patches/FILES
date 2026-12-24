@@ -4,6 +4,7 @@ include/app/local_tvt/local_tvt_message.h
 include/app/local_tvt/local_tvt_util.h
 include/app/name_entry.h
 include/app/psel.h
+include/app/start_menu.h
 include/battle/btlv_input.h
 include/field/field_menu.h
 include/field/scrcmd_shop.h
@@ -23,6 +24,7 @@ src/ov036/field_msgbg.c
 src/ov036/scrcmd_shop.c
 src/ov036/talkmsgwin.c
 src/ov079/c_gear_sw.c
+src/ov162/startmenu.c
 src/ov168/btlv_effect.c
 src/ov168/btlv_input.c
 src/ov215/mailview.c

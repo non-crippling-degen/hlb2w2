@@ -42,6 +42,7 @@ typedef enum {
     PC_BATTLE_COMMAND,
     PC_MENU_NAMING,
     PC_MENU_NAMING_KEY,
+    PC_MENU_START,
     PC_MENU_SKIN_COUNT
 } PcMenuSkinAsset;
 

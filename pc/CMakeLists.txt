@@ -145,7 +145,7 @@ endfunction()
 add_library(pc_layout STATIC layout.c)
 include(sequence.cmake)
 target_include_directories(pc_layout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-add_executable(pokebw2-pc main.c video.c gx_video.c boot.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c save_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c naming_ui.c box_ui.c talk_frame.c battle_menu.c battle_backdrop.c audio.c save.c timing.c
+add_executable(pokebw2-pc main.c video.c gx_video.c boot.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c save_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c naming_ui.c box_ui.c start_ui.c talk_frame.c battle_menu.c battle_backdrop.c audio.c save.c timing.c
     ${CMAKE_CURRENT_BINARY_DIR}/skin_vert.h ${CMAKE_CURRENT_BINARY_DIR}/skin_frag.h
     ${CMAKE_CURRENT_BINARY_DIR}/gx_vert.h ${CMAKE_CURRENT_BINARY_DIR}/gx_frag.h)
 target_include_directories(pokebw2-pc PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -155,7 +155,7 @@ endforeach()
 foreach(asset header row heading gender hp stats moves)
     configure_file(assets/party/${asset}.svg assets/party/${asset}.svg COPYONLY)
 endforeach()
-foreach(asset naming naming-key field-shade field-command field-heading field-member field-icon cgear call-header call-party settings settings-selection profile footer bag summary mail trainer signature-pad save save-progress tab row light-row button marking trainer-badge greeting-row)
+foreach(asset naming naming-key start field-shade field-command field-heading field-member field-icon cgear call-header call-party settings settings-selection profile footer bag summary mail trainer signature-pad save save-progress tab row light-row button marking trainer-badge greeting-row)
     configure_file(assets/menu/${asset}.svg assets/menu/${asset}.svg COPYONLY)
 endforeach()
 foreach(asset command panel enemy-hp player-hp move action icons cursor notice keys)

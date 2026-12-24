@@ -1,0 +1,36 @@
+9a
+#ifdef POKEBW2_PC
+#include "gfl/msg.h"
+#include "struct_decls.h"
+
+// The lines of the saved game: the player's name, where the game was saved, the time played, the Pokédex and the
+// Badges
+#define START_MENU_NATIVE_INFO 5
+// The notices that cover the menu
+enum {
+    START_MENU_NOTICE_NEW_GAME = 1,
+    START_MENU_NOTICE_CGEAR,
+};
+
+// The menu as the PC port draws it: the messages of its items' names in msgData, the lines of the saved game, empty
+// where it has none, and the message, NULL when its window is down
+typedef struct {
+    Font *font;
+    MsgData *msgData;
+    u8 names[9];
+    u8 count;
+    u8 cursor;
+    BOOL saved;
+    const u16 *info[START_MENU_NATIVE_INFO];
+    u8 notice;
+    const u16 *message;
+    BOOL asking;
+    u8 answer;
+} StartMenuNativeState;
+
+BOOL StartMenu_GetNativeState(StartMenuNativeState *out);
+#endif
+
+.
+w
+q

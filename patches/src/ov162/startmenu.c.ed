@@ -1,0 +1,125 @@
+1774a
+#ifdef POKEBW2_PC
+    sNativeMessage = FALSE;
+#endif
+.
+1770a
+#ifdef POKEBW2_PC
+    sNativeMessage = TRUE;
+#endif
+.
+1737a
+#ifdef POKEBW2_PC
+    sNativeNotice = 0;
+#endif
+.
+1733a
+#ifdef POKEBW2_PC
+    sNativeNotice = START_MENU_NOTICE_CGEAR;
+#endif
+.
+1705a
+#ifdef POKEBW2_PC
+    sNativeNotice = 0;
+#endif
+.
+1700a
+#ifdef POKEBW2_PC
+    sNativeNotice = START_MENU_NOTICE_NEW_GAME;
+#endif
+.
+1189a
+#ifdef POKEBW2_PC
+    StartMenu_KeepNativeInfo(4, wk->strbuf);
+#endif
+.
+1182a
+#ifdef POKEBW2_PC
+        StartMenu_KeepNativeInfo(3, wk->strbuf);
+#endif
+.
+1172a
+#ifdef POKEBW2_PC
+    StartMenu_KeepNativeInfo(2, wk->strbuf);
+#endif
+.
+1164a
+#ifdef POKEBW2_PC
+    StartMenu_KeepNativeInfo(1, wk->strbuf);
+#endif
+.
+1132a
+#ifdef POKEBW2_PC
+    StartMenu_KeepNativeInfo(0, wk->strbuf);
+#endif
+.
+390a
+    sNativeWork = NULL;
+    sNativeNotice = 0;
+    sNativeMessage = FALSE;
+    for (int i = 0; i < START_MENU_NATIVE_INFO; i++) {
+        sNativeInfo[i][0] = 0xffff;
+    }
+.
+371a
+#ifdef POKEBW2_PC
+    sNativeWork = wk;
+#endif
+.
+333a
+#ifdef POKEBW2_PC
+// The menu that is open, for the PC port to draw: the lines of its saved game as they are printed, the notice that
+// covers it, and whether its message window is up
+static StartMenuWork *sNativeWork;
+static u16 sNativeInfo[START_MENU_NATIVE_INFO][48];
+static u8 sNativeNotice;
+static BOOL sNativeMessage;
+
+static void StartMenu_KeepNativeInfo(u32 index, const StrBuf *str) {
+    const u16 *text = GFL_StrBufGetStringPtr(str);
+    u32 i;
+
+    for (i = 0; i < NELEMS(sNativeInfo[index]) - 1 && text[i] != 0xffff; i++) {
+        sNativeInfo[index][i] = text[i];
+    }
+    sNativeInfo[index][i] = 0xffff;
+}
+
+BOOL StartMenu_GetNativeState(StartMenuNativeState *out) {
+    // The message of each item's name
+    static const u8 names[ITEM_COUNT] = {
+        StartmenuFieldmapCtrlHybrid_Text_Continue,          StartmenuFieldmapCtrlHybrid_Text_NewGame,
+        StartmenuFieldmapCtrlHybrid_Text_MysteryGift,       StartmenuFieldmapCtrlHybrid_Text_BattleCompetition,
+        StartmenuFieldmapCtrlHybrid_Text_GameSyncSettings,  StartmenuFieldmapCtrlHybrid_Text_NintendoWfcSettings,
+        StartmenuFieldmapCtrlHybrid_Text_MicTest,           StartmenuFieldmapCtrlHybrid_Text_Empty,
+        StartmenuFieldmapCtrlHybrid_Text_UnovaLink,
+    };
+    StartMenuWork *wk = sNativeWork;
+    u32 i;
+
+    if (wk == NULL || wk->state == STATE_SETUP || wk->state == STATE_FREE || wk->state == STATE_END ||
+        wk->state == STATE_WAIT_PRINT) {
+        return FALSE;
+    }
+    out->font = wk->font;
+    out->msgData = wk->msgData;
+    out->count = 0;
+    for (i = 0; i < ITEM_COUNT && wk->items[i] != ITEM_NONE; i++) {
+        out->names[out->count++] = names[wk->items[i]];
+    }
+    out->cursor = wk->cursor;
+    out->saved = wk->items[0] == ITEM_CONTINUE;
+    for (i = 0; i < START_MENU_NATIVE_INFO; i++) {
+        out->info[i] = sNativeInfo[i];
+    }
+    out->notice = sNativeNotice;
+    out->message = sNativeMessage ? GFL_StrBufGetStringPtr(wk->strbuf) : NULL;
+    out->asking = wk->state == STATE_CONTINUE && (wk->seq == 3 || wk->seq == 8);
+    out->answer = out->asking ? wk->dialog->cursorPos : 0;
+    return TRUE;
+}
+#endif
+
+.
+w
+q
