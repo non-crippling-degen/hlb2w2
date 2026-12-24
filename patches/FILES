@@ -11,6 +11,7 @@ include/save/high_link.h
 include/save/records.h
 include/save/timesig_savedata.h
 include/save/trainer_game_info.h
+lib/nitro/include/nitro/hw.h
 src/gfl/clact.c
 src/ov012/event_battle_lose.c
 src/ov036/field_buildmodel.c

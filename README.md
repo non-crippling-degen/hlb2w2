@@ -39,7 +39,8 @@ You need CMake, Ninja, Python 3.11+, SDL3 3.2+, FreeType, librsvg and glslc, plu
 - **Lower-screen features as overlays.** The field menu, the naming prompt, the first partner's choice and the
   Xtransceiver draw over the scene. The C-Gear opens with C (view only: the port has no wireless).
 - **Screens the port could not open before.** The Xtransceiver, the message after a lost battle, the Hall of Fame,
-  the credits and the rest of the ending, PC boxes, egg hatching, the move tutor, the mailbox and more are built in.
+  the credits and the rest of the ending, PC boxes, egg hatching, the move tutor, the mailbox, the Pal Pad and more
+  are built in.
 - **Speed.** Hold Space for 2x, Space + Left Shift for 4x, with music at its normal tempo. Text speed gains "Instant".
 - **Fixes that only matter off the original hardware.** Sizes that assumed four-byte pointers, a few things used
   just after being freed, and extended background palettes that the console switched on by itself.

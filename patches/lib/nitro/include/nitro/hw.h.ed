@@ -1,0 +1,14 @@
+82a
+#endif
+.
+80a
+#ifdef POKEBW2_PC
+// The host keeps each engine's OBJ characters in memory of its own, as it does the BG VRAM in nitro/gx.h
+void *G2_GetOBJCharPtr(void);
+void *G2S_GetOBJCharPtr(void);
+#define HW_OBJ_VRAM ((uptr)G2_GetOBJCharPtr())
+#define HW_DB_OBJ_VRAM ((uptr)G2S_GetOBJCharPtr())
+#else
+.
+w
+q

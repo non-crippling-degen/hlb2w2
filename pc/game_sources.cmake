@@ -220,6 +220,13 @@ target_sources(bw2_g3d PRIVATE
     ../src/ov215/mailsys.c
     ../src/ov215/mailview.c
     ../src/system/actor_tool.c
+    ../src/ov204/wifi_note.c
+    ../src/ov205/codein_disp.c
+    ../src/ov205/codein_pv.c
+    ../src/ov203/wifi_2dchar.c
+    ../src/ov205/codein.c
+    ../src/system/codein_param.c
+    ../src/system/wifi_friend.c
     ../src/ov295/battle_lose_message.c
     ../src/ov295/game_clear_save.c
     ../src/ov265/hall_of_fame_demo.c

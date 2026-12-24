@@ -865,6 +865,7 @@ extern const GameProcFunctions BOX2_PROC_FUNCTIONS;
 extern const GameProcFunctions EGG_DEMO_PROC_FUNCTIONS;
 extern const GameProcFunctions MoveTutorProcFunctions;
 extern const GameProcFunctions MAILBOX_PROC_FUNCTIONS;
+extern const GameProcFunctions WIFI_NOTE_PROC_FUNCTIONS;
 extern const GameProcFunctions HALL_OF_FAME_PC_PROC_FUNCTIONS;
 extern const GameProcFunctions PKWD_BRIEFING_PROC_FUNCTIONS;
 extern const GameProcFunctions PKWD_SELECTSCREEN_PROC_FUNCTIONS;
@@ -934,6 +935,7 @@ const GameProcFunctions *PcProc_Find(const char *name) {
         { "EGG_DEMO_PROC_FUNCTIONS", &EGG_DEMO_PROC_FUNCTIONS },
         { "MoveTutorProcFunctions", &MoveTutorProcFunctions },
         { "MAILBOX_PROC_FUNCTIONS", &MAILBOX_PROC_FUNCTIONS },
+        { "WIFI_NOTE_PROC_FUNCTIONS", &WIFI_NOTE_PROC_FUNCTIONS },
         { "HALL_OF_FAME_PC_PROC_FUNCTIONS", &HALL_OF_FAME_PC_PROC_FUNCTIONS },
         { "PKWD_BRIEFING_PROC_FUNCTIONS", &PKWD_BRIEFING_PROC_FUNCTIONS },
         { "PKWD_SELECTSCREEN_PROC_FUNCTIONS", &PKWD_SELECTSCREEN_PROC_FUNCTIONS },
