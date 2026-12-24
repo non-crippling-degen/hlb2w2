@@ -239,13 +239,16 @@ void main() {
         outColor.rgb = applyBrightness(outColor.rgb, attributes.y, param == 4u ? 5u : param);
         return;
     }
-    // The scene shares the depth buffer with the 2D layers and has only a thin slice of it. Spent as the projection
-    // spends it, nearly all of that goes to what is nearest the camera, and surfaces that lie close together further
-    // off, such as the button on a Poké Ball, tear. Spend it evenly by distance instead, as the console's W-buffer
-    // does: by the logarithm of the distance, from 1/16 of a unit to 4096.
-    float distance = 1.0 / gl_FragCoord.w;
-    if (sceneDepth.z != 0 && (poly & 8388608u) == 0u && abs(distance - 1.0) > 0.00001)
-        gl_FragDepth = mix(sceneDepth.x, sceneDepth.y, clamp((log2(max(distance, 0.0625)) + 4.0) / 16.0, 0.0, 1.0));
+    // Where the game swaps its buffers in W mode, the console depth tests by the distance from the camera and not by
+    // the projected Z, which spends nearly all of its steps close to the camera: it does so on screens whose surfaces
+    // lie close together further off, such as the first partner's case, where the button on each Poké Ball would
+    // otherwise tear. The scene has only a thin slice of the depth buffer, shared with the 2D layers, so the distance
+    // is spent by its logarithm, from 1/16 of a unit to the 4096 that the console's W reaches. The rear plane stays
+    // at the back.
+    if (sceneDepth.w != 0 && (poly & 12582912u) == 0u) {
+        float octaves = 4.0 - log2(max(gl_FragCoord.w, 1.0 / 4096.0));
+        gl_FragDepth = mix(sceneDepth.x, sceneDepth.y, clamp(octaves / 16.0, 0.0, 1.0));
+    }
     if (sceneDepth.z != 0 && (poly & 8388608u) == 0u) {
         ivec2 pixel = clamp(ivec2((gl_FragCoord.xy - sceneRect.xy) / sceneRect.zw * vec2(256, 192)),
                            ivec2(0), ivec2(255, 191));

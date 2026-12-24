@@ -77,6 +77,7 @@ static bool Dirty(void) {
            ui.draft.leftStick != saved->leftStick || ui.draft.controllerSlot != saved->controllerSlot ||
            ui.draft.controllerPathHash != saved->controllerPathHash ||
            SDL_strcmp(ui.draft.controllerGuid, saved->controllerGuid) ||
+           ui.draft.controllerCustom != saved->controllerCustom ||
            SDL_memcmp(ui.draft.controllerButtons, saved->controllerButtons, sizeof(ui.draft.controllerButtons)) ||
            ui.draft.invertWheel != saved->invertWheel ||
            SDL_memcmp(ui.draft.alternate, saved->alternate, sizeof(ui.draft.alternate)) ||
@@ -268,19 +269,24 @@ static void Apply(ConfigPanelNativeState *state) {
     SDL_strlcpy(ui.message, "Settings saved.", sizeof(ui.message));
 }
 static Uint16 *Binding(unsigned slot) {
-    if (ui.category == CATEGORY_CONTROLLER)
-        return &ui.draft.controllerButtons[slot];
     return slot < PC_SETTINGS_KEYS ? &ui.draft.keys[slot] : &ui.draft.alternate[slot - PC_SETTINGS_KEYS];
 }
 static const char *BindingName(unsigned slot) {
-    if (ui.category == CATEGORY_CONTROLLER)
-        return PcSettings_ButtonName(PcSettings_BoundButton(ui.draft.controllerButtons, slot));
+    if (ui.category == CATEGORY_CONTROLLER) {
+        // The pad's own layout until the player has chosen a button
+        Uint16 buttons[PC_SETTINGS_KEYS];
+        PcSettings_Buttons(&ui.draft, buttons);
+        return PcSettings_ButtonName(buttons[slot]);
+    }
     return *Binding(slot) ? SDL_GetScancodeName(*Binding(slot)) : "Unbound";
 }
 static void FinishBinding(bool swap) {
-    if (swap) {
+    if (swap && ui.category == CATEGORY_CONTROLLER) {
+        PcSettings_BindButton(&ui.draft, ui.binding, ui.candidate);
+        ui.confirmClose = false;
+    } else if (swap) {
         if (ui.conflict >= 0) {
-            if (ui.category != CATEGORY_CONTROLLER && ui.conflict < PC_SETTINGS_KEYS && !*Binding(ui.binding)) {
+            if (ui.conflict < PC_SETTINGS_KEYS && !*Binding(ui.binding)) {
                 SDL_strlcpy(ui.message, "A primary binding cannot be cleared. Choose another key.", sizeof(ui.message));
                 ui.conflict = -1;
                 return;
@@ -433,11 +439,9 @@ bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         if (!controller || event->gbutton.which != SDL_GetGamepadID(controller))
             return true;
         ui.candidate = event->gbutton.button;
-        for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++)
-            if ((int)i != ui.binding && *Binding(i) == ui.candidate) {
-                ui.conflict = i;
-                break;
-            }
+        ui.conflict = PcSettings_ButtonSlot(&ui.draft, ui.candidate);
+        if (ui.conflict == ui.binding)
+            ui.conflict = -1;
         ui.input.previousKeys = 0xffff;
         ui.input.pendingKeys = 0;
         if (ui.conflict < 0)

@@ -471,8 +471,10 @@ static void Execute(u32 op, const u32 *a) {
         gx.primitive = a[0] & 3;
         gx.primitive_count = 0;
         break;
-    case 0x41:
     case 0x50:
+        PcGx.w_buffer = (a[0] & 2) != 0;
+        break;
+    case 0x41:
     case 0x60:
         break;
     case 0x70: {

@@ -427,8 +427,7 @@ void PcBoot_Update(void) {
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene;
     PcGx.projection_scale_y = 1;
     PcGx.projection_shift_y = 0;
-    if (battleScene)
-        PcBattleUi_Projection(&PcGx.projection_scale_y, &PcGx.projection_shift_y);
+    PcBattleUi_Projection(&PcGx.projection_scale_y, &PcGx.projection_shift_y);
     PcGx.projection_scale_x = 0.75f * PcGx.projection_scale_y;
     bool mouseDown = !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
                      (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0;

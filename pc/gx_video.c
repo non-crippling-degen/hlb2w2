@@ -52,7 +52,7 @@ static void SetViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass,
         float wipeProgress;
         float padding[3];
     } state = { .rect = { viewport->x, viewport->y, viewport->w, viewport->h },
-                .depth = { viewport->min_depth, viewport->max_depth, scene ? 1 : 0, 0 },
+                .depth = { viewport->min_depth, viewport->max_depth, scene ? 1 : 0, scene && PcGx.w_buffer ? 1 : 0 },
                 .captureMode = captureMode,
                 .spriteFilter = PcSettings_Get()->spriteFilter,
                 .wideCaptureActive = !captureMode && PcGx_WideCaptureActive() };

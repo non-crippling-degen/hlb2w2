@@ -378,6 +378,34 @@ static void DrawDiagnostic(PcPixel *pixels, bool panel, bool pointer, float poin
     }
 }
 
+// Test aid: POKEBW2_TEST_FRAME_TIMES=TICK reports at the end how long the frames from that game tick on took to make
+// and how far apart they started, counted in tenths of a millisecond.
+enum { FRAME_TIME_STEPS = 1000 };
+static unsigned frameWork[FRAME_TIME_STEPS], frameGaps[FRAME_TIME_STEPS];
+static void CountFrameTime(unsigned *steps, Uint64 nanoseconds) {
+    steps[SDL_min(nanoseconds / 100000, FRAME_TIME_STEPS - 1)]++;
+}
+static void LogFrameTimes(const char *what, const unsigned *steps) {
+    unsigned long count = 0, passed = 0;
+    double sum = 0, median = 0, late = 0, longest = 0;
+    for (unsigned i = 0; i < FRAME_TIME_STEPS; i++) {
+        count += steps[i];
+        sum += steps[i] * (i + 0.5) / 10;
+    }
+    for (unsigned i = 0; i < FRAME_TIME_STEPS && count; i++) {
+        if (!steps[i])
+            continue;
+        if (passed * 2 < count)
+            median = i / 10.0;
+        if (passed * 100 < count * 99)
+            late = i / 10.0;
+        longest = i / 10.0;
+        passed += steps[i];
+    }
+    if (count)
+        SDL_Log("Test aid: %s: %lu frames, mean %.2f ms, median %.1f, 99th percentile %.1f, longest %.1f", what, count,
+                sum / count, median, late, longest);
+}
 int main(int argc, char **argv) {
     launch_arguments = argv;
     unsigned long frame_limit = 0;
@@ -530,6 +558,9 @@ int main(int argc, char **argv) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Saved display settings: %s", SDL_GetError());
     bool running = true;
     bool panel = false;
+    const char *frame_times_env = SDL_getenv("POKEBW2_TEST_FRAME_TIMES");
+    uint64_t frame_times_from = frame_times_env ? SDL_strtoull(frame_times_env, NULL, 10) : UINT64_MAX;
+    Uint64 previousStart = 0;
     const char *turbo_env = SDL_getenv("POKEBW2_TEST_TURBO");
     unsigned test_turbo = turbo_env ? (unsigned)SDL_strtoul(turbo_env, NULL, 10) : 0;
     uint64_t test_shot_last = 0;
@@ -553,6 +584,10 @@ int main(int argc, char **argv) {
     Uint64 deadline = SDL_GetTicks() + 10000;
     while (running && (frame_limit == 0 || frames < frame_limit)) {
         Uint64 frameStart = SDL_GetTicksNS();
+        bool frame_times = game_frames >= frame_times_from;
+        if (frame_times && previousStart)
+            CountFrameTime(frameGaps, frameStart - previousStart);
+        previousStart = frame_times ? frameStart : 0;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             PcSettings_InputEvent(&event);
@@ -646,6 +681,8 @@ int main(int argc, char **argv) {
             result = EXIT_FAILURE;
             break;
         }
+        if (frame_times)
+            CountFrameTime(frameWork, SDL_GetTicksNS() - frameStart);
         PcSettings_LimitFrame(frameStart);
         // Test runs present at no more than 60 frames a second, so they load the machine like normal play.
         if (test_turbo) {
@@ -658,6 +695,8 @@ int main(int argc, char **argv) {
         result = EXIT_FAILURE;
     }
     SDL_Log("Presented %lu frames; simulated %llu ticks", frames, (unsigned long long)game_frames);
+    LogFrameTimes("time to make a frame", frameWork);
+    LogFrameTimes("time between frames", frameGaps);
     if (boot || model_path || sprite_archive) {
         SDL_Log("Original geometry output: %u vertices", PcGx.vertex_count);
         if (screenshot_path && !PcGxVideo_Screenshot(&video, screenshot_path))

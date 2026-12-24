@@ -20,6 +20,9 @@ typedef struct {
     // saved field map, which reads the VRAM saved with it.
     u32 backdrop_count, backdrop_far_count;
     bool composite_scene;
+    // Whether the game asked for the scene to be depth tested by W, the distance from the camera, as it does where
+    // surfaces lie too close together for Z; set by each swap of the buffers.
+    bool w_buffer;
     // The projection matrix the frame's first vertex was drawn with.
     float first_projection[4][4];
     bool wide_scene;

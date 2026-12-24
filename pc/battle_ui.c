@@ -6,6 +6,7 @@
 #include "battle/btlv_effect.h"
 #include "battle/btlv_gauge.h"
 #include "battle/btlv_input.h"
+#include "battle_camera.h"
 #include "battle_menu.h"
 #include "boot.h"
 #include "constants/arc.h"
@@ -291,50 +292,36 @@ bool PcBattleUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
 
 // Reserve the command area even as the camera moves. Triple battles also need a row below the team.
 void PcBattleUi_Projection(float *scale, float *shift) {
+    // The frame of the scene for each kind of battle: how tall the console's frame is drawn, and how far up it sits
+    static const float single[] = { .82f, .30f }, twice[] = { .70f, .30f }, triple[] = { .55f, .26f };
+    // In a rotation battle the two at the back stand lowest of all
+    static const float rotation[] = { .60f, .33f }, opening[] = { .9f, .122f };
+    static PcBattleCamera camera;
+    static const float *view = single;
+    static float wide = 1;
     BtlvNativeState state;
     BtlvInputNativeState input;
-    bool battle = Current(&state);
-    if (!battle || !BtlvInput_GetNativeState(state.input, &input) || input.rule == BTL_STYLE_SINGLE) {
-        // The console's frame ends a little above the message box, which keeps most of the player's Pokémon clear of
-        // it without drawing the scene much smaller
-        *scale = .82f;
-        *shift = .30f;
-    } else if (input.rule == BTL_STYLE_TRIPLE) {
-        *scale = .55f;
-        *shift = .26f;
-    } else if (input.rule == BTL_STYLE_ROTATION) {
-        // The two at the back stand lowest of all
-        *scale = .60f;
-        *shift = .33f;
-    } else {
-        *scale = .70f;
-        *shift = .30f;
-    }
-    // The player's back sprite ends at the bottom of the console's frame, where the message window hid its edge. A
-    // battle therefore opens with that frame reaching down behind the message box, and the camera eases back to the
-    // reserved view once the sprite has gone, or at the first choice if there never was one.
-    static const void *opened;
-    static bool intro, seen;
-    static float wide;
-    if (!battle) {
-        opened = NULL;
+    if (GCTX_ProcMgrCurrentFunctions() != &BATTLE_PROC_FUNCTIONS) {
+        // Between battles: the next one may be handed this one's memory, so it is told apart here and not by address
+        PcBattleCamera_Reset(&camera);
+        view = single;
+        wide = 1;
         return;
     }
-    if (opened != state.core) {
-        opened = state.core;
-        intro = true;
-        seen = false;
-        wide = 1;
+    // While the battle is being set up or taken down, the view stays as it was
+    if (BtlvCore_GetNativeState(&state)) {
+        bool known = BtlvInput_GetNativeState(state.input, &input);
+        if (known)
+            view = input.rule == BTL_STYLE_SINGLE     ? single
+                   : input.rule == BTL_STYLE_TRIPLE   ? triple
+                   : input.rule == BTL_STYLE_ROTATION ? rotation
+                                                      : twice;
+        bool out = BtlvEffect_GetWork() && (BtlvEffect_GetTrainerIndex(BTLV_MCSS_POS_TRAINER) != -1 ||
+                                            BtlvEffect_GetTrainerIndex(BTLV_MCSS_POS_TRAINER + 2) != -1);
+        wide = PcBattleCamera_Step(&camera, out, known && Commands(input.screen));
     }
-    bool out = BtlvEffect_GetWork() && (BtlvEffect_GetTrainerIndex(BTLV_MCSS_POS_TRAINER) != -1 ||
-                                        BtlvEffect_GetTrainerIndex(BTLV_MCSS_POS_TRAINER + 2) != -1);
-    seen |= out;
-    if (intro && ((seen && !out) || (BtlvInput_GetNativeState(state.input, &input) && Commands(input.screen))))
-        intro = false;
-    wide = intro ? 1 : SDL_max(wide - 1 / 40.0f, 0);
-    float eased = wide * wide * (3 - 2 * wide);
-    *scale += (.9f - *scale) * eased;
-    *shift += (.122f - *shift) * eased;
+    *scale = view[0] + (opening[0] - view[0]) * wide;
+    *shift = view[1] + (opening[1] - view[1]) * wide;
 }
 
 static void Footer(Font *font, bool choosing) {

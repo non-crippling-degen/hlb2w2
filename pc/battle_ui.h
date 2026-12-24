@@ -4,6 +4,7 @@
 #include "video.h"
 
 bool PcBattleUi_IsActive(void);
+// Called every game tick. Outside a battle it leaves both as they are.
 void PcBattleUi_Projection(float *scale, float *shift);
 bool PcBattleUi_Draw(void);
 bool PcBattleUi_HandleEvent(PcVideo *video, const SDL_Event *event);

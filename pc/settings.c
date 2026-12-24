@@ -26,6 +26,26 @@ static const Uint16 buttons[PC_SETTINGS_KEYS] = { PAD_KEY_UP,   PAD_KEY_DOWN, PA
                                                   PAD_BUTTON_L, PAD_BUTTON_R, PAD_BUTTON_START, PAD_BUTTON_SELECT };
 static const Uint16 defaultKeys[PC_SETTINGS_KEYS] = { DEFAULT_KEYS };
 static const Uint16 defaultButtons[PC_SETTINGS_KEYS] = { DEFAULT_BUTTONS };
+// The connected pads and the one in use, with everything the game asks about them. Listing the pads allocates, so it
+// is done when something changes (a pad comes, goes or is remapped, or the settings change) and never while polling.
+enum { PADS = 16 };
+typedef struct {
+    SDL_JoystickID id;
+    char guid[33], name[64];
+    Uint64 path;
+} Pad;
+static struct {
+    bool listed;
+    int count;
+    Pad pads[PADS];
+    SDL_Gamepad *pad;
+    bool nintendo, sony;
+    // What is printed on the four face buttons, and the bindings in force in the game and in the port's own menus
+    const char *marks[4];
+    char names[4][24];
+    Uint16 game[PC_SETTINGS_KEYS], menu[PC_SETTINGS_KEYS];
+} controller = { .names = { "A / South", "B / East", "X / West", "Y / North" } };
+static bool usingController;
 void PcSettings_Defaults(PcSettings *settings) {
     *settings =
         (PcSettings){ .vsync = 1, .frameLimit = 1, .volume = 10, .controller = 1, .deadzone = 2, .leftStick = 1 };
@@ -36,7 +56,7 @@ const PcSettings *PcSettings_Get(void) {
     return &current;
 }
 static bool Valid(const PcSettings *s) {
-    if (s->leftStick > 1 || s->controllerGuid[32])
+    if (s->leftStick > 1 || s->controllerCustom > 1 || s->controllerGuid[32])
         return false;
     if (!s->controllerGuid[0] && (s->controllerSlot || s->controllerPathHash))
         return false;
@@ -116,13 +136,19 @@ void PcSettings_Load(void) {
             loaded.controllerButtons[i] = data[73 + i];
         SDL_memcpy(loaded.controllerGuid, data + 85, sizeof(loaded.controllerGuid));
     }
+    // Buttons that were chosen stay as they are. A record from before the mark existed has it clear, and its buttons
+    // were chosen if they are not the ones every record began with.
+    loaded.controllerCustom = SDL_memcmp(loaded.controllerButtons, defaultButtons, sizeof(defaultButtons)) != 0;
     if (data[0] >= 4) {
         loaded.controllerSlot = data[118];
         for (unsigned i = 0; i < 8; i++)
             loaded.controllerPathHash |= (Uint64)data[119 + i] << (i * 8);
+        loaded.controllerCustom |= data[127];
     }
-    if (Valid(&loaded))
+    if (Valid(&loaded)) {
         current = loaded;
+        controller.listed = false;
+    }
 }
 bool PcSettings_Save(const PcSettings *settings) {
     if (!Valid(settings))
@@ -157,9 +183,11 @@ bool PcSettings_Save(const PcSettings *settings) {
     data[118] = settings->controllerSlot;
     for (unsigned i = 0; i < 8; i++)
         data[119 + i] = settings->controllerPathHash >> (i * 8);
+    data[127] = settings->controllerCustom;
     if (!PcCard_WriteSettings(data, sizeof(data)))
         return false;
     current = *settings;
+    controller.listed = false;
     return true;
 }
 bool PcSettings_ApplyVideo(PcVideo *video, const PcSettings *settings) {
@@ -236,211 +264,212 @@ PcViewport PcSettings_Viewport(Uint32 width, Uint32 height) {
     }
     return viewport;
 }
-static SDL_Gamepad *gamepad;
-static bool GuidMatches(SDL_JoystickID id, const PcSettings *settings) {
-    char guid[33];
-    SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), guid, sizeof(guid));
-    return !settings->controllerGuid[0] || !SDL_strcmp(guid, settings->controllerGuid);
+static bool GuidMatches(const Pad *pad, const PcSettings *settings) {
+    return !settings->controllerGuid[0] || !SDL_strcmp(pad->guid, settings->controllerGuid);
 }
-static Uint64 ControllerPathHash(SDL_JoystickID id) {
-    const unsigned char *path = (const unsigned char *)SDL_GetGamepadPathForID(id);
-    if (!path || !*path)
-        return 0;
-    Uint64 hash = UINT64_C(14695981039346656037);
-    for (; *path; path++)
-        hash = (hash ^ *path) * UINT64_C(1099511628211);
-    return hash;
-}
-static SDL_JoystickID PreferredController(const PcSettings *settings, const SDL_JoystickID *ids, int count) {
+static const Pad *PreferredController(const PcSettings *settings) {
     unsigned slot = 0;
-    SDL_JoystickID matched = 0, fallback = 0;
-    for (int i = 0; i < count; i++) {
-        if (!GuidMatches(ids[i], settings))
+    const Pad *matched = NULL, *fallback = NULL;
+    for (const Pad *pad = controller.pads; pad < controller.pads + controller.count; pad++) {
+        if (!GuidMatches(pad, settings))
             continue;
         slot++;
         if (!fallback && (!settings->controllerSlot || slot == settings->controllerSlot))
-            fallback = ids[i];
+            fallback = pad;
         if (settings->controllerPathHash) {
-            if (ControllerPathHash(ids[i]) == settings->controllerPathHash) {
-                matched = ids[i];
+            if (pad->path == settings->controllerPathHash) {
+                matched = pad;
                 if (slot == settings->controllerSlot)
                     return matched;
             }
-        } else if (ids[i] == fallback)
-            return ids[i];
+        } else if (pad == fallback)
+            return pad;
     }
     return matched ? matched : fallback;
 }
-static bool usingController;
+static const char *Mark(SDL_GamepadButtonLabel label) {
+    static const char *const marks[] = { [SDL_GAMEPAD_BUTTON_LABEL_A] = "A",
+                                         [SDL_GAMEPAD_BUTTON_LABEL_B] = "B",
+                                         [SDL_GAMEPAD_BUTTON_LABEL_X] = "X",
+                                         [SDL_GAMEPAD_BUTTON_LABEL_Y] = "Y",
+                                         [SDL_GAMEPAD_BUTTON_LABEL_CROSS] = "Cross",
+                                         [SDL_GAMEPAD_BUTTON_LABEL_CIRCLE] = "Circle",
+                                         [SDL_GAMEPAD_BUTTON_LABEL_SQUARE] = "Square",
+                                         [SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE] = "Triangle" };
+    return (unsigned)label < SDL_arraysize(marks) ? marks[label] : NULL;
+}
+void PcSettings_Buttons(const PcSettings *settings, Uint16 bound[PC_SETTINGS_KEYS]) {
+    const Uint16 *source = settings->controllerCustom ? settings->controllerButtons : defaultButtons;
+    SDL_memcpy(bound, source, sizeof(defaultButtons));
+    if (!settings->controllerCustom && controller.nintendo) {
+        bound[4] = SDL_GAMEPAD_BUTTON_EAST;
+        bound[5] = SDL_GAMEPAD_BUTTON_SOUTH;
+    }
+}
+int PcSettings_ButtonSlot(const PcSettings *settings, Uint16 button) {
+    Uint16 bound[PC_SETTINGS_KEYS];
+    PcSettings_Buttons(settings, bound);
+    for (int i = 0; i < PC_SETTINGS_KEYS; i++)
+        if (bound[i] == button)
+            return i;
+    return -1;
+}
+void PcSettings_BindButton(PcSettings *settings, unsigned slot, Uint16 button) {
+    // The first chosen button fixes the whole layout as it stands, so that nothing else moves
+    Uint16 bound[PC_SETTINGS_KEYS];
+    PcSettings_Buttons(settings, bound);
+    int other = PcSettings_ButtonSlot(settings, button);
+    if (other >= 0)
+        bound[other] = bound[slot];
+    bound[slot] = button;
+    SDL_memcpy(settings->controllerButtons, bound, sizeof(bound));
+    settings->controllerCustom = 1;
+}
+static void ListControllers(void) {
+    static const char *const places[] = { "South", "East", "West", "North" };
+    static const char *const letters[] = { "A", "B", "X", "Y" };
+    int count = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    controller.count = SDL_min(count, PADS);
+    for (int i = 0; i < controller.count; i++) {
+        Pad *pad = &controller.pads[i];
+        const char *name = SDL_GetGamepadNameForID(ids[i]), *path = SDL_GetGamepadPathForID(ids[i]);
+        pad->id = ids[i];
+        SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), pad->guid, sizeof(pad->guid));
+        SDL_strlcpy(pad->name, name ? name : "Unknown controller", sizeof(pad->name));
+        pad->path = 0;
+        if (path && *path) {
+            pad->path = UINT64_C(14695981039346656037);
+            for (; *path; path++)
+                pad->path = (pad->path ^ (unsigned char)*path) * UINT64_C(1099511628211);
+        }
+    }
+    SDL_free(ids);
+    controller.listed = true;
+    const Pad *preferred = PreferredController(&current);
+    if (controller.pad && (!preferred || !SDL_GamepadConnected(controller.pad) ||
+                           SDL_GetGamepadID(controller.pad) != preferred->id)) {
+        SDL_CloseGamepad(controller.pad);
+        controller.pad = NULL;
+    }
+    if (!controller.pad && preferred)
+        controller.pad = SDL_OpenGamepad(preferred->id);
+    for (unsigned i = 0; i < 4; i++) {
+        controller.marks[i] =
+            controller.pad ? Mark(SDL_GetGamepadButtonLabel(controller.pad, (SDL_GamepadButton)i)) : NULL;
+        SDL_snprintf(controller.names[i], sizeof(controller.names[i]), "%s / %s",
+                     controller.marks[i] ? controller.marks[i] : letters[i], places[i]);
+    }
+    SDL_GamepadButtonLabel south =
+        controller.pad ? SDL_GetGamepadButtonLabel(controller.pad, SDL_GAMEPAD_BUTTON_SOUTH) : 0;
+    controller.nintendo = south == SDL_GAMEPAD_BUTTON_LABEL_B;
+    controller.sony = south == SDL_GAMEPAD_BUTTON_LABEL_CROSS;
+    PcSettings_Buttons(&current, controller.game);
+    PcSettings_Buttons(&(PcSettings){ 0 }, controller.menu);
+}
 void PcSettings_InputEvent(const SDL_Event *event) {
-    if (event->type == SDL_EVENT_GAMEPAD_ADDED && !gamepad)
-        PcSettings_Controller();
+    if (event->type == SDL_EVENT_GAMEPAD_ADDED || event->type == SDL_EVENT_GAMEPAD_REMOVED ||
+        event->type == SDL_EVENT_GAMEPAD_REMAPPED)
+        controller.listed = false;
     if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
         (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && SDL_abs(event->gaxis.value) > 16000))
         usingController = true;
     else if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN)
         usingController = false;
-    if (event->type == SDL_EVENT_GAMEPAD_REMOVED && gamepad && SDL_GetGamepadID(gamepad) == event->gdevice.which) {
-        SDL_CloseGamepad(gamepad);
-        gamepad = NULL;
-    }
 }
 void PcSettings_CloseInput(void) {
-    SDL_CloseGamepad(gamepad);
-    gamepad = NULL;
+    SDL_CloseGamepad(controller.pad);
+    controller.pad = NULL;
+    controller.listed = false;
 }
 SDL_Gamepad *PcSettings_Controller(void) {
-    int count = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    SDL_JoystickID preferred = PreferredController(&current, ids, count);
-    SDL_free(ids);
-    if (gamepad && (!SDL_GamepadConnected(gamepad) || SDL_GetGamepadID(gamepad) != preferred))
-        PcSettings_CloseInput();
-    if (!gamepad && preferred)
-        gamepad = SDL_OpenGamepad(preferred);
-    return gamepad;
+    // A pad that has gone is dropped here even if its event was never delivered
+    if (!controller.listed || (controller.pad && !SDL_GamepadConnected(controller.pad)))
+        ListControllers();
+    return controller.pad;
 }
 void PcSettings_CycleController(PcSettings *settings, int direction) {
-    int count = 0, selected = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    SDL_JoystickID preferred = PreferredController(settings, ids, count);
-    for (int i = 0; i < count; i++)
-        if (settings->controllerGuid[0] && ids[i] == preferred) {
-            selected = i + 1;
-            break;
-        }
+    PcSettings_Controller();
+    const Pad *pads = controller.pads, *preferred = PreferredController(settings);
+    int count = controller.count;
+    int selected = settings->controllerGuid[0] && preferred ? (int)(preferred - pads) + 1 : 0;
     selected = (selected + count + 1 + direction) % (count + 1);
     SDL_zero(settings->controllerGuid);
     settings->controllerSlot = 0;
     settings->controllerPathHash = 0;
-    if (selected) {
-        SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[selected - 1]), settings->controllerGuid,
-                         sizeof(settings->controllerGuid));
-        for (int i = 0; i < selected; i++)
-            if (GuidMatches(ids[i], settings))
-                settings->controllerSlot++;
-        settings->controllerPathHash = ControllerPathHash(ids[selected - 1]);
-        if (settings->controllerPathHash)
-            for (int i = 0; i < count; i++)
-                if (i != selected - 1 && GuidMatches(ids[i], settings) &&
-                    ControllerPathHash(ids[i]) == settings->controllerPathHash) {
-                    settings->controllerPathHash = 0;
-                    break;
-                }
-    }
-    SDL_free(ids);
+    if (!selected)
+        return;
+    SDL_memcpy(settings->controllerGuid, pads[selected - 1].guid, sizeof(settings->controllerGuid));
+    for (int i = 0; i < selected; i++)
+        if (GuidMatches(&pads[i], settings))
+            settings->controllerSlot++;
+    // The path tells two pads of one model apart, unless they share it
+    settings->controllerPathHash = pads[selected - 1].path;
+    for (int i = 0; i < count && settings->controllerPathHash; i++)
+        if (i != selected - 1 && GuidMatches(&pads[i], settings) && pads[i].path == settings->controllerPathHash)
+            settings->controllerPathHash = 0;
 }
 const char *PcSettings_ControllerName(const PcSettings *settings) {
     if (!settings->controllerGuid[0])
         return "Automatic";
-    int count = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    SDL_JoystickID preferred = PreferredController(settings, ids, count);
-    const char *name = "Disconnected";
-    unsigned matching = 0, selectedSlot = 0;
-    for (int i = 0; i < count; i++) {
-        if (GuidMatches(ids[i], settings))
-            matching++;
-        if (ids[i] == preferred) {
-            name = SDL_GetGamepadNameForID(ids[i]);
-            selectedSlot = matching;
-        }
-    }
-    SDL_free(ids);
-    if (preferred && matching > 1) {
-        static char named[128];
-        SDL_snprintf(named, sizeof(named), "%s #%u", name ? name : "Unknown controller", selectedSlot);
-        return named;
-    }
-    return name ? name : "Unknown controller";
-}
-// What is printed on one of the pad's four face buttons, or NULL without a pad that says
-static const char *FaceMark(unsigned button) {
-    if (!gamepad)
-        return NULL;
-    switch (SDL_GetGamepadButtonLabel(gamepad, (SDL_GamepadButton)button)) {
-    case SDL_GAMEPAD_BUTTON_LABEL_A:
-        return "A";
-    case SDL_GAMEPAD_BUTTON_LABEL_B:
-        return "B";
-    case SDL_GAMEPAD_BUTTON_LABEL_X:
-        return "X";
-    case SDL_GAMEPAD_BUTTON_LABEL_Y:
-        return "Y";
-    case SDL_GAMEPAD_BUTTON_LABEL_CROSS:
-        return "Cross";
-    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE:
-        return "Circle";
-    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE:
-        return "Square";
-    case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE:
-        return "Triangle";
-    default:
-        return NULL;
-    }
-}
-static bool NintendoPad(void) {
-    return gamepad &&
-           SDL_GetGamepadButtonLabel(gamepad, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
-}
-Uint16 PcSettings_BoundButton(const Uint16 *bindings, unsigned index) {
     PcSettings_Controller();
-    if ((index == 4 || index == 5) && bindings[4] == SDL_GAMEPAD_BUTTON_SOUTH &&
-        bindings[5] == SDL_GAMEPAD_BUTTON_EAST && NintendoPad())
-        return index == 4 ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
-    return bindings[index];
+    const Pad *preferred = PreferredController(settings);
+    if (!preferred)
+        return "Disconnected";
+    unsigned matching = 0, slot = 0;
+    for (const Pad *pad = controller.pads; pad < controller.pads + controller.count; pad++) {
+        matching += GuidMatches(pad, settings);
+        if (pad == preferred)
+            slot = matching;
+    }
+    if (matching < 2)
+        return preferred->name;
+    static char named[80];
+    SDL_snprintf(named, sizeof(named), "%s #%u", preferred->name, slot);
+    return named;
 }
 bool PcSettings_UsingController(void) {
     // Test aid: POKEBW2_TEST_PAD_HINTS=1 shows the controller's marks without a button having been pressed.
-    return (usingController || SDL_getenv("POKEBW2_TEST_PAD_HINTS")) && current.controller && PcSettings_Controller();
+    static int shown = -1;
+    if (shown < 0)
+        shown = SDL_getenv("POKEBW2_TEST_PAD_HINTS") != NULL;
+    return (usingController || shown) && current.controller && controller.pad;
 }
 const char *PcSettings_ControllerMark(Uint16 padButton) {
     unsigned index = 0;
     while (index < PC_SETTINGS_KEYS && buttons[index] != padButton)
         index++;
-    if (index == PC_SETTINGS_KEYS || !PcSettings_Controller())
+    if (index == PC_SETTINGS_KEYS || !controller.pad)
         return NULL;
-    unsigned button = PcSettings_BoundButton(defaultButtons, index);
-    bool sony = SDL_GetGamepadButtonLabel(gamepad, SDL_GAMEPAD_BUTTON_SOUTH) == SDL_GAMEPAD_BUTTON_LABEL_CROSS;
-    switch (button) {
+    switch (controller.menu[index]) {
     case SDL_GAMEPAD_BUTTON_SOUTH:
     case SDL_GAMEPAD_BUTTON_EAST:
     case SDL_GAMEPAD_BUTTON_WEST:
     case SDL_GAMEPAD_BUTTON_NORTH: {
         // One letter fits the round mark; the four shapes do not have one
         static const char *const shapes[] = { "X", "O", "Sq", "Tr" };
-        const char *mark = FaceMark(button);
-        return sony ? shapes[button - SDL_GAMEPAD_BUTTON_SOUTH] : mark ? mark : NULL;
+        return controller.sony ? shapes[controller.menu[index]] : controller.marks[controller.menu[index]];
     }
     case SDL_GAMEPAD_BUTTON_START:
-        return NintendoPad() ? "+" : "St";
+        return controller.nintendo ? "+" : "St";
     case SDL_GAMEPAD_BUTTON_BACK:
-        return NintendoPad() ? "-" : "Sel";
+        return controller.nintendo ? "-" : "Sel";
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
-        return NintendoPad() ? "L" : sony ? "L1" : "LB";
+        return controller.nintendo ? "L" : controller.sony ? "L1" : "LB";
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
-        return NintendoPad() ? "R" : sony ? "R1" : "RB";
+        return controller.nintendo ? "R" : controller.sony ? "R1" : "RB";
     default:
         return NULL;
     }
 }
 const char *PcSettings_ButtonName(unsigned button) {
-    static const char *const places[] = { "South", "East", "West", "North" };
-    if (button <= SDL_GAMEPAD_BUTTON_NORTH && FaceMark(button)) {
-        // The pad in use says what its own buttons are called
-        static char names[4][24];
-        SDL_snprintf(names[button], sizeof(names[button]), "%s / %s", FaceMark(button), places[button]);
-        return names[button];
-    }
     switch (button) {
     case SDL_GAMEPAD_BUTTON_SOUTH:
-        return "A / South";
     case SDL_GAMEPAD_BUTTON_EAST:
-        return "B / East";
     case SDL_GAMEPAD_BUTTON_WEST:
-        return "X / West";
     case SDL_GAMEPAD_BUTTON_NORTH:
-        return "Y / North";
+        // The pad in use says what its own buttons are called
+        return controller.names[button];
     case SDL_GAMEPAD_BUTTON_BACK:
         return "Back / View";
     case SDL_GAMEPAD_BUTTON_START:
@@ -464,27 +493,27 @@ const char *PcSettings_ButtonName(unsigned button) {
     }
 }
 static Uint16 ControllerPad(bool menu) {
-    if (!current.controller || !PcSettings_Controller())
+    SDL_Gamepad *pad = current.controller ? PcSettings_Controller() : NULL;
+    if (!pad)
         return 0;
-    const Uint16 *mapping = menu ? defaultButtons : current.controllerButtons;
-    Uint16 pad = 0;
+    const Uint16 *mapping = menu ? controller.menu : controller.game;
+    Uint16 held = 0;
     for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++)
-        if (SDL_GetGamepadButton(gamepad, PcSettings_BoundButton(mapping, i)))
-            pad |= buttons[i];
+        if (SDL_GetGamepadButton(pad, (SDL_GamepadButton)mapping[i]))
+            held |= buttons[i];
     if (!menu && !current.leftStick)
-        return pad;
+        return held;
     int deadzone = (current.deadzone + 1) * 32767 / 10;
-    int x = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX),
-        y = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY);
+    int x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
     if (x < -deadzone)
-        pad |= PAD_KEY_LEFT;
+        held |= PAD_KEY_LEFT;
     if (x > deadzone)
-        pad |= PAD_KEY_RIGHT;
+        held |= PAD_KEY_RIGHT;
     if (y < -deadzone)
-        pad |= PAD_KEY_UP;
+        held |= PAD_KEY_UP;
     if (y > deadzone)
-        pad |= PAD_KEY_DOWN;
-    return pad;
+        held |= PAD_KEY_DOWN;
+    return held;
 }
 Uint16 PcSettings_Gamepad(void) {
     return ControllerPad(false);

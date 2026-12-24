@@ -9,7 +9,10 @@ typedef struct {
     Uint8 gameValid, textSpeed, battleScene, battleStyle, saveBeforeIR, sound;
     Uint16 keys[PC_SETTINGS_KEYS], alternate[PC_SETTINGS_KEYS];
     Uint8 antialiasing, integerScale, controller, deadzone, invertWheel, spriteFilter;
+    // The pad's buttons by place. They count only once the player has chosen some (controllerCustom); until then
+    // each pad gets its own layout, see PcSettings_Buttons.
     Uint16 controllerButtons[PC_SETTINGS_KEYS];
+    Uint8 controllerCustom;
     char controllerGuid[33];
     Uint8 leftStick;
     Uint8 controllerSlot;
@@ -29,11 +32,16 @@ SDL_Gamepad *PcSettings_Controller(void);
 void PcSettings_CycleController(PcSettings *settings, int direction);
 const char *PcSettings_ControllerName(const PcSettings *settings);
 const char *PcSettings_ButtonName(unsigned button);
-// The pad's button that a binding stands for. On a pad whose right-hand button is the one marked A, the A and B
-// bindings keep the console's own places while both are on their defaults: A on the right, B below.
-Uint16 PcSettings_BoundButton(const Uint16 *bindings, unsigned index);
+// The pad's buttons that these settings put the console's twelve on: the ones the player chose, or else the layout
+// of the pad in use. That layout has A below and B on the right, except on a pad whose right-hand button is the one
+// marked A, where the two keep the console's own places.
+void PcSettings_Buttons(const PcSettings *settings, Uint16 bound[PC_SETTINGS_KEYS]);
+// The slot that has one of the pad's buttons, or -1, and putting a slot on a button: the slot that had the button
+// takes the one given up, and no other slot moves.
+int PcSettings_ButtonSlot(const PcSettings *settings, Uint16 button);
+void PcSettings_BindButton(PcSettings *settings, unsigned slot, Uint16 button);
 // Whether the last thing pressed was on the controller, and the mark on the pad of the button that a DS button is on
-// in the menus ("A", "+", "L"), or NULL for one without a mark
+// in the menus ("A", "+", "L"), or NULL for one without a mark. Neither looks for controllers.
 bool PcSettings_UsingController(void);
 const char *PcSettings_ControllerMark(Uint16 padButton);
 void PcSettings_InputEvent(const SDL_Event *event);
