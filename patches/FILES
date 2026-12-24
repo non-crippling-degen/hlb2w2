@@ -16,6 +16,8 @@ src/gfl/clact.c
 src/ov012/event_battle_lose.c
 src/ov036/field_buildmodel.c
 src/ov036/field_menu.c
+src/ov036/field_msgbg.c
+src/ov036/talkmsgwin.c
 src/ov079/c_gear_sw.c
 src/ov168/btlv_effect.c
 src/ov168/btlv_input.c
@@ -31,6 +33,7 @@ src/ov307/egg_demo_view.c
 src/ov316/psel.c
 src/ov323/pkwd_selectscreen.c
 src/ov332/cygnus_flow.c
+src/system/bmp_winframe.c
 src/system/game_event.c
 src/system/game_system.c
 src/system/printsys.c

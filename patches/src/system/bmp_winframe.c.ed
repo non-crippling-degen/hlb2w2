@@ -1,0 +1,12 @@
+27a
+#ifdef POKEBW2_PC
+    PcTalkFrame_LoadSystem(bg, frameChar, type != 0);
+#endif
+.
+6a
+#ifdef POKEBW2_PC
+#include "talk_frame.h"
+#endif
+.
+w
+q

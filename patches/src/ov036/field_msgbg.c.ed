@@ -1,0 +1,12 @@
+2010a
+#ifdef POKEBW2_PC
+    PcTalkFrame_LoadList(MSGBG_BG, MSGBG_CHAR_LIST_FRAME);
+#endif
+.
+33a
+#ifdef POKEBW2_PC
+#include "talk_frame.h"
+#endif
+.
+w
+q

@@ -1,0 +1,32 @@
+893a
+#ifdef POKEBW2_PC
+    PcTalkFrame_LoadTalk(sys->setup.bg, sys->setup.frameChar);
+#endif
+.
+875a
+#ifdef POKEBW2_PC
+    {
+        // The tail's two outer lines take the frame's black and grey, to match the host's frame
+        static const u16 lines[] = { GX_RGB(20, 20, 20), GX_RGB(0, 0, 0) };
+
+        GX_LoadTexPltt(lines, NNS_GfdGetPlttKeyAddr(sys->plttKey) + 3 * sizeof(u16), sizeof(lines));
+    }
+#endif
+.
+864a
+#ifdef POKEBW2_PC
+    {
+        u32 size = GFL_BGSysLoadNCGRStatic(ARCID_WINFRAME, 5, setup->bg, setup->frameChar, 0, FALSE, setup->heapId);
+
+        PcTalkFrame_LoadTalk(setup->bg, setup->frameChar);
+        return size;
+    }
+#endif
+.
+12a
+#ifdef POKEBW2_PC
+#include "talk_frame.h"
+#endif
+.
+w
+q
