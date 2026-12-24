@@ -458,8 +458,13 @@ static PcSoundResource SoundFile(u32 id) {
 static void StartSequence(u32 number, int player) {
     const NNSSndArcSeqInfo *seq = NNS_SndArcGetSeqInfo(number);
     const NNSSndArcBankInfo *bank = seq ? NNS_SndArcGetBankInfo(seq->param.bankNo) : NULL;
-    if (!seq || !bank)
-        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Missing sequence/bank %u", number);
+    // The console's player refuses a sequence the archive does not have and the game goes on; sequence 0, which
+    // is none, is asked for in passing by some of the game's effects.
+    if (!seq || !bank) {
+        if (number)
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Sequence %u is not in the sound archive", number);
+        return;
+    }
     if (player < 0)
         player = seq->param.playerNo;
     PcSoundResource waves[4] = { { 0 } };

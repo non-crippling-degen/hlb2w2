@@ -1,6 +1,7 @@
 #include "audio.h"
 #include "battle_ui.h"
 #include "boot.h"
+#include "box_ui.h"
 #include "dex_ui.h"
 #include "filesystem.h"
 #include "gfl/arc.h"
@@ -647,7 +648,7 @@ int main(int argc, char **argv) {
             }
             if (PcBattleUi_HandleEvent(&video, &event) || PcXtransceiverUi_HandleEvent(&video, &event) ||
                 PcNamingUi_HandleEvent(&video, &event) || PcOverlayUi_HandleEvent(&video, &event) ||
-                (boot && PcStartUi_HandleEvent(&video, &event)) ||
+                (boot && PcStartUi_HandleEvent(&video, &event)) || (boot && PcBoxUi_HandleEvent(&video, &event)) ||
                 PcMenuUi_HandleEvent(&video, &event) ||
                 PcPartyUi_HandleEvent(&video, &event) || PcDexUi_HandleEvent(&video, &event) ||
                 (boot && PcBoot_HandleEvent(&event)))

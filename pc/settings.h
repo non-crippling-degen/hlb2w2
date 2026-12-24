@@ -58,6 +58,11 @@ int PcSettings_ButtonSlot(const PcSettings *settings, Uint16 button);
 void PcSettings_BindButton(PcSettings *settings, unsigned slot, Uint16 button);
 // Whether the last thing pressed was on the controller, and the mark on the pad of the button that a DS button is on
 // in the menus ("A", "+", "L"), or NULL for one without a mark. Neither looks for controllers.
+// The marks of a pad whose face buttons are shapes. They are not text: PcUiFrame_KeyHint draws the shape.
+#define PC_PAD_CROSS "\x01"
+#define PC_PAD_CIRCLE "\x02"
+#define PC_PAD_SQUARE "\x03"
+#define PC_PAD_TRIANGLE "\x04"
 bool PcSettings_UsingController(void);
 const char *PcSettings_ControllerMark(Uint16 padButton);
 void PcSettings_InputEvent(const SDL_Event *event);

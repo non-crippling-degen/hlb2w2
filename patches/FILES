@@ -26,6 +26,7 @@ src/ov036/talkmsgwin.c
 src/ov079/c_gear_sw.c
 src/ov162/startmenu.c
 src/ov168/btlv_effect.c
+src/ov168/btlv_effvm.c
 src/ov168/btlv_input.c
 src/ov215/mailview.c
 src/ov255/box2.c

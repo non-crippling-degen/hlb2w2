@@ -4,6 +4,37 @@
 #include "ui_components.h"
 #include "ui_widgets.h"
 
+// One of the four shapes of a pad that has shapes for letters, in the middle of its round mark: lines three pixels
+// thick, the slanted ones in steps.
+static void PadShape(char shape, float x, float y) {
+    const float size = 14, line = 3;
+    const u32 color = PC_UI_WHITE;
+    x += (PC_UI_KEY_HEIGHT - size) / 2;
+    y += (PC_UI_KEY_HEIGHT - size) / 2;
+    if (shape == 3 || shape == 2) {
+        // The circle is the square with its corners left open
+        float inset = shape == 2 ? line : 0;
+        PcUi_Fill(x + inset, y, size - 2 * inset, line, -0.62f, color, 1);
+        PcUi_Fill(x + inset, y + size - line, size - 2 * inset, line, -0.62f, color, 1);
+        PcUi_Fill(x, y + inset, line, size - 2 * inset, -0.62f, color, 1);
+        PcUi_Fill(x + size - line, y + inset, line, size - 2 * inset, -0.62f, color, 1);
+        return;
+    }
+    for (unsigned i = 0; i < 6; i++) {
+        float step = i * (size - line) / 5;
+        if (shape == 1) {
+            PcUi_Fill(x + step, y + step, line, line, -0.62f, color, 1);
+            PcUi_Fill(x + size - line - step, y + step, line, line, -0.62f, color, 1);
+        } else {
+            // The triangle's two sides rise to its point over its base
+            PcUi_Fill(x + step / 2, y + size - line - step, line, line, -0.62f, color, 1);
+            PcUi_Fill(x + size - line - step / 2, y + size - line - step, line, line, -0.62f, color, 1);
+        }
+    }
+    if (shape == 4)
+        PcUi_Fill(x, y + size - line, size, line, -0.62f, color, 1);
+}
+
 float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float right, float centerY, float keyWidth,
                         u16 button) {
     const PcUiTextStyle *style = PcUi_Style(PC_UI_TEXT_KEY_HINT);
@@ -18,8 +49,11 @@ float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float ri
     float top = centerY - PC_UI_KEY_HEIGHT / 2;
     float textTop = centerY - PC_UI_FONT_CELL / 2 * style->scale;
     PcMenuSkin_Add(PC_BATTLE_KEY, x, top, keyWidth, PC_UI_KEY_HEIGHT, mark ? 5 : 0);
-    PcUi_RoleCenteredLabel(font, key, x + PC_UI_SPACE_XS, textTop, x + keyWidth - PC_UI_SPACE_XS,
-                           top + PC_UI_KEY_HEIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
+    if (mark && mark[0] >= 1 && mark[0] <= 4)
+        PadShape(mark[0], x, top);
+    else
+        PcUi_RoleCenteredLabel(font, key, x + PC_UI_SPACE_XS, textTop, x + keyWidth - PC_UI_SPACE_XS,
+                               top + PC_UI_KEY_HEIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
     PcUi_RoleLabel(font, label, x + keyWidth + PC_UI_KEY_GAP, textTop, right + 2, top + PC_UI_KEY_HEIGHT,
                    PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
     PcUi_Control((PcUiShape){ .rect = { x, top, right - x, PC_UI_KEY_HEIGHT } },
@@ -76,8 +110,14 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
         PcMenuSkin_Add(PC_BATTLE_KEY, 1025, 674, confirm ? 28 : 27, 28, confirm ? 5 : 0);
         PcMenuSkin_Add(PC_BATTLE_KEY, 1162, 674, back ? 28 : 27, 28, back ? 5 : 0);
     }
-    PcUi_RoleCenteredLabel(font, confirm ? confirm : "Z", 1025, 677, 1052, 712, color, PC_UI_TEXT_FOOTER);
-    PcUi_RoleCenteredLabel(font, back ? back : "X", 1162, 677, 1189, 712, color, PC_UI_TEXT_FOOTER);
+    if (confirm && confirm[0] >= 1 && confirm[0] <= 4)
+        PadShape(confirm[0], 1025, 674);
+    else
+        PcUi_RoleCenteredLabel(font, confirm ? confirm : "Z", 1025, 677, 1052, 712, color, PC_UI_TEXT_FOOTER);
+    if (back && back[0] >= 1 && back[0] <= 4)
+        PadShape(back[0], 1162, 674);
+    else
+        PcUi_RoleCenteredLabel(font, back ? back : "X", 1162, 677, 1189, 712, color, PC_UI_TEXT_FOOTER);
     PcUi_RoleLabel(font, action, 1060, 680, 1150, 712, color, PC_UI_TEXT_FOOTER);
     PcUi_RoleLabel(font, "Back", 1200, 680, 1270, 712, color, PC_UI_TEXT_FOOTER);
     if (enabled) {

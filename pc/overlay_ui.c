@@ -44,6 +44,9 @@ static bool cgearOpen;
 // The row a list of choices has its cursor on, where the field's 4:3 screen puts it on the wide one
 static PcUiRect choiceRow;
 static bool choiceShown;
+// Its rows: the one the cursor is on, how many show and how far apart, for clicks on the others
+static int choiceCursor, choiceCount;
+static float choiceStride;
 // The shop's menu, read once a tick
 static ShopNativeState shop;
 static bool shopOpen;
@@ -251,6 +254,18 @@ Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
         return ShopKeys(keys);
     if (overlay == LAYER_BAR) {
         pendingRow = -1;
+        return keys;
+    }
+    if (overlay == LAYER_CHOICE) {
+        // A clicked row: the list's own cursor is walked to it and confirmed, as in the shop
+        static PcUiWalk walk = { .target = -1 };
+        if (pendingRow >= 0 && walk.target != pendingRow)
+            walk = (PcUiWalk){ .target = pendingRow };
+        if (pendingRow < 0)
+            walk.target = -1;
+        keys = PcUiWalk_Keys(&walk, choiceCursor, keys, PAD_KEY_UP, PAD_KEY_DOWN);
+        if (walk.target < 0)
+            pendingRow = -1;
         return keys;
     }
     if (pendingRow >= 0) {
@@ -591,9 +606,13 @@ bool PcOverlayUi_Draw(void) {
     // Asked once a tick: the list counts the asking down from its last frame of input
     u8 bg;
     int row[4];
-    choiceShown = BmpMenuList_GetNativeCursor(&bg, row) && bg < 4;
-    if (choiceShown)
+    int stride;
+    choiceShown = BmpMenuList_GetNativeCursor(&bg, row) && bg < 4 &&
+                  BmpMenuList_GetNativeRows(&choiceCursor, &choiceCount, &stride);
+    if (choiceShown) {
         choiceRow = (PcUiRect){ 160 + row[0] * 3.75f, row[1] * 3.75f, row[2] * 3.75f, row[3] * 3.75f };
+        choiceStride = stride * 3.75f;
+    }
     shopOpen = ScrcmdShop_GetNativeState(&shop);
     Overlay overlay = Current();
     if (overlay == LAYER_NONE || !PcUi_Begin())
@@ -615,6 +634,11 @@ bool PcOverlayUi_Draw(void) {
     } else {
         // The chosen row: a pale wash over it, which leaves its text dark, inside a strong line
         PcUiRect r = { choiceRow.x - 6, choiceRow.y - 4, choiceRow.width + 12, choiceRow.height + 10 };
+        // Every row that shows takes a click, each where the game drew it
+        for (int i = 0; i < choiceCount; i++)
+            PcUi_Control((PcUiShape){ .rect = { r.x, r.y + (i - choiceCursor) * choiceStride, r.width,
+                                                SDL_max(choiceStride, r.height) } },
+                         (PcUiAction){ PC_UI_ACTION_ROW, i });
         PcUi_Solid(r.x, r.y, r.width, r.height, 0x35c8ee, 0.28f);
         PcUi_Solid(r.x, r.y, r.width, 4, 0x0fa9d8, 1);
         PcUi_Solid(r.x, r.y + r.height - 4, r.width, 4, 0x0fa9d8, 1);

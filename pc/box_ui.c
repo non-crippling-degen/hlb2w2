@@ -5,7 +5,10 @@
 #include "constants/text_banks.h"
 #include "gfl/key.h"
 #include "gfl/msg.h"
+#include "boot.h"
 #include "gfl/proc.h"
+#include "gfl/str.h"
+#include "save/box.h"
 #include "gx_backend.h"
 #include "menu_skin.h"
 #include "ui_assets.h"
@@ -20,6 +23,69 @@
 const PcViewport PcBoxUi_Scene = { 8, 25, 224, 168 };
 
 static MsgData *itemNames, *abilityNames, *natureNames, *moveNames;
+static StrBuf *boxName;
+// The box's own arrows on the lower screen, which a click on the port's or a turn of the wheel taps
+enum { ARROW_Y = 28, ARROW_LEFT_X = 16, ARROW_RIGHT_X = 151, OWNER_BOX = 1 };
+static int owner;
+// A tap asked for by an event, made when the game next reads its input: the arrow, and for how many ticks more
+static unsigned tapX, tapTicks;
+
+Uint16 PcBoxUi_FilterKeys(Uint16 keys) {
+    if (tapTicks && PcBoxUi_IsActive()) {
+        tapTicks--;
+        PcBoot_Tap(tapX, ARROW_Y);
+    } else
+        tapTicks = 0;
+    return keys;
+}
+
+bool PcBoxUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
+    Box2NativeState state;
+    if (!PcBoxUi_IsActive() || !Box2Main_GetNativeState(&state))
+        return false;
+    // Another box is one tap on the game's own arrow, so whatever it allows at the moment is what happens
+    if (event->type == SDL_EVENT_MOUSE_WHEEL && event->wheel.y != 0) {
+        tapX = event->wheel.y > 0 ? ARROW_LEFT_X : ARROW_RIGHT_X;
+        tapTicks = 3;
+        return true;
+    }
+    if (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN || event->button.button != SDL_BUTTON_LEFT)
+        return false;
+    PcUiAction action = PcUi_PointerAction(video, event, &owner, OWNER_BOX);
+    if (action.kind != PC_UI_ACTION_CUSTOM)
+        return false; // the tray's own picture takes the click, as a touch
+    tapX = action.value ? ARROW_RIGHT_X : ARROW_LEFT_X;
+    tapTicks = 3;
+    return true;
+}
+
+// Which box, of how many, what it is called and how full it is, with arrows to the boxes beside it
+static void BoxBar(Font *font, const Box2NativeState *state) {
+    static const char *const modes[] = { "DEPOSIT", "WITHDRAW", "MOVE POKéMON", "MOVE ITEMS", "BATTLE BOX", "DREAM WORLD" };
+    char text[48];
+    if (!boxName)
+        boxName = GFL_StrBufCreate(24, HEAPID_SYSTEM);
+    loadBoxNameToStrbuf(state->boxes, state->tray, boxName);
+    const float y = 656;
+    for (int side = 0; side < 2; side++) {
+        PcUiRect rect = { side ? 500.0f : 28.0f, y, 44, 40 };
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 8, PC_UI_PANEL_RAISED, 1, PC_UI_ACCENT, 2, -0.40f);
+        PcUi_Control(PcUi_CutShape(rect, 8), (PcUiAction){ PC_UI_ACTION_CUSTOM, side });
+        // A pointer cut in steps, to the left or to the right
+        for (unsigned i = 0; i < 4; i++) {
+            float x = side ? rect.x + 15 + i * 4 : rect.x + 27 - i * 4;
+            PcUi_Fill(x, rect.y + 8 + i * 3, 4, 24 - i * 6, -0.43f, PC_UI_WHITE, 1);
+        }
+    }
+    PcUi_CutPanel(80, y, 412, 40, 8, PC_UI_PANEL, 1, PC_UI_PANEL_LINE, 2, -0.40f);
+    SDL_snprintf(text, sizeof(text), "%u / %u", state->tray + 1, state->trayMax);
+    PcUi_LineLabel(font, text, 96, y + 11, 180, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    PcUi_LineText(font, GFL_StrBufGetStringPtr(boxName), 184, y + 8, 400, PC_UI_WHITE, PC_UI_TEXT_BODY);
+    SDL_snprintf(text, sizeof(text), "%u/30", (unsigned)howManyPokesInGeneralAreInBox(state->boxes, state->tray));
+    PcUi_RightLabel(font, text, 400, y + 11, 480, y + 40, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+    if (state->mode < SDL_arraysize(modes))
+        PcUi_LineLabel(font, modes[state->mode], 560, y + 11, 780, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+}
 
 bool PcBoxUi_IsActive(void) {
     return GCTX_ProcMgrCurrentFunctions() == &BOX2_PROC_FUNCTIONS;
@@ -54,8 +120,13 @@ bool PcBoxUi_Draw(void) {
     PcMenuSkin_Add(PC_MENU_HEADER, 0, 0, PC_UI_WIDTH, PC_UI_HEADER_HEIGHT, 0);
     PcUiFrame_Header(font, "PC BOX", "STORAGE");
     PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_TOP, PC_UI_WIDTH, PC_UI_FOOTER_HEIGHT, 0);
-    float right = PcUiFrame_KeyHint(font, "Esc", "Back", 1252, 701, 42, PAD_BUTTON_B) - PC_UI_KEY_GROUP_GAP;
-    right = PcUiFrame_KeyHint(font, "Enter", "Select", right, 701, 54, PAD_BUTTON_A) - PC_UI_KEY_GROUP_GAP;
+    PcUi_BeginControls(&owner, OWNER_BOX);
+    Box2NativeState state;
+    if (Box2Main_GetNativeState(&state))
+        BoxBar(font, &state);
+    // The game reads these keys itself, so the hints name the ones the player bound
+    float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_B, "Back", 1252, 701) - PC_UI_KEY_GROUP_GAP;
+    right = PcUiFrame_ButtonHint(font, PAD_BUTTON_A, "Select", right, 701) - PC_UI_KEY_GROUP_GAP;
     PcUiFrame_DirectionHint(font, "Move", right, 701);
 
     // Behind the text and the Pokémon, which a solid would cover

@@ -35,6 +35,21 @@ BOOL BmpMenuList_GetNativeCursor(u8 *bg, int rect[4]) {
     rect[3] = list->header.fontSizeY;
     return TRUE;
 }
+
+BOOL BmpMenuList_GetNativeRows(int *cursorRow, int *shown, int *stride) {
+    BmpMenuList *list = sNativeList;
+    int rest;
+
+    if (list == NULL || sNativeFrames == 0 || list->wait != 0 ||
+        list->header.cursorDisplay != BMPMENULIST_CURSOR_SHOW) {
+        return FALSE;
+    }
+    rest = list->header.count - list->listTop;
+    *cursorRow = list->cursorRow;
+    *shown = rest < list->header.maxShown ? rest : list->header.maxShown;
+    *stride = RowY(list, 1) - RowY(list, 0);
+    return TRUE;
+}
 #endif
 
 .

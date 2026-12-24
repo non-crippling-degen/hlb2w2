@@ -735,8 +735,8 @@ static u16 MapNativeUiKeys(u16 keys) {
     // sees them.
     if (PcOverlayUi_Leaving())
         return PcOverlayUi_FilterKeys(keys);
-    return PcStartUi_FilterKeys(PcOverlayUi_FilterKeys(PcXtransceiverUi_FilterKeys(
-        PcBattleUi_FilterKeys(PcMenuUi_FilterKeys(PcPartyUi_FilterKeys(PcDexUi_FilterKeys(keys)))))));
+    return PcBoxUi_FilterKeys(PcStartUi_FilterKeys(PcOverlayUi_FilterKeys(PcXtransceiverUi_FilterKeys(
+        PcBattleUi_FilterKeys(PcMenuUi_FilterKeys(PcPartyUi_FilterKeys(PcDexUi_FilterKeys(keys))))))));
 }
 
 bool PcBoot_HandleEvent(const SDL_Event *event) {

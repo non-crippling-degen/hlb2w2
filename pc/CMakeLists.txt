@@ -118,6 +118,8 @@ set_source_files_properties(../src/gfl/g3d_system.c ../src/gfl/arc_util.c ../src
     ../src/ov012/eventdata_system.c
     ../src/ov215/mailview.c
     ../src/ov079/c_gear_sw.c
+    ../src/ov168/btlv_effvm.c
+    ../src/ov168/btlv_bg.c
     PROPERTIES COMPILE_DEFINITIONS BUGFIX=1)
 # These recovered files keep locals, helpers and flat initializers that the original compiler accepted silently.
 if(NOT MSVC)

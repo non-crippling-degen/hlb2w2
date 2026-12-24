@@ -3,6 +3,9 @@
 // The row the cursor of the list that is taking input is on: its BG and, in the BG's pixels, its left, top, width and
 // height. FALSE when no list has taken input for a few frames.
 BOOL BmpMenuList_GetNativeCursor(u8 *bg, int rect[4]);
+// The same list's rows as they stand on screen: which of them the cursor is on, how many show, and how far apart
+// they are in the BG's pixels. FALSE as above.
+BOOL BmpMenuList_GetNativeRows(int *cursorRow, int *shown, int *stride);
 #endif
 .
 w

@@ -30,6 +30,22 @@ BOOL Box2Main_GetNativeInfo(Font **font, Box2NativeInfo *out) {
     *out = sNativeInfo;
     return TRUE;
 }
+
+BOOL Box2Main_GetNativeState(Box2NativeState *out) {
+    Box2SysWork *syswk = sNativeSys;
+
+    if (syswk == NULL || syswk->app == NULL) {
+        return FALSE;
+    }
+    out->boxes = syswk->param->boxes;
+    out->party = syswk->param->party;
+    out->mode = syswk->param->mode;
+    out->tray = syswk->tray;
+    out->trayMax = syswk->trayMax;
+    out->pickState = syswk->pickState;
+    out->moveMode = syswk->moveMode;
+    return TRUE;
+}
 #endif
 
 .

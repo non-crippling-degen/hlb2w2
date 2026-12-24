@@ -1,0 +1,9 @@
+4466a
+#endif
+.
+4465a
+    // BUG: BtlvEffect_EndTask, which calls this end function, frees the task's data again after it
+#ifndef BUGFIX
+.
+w
+q

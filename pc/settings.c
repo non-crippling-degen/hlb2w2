@@ -635,8 +635,8 @@ const char *PcSettings_ControllerMark(Uint16 padButton) {
     case SDL_GAMEPAD_BUTTON_EAST:
     case SDL_GAMEPAD_BUTTON_WEST:
     case SDL_GAMEPAD_BUTTON_NORTH: {
-        // One letter fits the round mark; the four shapes do not have one
-        static const char *const shapes[] = { "X", "O", "Sq", "Tr" };
+        // A pad with the four shapes has no letters: these stand for the shapes, which the hint draws
+        static const char *const shapes[] = { PC_PAD_CROSS, PC_PAD_CIRCLE, PC_PAD_SQUARE, PC_PAD_TRIANGLE };
         return controller.sony ? shapes[controller.menu[index]] : controller.marks[controller.menu[index]];
     }
     case SDL_GAMEPAD_BUTTON_START:

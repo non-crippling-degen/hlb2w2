@@ -180,7 +180,7 @@ int main(void) {
     CHECK(sony && PcSettings_Controller() && Layout(PcSettings_Get(), SOUTH, EAST, NORTH, WEST));
     Hold(SOUTH);
     CHECK(game == PAD_BUTTON_A && menu == PAD_BUTTON_A);
-    CHECK(Marked(PAD_BUTTON_A, "X") && Marked(PAD_BUTTON_B, "O") && Marked(PAD_BUTTON_R, "R1"));
+    CHECK(Marked(PAD_BUTTON_A, PC_PAD_CROSS) && Marked(PAD_BUTTON_B, PC_PAD_CIRCLE) && Marked(PAD_BUTTON_R, "R1"));
     CHECK(!SDL_strcmp(PcSettings_ButtonName(SOUTH), "Cross / South"));
 
     // With two pads the first is used until the other is picked, and the layout follows the pick

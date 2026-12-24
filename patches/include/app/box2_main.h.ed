@@ -4,6 +4,19 @@
 void Box2Main_SetNativeSys(Box2SysWork *syswk);
 // The box's font, NULL until it is loaded, and the Pokémon the upper screen shows; FALSE when it shows none
 BOOL Box2Main_GetNativeInfo(Font **font, Box2NativeInfo *out);
+// Where the open box stands: its boxes and the one shown, how many are open to the player, the BOX2_MODE_* it was
+// opened in, what is picked up (a BOX2_PICK_*) and how Pokémon are being moved. FALSE while the box has no screen of
+// its own up, as before it is drawn and while one of its other screens runs.
+typedef struct {
+    BoxSaveAccessor *boxes;
+    PokeParty *party;
+    u32 mode;
+    u8 tray;
+    u8 trayMax;
+    u8 pickState;
+    u8 moveMode;
+} Box2NativeState;
+BOOL Box2Main_GetNativeState(Box2NativeState *out);
 #endif
 .
 264a
