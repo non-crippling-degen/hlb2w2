@@ -24,8 +24,9 @@ static u32 arenaCapacity, arenaStart, arenaEnd;
 static bool Enabled(void) {
     static int enabled = -1;
     if (enabled < 0) {
+        // On unless POKEBW2_REAL_MAP_BATTLES=0 asks for the stock arenas
         const char *value = SDL_getenv("POKEBW2_REAL_MAP_BATTLES");
-        enabled = value && SDL_strcmp(value, "1") == 0;
+        enabled = !value || SDL_strcmp(value, "0") != 0;
     }
     return enabled;
 }

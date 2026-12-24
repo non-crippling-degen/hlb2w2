@@ -29,6 +29,13 @@ SDL_Gamepad *PcSettings_Controller(void);
 void PcSettings_CycleController(PcSettings *settings, int direction);
 const char *PcSettings_ControllerName(const PcSettings *settings);
 const char *PcSettings_ButtonName(unsigned button);
+// The pad's button that a binding stands for. On a pad whose right-hand button is the one marked A, the A and B
+// bindings keep the console's own places while both are on their defaults: A on the right, B below.
+Uint16 PcSettings_BoundButton(const Uint16 *bindings, unsigned index);
+// Whether the last thing pressed was on the controller, and the mark on the pad of the button that a DS button is on
+// in the menus ("A", "+", "L"), or NULL for one without a mark
+bool PcSettings_UsingController(void);
+const char *PcSettings_ControllerMark(Uint16 padButton);
 void PcSettings_InputEvent(const SDL_Event *event);
 void PcSettings_CloseInput(void);
 PcViewport PcSettings_Viewport(Uint32 width, Uint32 height);

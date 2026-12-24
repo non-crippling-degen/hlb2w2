@@ -32,8 +32,8 @@ You need CMake, Ninja, Python 3.11+, SDL3 3.2+, FreeType, librsvg and glslc, plu
 
 ## What this adds to the upstream port
 
-- **Battles on the map you are standing on.** With `POKEBW2_REAL_MAP_BATTLES=1` the battle is staged on the field
-  around the player instead of the stock arena.
+- **Battles on the map you are standing on.** The battle is staged on the field around the player instead of the
+  stock arena. `POKEBW2_REAL_MAP_BATTLES=0` brings the arenas back.
 - **Every battle style on one screen.** Double, triple and rotation battles get HP boxes for everything on the field,
   a target picker, Shift, and rotation controls.
 - **Lower-screen features as overlays.** The field menu, the naming prompt, the first partner's choice and the
@@ -76,6 +76,7 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_PARTY=N` | Fills the party to N with Pokémon in different states, and the Pokédex with a few entries |
 | `POKEBW2_TEST_EVENTS=FILE` | Posts key presses, clicks and typed text at given ticks |
 | `POKEBW2_TEST_SIZE=WxH` | Renders the hidden window at that size |
+| `POKEBW2_TEST_PAD_HINTS=1` | Shows the controller's button marks in the hints without a press |
 
 ## Credits
 

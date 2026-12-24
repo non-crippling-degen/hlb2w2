@@ -18,6 +18,7 @@
 #include "gx_backend.h"
 #include "pml/poke_party.h"
 #include "pml/move.h"
+#include "settings.h"
 #include "ui_assets.h"
 #include "ui_components.h"
 #include "ui_draw.h"
@@ -532,6 +533,13 @@ bool PcBattleUi_Draw(void) {
             continue;
         PcUiRect rect = ChoiceRect(&state, &input, choice);
         const char *label = actions[choice - CHOICE_BAG];
+        char rotate[32];
+        if (choice >= CHOICE_ROTATE_LEFT && PcSettings_UsingController()) {
+            // The rotations are on the shoulder buttons, by whatever the pad calls them
+            const char *mark = PcSettings_ControllerMark(choice == CHOICE_ROTATE_LEFT ? PAD_BUTTON_L : PAD_BUTTON_R);
+            SDL_snprintf(rotate, sizeof(rotate), "%s%s", mark ? mark : "", label + 1);
+            label = rotate;
+        }
         bool icon = choice <= CHOICE_RUN;
         unsigned face = faces[choice - CHOICE_BAG];
         PcUi_SkinControl(PC_BATTLE_ACTION, rect, cursor == choice ? 1 : face,

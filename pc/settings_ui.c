@@ -274,7 +274,7 @@ static Uint16 *Binding(unsigned slot) {
 }
 static const char *BindingName(unsigned slot) {
     if (ui.category == CATEGORY_CONTROLLER)
-        return PcSettings_ButtonName(*Binding(slot));
+        return PcSettings_ButtonName(PcSettings_BoundButton(ui.draft.controllerButtons, slot));
     return *Binding(slot) ? SDL_GetScancodeName(*Binding(slot)) : "Unbound";
 }
 static void FinishBinding(bool swap) {

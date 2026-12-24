@@ -385,7 +385,7 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcV
                 BlitRegion(commands, target, viewport, piece, size - 6, 0, 6, size, layer->x + layer->width - edge,
                            layer->y, edge, layer->height, false);
             } else {
-                BlitRegion(commands, target, viewport, piece, (layer->state % 5) * size, 0, size, size, layer->x,
+                BlitRegion(commands, target, viewport, piece, SDL_min(layer->state, 5u) * size, 0, size, size, layer->x,
                            layer->y, layer->width, layer->height, false);
             }
             continue;

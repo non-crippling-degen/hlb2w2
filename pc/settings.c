@@ -271,9 +271,15 @@ static SDL_JoystickID PreferredController(const PcSettings *settings, const SDL_
     }
     return matched ? matched : fallback;
 }
+static bool usingController;
 void PcSettings_InputEvent(const SDL_Event *event) {
     if (event->type == SDL_EVENT_GAMEPAD_ADDED && !gamepad)
         PcSettings_Controller();
+    if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+        (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && SDL_abs(event->gaxis.value) > 16000))
+        usingController = true;
+    else if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+        usingController = false;
     if (event->type == SDL_EVENT_GAMEPAD_REMOVED && gamepad && SDL_GetGamepadID(gamepad) == event->gdevice.which) {
         SDL_CloseGamepad(gamepad);
         gamepad = NULL;
@@ -348,7 +354,84 @@ const char *PcSettings_ControllerName(const PcSettings *settings) {
     }
     return name ? name : "Unknown controller";
 }
+// What is printed on one of the pad's four face buttons, or NULL without a pad that says
+static const char *FaceMark(unsigned button) {
+    if (!gamepad)
+        return NULL;
+    switch (SDL_GetGamepadButtonLabel(gamepad, (SDL_GamepadButton)button)) {
+    case SDL_GAMEPAD_BUTTON_LABEL_A:
+        return "A";
+    case SDL_GAMEPAD_BUTTON_LABEL_B:
+        return "B";
+    case SDL_GAMEPAD_BUTTON_LABEL_X:
+        return "X";
+    case SDL_GAMEPAD_BUTTON_LABEL_Y:
+        return "Y";
+    case SDL_GAMEPAD_BUTTON_LABEL_CROSS:
+        return "Cross";
+    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE:
+        return "Circle";
+    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE:
+        return "Square";
+    case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE:
+        return "Triangle";
+    default:
+        return NULL;
+    }
+}
+static bool NintendoPad(void) {
+    return gamepad &&
+           SDL_GetGamepadButtonLabel(gamepad, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
+}
+Uint16 PcSettings_BoundButton(const Uint16 *bindings, unsigned index) {
+    PcSettings_Controller();
+    if ((index == 4 || index == 5) && bindings[4] == SDL_GAMEPAD_BUTTON_SOUTH &&
+        bindings[5] == SDL_GAMEPAD_BUTTON_EAST && NintendoPad())
+        return index == 4 ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+    return bindings[index];
+}
+bool PcSettings_UsingController(void) {
+    // Test aid: POKEBW2_TEST_PAD_HINTS=1 shows the controller's marks without a button having been pressed.
+    return (usingController || SDL_getenv("POKEBW2_TEST_PAD_HINTS")) && current.controller && PcSettings_Controller();
+}
+const char *PcSettings_ControllerMark(Uint16 padButton) {
+    unsigned index = 0;
+    while (index < PC_SETTINGS_KEYS && buttons[index] != padButton)
+        index++;
+    if (index == PC_SETTINGS_KEYS || !PcSettings_Controller())
+        return NULL;
+    unsigned button = PcSettings_BoundButton(defaultButtons, index);
+    bool sony = SDL_GetGamepadButtonLabel(gamepad, SDL_GAMEPAD_BUTTON_SOUTH) == SDL_GAMEPAD_BUTTON_LABEL_CROSS;
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+    case SDL_GAMEPAD_BUTTON_EAST:
+    case SDL_GAMEPAD_BUTTON_WEST:
+    case SDL_GAMEPAD_BUTTON_NORTH: {
+        // One letter fits the round mark; the four shapes do not have one
+        static const char *const shapes[] = { "X", "O", "Sq", "Tr" };
+        const char *mark = FaceMark(button);
+        return sony ? shapes[button - SDL_GAMEPAD_BUTTON_SOUTH] : mark ? mark : NULL;
+    }
+    case SDL_GAMEPAD_BUTTON_START:
+        return NintendoPad() ? "+" : "St";
+    case SDL_GAMEPAD_BUTTON_BACK:
+        return NintendoPad() ? "-" : "Sel";
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        return NintendoPad() ? "L" : sony ? "L1" : "LB";
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        return NintendoPad() ? "R" : sony ? "R1" : "RB";
+    default:
+        return NULL;
+    }
+}
 const char *PcSettings_ButtonName(unsigned button) {
+    static const char *const places[] = { "South", "East", "West", "North" };
+    if (button <= SDL_GAMEPAD_BUTTON_NORTH && FaceMark(button)) {
+        // The pad in use says what its own buttons are called
+        static char names[4][24];
+        SDL_snprintf(names[button], sizeof(names[button]), "%s / %s", FaceMark(button), places[button]);
+        return names[button];
+    }
     switch (button) {
     case SDL_GAMEPAD_BUTTON_SOUTH:
         return "A / South";
@@ -386,7 +469,7 @@ static Uint16 ControllerPad(bool menu) {
     const Uint16 *mapping = menu ? defaultButtons : current.controllerButtons;
     Uint16 pad = 0;
     for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++)
-        if (SDL_GetGamepadButton(gamepad, mapping[i]))
+        if (SDL_GetGamepadButton(gamepad, PcSettings_BoundButton(mapping, i)))
             pad |= buttons[i];
     if (!menu && !current.leftStick)
         return pad;

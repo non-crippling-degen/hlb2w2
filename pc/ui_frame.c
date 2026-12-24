@@ -1,4 +1,5 @@
 #include "ui_frame.h"
+#include "settings.h"
 #include "gfl/key.h"
 #include "ui_components.h"
 #include "ui_widgets.h"
@@ -6,11 +7,17 @@
 float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float right, float centerY, float keyWidth,
                         u16 button) {
     const PcUiTextStyle *style = PcUi_Style(PC_UI_TEXT_KEY_HINT);
+    // With the controller in use the key gives way to the pad's own button, in a round mark
+    const char *mark = PcSettings_UsingController() ? PcSettings_ControllerMark(button) : NULL;
+    if (mark) {
+        key = mark;
+        keyWidth = PC_UI_KEY_HEIGHT;
+    }
     float width = PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
     float x = right - width - PC_UI_KEY_GAP - keyWidth;
     float top = centerY - PC_UI_KEY_HEIGHT / 2;
     float textTop = centerY - PC_UI_FONT_CELL / 2 * style->scale;
-    PcMenuSkin_Add(PC_BATTLE_KEY, x, top, keyWidth, PC_UI_KEY_HEIGHT, 0);
+    PcMenuSkin_Add(PC_BATTLE_KEY, x, top, keyWidth, PC_UI_KEY_HEIGHT, mark ? 5 : 0);
     PcUi_RoleCenteredLabel(font, key, x + PC_UI_SPACE_XS, textTop, x + keyWidth - PC_UI_SPACE_XS,
                            top + PC_UI_KEY_HEIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
     PcUi_RoleLabel(font, label, x + keyWidth + PC_UI_KEY_GAP, textTop, right + 2, top + PC_UI_KEY_HEIGHT,
@@ -53,12 +60,14 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
     if (browse)
         PcUi_RoleLabel(font, "Browse", 914, 680, 1005, 712, color, PC_UI_TEXT_FOOTER);
     // The roster and Pokédex use their own footer with browse keys.
+    const char *confirm = PcSettings_UsingController() ? PcSettings_ControllerMark(PAD_BUTTON_A) : NULL;
+    const char *back = PcSettings_UsingController() ? PcSettings_ControllerMark(PAD_BUTTON_B) : NULL;
     if (!browse) {
-        PcMenuSkin_Add(PC_BATTLE_KEY, 1025, 674, 27, 28, 0);
-        PcMenuSkin_Add(PC_BATTLE_KEY, 1162, 674, 27, 28, 0);
+        PcMenuSkin_Add(PC_BATTLE_KEY, 1025, 674, confirm ? 28 : 27, 28, confirm ? 5 : 0);
+        PcMenuSkin_Add(PC_BATTLE_KEY, 1162, 674, back ? 28 : 27, 28, back ? 5 : 0);
     }
-    PcUi_RoleCenteredLabel(font, "Z", 1025, 677, 1052, 712, color, PC_UI_TEXT_FOOTER);
-    PcUi_RoleCenteredLabel(font, "X", 1162, 677, 1189, 712, color, PC_UI_TEXT_FOOTER);
+    PcUi_RoleCenteredLabel(font, confirm ? confirm : "Z", 1025, 677, 1052, 712, color, PC_UI_TEXT_FOOTER);
+    PcUi_RoleCenteredLabel(font, back ? back : "X", 1162, 677, 1189, 712, color, PC_UI_TEXT_FOOTER);
     PcUi_RoleLabel(font, action, 1060, 680, 1150, 712, color, PC_UI_TEXT_FOOTER);
     PcUi_RoleLabel(font, "Back", 1200, 680, 1270, 712, color, PC_UI_TEXT_FOOTER);
     if (enabled) {
