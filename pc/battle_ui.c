@@ -293,16 +293,48 @@ bool PcBattleUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
 void PcBattleUi_Projection(float *scale, float *shift) {
     BtlvNativeState state;
     BtlvInputNativeState input;
-    if (!Current(&state) || !BtlvInput_GetNativeState(state.input, &input) || input.rule == BTL_STYLE_SINGLE) {
-        *scale = .68f;
-        *shift = .39f;
+    bool battle = Current(&state);
+    if (!battle || !BtlvInput_GetNativeState(state.input, &input) || input.rule == BTL_STYLE_SINGLE) {
+        // The console's frame ends a little above the message box, which keeps most of the player's Pokémon clear of
+        // it without drawing the scene much smaller
+        *scale = .82f;
+        *shift = .30f;
     } else if (input.rule == BTL_STYLE_TRIPLE) {
-        *scale = .51f;
+        *scale = .55f;
         *shift = .26f;
-    } else {
+    } else if (input.rule == BTL_STYLE_ROTATION) {
+        // The two at the back stand lowest of all
         *scale = .60f;
         *shift = .33f;
+    } else {
+        *scale = .70f;
+        *shift = .30f;
     }
+    // The player's back sprite ends at the bottom of the console's frame, where the message window hid its edge. A
+    // battle therefore opens with that frame reaching down behind the message box, and the camera eases back to the
+    // reserved view once the sprite has gone, or at the first choice if there never was one.
+    static const void *opened;
+    static bool intro, seen;
+    static float wide;
+    if (!battle) {
+        opened = NULL;
+        return;
+    }
+    if (opened != state.core) {
+        opened = state.core;
+        intro = true;
+        seen = false;
+        wide = 1;
+    }
+    bool out = BtlvEffect_GetWork() && (BtlvEffect_GetTrainerIndex(BTLV_MCSS_POS_TRAINER) != -1 ||
+                                        BtlvEffect_GetTrainerIndex(BTLV_MCSS_POS_TRAINER + 2) != -1);
+    seen |= out;
+    if (intro && ((seen && !out) || (BtlvInput_GetNativeState(state.input, &input) && Commands(input.screen))))
+        intro = false;
+    wide = intro ? 1 : SDL_max(wide - 1 / 40.0f, 0);
+    float eased = wide * wide * (3 - 2 * wide);
+    *scale += (.9f - *scale) * eased;
+    *shift += (.122f - *shift) * eased;
 }
 
 static void Footer(Font *font, bool choosing) {

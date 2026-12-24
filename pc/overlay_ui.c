@@ -56,6 +56,16 @@ static Uint16 FieldKeys(Uint16 keys, bool active) {
     static unsigned held;
     const Uint16 arrows = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
     int step = keys & (PAD_KEY_DOWN | PAD_KEY_RIGHT) ? 1 : keys & (PAD_KEY_UP | PAD_KEY_LEFT) ? -1 : 0;
+    FieldMenuNativeState open;
+    if (active && FieldMenu_GetNativeState(&open) && open.cursor >= 6) {
+        // Never leave the cursor on the corner button, which is not drawn
+        for (u32 slot = 0; slot < 6; slot++) {
+            if (open.items[slot] != FIELD_MENU_ITEM_NONE) {
+                FieldMenu_SetNativeCursor(slot);
+                break;
+            }
+        }
+    }
     if (!active || !step || pendingRow >= 0) {
         previousStep = 0;
         return active ? keys & ~arrows : keys;
@@ -66,10 +76,13 @@ static Uint16 FieldKeys(Uint16 keys, bool active) {
     if (held == 0 || (held >= 20 && held % 5 == 0)) {
         FieldMenuNativeState menu;
         if (FieldMenu_GetNativeState(&menu) && menu.cursor < 7) {
-            int slot = (int)menu.cursor;
-            do {
-                slot = (slot + step + 7) % 7;
-            } while (slot != 6 && menu.items[slot] == FIELD_MENU_ITEM_NONE);
+            // The seventh slot is the lower screen's own corner button, which has no place here: B closes the menu
+            int slot = (int)menu.cursor % 6;
+            for (int tries = 0; tries < 6; tries++) {
+                slot = (slot + step + 6) % 6;
+                if (menu.items[slot] != FIELD_MENU_ITEM_NONE)
+                    break;
+            }
             FieldMenu_SetNativeCursor((u32)slot);
         }
     }
@@ -184,10 +197,6 @@ static void DrawFieldMenu(void) {
                               rect.x + rect.width - 12, rect.y + 55, PC_UI_WHITE, PC_UI_TEXT_VALUE);
         rect.y += rect.height + 4;
     }
-    PcUiRect close = { rect.x, rect.y + 6, rect.width, 50 };
-    PcUi_SkinControl(PC_MENU_BUTTON, close, menu.cursor == 6, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
-    PcUi_RoleCenteredLabel(menu.font, "Close", close.x + 12, close.y + 9, close.x + close.width - 12,
-                           close.y + close.height, PC_UI_WHITE, PC_UI_TEXT_VALUE);
 }
 
 bool PcOverlayUi_HasStarterPrompt(void) {
