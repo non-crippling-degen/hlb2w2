@@ -77,6 +77,7 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_EVENTS=FILE` | Posts key presses, clicks and typed text at given ticks |
 | `POKEBW2_TEST_SIZE=WxH` | Renders the hidden window at that size |
 | `POKEBW2_TEST_PAD_HINTS=1` | Shows the controller's button marks in the hints without a press |
+| `POKEBW2_TEST_FRAME_TIMES=TICK` | Logs at exit how long frames took and how far apart they came, from that tick on |
 
 ## Credits
 
