@@ -63,15 +63,16 @@ static BattleMon *Chooser(const BtlvNativeState *state, const BtlvInputNativeSta
     return input->screen == 5 ? input->rotation[input->rotationSlot] : state->mon;
 }
 
-// In singles, use the native command and move pages in the same four positions.
-static bool SingleGrid(const BtlvInputNativeState *input) {
-    return input->rule == BTL_STYLE_SINGLE && (input->screen == 1 || input->screen == 2);
-}
+// The command page and the move page share four positions above the player's gauges, whose top this is: set as the
+// gauges are counted, since a double battle has one or two of them and a rotation battle three.
+static float gridTop = 462;
 
 static bool ChoiceExists(const BtlvNativeState *state, const BtlvInputNativeState *input, int choice) {
     BattleMon *mon = Chooser(state, input);
-    if (SingleGrid(input) && (input->screen == 1 || choice >= 4))
+    if (input->screen == 1)
         return choice >= 0 && choice < 4;
+    if (choice >= CHOICE_BAG && choice <= CHOICE_RUN)
+        return false;
     if (choice < CHOICE_BAG)
         return mon && choice >= 0 && (u32)choice < GetBattleMonMoveCount(mon);
     if (choice == CHOICE_SHIFT)
@@ -83,20 +84,12 @@ static bool ChoiceExists(const BtlvNativeState *state, const BtlvInputNativeStat
 }
 
 static PcUiRect ChoiceRect(const BtlvNativeState *state, const BtlvInputNativeState *input, int choice) {
-    if (SingleGrid(input))
-        return (PcUiRect){ 918 + (choice & 1) * 178, 462 + (choice >> 1) * 64, 172, 60 };
+    (void)state;
+    (void)input;
     if (choice < CHOICE_BAG)
-        return (PcUiRect){ 616 + (choice & 1) * 328, 546 + (choice >> 1) * 62, 324, 58 };
-    if (choice >= CHOICE_ROTATE_LEFT)
-        return (PcUiRect){ 12 + (choice - CHOICE_ROTATE_LEFT) * 298, 684, 290, 34 }; // in the footer, left of its hints
-    if (ChoiceExists(state, input, CHOICE_SHIFT)) {
-        static const PcUiRect rects[] = {
-            { 12, 606, 130, 60 }, { 146, 606, 184, 60 }, { 334, 606, 130, 60 }, { 468, 606, 132, 60 }
-        };
-        return rects[choice - CHOICE_BAG];
-    }
-    static const PcUiRect rects[] = { { 12, 606, 168, 60 }, { 188, 606, 220, 60 }, { 416, 606, 184, 60 } };
-    return rects[choice - CHOICE_BAG];
+        return (PcUiRect){ 918 + (choice & 1) * 178, gridTop + (choice >> 1) * 64, 172, 60 };
+    // Shift and the two rotations stand in the footer, right of its hints
+    return (PcUiRect){ choice == CHOICE_ROTATE_RIGHT ? 588 : 300, 684, 280, 34 };
 }
 
 // The nearest choice in the direction pressed, or the same one if there is none.
@@ -152,32 +145,14 @@ static bool Press(const BtlvNativeState *state, const BtlvInputNativeState *inpu
 static void Submit(const BtlvNativeState *state, const BtlvInputNativeState *input) {
     if (pendingChoice < 0 || !input->ready || !Commands(input->screen))
         return;
-    if (SingleGrid(input)) {
-        if (ChoiceExists(state, input, pendingChoice))
-            Press(state, input, (u32)pendingChoice);
-        pendingChoice = -1;
-        return;
-    }
-    bool moves = input->screen != 1;
-    if (pendingChoice < CHOICE_BAG || pendingChoice >= CHOICE_SHIFT) {
-        // A move, a shift and a rotation are all buttons of the move screen, which Fight opens.
-        if (!moves) {
-            if (!BtlvInput_PressNativeButton(state->input, 1, 0))
-                pendingChoice = -1;
-            return;
-        }
+    // The four commands and the four moves are the game's own buttons in the same order; Shift and the rotations
+    // follow Back on the move screen
+    if (ChoiceExists(state, input, pendingChoice))
         Press(state, input,
               pendingChoice < CHOICE_BAG      ? (u32)pendingChoice
               : pendingChoice == CHOICE_SHIFT ? 5
                                               : (u32)(5 + pendingChoice - CHOICE_ROTATE_LEFT));
-        pendingChoice = -1;
-    } else if (moves) {
-        if (Press(state, input, 4))
-            pendingChoice = -1;
-    } else {
-        BtlvInput_PressNativeButton(state->input, 1, pendingChoice - 3);
-        pendingChoice = -1;
-    }
+    pendingChoice = -1;
 }
 
 // Whether a target group of the target screen can be picked: Cancel always, the others while their panel is lit.
@@ -216,7 +191,7 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     if (directions != (previousKeys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT)))
         heldFrames = 0;
     previousKeys = keys;
-    if (input.screen != previousScreen && (SingleGrid(&input) || input.screen == 1 || !Commands(input.screen))) {
+    if (input.screen != previousScreen) {
         pendingChoice = -1;
         cursor = 0;
     }
@@ -243,7 +218,7 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     }
     if (Commands(input.screen)) {
         if (!ChoiceExists(&state, &input, cursor))
-            cursor = SingleGrid(&input) ? 0 : CHOICE_BAG;
+            cursor = 0;
         if (directions && (heldFrames == 0 || (heldFrames >= 20 && heldFrames % 5 == 0))) {
             u16 direction = directions & PAD_KEY_RIGHT  ? PAD_KEY_RIGHT
                             : directions & PAD_KEY_LEFT ? PAD_KEY_LEFT
@@ -477,6 +452,9 @@ static void DrawGauges(const BtlvNativeState *state, float panelTop, bool triple
             BtlvCore_GetMonAtViewPos(state->core, pos))
             positions[pos & 1][counts[pos & 1]++] = pos;
     }
+    // The player's gauges: one with its experience bar, a row of three in a triple battle, or a stack
+    float stack = triple ? 66 : counts[0] > 1 ? 66 + (counts[0] - 1) * 64.0f : counts[0] == 1 && !triple ? 86 : 66;
+    gridTop = panelTop - stack - 130;
     for (u32 side = 0; side < 2; side++)
         for (u32 i = 0; i < counts[side]; i++)
             // The opponent's positions run right to left as the player sees them.
@@ -528,17 +506,19 @@ static void MoveInfo(Font *font, u16 move) {
         SDL_snprintf(pwr, sizeof(pwr), "PWR %u", power);
     if (accuracy && !PML_MoveIsAlwaysHit(move))
         SDL_snprintf(acc, sizeof(acc), "ACC %u", accuracy);
-    PcMenuSkin_Add(PC_BATTLE_ACTION, 918, 424, 350, 36, 0);
-    PcUi_LineLabel(font, (unsigned)category < SDL_arraysize(classes) ? classes[category] : "", 932, 431, 1040,
+    float y = gridTop - 38;
+    PcMenuSkin_Add(PC_BATTLE_ACTION, 918, y, 350, 36, 0);
+    PcUi_LineLabel(font, (unsigned)category < SDL_arraysize(classes) ? classes[category] : "", 932, y + 7, 1040,
                    PC_UI_CYAN, PC_UI_TEXT_LABEL);
-    PcUi_LineLabel(font, pwr, 1052, 431, 1148, PC_UI_WHITE, PC_UI_TEXT_LABEL);
-    PcUi_LineLabel(font, acc, 1160, 431, 1258, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+    PcUi_LineLabel(font, pwr, 1052, y + 7, 1148, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+    PcUi_LineLabel(font, acc, 1160, y + 7, 1258, PC_UI_WHITE, PC_UI_TEXT_LABEL);
 }
 
-static void DrawSingleGrid(const BtlvNativeState *state, const BtlvInputNativeState *input) {
+static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *input) {
     static const char *const labels[] = { "FIGHT", "BAG", "POKÉMON", "RUN" };
     static const u32 colors[] = { 0xff526c, 0xffc948, 0x93e255, 0x58c6ff };
     Font *font = state->font;
+    BattleMon *chooser = Chooser(state, input);
     for (int i = 0; i < 4; i++) {
         PcUiRect rect = ChoiceRect(state, input, i);
         float x = rect.x, y = rect.y;
@@ -546,7 +526,7 @@ static void DrawSingleGrid(const BtlvNativeState *state, const BtlvInputNativeSt
         bool selected = cursor == i;
         if (input->screen == 1) {
             PcUi_SkinControl(PC_BATTLE_COMMAND, rect, i * 2 + selected, action);
-            PcUi_RoleCenteredLabel(font, labels[i], x + 12, y + 15, x + 166, y + 54,
+            PcUi_RoleCenteredLabel(font, i == 3 && input->later ? "BACK" : labels[i], x + 12, y + 15, x + 166, y + 54,
                                    selected ? PC_UI_WHITE : colors[i], PC_UI_TEXT_VALUE);
             continue;
         }
@@ -555,7 +535,7 @@ static void DrawSingleGrid(const BtlvNativeState *state, const BtlvInputNativeSt
             continue;
         }
         u8 pp, maxPP;
-        u16 move = BattleMon_GetMoveInfo(state->mon, i, &pp, &maxPP);
+        u16 move = BattleMon_GetMoveInfo(chooser, i, &pp, &maxPP);
         PcUi_SkinControl(PC_BATTLE_MOVE, rect, selected ? 1 : pp ? 0 : 2, action);
         u16 name[128];
         GFL_MsgDataLoadRawStr(moveNames, move, name, SDL_arraysize(name));
@@ -570,11 +550,27 @@ static void DrawSingleGrid(const BtlvNativeState *state, const BtlvInputNativeSt
         if (selected)
             MoveInfo(font, move);
     }
+    static const char *const extras[] = { "Shift", "Q: Rotate left", "W: Rotate right" };
+    for (int choice = CHOICE_SHIFT; choice < CHOICE_COUNT; choice++) {
+        if (!ChoiceExists(state, input, choice))
+            continue;
+        const char *label = extras[choice - CHOICE_SHIFT];
+        char rotate[32];
+        if (choice >= CHOICE_ROTATE_LEFT && PcSettings_UsingController()) {
+            // The rotations are on the shoulder buttons, by whatever the pad calls them
+            const char *mark = PcSettings_ControllerMark(choice == CHOICE_ROTATE_LEFT ? PAD_BUTTON_L : PAD_BUTTON_R);
+            SDL_snprintf(rotate, sizeof(rotate), "%s%s", mark ? mark : "", label + 1);
+            label = rotate;
+        }
+        PcUiRect rect = ChoiceRect(state, input, choice);
+        PcUi_SkinControl(PC_BATTLE_ACTION, rect, cursor == choice ? 1 : 4, (PcUiAction){ PC_UI_ACTION_MENU, choice });
+        PcUi_RoleCenteredLabel(font, label, rect.x + 8, rect.y + 4, rect.x + rect.width - 8, rect.y + rect.height,
+                               cursor == choice ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_LABEL);
+    }
     float right = 230;
-    if (input->screen == 2)
+    if (input->screen != 1 || input->later)
         right = PcUiFrame_KeyHint(font, "Esc", "Back", right, 701, 42, PAD_BUTTON_B) - PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_KeyHint(font, "Enter", input->screen == 1 ? "Select" : "Use", input->screen == 1 ? 138 : right, 701,
-                      54, PAD_BUTTON_A);
+    PcUiFrame_KeyHint(font, "Enter", input->screen == 1 ? "Select" : "Use", right, 701, 54, PAD_BUTTON_A);
 }
 
 bool PcBattleUi_Draw(void) {
@@ -591,20 +587,19 @@ bool PcBattleUi_Draw(void) {
     BtlvInput_GetNativeState(state.input, &input);
     PcUi_BeginControls(state.core, input.screen);
     bool choosing = Commands(input.screen), targeting = input.screen == 3;
-    if (SingleGrid(&input)) {
-        PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, 1280, 150, 0);
-        DrawGauges(&state, 678, false);
-        Message(&state, false, false);
-        DrawSingleGrid(&state, &input);
-        return true;
-    }
-    if (choosing || targeting)
+    bool triple = input.rule == BTL_STYLE_TRIPLE;
+    // A triple battle's three gauges stand in a row over the message box; the others go beside it
+    bool beside = !triple && !state.statsMode && input.screen != 4;
+    if (targeting)
         PcMenuSkin_Add(PC_BATTLE_PANEL, 0, 538, 1280, 182, 0);
     else
         PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, 1280, 150, state.statsMode || input.screen == 4);
-    bool besideMessage = input.rule == BTL_STYLE_SINGLE && !state.statsMode && input.screen != 4;
-    DrawGauges(&state, choosing || targeting ? 538 : besideMessage ? 678 : 570, input.rule == BTL_STYLE_TRIPLE);
-    Message(&state, choosing || targeting, input.screen == 4);
+    DrawGauges(&state, targeting ? 538 : beside ? 678 : 570, triple);
+    Message(&state, targeting, input.screen == 4);
+    if (choosing) {
+        DrawGrid(&state, &input);
+        return true;
+    }
     if (targeting) {
         DrawTargets(&state, &input);
         Footer(state.font, true);
@@ -638,68 +633,6 @@ bool PcBattleUi_Draw(void) {
         }
         Footer(state.font, false);
         return true;
-    }
-    static const unsigned faces[] = { 5, 2, 3, 4, 4, 4 };
-    static const char *const actions[] = { "Bag", "Pokémon", "Run", "Shift", "Q: Rotate left", "W: Rotate right" };
-    for (int choice = CHOICE_BAG; choice < CHOICE_COUNT; choice++) {
-        if (!ChoiceExists(&state, &input, choice))
-            continue;
-        PcUiRect rect = ChoiceRect(&state, &input, choice);
-        const char *label = actions[choice - CHOICE_BAG];
-        char rotate[32];
-        if (choice >= CHOICE_ROTATE_LEFT && PcSettings_UsingController()) {
-            // The rotations are on the shoulder buttons, by whatever the pad calls them
-            const char *mark = PcSettings_ControllerMark(choice == CHOICE_ROTATE_LEFT ? PAD_BUTTON_L : PAD_BUTTON_R);
-            SDL_snprintf(rotate, sizeof(rotate), "%s%s", mark ? mark : "", label + 1);
-            label = rotate;
-        }
-        bool icon = choice <= CHOICE_RUN;
-        unsigned face = faces[choice - CHOICE_BAG];
-        PcUi_SkinControl(PC_BATTLE_ACTION, rect, cursor == choice ? 1 : face,
-                         (PcUiAction){ PC_UI_ACTION_MENU, choice });
-        PcUiTextFit fit = PcUi_FitLabel(state.font, label, PC_UI_TEXT_CARD_TITLE, rect.width - (icon ? 88 : 32));
-        float left = rect.x + (rect.width - (icon ? 56 : 0) - fit.width) * 0.5f;
-        float middle = rect.y + rect.height / 2;
-        if (icon) {
-            PcMenuSkin_Add(PC_BATTLE_ICON, left, middle - 21, 42, 42, 17 + choice - CHOICE_BAG);
-            left += 56;
-        }
-        PcUi_RoleLabel(state.font, label, left, middle - PC_UI_FONT_CELL / 2 * fit.scale, left + fit.width,
-                       rect.y + rect.height - 2, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_CARD_TITLE);
-    }
-    BattleMon *chooser = Chooser(&state, &input);
-    for (u32 i = 0; i < 4; i++) {
-        PcUiRect rect = ChoiceRect(&state, &input, (int)i);
-        float x = rect.x, y = rect.y;
-        bool selected = cursor == (int)i;
-        u8 pp = 0, maxPP = 0;
-        u16 move = chooser && i < GetBattleMonMoveCount(chooser) ? BattleMon_GetMoveInfo(chooser, i, &pp, &maxPP) : 0;
-        PcUi_SkinControl(
-            PC_BATTLE_MOVE, rect, selected ? 1 : move && pp ? 0 : 2,
-            (PcUiAction){ ChoiceExists(&state, &input, (int)i) ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, (int)i });
-        if (!move) {
-            PcUi_RoleCenteredLabel(state.font, "—", x + 20, y + 12, x + 304, y + 52, PC_UI_INK_MUTED,
-                                   PC_UI_TEXT_CARD_TITLE);
-            continue;
-        }
-        u16 name[128];
-        GFL_MsgDataLoadRawStr(moveNames, move, name, SDL_arraysize(name));
-        PcUi_RoleText(state.font, name, x + 62, y + 2, x + 308, y + 34, pp ? PC_UI_WHITE : PC_UI_MUTED,
-                      PC_UI_TEXT_VALUE);
-        u32 type = PML_MoveGetParam(move, MOVE_PARAM_TYPE);
-        static const u32 accents[] = {
-            0xbab9ac, 0xd8765c, 0xb1c7ed, 0xbc87ce, 0xe5bc78, 0xc7b17b, 0xa9cb53, 0x9a85b7, 0xb6cbd1,
-            0xff8752, 0x62baff, 0x82d45f, 0xffdf58, 0xf889af, 0x86e0ed, 0x9381e8, 0x978775
-        };
-        if (type < SDL_arraysize(accents))
-            PcUi_Solid(x + 5, y + 12, 4, 40, pp ? accents[type] : PC_UI_DISABLED, 1);
-        PcMenuSkin_Add(PC_BATTLE_ICON, x + 16, y + 10, 38, 38, type);
-        PcUi_TypeBadge(type, i, 6, x + 62, y + 33, 76, 20);
-        char text[48];
-        SDL_snprintf(text, sizeof(text), "PP %u/%u", pp, maxPP);
-        PcUi_LineLabel(state.font, text, x + 156, y + 30, x + 310, pp ? PC_UI_WHITE : PC_UI_DANGER, PC_UI_TEXT_BODY);
-        if (selected)
-            PcMenuSkin_Add(PC_BATTLE_CURSOR, x - 15, y + 11, 26, 36, 0);
     }
     Footer(state.font, true);
     return true;

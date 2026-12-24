@@ -17,6 +17,7 @@
     }
     MI_CpuCopy8(work->mons, state->rotation, sizeof(state->rotation));
     state->rotationSlot = work->pokeSlot;
+    state->later = work->laterPoke;
 .
 61a
     BtlvInputTargetEntry nativeTargets[6];
