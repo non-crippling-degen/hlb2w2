@@ -2,6 +2,7 @@
 #include "gfl/key.h"
 #include "nitro/host_card.h"
 #include "save/config.h"
+#include <stddef.h>
 
 #define DEFAULT_KEYS                                                                                                  \
     SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_Z, SDL_SCANCODE_X,        \
@@ -13,6 +14,8 @@
         SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK
 // The settings start as the defaults: the save that holds them is only opened once the title screen is passed, and
 // the keys and buttons have to work before that.
+#define DEFAULT_HOST                                                                                                  \
+    .musicVolume = 10, .effectVolume = 10, .cryVolume = 10, .hud = 1, .quitConfirm = 1, .fastForward = 2
 static PcSettings current = { .vsync = 1,
                               .frameLimit = 1,
                               .volume = 10,
@@ -20,7 +23,10 @@ static PcSettings current = { .vsync = 1,
                               .deadzone = 2,
                               .leftStick = 1,
                               .keys = { DEFAULT_KEYS },
-                              .controllerButtons = { DEFAULT_BUTTONS } };
+                              .controllerButtons = { DEFAULT_BUTTONS },
+                              DEFAULT_HOST };
+static char *hostPath;
+static bool hostLoaded;
 static const Uint16 buttons[PC_SETTINGS_KEYS] = { PAD_KEY_UP,   PAD_KEY_DOWN, PAD_KEY_LEFT,     PAD_KEY_RIGHT,
                                                   PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_X,     PAD_BUTTON_Y,
                                                   PAD_BUTTON_L, PAD_BUTTON_R, PAD_BUTTON_START, PAD_BUTTON_SELECT };
@@ -47,8 +53,9 @@ static struct {
 } controller = { .names = { "A / South", "B / East", "X / West", "Y / North" } };
 static bool usingController;
 void PcSettings_Defaults(PcSettings *settings) {
-    *settings =
-        (PcSettings){ .vsync = 1, .frameLimit = 1, .volume = 10, .controller = 1, .deadzone = 2, .leftStick = 1 };
+    *settings = (PcSettings){
+        .vsync = 1, .frameLimit = 1, .volume = 10, .controller = 1, .deadzone = 2, .leftStick = 1, DEFAULT_HOST
+    };
     SDL_memcpy(settings->keys, defaultKeys, sizeof(defaultKeys));
     SDL_memcpy(settings->controllerButtons, defaultButtons, sizeof(defaultButtons));
 }
@@ -74,7 +81,12 @@ static bool Valid(const PcSettings *s) {
             if (s->controllerButtons[i] == s->controllerButtons[j])
                 return false;
     }
-    if (s->fullscreen > 1 || s->resolution > 3 || s->vsync > 1 || s->frameLimit > 4 || s->volume > 10)
+    if (s->musicVolume > 10 || s->effectVolume > 10 || s->cryVolume > 10 || s->muteUnfocused > 1 ||
+        s->pauseUnfocused > 1 || s->backgroundInput > 1 || s->reducedMotion > 1 || s->highContrast > 1 ||
+        s->showFps > 1 || s->hud > 1 || s->quitConfirm > 1 || s->fastForward < 2 || s->fastForward > 8 ||
+        s->profile > 2)
+        return false;
+    if (s->fullscreen > 2 || s->resolution > 3 || s->vsync > 1 || s->frameLimit > 4 || s->volume > 10)
         return false;
     if (s->antialiasing > 2 || s->integerScale > 1 || s->controller > 1 || s->deadzone > 5 || s->invertWheel > 1 ||
         s->spriteFilter > 1)
@@ -100,14 +112,21 @@ static bool Valid(const PcSettings *s) {
     }
     return true;
 }
-void PcSettings_Load(void) {
-    Uint8 data[PC_SETTINGS_RECORD_SIZE];
-    PcSettings_Defaults(&current);
-    if (!PcCard_ReadSettings(data, sizeof(data)) || data[0] < 1 || data[0] > 4)
-        return;
-    PcSettings loaded = {
-        .fullscreen = data[1], .resolution = data[2], .vsync = data[3], .frameLimit = data[4], .volume = data[5]
-    };
+// A record as the save keeps it, into settings that already hold the host's own preferences
+static bool Decode(const Uint8 *data, PcSettings *out) {
+    if (data[0] < 1 || data[0] > 4)
+        return false;
+    PcSettings loaded = *out;
+    loaded.fullscreen = data[1];
+    loaded.resolution = data[2];
+    loaded.vsync = data[3];
+    loaded.frameLimit = data[4];
+    loaded.volume = data[5];
+    SDL_zero(loaded.alternate);
+    SDL_zero(loaded.controllerGuid);
+    loaded.antialiasing = loaded.integerScale = loaded.invertWheel = loaded.spriteFilter = 0;
+    loaded.controllerSlot = 0;
+    loaded.controllerPathHash = 0;
     for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++)
         loaded.keys[i] = data[8 + 2 * i] | (Uint16)data[9 + 2 * i] << 8;
     loaded.gameValid = data[32];
@@ -145,17 +164,20 @@ void PcSettings_Load(void) {
             loaded.controllerPathHash |= (Uint64)data[119 + i] << (i * 8);
         loaded.controllerCustom |= data[127];
     }
-    if (Valid(&loaded)) {
-        current = loaded;
-        controller.listed = false;
-    }
+    if (!Valid(&loaded))
+        return false;
+    *out = loaded;
+    return true;
 }
-bool PcSettings_Save(const PcSettings *settings) {
-    if (!Valid(settings))
-        return SDL_SetError("Invalid settings");
-    Uint8 data[PC_SETTINGS_RECORD_SIZE] = {
-        4, settings->fullscreen, settings->resolution, settings->vsync, settings->frameLimit, settings->volume
-    };
+static void Encode(const PcSettings *settings, Uint8 data[PC_SETTINGS_RECORD_SIZE]) {
+    SDL_memset(data, 0, PC_SETTINGS_RECORD_SIZE);
+    data[0] = 4;
+    // A save's record knows a window and fullscreen; which kind of fullscreen is the host file's to say
+    data[1] = settings->fullscreen != 0;
+    data[2] = settings->resolution;
+    data[3] = settings->vsync;
+    data[4] = settings->frameLimit;
+    data[5] = settings->volume;
     for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++) {
         data[8 + 2 * i] = settings->keys[i] & 255;
         data[9 + 2 * i] = settings->keys[i] >> 8;
@@ -184,8 +206,150 @@ bool PcSettings_Save(const PcSettings *settings) {
     for (unsigned i = 0; i < 8; i++)
         data[119 + i] = settings->controllerPathHash >> (i * 8);
     data[127] = settings->controllerCustom;
-    if (!PcCard_WriteSettings(data, sizeof(data)))
+}
+
+// The host file: lines of name=value. The record is the save's own, in hexadecimal, so both are read by one reader.
+static const struct {
+    const char *name;
+    size_t offset;
+} hostFields[] = { { "music", offsetof(PcSettings, musicVolume) },
+                   { "effects", offsetof(PcSettings, effectVolume) },
+                   { "cries", offsetof(PcSettings, cryVolume) },
+                   { "mute_unfocused", offsetof(PcSettings, muteUnfocused) },
+                   { "pause_unfocused", offsetof(PcSettings, pauseUnfocused) },
+                   { "background_input", offsetof(PcSettings, backgroundInput) },
+                   { "reduced_motion", offsetof(PcSettings, reducedMotion) },
+                   { "high_contrast", offsetof(PcSettings, highContrast) },
+                   { "show_fps", offsetof(PcSettings, showFps) },
+                   { "hud", offsetof(PcSettings, hud) },
+                   { "quit_confirm", offsetof(PcSettings, quitConfirm) },
+                   { "fast_forward", offsetof(PcSettings, fastForward) },
+                   { "window_mode", offsetof(PcSettings, fullscreen) },
+                   { "profile", offsetof(PcSettings, profile) } };
+
+static void CopyHost(PcSettings *to, const PcSettings *from) {
+    PcSettings game = *to;
+    *to = *from;
+    to->gameValid = game.gameValid;
+    to->textSpeed = game.textSpeed;
+    to->battleScene = game.battleScene;
+    to->battleStyle = game.battleStyle;
+    to->saveBeforeIR = game.saveBeforeIR;
+    to->sound = game.sound;
+}
+
+static bool WriteHostFile(const PcSettings *settings) {
+    if (!hostPath)
+        return true;
+    Uint8 data[PC_SETTINGS_RECORD_SIZE];
+    PcSettings host = *settings;
+    host.gameValid = host.textSpeed = host.battleScene = host.battleStyle = host.saveBeforeIR = host.sound = 0;
+    Encode(&host, data);
+    char text[2048];
+    size_t length = (size_t)SDL_snprintf(text, sizeof(text), "# pokebw2-pc host settings\nversion=1\nrecord=");
+    for (unsigned i = 0; i < 128; i++)
+        length += (size_t)SDL_snprintf(text + length, sizeof(text) - length, "%02x", data[i]);
+    for (unsigned i = 0; i < SDL_arraysize(hostFields); i++)
+        length += (size_t)SDL_snprintf(text + length, sizeof(text) - length, "\n%s=%u", hostFields[i].name, ((const Uint8 *)settings)[hostFields[i].offset]);
+    text[length++] = '\n';
+    // Written beside the file and moved over it, so a failed write leaves the old one whole
+    char *temporary = NULL;
+    if (SDL_asprintf(&temporary, "%s.tmp", hostPath) < 0)
         return false;
+    bool saved = SDL_SaveFile(temporary, text, length) && SDL_RenamePath(temporary, hostPath);
+    if (!saved)
+        SDL_RemovePath(temporary);
+    SDL_free(temporary);
+    return saved;
+}
+
+void PcSettings_OpenHostFile(const char *path) {
+    SDL_free(hostPath);
+    hostPath = path ? SDL_strdup(path) : NULL;
+    hostLoaded = false;
+    size_t size;
+    char *text = hostPath ? SDL_LoadFile(hostPath, &size) : NULL;
+    if (!text)
+        return;
+    PcSettings loaded;
+    PcSettings_Defaults(&loaded);
+    bool record = false;
+    unsigned seen = 0;
+    for (char *line = text; line && *line;) {
+        char *end = SDL_strchr(line, '\n');
+        if (end)
+            *end = 0;
+        char *value = SDL_strchr(line, '=');
+        if (value && *line != '#') {
+            *value++ = 0;
+            if (!SDL_strcmp(line, "record") && SDL_strlen(value) >= 256) {
+                Uint8 data[PC_SETTINGS_RECORD_SIZE] = { 0 };
+                for (unsigned i = 0; i < 128; i++) {
+                    char byte[3] = { value[i * 2], value[i * 2 + 1], 0 };
+                    data[i] = (Uint8)SDL_strtoul(byte, NULL, 16);
+                }
+                PcSettings extras = loaded;
+                record = Decode(data, &loaded);
+                // The lines read so far stand, whichever order the file has them in
+                for (unsigned i = 0; record && i < SDL_arraysize(hostFields); i++)
+                    if (seen & (1u << i))
+                        ((Uint8 *)&loaded)[hostFields[i].offset] = ((Uint8 *)&extras)[hostFields[i].offset];
+            }
+            for (unsigned i = 0; i < SDL_arraysize(hostFields); i++) {
+                if (!SDL_strcmp(line, hostFields[i].name)) {
+                    // Anything too large for the field is kept too large, for the check below to refuse
+                    ((Uint8 *)&loaded)[hostFields[i].offset] = (Uint8)SDL_min(SDL_strtoul(value, NULL, 10), 255ul);
+                    seen |= 1u << i;
+                }
+            }
+        }
+        line = end ? end + 1 : NULL;
+    }
+    SDL_free(text);
+    loaded.gameValid = loaded.textSpeed = loaded.battleScene = loaded.battleStyle = loaded.saveBeforeIR = 0;
+    loaded.sound = 0;
+    // A file that cannot be read as a whole is left alone and the defaults stand
+    if (!record || !Valid(&loaded)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Host settings in %s are not valid; using the defaults", hostPath);
+        return;
+    }
+    current = loaded;
+    controller.listed = false;
+    hostLoaded = true;
+}
+
+void PcSettings_Load(void) {
+    Uint8 data[PC_SETTINGS_RECORD_SIZE];
+    PcSettings host = current, loaded;
+    PcSettings_Defaults(&loaded);
+    bool saved = PcCard_ReadSettings(data, sizeof(data)) && Decode(data, &loaded);
+    if (hostLoaded) {
+        // The host file has the last word on everything but the game's own options
+        CopyHost(&loaded, &host);
+    } else if (saved && hostPath && !WriteHostFile(&loaded)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Writing host settings to %s: %s", hostPath, SDL_GetError());
+    } else if (saved && hostPath) {
+        hostLoaded = true;
+    }
+    current = loaded;
+    controller.listed = false;
+}
+bool PcSettings_Save(const PcSettings *settings) {
+    if (!Valid(settings))
+        return SDL_SetError("Invalid settings");
+    Uint8 data[PC_SETTINGS_RECORD_SIZE];
+    Encode(settings, data);
+    // A save that has no file yet is not given one to hold settings the host file keeps anyway: it would look like
+    // an empty saved game.
+    bool inSave = !hostPath || PcCard_HasFile();
+    if (inSave && !PcCard_WriteSettings(data, sizeof(data)))
+        return false;
+    if (!WriteHostFile(settings)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Writing host settings to %s: %s", hostPath, SDL_GetError());
+        if (!inSave)
+            return false;
+    } else if (hostPath)
+        hostLoaded = true;
     current = *settings;
     controller.listed = false;
     return true;
@@ -205,7 +369,11 @@ bool PcSettings_ApplyVideo(PcVideo *video, const PcSettings *settings) {
         return SDL_SetError("This display does not support the selected VSync mode");
     if (!SDL_SetGPUSwapchainParameters(video->device, video->window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode))
         return false;
-    if (!SDL_SetWindowFullscreen(video->window, settings->fullscreen))
+    // A display mode of its own is the desktop's, taken whole; a borderless window needs none
+    const SDL_DisplayMode *desktop =
+        settings->fullscreen == 2 ? SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(video->window)) : NULL;
+    if (!SDL_SetWindowFullscreenMode(video->window, desktop) ||
+        !SDL_SetWindowFullscreen(video->window, settings->fullscreen != 0))
         return false;
     if (!settings->fullscreen &&
         !SDL_SetWindowSize(video->window, sizes[settings->resolution][0], sizes[settings->resolution][1]))
@@ -226,6 +394,27 @@ Uint16 PcSettings_Key(SDL_Scancode code) {
         if (current.keys[i] == code || (code && current.alternate[i] == code))
             return buttons[i];
     return 0;
+}
+const char *PcSettings_KeyLabel(Uint16 padButton) {
+    static const struct {
+        SDL_Scancode code;
+        const char *label;
+    } names[] = { { SDL_SCANCODE_RETURN, "Enter" },  { SDL_SCANCODE_BACKSPACE, "Bksp" }, { SDL_SCANCODE_ESCAPE, "Esc" },
+                  { SDL_SCANCODE_SPACE, "Space" },   { SDL_SCANCODE_TAB, "Tab" },        { SDL_SCANCODE_UP, "Up" },
+                  { SDL_SCANCODE_DOWN, "Down" },     { SDL_SCANCODE_LEFT, "Left" },      { SDL_SCANCODE_RIGHT, "Right" },
+                  { SDL_SCANCODE_LSHIFT, "Shift" },  { SDL_SCANCODE_RSHIFT, "RShift" },  { SDL_SCANCODE_LCTRL, "Ctrl" },
+                  { SDL_SCANCODE_RCTRL, "RCtrl" },   { SDL_SCANCODE_DELETE, "Del" } };
+    for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++) {
+        if (buttons[i] != padButton)
+            continue;
+        SDL_Scancode code = current.keys[i] ? current.keys[i] : current.alternate[i];
+        for (unsigned n = 0; n < SDL_arraysize(names); n++)
+            if (names[n].code == code)
+                return names[n].label;
+        const char *name = code ? SDL_GetScancodeName(code) : "";
+        return *name ? name : "-";
+    }
+    return "-";
 }
 Uint16 PcSettings_Keyboard(void) {
     const bool *keys = SDL_GetKeyboardState(NULL);

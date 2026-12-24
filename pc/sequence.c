@@ -23,6 +23,10 @@ typedef struct {
 } PcSoundChannel;
 static PcSoundChannel channels[SND_CHANNEL_NUM];
 static double tickPhase;
+// The loudest sample each player has put out since it was last asked: the music's and the effects' are told apart.
+static float playerPeaks[SND_PLAYER_NUM + 1];
+// The host's volume for each player, and for channels no player owns, on top of the game's own
+static float playerGains[SND_PLAYER_NUM + 1] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
 typedef struct PcWaveReplacement {
     struct PcWaveReplacement *next;
     const uint8_t *archive;
@@ -247,6 +251,7 @@ void PcSequence_Init(void) {
     SND_SeqInit();
     SND_ExChannelInit();
     tickPhase = 0;
+    SDL_zero(playerPeaks);
 }
 void PcSequence_Stop(unsigned player) {
     if (player < SND_PLAYER_NUM)
@@ -331,12 +336,43 @@ void PcSequence_TrackParams(unsigned player, unsigned mask, int tempo, int pitch
             track->ext_pan = (s8)SDL_clamp(pan, -64, 63);
     }
 }
+// The player whose track started each sounding channel, or SND_PLAYER_NUM. A channel's callback data is its track
+// until the note is released, and it goes on sounding after that, so the owner is kept until the channel stops.
+static void ChannelOwners(unsigned owners[SND_CHANNEL_NUM]) {
+    for (unsigned index = 0; index < SND_CHANNEL_NUM; index++) {
+        if (!channels[index].active) {
+            owners[index] = SND_PLAYER_NUM;
+            continue;
+        }
+        const SNDTrack *track = SNDi_Work.channel[index].callback_data;
+        if (track < SNDi_Work.track || track >= SNDi_Work.track + SND_TRACK_NUM)
+            continue;
+        unsigned number = (unsigned)(track - SNDi_Work.track);
+        for (unsigned player = 0; player < SND_PLAYER_NUM; player++)
+            for (unsigned i = 0; i < SND_TRACK_NUM_PER_PLAYER; i++)
+                if (SNDi_Work.player[player].active_flag && SNDi_Work.player[player].tracks[i] == number)
+                    owners[index] = player;
+    }
+}
+void PcSequence_SetGain(unsigned player, float gain) {
+    if (player <= SND_PLAYER_NUM)
+        playerGains[player] = gain;
+}
+float PcSequence_TakePeak(unsigned player) {
+    if (player > SND_PLAYER_NUM)
+        return 0;
+    float peak = playerPeaks[player];
+    playerPeaks[player] = 0;
+    return peak;
+}
 void PcSequence_Render(float *stereo, size_t frames) {
+    static unsigned owners[SND_CHANNEL_NUM];
     for (size_t frame = 0; frame < frames; frame++) {
         if (tickPhase <= 0) {
             SND_SeqMain(TRUE);
             SND_ExChannelMain(TRUE);
             SND_UpdateExChannel();
+            ChannelOwners(owners);
             tickPhase += 48000.0 * 64 * 2728 / 33513982;
         }
         tickPhase--;
@@ -353,7 +389,10 @@ void PcSequence_Render(float *stereo, size_t frames) {
                 channel->position = channel->loopStart + SDL_fmod(channel->position - channel->loopStart,
                                                                   channel->count - channel->loopStart);
             }
-            float value = channel->samples[(size_t)channel->position] * channel->gain * 0.25f;
+            float value =
+                channel->samples[(size_t)channel->position] * channel->gain * 0.25f * playerGains[owners[index]];
+            if (SDL_fabsf(value) > playerPeaks[owners[index]])
+                playerPeaks[owners[index]] = SDL_fabsf(value);
             left += value * (1 - channel->pan);
             right += value * channel->pan;
             channel->position += channel->step;

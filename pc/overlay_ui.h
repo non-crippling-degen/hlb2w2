@@ -8,6 +8,19 @@ bool PcOverlayUi_IsActive(void);
 bool PcOverlayUi_HasStarterPrompt(void);
 bool PcOverlayUi_ShopOpen(void);
 bool PcOverlayUi_Draw(void);
+// The field's bar is hidden and brought back by a key of the host's, on top of the setting that shows it at all
+void PcOverlayUi_ToggleBar(void);
+// The frame-rate display: what the host measured, and the key that turns it on and off for this session
+void PcOverlayUi_SetFrameStats(float framesPerSecond, float milliseconds);
+void PcOverlayUi_ToggleFrameStats(void);
+// Drawn last, over whatever else is up: the frame rate, and the question asked before the game is left
+void PcOverlayUi_DrawHost(void);
+// The question before leaving a game in progress. It is asked when the window is closed or the host's key for it is
+// pressed; what the player answered is read once.
+typedef enum { PC_HOST_STAY, PC_HOST_QUIT, PC_HOST_TITLE } PcHostAnswer;
+void PcOverlayUi_AskLeave(void);
+bool PcOverlayUi_Leaving(void);
+PcHostAnswer PcOverlayUi_TakeAnswer(void);
 bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event);
 Uint16 PcOverlayUi_FilterKeys(Uint16 keys);
 #endif

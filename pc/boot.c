@@ -291,8 +291,8 @@ static void TestFullMenu(void) {
     done = true;
 }
 // Test aid: POKEBW2_TEST_EVENTS=FILE posts keyboard and mouse events as game ticks pass. Each line is "TICK k KEY" (a
-// key by its SDL name, pressed and released), "TICK m X Y" (a left click, in window coordinates) or "TICK t TEXT"
-// (typed).
+// key by its SDL name, pressed and released), "TICK m X Y" (a left click, in window coordinates), "TICK w DY" (the
+// wheel) or "TICK t TEXT" (typed).
 static void TestEvents(void) {
     static char *data;
     static const char *cursor;
@@ -327,6 +327,10 @@ static void TestEvents(void) {
             SDL_PushEvent(&event);
             event.type = SDL_EVENT_KEY_UP;
             event.key.down = false;
+            SDL_PushEvent(&event);
+        } else if (kind == 'w') {
+            event.type = SDL_EVENT_MOUSE_WHEEL;
+            event.wheel.y = (float)SDL_atof(text);
             SDL_PushEvent(&event);
         } else if (kind == 'm') {
             event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -487,7 +491,8 @@ void PcBoot_Update(void) {
     TestShop();
     TestGameClear();
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
-    PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene;
+    PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene ||
+                      current == &TITLE_PROC_FUNCTIONS;
     PcGx.projection_scale_y = 1;
     PcGx.projection_shift_y = 0;
     PcBattleUi_Projection(&PcGx.projection_scale_y, &PcGx.projection_shift_y);
@@ -545,7 +550,16 @@ void PcBoot_Stop(void) {
         paths[i] = NULL;
     }
 }
+bool PcBoot_InGame(void) {
+    return g_GameSystem != NULL;
+}
+static void DrawScene(void);
 void PcBoot_Draw(void) {
+    PcUi_NewFrame();
+    DrawScene();
+    PcOverlayUi_DrawHost();
+}
+static void DrawScene(void) {
     PcViewport scene = { 48, 0, 288, 216 };
     // The name entry is drawn whole by the port, from the game's own keyboard
     if (PcNamingUi_Draw() || PcStartUi_Draw())
@@ -670,11 +684,13 @@ void PcBoot_Draw(void) {
     }
     if (GCTX_ProcMgrCurrentFunctions() == &TITLE_PROC_FUNCTIONS) {
         // The original lower-screen logo and prompt become an overlay on the animated title scene.
+        // Its own prompt is a sprite, which the port's stands in for.
         u32 first = PcGx.vertex_count;
         PcGx_DrawBackgroundLayers(1, scene, 256, 192, (1u << 1) | (1u << 3));
-        PcGx_DrawObjects(1, scene);
         for (u32 i = first; i < PcGx.vertex_count; i++)
             PcGx.vertices[i].clip[2] -= 0.4f;
+        if (PcTitleUi_Draw())
+            return;
     }
     if (battleScene && PcBattleUi_Draw())
         return;
@@ -715,8 +731,12 @@ TCBManager *GFL_VBlankGetTCBMgr(void) {
 static u16 MapNativeUiKeys(u16 keys) {
     keys |= pendingBackKeys;
     pendingBackKeys = 0;
-    return PcOverlayUi_FilterKeys(PcXtransceiverUi_FilterKeys(
-        PcBattleUi_FilterKeys(PcMenuUi_FilterKeys(PcPartyUi_FilterKeys(PcDexUi_FilterKeys(keys))))));
+    // The question before leaving takes every key, whatever screen is under it: none of that screen's own readers
+    // sees them.
+    if (PcOverlayUi_Leaving())
+        return PcOverlayUi_FilterKeys(keys);
+    return PcStartUi_FilterKeys(PcOverlayUi_FilterKeys(PcXtransceiverUi_FilterKeys(
+        PcBattleUi_FilterKeys(PcMenuUi_FilterKeys(PcPartyUi_FilterKeys(PcDexUi_FilterKeys(keys)))))));
 }
 
 bool PcBoot_HandleEvent(const SDL_Event *event) {
@@ -751,6 +771,8 @@ u16 PcPad_Read(void) {
         if (replayCursor)
             return MapNativeUiKeys((u16)replayKeys);
     }
+    if (PcOverlayUi_Leaving())
+        return MapNativeUiKeys(PcUi_KeyboardPad(true));
     if (PcNamingUi_IsActive())
         return MapNativeUiKeys(PcNamingUi_Pad());
     u16 pad = PcUi_KeyboardPad(PcMenuUi_IsActive() || PcDexUi_IsActive() || PcPartyUi_IsActive() ||
@@ -983,7 +1005,7 @@ extern const GameProcFunctions NATIONAL_POKEDEX_AWARD_PROC_FUNCTIONS;
 extern const GameProcFunctions REGIONAL_POKEDEX_AWARD_PROC_FUNCTIONS;
 extern const GameProcFunctions TH_AWARD_PROC_FUNCTIONS;
 const GameProcFunctions *PcProc_Find(const char *name) {
-    SDL_Log("Starting original application %s", name);
+    SDL_Log("Starting original application %s at tick %llu", name, (unsigned long long)ticks);
     if (SDL_strcmp(name, "gDemo3DProcFunctions") == 0)
         return &gDemo3DProcFunctions;
     if (SDL_strcmp(name, "CONTINUE_PROC_FUNCTIONS") == 0)

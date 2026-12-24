@@ -5,6 +5,64 @@
 #include "nitro/host_card.h"
 #include "save/config.h"
 #include <stdio.h>
+// The host file: in force before any save, written from a save's settings the first time, and from then on the last
+// word on everything but the game's own options.
+static void HostFile(void) {
+    char save[256], other[256], host[256];
+    unsigned long long stamp = (unsigned long long)SDL_GetPerformanceCounter();
+    SDL_snprintf(save, sizeof(save), "host-test-%llu.sav", stamp);
+    SDL_snprintf(other, sizeof(other), "host-test-%llu-b.sav", stamp);
+    SDL_snprintf(host, sizeof(host), "host-test-%llu.cfg", stamp);
+    // A save with settings and no host file yet: the host file is written from it, and the save is not touched
+    CHECK(PcCard_OpenBackup(save));
+    PcSettings_Load();
+    PcSettings draft = *PcSettings_Get();
+    draft.volume = 4;
+    draft.keys[4] = SDL_SCANCODE_K;
+    draft.gameValid = 1;
+    draft.textSpeed = 1;
+    CHECK(PcSettings_Save(&draft));
+    PcCard_CloseBackup();
+    PcSettings_OpenHostFile(host);
+    CHECK(PcSettings_Get()->musicVolume == 10 && PcSettings_Get()->fastForward == 2 && PcSettings_Get()->hud == 1);
+    CHECK(PcCard_OpenBackup(save));
+    PcSettings_Load();
+    CHECK(PcSettings_Get()->volume == 4 && PcSettings_Get()->keys[4] == SDL_SCANCODE_K);
+    CHECK(PcSettings_Get()->gameValid && PcSettings_Get()->textSpeed == 1);
+    // New host preferences go to the host file with the rest
+    draft = *PcSettings_Get();
+    draft.musicVolume = 3;
+    draft.reducedMotion = 1;
+    draft.fullscreen = 2;
+    draft.fastForward = 6;
+    draft.volume = 7;
+    CHECK(PcSettings_Save(&draft));
+    PcCard_CloseBackup();
+    // A new session: the host's settings before any save is opened, and none of the game's
+    PcSettings_OpenHostFile(host);
+    CHECK(PcSettings_Get()->volume == 7 && PcSettings_Get()->musicVolume == 3 && PcSettings_Get()->reducedMotion);
+    CHECK(PcSettings_Get()->fullscreen == 2 && PcSettings_Get()->fastForward == 6);
+    CHECK(PcSettings_Get()->keys[4] == SDL_SCANCODE_K && !PcSettings_Get()->gameValid);
+    // Another save, with nothing saved in it: the host's settings hold, the game's are that save's (none)
+    CHECK(PcCard_OpenBackup(other));
+    PcSettings_Load();
+    CHECK(PcSettings_Get()->volume == 7 && PcSettings_Get()->musicVolume == 3 && !PcSettings_Get()->gameValid);
+    PcCard_CloseBackup();
+    // The first save again: its own game options, the host's everything else
+    CHECK(PcCard_OpenBackup(save));
+    PcSettings_Load();
+    CHECK(PcSettings_Get()->gameValid && PcSettings_Get()->textSpeed == 1 && PcSettings_Get()->volume == 7);
+    PcCard_CloseBackup();
+    // A damaged host file is not used, and the defaults stand until a save says otherwise
+    SDL_IOStream *file = SDL_IOFromFile(host, "wb");
+    CHECK(file && SDL_WriteIO(file, "record=zz\nmusic=99\n", 20) == 20 && SDL_CloseIO(file));
+    PcSettings_OpenHostFile(host);
+    CHECK(PcSettings_Get()->musicVolume == 3); // what was in force stays in force
+    PcSettings_OpenHostFile(NULL);
+    remove(save);
+    remove(other);
+    remove(host);
+}
 int main(void) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
@@ -199,5 +257,6 @@ int main(void) {
     PcCard_CloseBackup();
     CHECK(SDL_RemovePath(path));
     SDL_Quit();
+    HostFile();
     return 0;
 }

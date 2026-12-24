@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "bgm.h"
 #include "../lib/nnsys/src/snd/snd_internal.h"
 #include "constants/sound.h"
 #include "gfl/random.h"
@@ -18,24 +19,15 @@ static u8 *archive_data;
 static size_t archive_size;
 static MATHRandContext32 random_context;
 static SDL_AudioStream *sequence_stream;
-static unsigned sequence_volume[16];
-static unsigned bgm_player;
-static unsigned bgm_ids[16];
 static unsigned sequence_ids[16];
 static NNSSndHandle player_handles[16];
-static unsigned bgm_stack[5], bgm_depth;
 static NNSSndSeqPlayer bgm_handles[16];
 static void *sound_heap_memory;
 static NNSSndHeapHandle sound_heap;
 static NNSSndHandle bgm_handle;
-static struct {
-    bool active;
-    u32 sequence;
-    u16 mask, fade_in;
-} bgm_change;
-static unsigned bgm_fade_frames, bgm_fade_total;
-static bool bgm_fade_in;
-static float sequence_peak;
+static float sequence_peak, bgm_peak, effect_peak;
+static bool trace_audio;
+static unsigned trace_ticks;
 static float master_volume = 1.0f;
 static bool mono_output;
 
@@ -57,19 +49,37 @@ struct NNSSndStrmPlayer {
 };
 static struct NNSSndStrmPlayer music;
 
-void NNS_SndSetMasterVolume(int volume) {
-    master_volume = SDL_clamp(volume, 0, 127) / 127.0f;
+// The window out of focus with the setting to fall silent then
+static bool muted;
+// The game's master volume and the host's, and the host's own for the music (the sequences of the BGM's players and
+// the streamed title music), for the sound effects and for the cries
+static float HostGain(Uint8 part) {
+    return muted ? 0 : master_volume * PcSettings_Get()->volume / 10.0f * part / 10.0f;
+}
+static void ApplyGains(void) {
+    const PcSettings *settings = PcSettings_Get();
     if (sequence_stream)
-        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(sequence_stream),
-                               master_volume * PcSettings_Get()->volume / 10.0f);
+        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(sequence_stream), HostGain(10));
+    for (unsigned i = 0; i <= PC_BGM_PLAYERS; i++)
+        PcSequence_SetGain(i, (i == 0 || (i >= PC_BGM_SECOND_PLAYER && i < PC_BGM_PLAYERS) ? settings->musicVolume
+                                                                                         : settings->effectVolume) /
+                                  10.0f);
     if (music.stream)
-        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(music.stream),
-                               master_volume * PcSettings_Get()->volume / 10.0f);
+        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(music.stream), HostGain(settings->musicVolume));
     for (unsigned i = 0; i < SDL_arraysize(voices); i++) {
         if (voices[i].stream)
-            SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(voices[i].stream),
-                                   master_volume * PcSettings_Get()->volume / 10.0f);
+            SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(voices[i].stream), HostGain(settings->cryVolume));
     }
+}
+void PcAudio_SetMuted(bool mute) {
+    if (muted != mute) {
+        muted = mute;
+        ApplyGains();
+    }
+}
+void NNS_SndSetMasterVolume(int volume) {
+    master_volume = SDL_clamp(volume, 0, 127) / 127.0f;
+    ApplyGains();
 }
 
 static u16 Read16(const u8 *data) {
@@ -129,13 +139,14 @@ bool PcAudio_Init(const char *root) {
     NNS_SndArcSetCurrent(&archive);
     SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, 48000 };
     sequence_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-    if (sequence_stream)
-        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(sequence_stream),
-                               master_volume * PcSettings_Get()->volume / 10.0f);
+    ApplyGains();
     if (!sequence_stream || !SDL_ResumeAudioStreamDevice(sequence_stream))
         goto fail;
     PcSequence_Init();
-    sequence_peak = 0;
+    PcBgm_Reset();
+    sequence_peak = bgm_peak = effect_peak = 0;
+    trace_audio = SDL_getenv("POKEBW2_TRACE_AUDIO") != NULL;
+    trace_ticks = 0;
     MATH_InitRand32(&random_context, 0);
     PokeVoice_Init(0, getResIDFunc, getWaveInfoFunc);
     return true;
@@ -155,7 +166,7 @@ static void FreeMusic(void) {
 void PcAudio_Shutdown(void) {
     PcMic_Shutdown();
     if (sequence_peak > 0)
-        SDL_Log("Rendered sequence audio; peak %.6f", sequence_peak);
+        SDL_Log("Rendered sequence audio; peak %.6f (music %.6f, effects %.6f)", sequence_peak, bgm_peak, effect_peak);
     PcSequence_Shutdown();
     if (sequence_stream)
         SDL_DestroyAudioStream(sequence_stream);
@@ -252,10 +263,39 @@ static bool LoadStream(int number, u32 offset) {
     music.volume = info->volume / 127.0f;
     SDL_AudioSpec spec = { .format = SDL_AUDIO_S16, .channels = (int)channels, .freq = (int)music.rate };
     music.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-    if (music.stream)
-        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(music.stream),
-                               master_volume * PcSettings_Get()->volume / 10.0f);
+    ApplyGains();
     return music.stream && SDL_SetAudioStreamGain(music.stream, music.volume);
+}
+
+// Music and sound effects are measured apart, so that working effects cannot hide silent music. The players of the
+// BGM are 0, the second BGM's and the levels of the BGM stack; the rest play effects. POKEBW2_TRACE_AUDIO=1 logs both
+// once a second with the state of the BGM's player; player 16 there stands for channels no player owns.
+static void TracePeaks(void) {
+    // One more than the players: the last is for channels no player owns.
+    static float seconds[PC_BGM_PLAYERS + 1];
+    for (unsigned i = 0; i <= PC_BGM_PLAYERS; i++) {
+        float peak = PcSequence_TakePeak(i);
+        seconds[i] = SDL_max(seconds[i], peak);
+        if (i == 0 || (i >= PC_BGM_SECOND_PLAYER && i < PC_BGM_PLAYERS))
+            bgm_peak = SDL_max(bgm_peak, peak);
+        else if (i < PC_BGM_PLAYERS)
+            effect_peak = SDL_max(effect_peak, peak);
+    }
+    if (!trace_audio || ++trace_ticks < 60)
+        return;
+    char heard[160] = "";
+    size_t length = 0;
+    for (unsigned i = 0; i <= PC_BGM_PLAYERS && length < sizeof(heard) - 16; i++)
+        if (seconds[i] > 0)
+            length += (size_t)SDL_snprintf(heard + length, sizeof(heard) - length, " %u:%.3f", i, seconds[i]);
+    unsigned player = PcBgm_Player();
+    SDL_Log("Audio: BGM %u on player %u (level %u)%s%s%s; peaks by player:%s", (unsigned)PcBgm_Id(), player,
+            PcBgm_Depth(), PcSequence_Active(player) ? "" : ", stopped", PcBgm_Paused(player) ? ", paused" : "",
+            PcBgm_IsFading() ? ", fading" : "", *heard ? heard : " none");
+    if (PcBgm_Id() && PcSequence_Active(player) && !PcBgm_Paused(player) && !PcBgm_IsFading() && seconds[player] == 0)
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Audio: BGM %u is playing but silent", (unsigned)PcBgm_Id());
+    trace_ticks = 0;
+    SDL_zero(seconds);
 }
 
 static unsigned game_speed = 1;
@@ -269,26 +309,17 @@ void PcAudio_SetSpeed(unsigned speed) {
 void PcAudio_Update(void) {
     static int appliedVolume = -1;
     const PcSettings *settings = PcSettings_Get();
-    if (appliedVolume != settings->volume) {
-        appliedVolume = settings->volume;
-        NNS_SndSetMasterVolume((int)(master_volume * 127.0f + 0.5f));
+    int volumes = settings->volume | settings->musicVolume << 4 | settings->effectVolume << 8 |
+                  settings->cryVolume << 12;
+    if (appliedVolume != volumes) {
+        appliedVolume = volumes;
+        ApplyGains();
     }
     if (settings->gameValid)
         mono_output = settings->sound != 0;
     PcMic_Update();
     if (sequence_stream) {
-        if (bgm_fade_frames) {
-            bgm_fade_frames--;
-            unsigned elapsed = bgm_fade_in ? bgm_fade_total - bgm_fade_frames : bgm_fade_frames;
-            PcSequence_Volume(bgm_player, sequence_volume[bgm_player] * elapsed / bgm_fade_total);
-            if (!bgm_fade_frames && !bgm_fade_in)
-                PcSequence_Stop(bgm_player);
-        }
-        if (bgm_change.active && !bgm_fade_frames) {
-            u16 fade_in = bgm_change.fade_in;
-            GFL_SndBGMPlay(bgm_change.sequence, bgm_change.mask);
-            GFL_SndBGMFadeIn(fade_in);
-        }
+        PcBgm_Update();
         // A fast-forwarded tick is a shorter stretch of real time, so the music keeps its tempo.
         unsigned pending = 800 / game_speed;
         // Each tick queues what the device plays in a tick, so the queue only ever holds what it happened to start
@@ -315,6 +346,7 @@ void PcAudio_Update(void) {
                 !SDL_PutAudioStreamData(sequence_stream, samples, (int)(count * 2 * sizeof(float))))
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Sequence output: %s", SDL_GetError());
         }
+        TracePeaks();
     }
     for (unsigned i = 0; i < SDL_arraysize(voices); i++)
         if (voices[i].frames > 0)
@@ -440,30 +472,23 @@ static void StartSequence(u32 number, int player) {
     }
     // As NNS_SndArcPlayerStartSeq does: the channels the player it runs on may take, and the priority its notes take
     // them with, which is what lets a sound effect take a channel from the music.
-    const NNSSndArcPlayerInfo *owner = NNS_SndArcGetPlayerInfo(player);
+    // Every level of the BGM stack is the console's player 0.
+    const NNSSndArcPlayerInfo *owner = NNS_SndArcGetPlayerInfo(player >= PC_BGM_STACK_PLAYER ? 0 : player);
     if (!PcSequence_Start(player, SoundFile(seq->fileId), SoundFile(bank->fileId), waves, seq->param.volume,
                           seq->param.channelPrio, owner ? owner->allocChBitFlag : 0))
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Starting sequence %u on player %d", number, player);
-    sequence_volume[player] = seq->param.volume;
+    PcBgm_SetVolume(player, seq->param.volume);
     sequence_ids[player] = number;
     SDL_Log("Playing original SSEQ %u on player %d", number, player);
 }
+void PcBgm_StartSequence(uint32_t sequence, unsigned player) {
+    StartSequence(sequence, (int)player);
+}
 void GFL_SndBGMPlay(u32 bgm, u32 channelMask) {
-    bgm_change.active = false;
-    PcSequence_Stop(bgm_player);
-    bgm_player = bgm_depth ? 6 + bgm_depth : 0;
-    bgm_fade_frames = 0;
-    bgm_ids[bgm_player] = bgm;
-    StartSequence(bgm, bgm_player);
-    PcSequence_ChannelMask(bgm_player, channelMask);
+    PcBgm_Play(bgm, channelMask);
 }
 void GFL_SndBGMStop(u32 bgm) {
-    bgm_change.active = false;
-    PcSequence_Stop(bgm_player);
-    bgm_player = bgm_depth ? 6 + bgm_depth : 6;
-    bgm_fade_frames = 0;
-    bgm_ids[bgm_player] = bgm;
-    StartSequence(bgm, bgm_player);
+    PcBgm_PlaySecond(bgm);
 }
 void GFL_SndSEPlay(u32 se) {
     StartSequence(se, -1);
@@ -471,10 +496,9 @@ void GFL_SndSEPlay(u32 se) {
 void GFL_SEPlayKeepVol(u32 se, s32 player) {
     if (player < 0 || player >= 5)
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Invalid sound-effect player %d", player);
-    unsigned volume = sequence_volume[player + 1];
+    unsigned volume = PcBgm_Volume(player + 1);
     StartSequence(se, player + 1);
-    sequence_volume[player + 1] = volume;
-    PcSequence_Volume(player + 1, volume);
+    PcBgm_SetVolume(player + 1, volume);
 }
 BOOL GFL_SndIsPlaying(u32 seq) {
     for (unsigned i = 0; i < SDL_arraysize(sequence_ids); i++) {
@@ -484,7 +508,7 @@ BOOL GFL_SndIsPlaying(u32 seq) {
     return FALSE;
 }
 u32 GFL_SndBGMGetTick(void) {
-    return PcSequence_Tick(bgm_player);
+    return PcSequence_Tick(PcBgm_Player());
 }
 void GFL_SndBGMStopSeq(void) {
     GFL_SndBGMStopImmediate();
@@ -509,12 +533,11 @@ BOOL GFL_SndBGMSetLoadedData(void *seqData, void *bankData, u32 seq) {
     NNS_SndArcSetFileAddress(bank->fileId, bankData);
     archive.fat->files[info->fileId].size = Read32((u8 *)seqData + 8);
     archive.fat->files[bank->fileId].size = Read32((u8 *)bankData + 8);
-    bgm_ids[bgm_player] = seq;
+    PcBgm_SetId(seq);
     return TRUE;
 }
 void GFL_SndBGMStartSeq(u16 seq) {
-    StartSequence(seq, bgm_player);
-    bgm_ids[bgm_player] = seq;
+    PcBgm_StartCurrent(seq);
 }
 BOOL GFL_SndReplaceWave(u16 waveArc, u16 index, const SNDWaveArc *source, u16 sourceIndex) {
     const NNSSndArcWaveArcInfo *info = NNS_SndArcGetWaveArcInfo(waveArc);
@@ -535,10 +558,8 @@ NNSSndHandle *GFL_SndPlayerGetHandle(s32 player) {
     return &player_handles[player + 1];
 }
 void NNS_SndPlayerSetPlayerVolume(int playerNo, int volume) {
-    if (playerNo >= 0 && playerNo < 16) {
-        sequence_volume[playerNo] = SDL_clamp(volume, 0, 127);
-        PcSequence_Volume(playerNo, sequence_volume[playerNo]);
-    }
+    if (playerNo >= 0 && playerNo < 16)
+        PcBgm_SetVolume(playerNo, SDL_clamp(volume, 0, 127));
 }
 void NNS_SndPlayerSetVolume(NNSSndHandle *handle, int volume) {
     if (handle && handle->player)
@@ -565,8 +586,7 @@ void GFL_SndDestroyHeap(void) {
     if (music.stream)
         SDL_ClearAudioStream(music.stream);
     music.playing = false;
-    bgm_change.active = false;
-    bgm_fade_frames = 0;
+    PcBgm_Reset();
     if (sound_heap)
         NNS_SndHeapClear(sound_heap);
 }
@@ -574,26 +594,22 @@ void GFL_SndInit(void) {
     GFL_SndDestroyHeap();
     PcSequence_Init();
     SDL_zero(sequence_ids);
-    SDL_zero(bgm_ids);
     SDL_zero(player_handles);
     bgm_handle.player = NULL;
-    bgm_depth = 0;
-    bgm_player = 0;
-    for (unsigned i = 0; i < 16; i++)
-        sequence_volume[i] = 127;
+    PcBgm_Reset();
     NNS_SndSetMasterVolume(127);
 }
 void GFL_SndSEPlayEx(u32 se, u32 volume) {
     GFL_SndSEPlay(se);
     const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(se);
-    PcSequence_Volume(info->param.playerNo, volume);
+    PcBgm_SetVolume(info->param.playerNo, volume);
 }
 u32 GFL_SndBGMGetID(void) {
-    return bgm_ids[bgm_player];
+    return PcBgm_Id();
 }
 NNSSndHandle *GFL_SndBGMGetHandle(void) {
-    bgm_handles[bgm_player].playerNo = bgm_player;
-    bgm_handle.player = &bgm_handles[bgm_player];
+    bgm_handles[PcBgm_Player()].playerNo = PcBgm_Player();
+    bgm_handle.player = &bgm_handles[PcBgm_Player()];
     return &bgm_handle;
 }
 void NNS_SndPlayerSetTrackPitch(NNSSndHandle *handle, u16 trackBitMask, int pitch) {
@@ -609,40 +625,27 @@ void NNS_SndPlayerSetTrackModSpeed(NNSSndHandle *handle, u16 trackBitMask, int v
         PcSequence_Modulation(handle->player->playerNo, trackBitMask, -1, value);
 }
 void GFL_SndBGMRequestChange(u32 bgm, u16 channelMask, s32 fadeOutFrames, s32 fadeInFrames) {
-    GFL_SndBGMFadeOut((u16)SDL_clamp(fadeOutFrames, 0, 65535));
-    bgm_change.active = true;
-    bgm_change.sequence = bgm;
-    bgm_change.mask = channelMask;
-    bgm_change.fade_in = (u16)SDL_clamp(fadeInFrames, 0, 65535);
+    PcBgm_RequestChange(bgm, channelMask, fadeOutFrames, fadeInFrames);
 }
 void GFL_SndSetSeqVerifyCallback(BOOL (*callback)(u32 seq)) {
     // Native archive reads finish synchronously, so playback never needs a load-thread gate.
     (void)callback;
 }
 void GFL_SndBGMSetPaused(BOOL paused) {
-    PcSequence_Pause(bgm_player, paused);
+    PcBgm_SetPaused(paused);
 }
 void GFL_SndBGMSetVolume(u16 trackMask, s32 volume) {
-    PcSequence_TrackParams(bgm_player, trackMask, -1, -1, -1, volume);
+    PcSequence_TrackParams(PcBgm_Player(), trackMask, -1, -1, -1, volume);
 }
 void GFL_SndBGMSetParams(u16 trackMask, s32 tempoRatio, s32 pitch, s32 pan) {
-    PcSequence_TrackParams(bgm_player, trackMask, tempoRatio, pitch, pan, -1);
+    PcSequence_TrackParams(PcBgm_Player(), trackMask, tempoRatio, pitch, pan, -1);
 }
 void GFL_SndBGMPush(void) {
-    if (bgm_depth == SDL_arraysize(bgm_stack))
-        GFL_DebugAssertFailEx(__FILE__, __LINE__, "BGM stack overflow");
-    PcSequence_Pause(bgm_player, true);
-    bgm_stack[bgm_depth++] = bgm_player;
-    bgm_player = 6 + bgm_depth;
-    bgm_ids[bgm_player] = 0;
-    bgm_fade_frames = 0;
+    // A full stack refuses the push, as the console's does
+    PcBgm_Push();
 }
 void GFL_SndBGMPop(void) {
-    if (!bgm_depth)
-        return;
-    PcSequence_Stop(bgm_player);
-    bgm_player = bgm_stack[--bgm_depth];
-    bgm_fade_frames = 0;
+    PcBgm_Pop();
 }
 BOOL GFL_SndBGMLoadStep(u32 seq, u32 *step, BOOL start) {
     // Files are resident; retain the original start/poll protocol for field transitions.
@@ -661,27 +664,19 @@ void GFL_SndUpdate(void) {
     PcAudio_Update();
 }
 void GFL_SndBGMStopImmediate(void) {
-    bgm_change.active = false;
-    bgm_fade_frames = 0;
-    PcSequence_Stop(bgm_player);
-    bgm_ids[bgm_player] = 0;
+    PcBgm_StopImmediate();
 }
 BOOL GFL_SndBGMIsPlaying(void) {
-    return PcSequence_Active(bgm_player);
+    return PcBgm_IsPlaying();
 }
 BOOL GFL_SndBGMIsFading(void) {
-    return bgm_fade_frames != 0;
+    return PcBgm_IsFading();
 }
 void GFL_SndBGMFadeOut(u16 frames) {
-    bgm_fade_in = false;
-    bgm_fade_frames = bgm_fade_total = frames;
-    if (!frames)
-        GFL_SndBGMStopImmediate();
+    PcBgm_FadeOut(frames);
 }
 void GFL_SndBGMFadeIn(u16 frames) {
-    bgm_fade_in = true;
-    bgm_fade_frames = bgm_fade_total = frames;
-    PcSequence_Volume(bgm_player, frames ? 0 : sequence_volume[bgm_player]);
+    PcBgm_FadeIn(frames);
 }
 s32 GFL_SndSeqGetPlayerIndex(u32 sequence) {
     if (sequence < SEQ_SE_DUMMY || sequence >= SEQ_SE_END)
@@ -691,7 +686,7 @@ s32 GFL_SndSeqGetPlayerIndex(u32 sequence) {
 }
 void GFL_SndPlayerSetVolume(s32 player, u32 volume) {
     if (player >= 0 && player < 5)
-        PcSequence_Volume(player + 1, volume);
+        PcBgm_SetVolume(player + 1, volume);
 }
 void GFL_SndPlayerSetParams(s32 player, s32 tempo, s32 pitch, s32 pan) {
     if (player >= 0 && player < 5)
@@ -821,8 +816,7 @@ BOOL NNS_SndWaveOutStart(NNSSndWaveOutHandle handle, NNSSndWaveFormat format, co
         SDL_DestroyAudioStream(handle->stream);
     handle->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (handle->stream)
-        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(handle->stream),
-                               master_volume * PcSettings_Get()->volume / 10.0f);
+        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(handle->stream), HostGain(PcSettings_Get()->cryVolume));
     bool result = handle->stream && SDL_SetAudioStreamGain(handle->stream, volume / 127.0f) &&
                   SDL_SetAudioStreamFrequencyRatio(handle->stream, speed / 32768.0f) &&
                   SDL_PutAudioStreamData(handle->stream, stereo, samples * 2 * sizeof(float)) &&

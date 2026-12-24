@@ -1,6 +1,19 @@
 #ifndef POKEBW2_PC_SAVE_H
 #define POKEBW2_PC_SAVE_H
 #include <stdbool.h>
+#include <stddef.h>
+// The player's saves. There are three, each a file of its own beside the host's settings, and the settings say which
+// is played. A save named by POKEBW2_SAVE_FILE is the only one, and POKEBW2_SAVE_DIR moves all three elsewhere.
+enum { PC_SAVE_PROFILES = 3 };
 bool PcSave_Init(void);
 void PcSave_Shutdown(void);
+// Whether there is more than the one save to choose from
+bool PcSave_HasProfiles(void);
+// The file of a save, counted from 0, and of the one being played. False when the path does not fit.
+bool PcSave_ProfilePath(unsigned profile, char *path, size_t size);
+bool PcSave_Path(char *path, size_t size);
+// Where the host's settings are kept, for the saves' directory
+bool PcSave_HostFilePath(char *path, size_t size);
+// A new file for a screenshot, named for the moment it is taken, in a directory beside the saves
+bool PcSave_ScreenshotPath(char *path, size_t size);
 #endif

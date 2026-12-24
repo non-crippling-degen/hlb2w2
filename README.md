@@ -41,7 +41,17 @@ You need CMake, Ninja, Python 3.11+, SDL3 3.2+, FreeType, librsvg and glslc, plu
 - **Screens the port could not open before.** The Xtransceiver, the message after a lost battle, the Hall of Fame,
   the credits and the rest of the ending, PC boxes, egg hatching, the move tutor, the mailbox, the Pal Pad and more
   are built in.
-- **Speed.** Hold Space for 2x, Space + Left Shift for 4x, with music at its normal tempo. Text speed gains "Instant".
+- **Speed.** Hold Space for 2x (the settings go up to 8x), Left Shift doubling it, with music at its normal tempo.
+  Text speed gains "Instant".
+- **A title screen and main menu made for one wide screen.** The title's own scene fills the window, and any key,
+  button or click starts. The menu shows the saved game as a card with its party beside the game's own entries, all
+  of them clickable, with Save Data, Settings and Exit Game added.
+- **Three saves, and a way back.** Each save is a file of its own. Before the game writes over a save, the save as it
+  stood is kept beside it, five copies deep, and Save Data can put one back after asking.
+- **Settings that hold before a game is loaded.** Window, keys, controller, volumes for music, effects and cries,
+  what to do out of focus, reduced motion and contrast live in `host.cfg`, read before the window opens.
+- **A bar over the field** with the place, the time and the keys for the menu and the registered item. F2 hides it,
+  F3 shows the frame rate, F10 asks before leaving for the title screen or quitting, F12 saves a screenshot.
 - **Fixes that only matter off the original hardware.** Sizes that assumed four-byte pointers, a few things used
   just after being freed, and extended background palettes that the console switched on by itself.
 
@@ -52,10 +62,12 @@ Xtransceiver call, single, double, triple and rotation battles, losing a battle,
 Fame to the title screen.
 
 Not checked: anything past the first town in normal play. Most of the newly built screens have never been opened.
-Mouse input on the new overlays is wired but untried. Importing a save from the original hardware does not work.
+The shop, the naming keyboard, the main menu and the Save Data screen were driven by scripted clicks; lists of
+choices in the field still take keys only, and the PC Box keeps the game's own tray. Importing a save from the original hardware does not work.
 Wireless, Wi-Fi, trading and battle videos are absent and stop the game if reached.
 
-The overlays are plain on purpose. Function first; looks later.
+Rotation battles, PC boxes and anything wireless are the least trodden paths. White 2 has never been built here:
+its accent colours are chosen when the game is built, and nothing else about it has been looked at.
 
 ## Test switches
 
@@ -81,6 +93,11 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_YESNO=TICK` | Asks a yes/no question in the field once that tick has passed |
 | `POKEBW2_TEST_SHOP=TICK` | Opens the first Poké Mart's counter in the field once that tick has passed |
 | `POKEBW2_TEST_BOX=TICK` | Opens the PC Box, to move Pokémon, once that tick has passed |
+| `POKEBW2_TRACE_AUDIO=1` | Logs once a second the music's state and the peak of every sounding player, music and effects apart |
+
+Not test aids, but useful with them: `POKEBW2_SAVE_FILE` names a single save (its host settings are then
+`<save>.host.cfg`), `POKEBW2_SAVE_DIR` moves the three saves and `host.cfg` to another directory, and
+`POKEBW2_CONFIG_FILE` names another host settings file. `POKEBW2_TEST_EVENTS` also takes `TICK w DY` for the wheel.
 
 ## Credits
 

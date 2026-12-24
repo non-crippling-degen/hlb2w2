@@ -17,15 +17,31 @@ typedef struct {
     Uint8 leftStick;
     Uint8 controllerSlot;
     Uint64 controllerPathHash;
+    // The host's own preferences, kept in the host file alone and never in a save. fullscreen is 0 for a window, 1
+    // for a borderless window over the desktop and 2 for a display mode of its own.
+    Uint8 musicVolume, effectVolume, cryVolume;
+    Uint8 muteUnfocused, pauseUnfocused, backgroundInput;
+    Uint8 reducedMotion, highContrast, showFps, hud, quitConfirm;
+    // How many times the game's speed the fast-forward key gives, 2 to 8
+    Uint8 fastForward;
+    // Which of the saves is played, counted from 0
+    Uint8 profile;
 } PcSettings;
 void PcSettings_Defaults(PcSettings *settings);
 const PcSettings *PcSettings_Get(void);
 void PcSettings_Load(void);
+// The host file holds everything here that is not the game's own options, so that it is in force from the first
+// frame and for every save. path is where it is kept, or NULL for none (the settings then live in the save alone, as
+// they did). A host file that does not exist yet is written the first time a save with settings is loaded, from
+// that save's: the save itself is left as it is.
+void PcSettings_OpenHostFile(const char *path);
 bool PcSettings_Save(const PcSettings *settings);
 bool PcSettings_ApplyVideo(PcVideo *video, const PcSettings *settings);
 void PcSettings_LimitFrame(Uint64 start);
 Uint16 PcSettings_Key(SDL_Scancode code);
 Uint16 PcSettings_Keyboard(void);
+// A short name for the key that a DS button is bound to in play ("Z", "Enter", "Bksp"), or "-" for none.
+const char *PcSettings_KeyLabel(Uint16 padButton);
 Uint16 PcSettings_Gamepad(void);
 Uint16 PcSettings_MenuGamepad(void);
 SDL_Gamepad *PcSettings_Controller(void);

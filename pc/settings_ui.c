@@ -19,7 +19,12 @@ enum {
 static const char *const categories[] = {
     "Game", "Graphics", "Audio", "Keyboard & Mouse", "Controller", "Accessibility"
 };
-static const char *const gameLabels[] = { "Text speed", "Battle animations", "Battle style", "Save before IR" };
+static const char *const gameLabels[] = { "Text speed",    "Battle animations",  "Battle style",       "Save before IR",
+                                          "Fast-forward",  "Location bar",       "Ask before quitting" };
+static const char *const audioLabels[] = { "Master volume", "Music",        "Sound effects",
+                                           "Pokémon cries", "Sound output", "Out of focus" };
+static const char *const accessLabels[] = { "Text speed", "Reduced motion", "High contrast", "Frame rate display" };
+enum { GAME_ROWS = 4 };
 static const char *const graphicsLabels[] = { "Display mode",        "Window resolution", "VSync",
                                               "Drawing frame limit", "3D anti-aliasing",  "Integer scaling",
                                               "2D sprite filtering" };
@@ -39,6 +44,32 @@ static struct {
     PcVideo *video;
     char message[256];
 } ui;
+// Opened from the main menu, before any game is loaded: the host's settings alone, with the menu's font
+static struct {
+    bool open;
+    Font *font;
+} host;
+
+void PcSettingsUi_OpenHost(Font *font) {
+    host.open = true;
+    host.font = font;
+    ui.initialized = false;
+}
+bool PcSettingsUi_HostOpen(void) {
+    return host.open;
+}
+// The game's own options need a loaded game's configuration to change
+static bool GameRow(unsigned row) {
+    return (ui.category == CATEGORY_GAME && row < GAME_ROWS) || (ui.category == CATEGORY_AUDIO && row == 4) ||
+           (ui.category == CATEGORY_ACCESSIBILITY && row == 0);
+}
+static void Close(void) {
+    if (host.open) {
+        host.open = false;
+        ui.initialized = false;
+    } else
+        ConfigPanel_CloseNative();
+}
 
 void PcSettingsUi_Reset(void) {
     SDL_zero(ui);
@@ -50,18 +81,30 @@ static unsigned Phase(void) {
            ((unsigned)ui.controllerBindings << 6);
 }
 static bool State(ConfigPanelNativeState *state) {
-    if (!ConfigPanel_GetNativeState(state))
+    if (host.open)
+        *state = (ConfigPanelNativeState){ host.font, NULL };
+    else if (!ConfigPanel_GetNativeState(state))
         return false;
     if (!ui.initialized) {
+        PcVideo *video = ui.video;
         PcSettingsUi_Reset();
+        ui.video = video;
         ui.initialized = true;
         ui.draft = *PcSettings_Get();
-        ui.game[0] = PcSettings_InstantText() ? 3 : Config_GetTextSpeed(state->config);
-        ui.game[1] = Config_GetBattleScene(state->config);
-        ui.game[2] = Config_GetBattleStyle(state->config);
-        ui.game[3] = Config_GetSaveBeforeIR(state->config);
+        if (state->config) {
+            ui.game[0] = PcSettings_InstantText() ? 3 : Config_GetTextSpeed(state->config);
+            ui.game[1] = Config_GetBattleScene(state->config);
+            ui.game[2] = Config_GetBattleStyle(state->config);
+            ui.game[3] = Config_GetSaveBeforeIR(state->config);
+            ui.sound = getSoundFlags(state->config);
+        } else {
+            // Without a game they are shown as the game starts them, and cannot be changed
+            ui.game[0] = 1;
+            ui.game[3] = 1;
+            ui.category = CATEGORY_GRAPHICS;
+        }
         SDL_memcpy(ui.savedGame, ui.game, sizeof(ui.game));
-        ui.sound = ui.savedSound = getSoundFlags(state->config);
+        ui.savedSound = ui.sound;
         ui.sidebar = true;
     }
     PcUiInput_Sync(&ui.input, state->font, Phase());
@@ -79,13 +122,18 @@ static bool Dirty(void) {
            SDL_strcmp(ui.draft.controllerGuid, saved->controllerGuid) ||
            ui.draft.controllerCustom != saved->controllerCustom ||
            SDL_memcmp(ui.draft.controllerButtons, saved->controllerButtons, sizeof(ui.draft.controllerButtons)) ||
-           ui.draft.invertWheel != saved->invertWheel ||
+           ui.draft.invertWheel != saved->invertWheel || ui.draft.musicVolume != saved->musicVolume ||
+           ui.draft.effectVolume != saved->effectVolume || ui.draft.cryVolume != saved->cryVolume ||
+           ui.draft.muteUnfocused != saved->muteUnfocused || ui.draft.pauseUnfocused != saved->pauseUnfocused ||
+           ui.draft.reducedMotion != saved->reducedMotion || ui.draft.highContrast != saved->highContrast ||
+           ui.draft.showFps != saved->showFps || ui.draft.hud != saved->hud ||
+           ui.draft.quitConfirm != saved->quitConfirm || ui.draft.fastForward != saved->fastForward ||
            SDL_memcmp(ui.draft.alternate, saved->alternate, sizeof(ui.draft.alternate)) ||
            SDL_memcmp(ui.draft.keys, saved->keys, sizeof(ui.draft.keys)) ||
            SDL_memcmp(ui.game, ui.savedGame, sizeof(ui.game)) || ui.sound != ui.savedSound;
 }
 static unsigned RowCount(void) {
-    static const unsigned counts[] = { 4, 7, 2, 6, 4, 1 };
+    static const unsigned counts[] = { 7, 7, 6, 6, 4, 4 };
     if (ui.category == CATEGORY_CONTROLLER && ui.controllerBindings)
         return 6;
     return ui.category == CATEGORY_KEYBOARD && ui.mousePage ? 1 : counts[ui.category];
@@ -97,7 +145,7 @@ static const char *Label(unsigned row) {
     case CATEGORY_GRAPHICS:
         return graphicsLabels[row];
     case CATEGORY_AUDIO:
-        return row ? "Sound output" : "Master volume";
+        return audioLabels[row];
     case CATEGORY_KEYBOARD:
         return ui.mousePage ? "Mouse wheel direction" : keyLabels[row + ui.page * 6];
     case CATEGORY_CONTROLLER:
@@ -106,7 +154,7 @@ static const char *Label(unsigned row) {
         return (const char *const[]){ "Controller input", "Preferred device", "Left stick movement",
                                       "Stick deadzone" }[row];
     case CATEGORY_ACCESSIBILITY:
-        return "Text speed";
+        return accessLabels[row];
     default:
         return "Controller";
     }
@@ -118,7 +166,15 @@ static void Value(unsigned row, char *value, size_t size) {
     const char *text = "";
     switch (ui.category) {
     case CATEGORY_GAME:
-        if (row == 0)
+        if (row == 4) {
+            SDL_snprintf(value, size, "%ux speed", ui.draft.fastForward);
+            return;
+        }
+        if (row == 5)
+            text = ui.draft.hud ? "Shown" : "Hidden";
+        else if (row == 6)
+            text = ui.draft.quitConfirm ? "On" : "Off";
+        else if (row == 0)
             text = speed[SDL_min(ui.game[0], 3)];
         else if (row == 2)
             text = ui.game[2] ? "Set" : "Shift";
@@ -127,7 +183,7 @@ static void Value(unsigned row, char *value, size_t size) {
         break;
     case CATEGORY_GRAPHICS:
         if (row == 0)
-            text = ui.draft.fullscreen ? "Fullscreen" : "Windowed";
+            text = (const char *const[]){ "Windowed", "Borderless", "Fullscreen" }[ui.draft.fullscreen];
         if (row == 1)
             text = resolutions[ui.draft.resolution];
         if (row == 2)
@@ -144,11 +200,16 @@ static void Value(unsigned row, char *value, size_t size) {
             text = ui.draft.spriteFilter ? "Linear" : "Nearest";
         break;
     case CATEGORY_AUDIO:
-        if (!row) {
-            SDL_snprintf(value, size, "%u%%", ui.draft.volume * 10);
+        if (row < 4) {
+            const Uint8 volumes[] = { ui.draft.volume, ui.draft.musicVolume, ui.draft.effectVolume,
+                                      ui.draft.cryVolume };
+            SDL_snprintf(value, size, "%u%%", volumes[row] * 10);
             return;
         }
-        text = ui.sound ? "Mono" : "Stereo";
+        if (row == 4)
+            text = ui.sound ? "Mono" : "Stereo";
+        else
+            text = ui.draft.pauseUnfocused ? "Pause game" : ui.draft.muteUnfocused ? "Mute" : "Keep playing";
         break;
     case CATEGORY_KEYBOARD:
         text = ui.draft.invertWheel ? "Reversed" : "Normal";
@@ -166,7 +227,14 @@ static void Value(unsigned row, char *value, size_t size) {
         }
         break;
     case CATEGORY_ACCESSIBILITY:
-        text = speed[SDL_min(ui.game[0], 3)];
+        if (row == 0)
+            text = speed[SDL_min(ui.game[0], 3)];
+        else if (row == 1)
+            text = ui.draft.reducedMotion ? "On" : "Off";
+        else if (row == 2)
+            text = ui.draft.highContrast ? "On" : "Off";
+        else
+            text = ui.draft.showFps ? "On" : "Off";
         break;
     default:
         break;
@@ -177,14 +245,29 @@ static void Change(int delta) {
     unsigned row = ui.row;
     Uint8 *value = NULL;
     unsigned count = 2;
+    if (host.open && GameRow(row)) {
+        SDL_strlcpy(ui.message, "This is one of the game's own options: load a game to change it.", sizeof(ui.message));
+        return;
+    }
     switch (ui.category) {
     case CATEGORY_GAME:
-        value = &ui.game[row];
-        count = row ? 2 : 4;
+        if (row == 4) {
+            // 2 to 8 times
+            ui.draft.fastForward = (Uint8)(2 + (ui.draft.fastForward - 2 + 7 + delta) % 7);
+        } else if (row == 5)
+            value = &ui.draft.hud;
+        else if (row == 6)
+            value = &ui.draft.quitConfirm;
+        else {
+            value = &ui.game[row];
+            count = row ? 2 : 4;
+        }
         break;
     case CATEGORY_GRAPHICS:
-        if (row == 0)
+        if (row == 0) {
             value = &ui.draft.fullscreen;
+            count = 3;
+        }
         if (row == 1) {
             value = &ui.draft.resolution;
             count = 4;
@@ -216,8 +299,17 @@ static void Change(int delta) {
         }
         break;
     case CATEGORY_AUDIO:
-        value = row ? &ui.sound : &ui.draft.volume;
-        count = row ? 2 : 11;
+        if (row == 5) {
+            // Keep playing, mute, pause the game
+            unsigned mode = ui.draft.pauseUnfocused ? 2 : ui.draft.muteUnfocused ? 1 : 0;
+            mode = (mode + 3 + (unsigned)delta) % 3;
+            ui.draft.muteUnfocused = mode == 1;
+            ui.draft.pauseUnfocused = mode == 2;
+        } else {
+            value = (Uint8 *const[]){ &ui.draft.volume, &ui.draft.musicVolume, &ui.draft.effectVolume,
+                                      &ui.draft.cryVolume, &ui.sound }[row];
+            count = row == 4 ? 2 : 11;
+        }
         break;
     case CATEGORY_KEYBOARD:
         if (ui.mousePage)
@@ -226,8 +318,9 @@ static void Change(int delta) {
             ui.binding = row + ui.page * 6 + ui.column * PC_SETTINGS_KEYS;
         break;
     case CATEGORY_ACCESSIBILITY:
-        value = &ui.game[0];
-        count = 4;
+        value = (Uint8 *const[]){ &ui.game[0], &ui.draft.reducedMotion, &ui.draft.highContrast,
+                                  &ui.draft.showFps }[row];
+        count = row ? 2 : 4;
         break;
     default:
         break;
@@ -242,12 +335,14 @@ static void Apply(ConfigPanelNativeState *state) {
         SDL_strlcpy(ui.message, "Use Enter or click Apply.", sizeof(ui.message));
         return;
     }
-    ui.draft.gameValid = 1;
-    ui.draft.textSpeed = ui.game[0];
-    ui.draft.battleScene = ui.game[1];
-    ui.draft.battleStyle = ui.game[2];
-    ui.draft.saveBeforeIR = ui.game[3];
-    ui.draft.sound = ui.sound;
+    if (state->config) {
+        ui.draft.gameValid = 1;
+        ui.draft.textSpeed = ui.game[0];
+        ui.draft.battleScene = ui.game[1];
+        ui.draft.battleStyle = ui.game[2];
+        ui.draft.saveBeforeIR = ui.game[3];
+        ui.draft.sound = ui.sound;
+    }
     const PcSettings *saved = PcSettings_Get();
     bool displayChanged = ui.draft.fullscreen != saved->fullscreen || ui.draft.resolution != saved->resolution ||
                           ui.draft.vsync != saved->vsync || ui.draft.antialiasing != saved->antialiasing;
@@ -257,12 +352,14 @@ static void Apply(ConfigPanelNativeState *state) {
             PcSettings_ApplyVideo(ui.video, PcSettings_Get());
         return;
     }
-    Config_SetTextSpeed(state->config, SDL_min(ui.game[0], 2));
-    Config_SetBattleScene(state->config, ui.game[1]);
-    Config_SetBattleStyle(state->config, ui.game[2]);
-    Config_SetSaveBeforeIR(state->config, ui.game[3]);
-    Config_SetSoundFlags(state->config, ui.sound);
-    GFL_SndSetStereo(ui.sound == 0);
+    if (state->config) {
+        Config_SetTextSpeed(state->config, SDL_min(ui.game[0], 2));
+        Config_SetBattleScene(state->config, ui.game[1]);
+        Config_SetBattleStyle(state->config, ui.game[2]);
+        Config_SetSaveBeforeIR(state->config, ui.game[3]);
+        Config_SetSoundFlags(state->config, ui.sound);
+        GFL_SndSetStereo(ui.sound == 0);
+    }
     SDL_memcpy(ui.savedGame, ui.game, sizeof(ui.game));
     ui.savedSound = ui.sound;
     ui.confirmClose = false;
@@ -336,7 +433,14 @@ static void Action(PcUiAction action, ConfigPanelNativeState *state) {
             ui.confirmClose = false;
         }
         if (action.value == 2) {
+            PcSettings game = ui.draft;
             PcSettings_Defaults(&ui.draft);
+            ui.draft.gameValid = game.gameValid;
+            ui.draft.textSpeed = game.textSpeed;
+            ui.draft.battleScene = game.battleScene;
+            ui.draft.battleStyle = game.battleStyle;
+            ui.draft.saveBeforeIR = game.saveBeforeIR;
+            ui.draft.sound = game.sound;
             ui.game[0] = 1;
             ui.game[1] = 0;
             ui.game[2] = 0;
@@ -385,7 +489,7 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
             ui.confirmClose = true;
             SDL_strlcpy(ui.message, "Unsaved changes. Press Back again to discard, or Apply.", sizeof(ui.message));
         } else
-            ConfigPanel_CloseNative();
+            Close();
     }
     if (pressed & (PAD_BUTTON_L | PAD_BUTTON_R)) {
         ui.category = (ui.category + CATEGORY_COUNT + ((pressed & PAD_BUTTON_L) ? -1 : 1)) % CATEGORY_COUNT;
@@ -546,9 +650,28 @@ static void Help(Font *font) {
         lines[3] = "Y: Device / Bindings tab.";
         lines[4] = ui.controllerBindings ? "View: next bindings page." : "LB / RB: change category.";
     } else if (ui.category == CATEGORY_AUDIO) {
-        lines[0] = "Adjust overall game volume";
-        lines[1] = "and stereo / mono output.";
-        lines[2] = "Apply to hear your changes.";
+        lines[0] = "Music, sound effects and";
+        lines[1] = "cries each have a volume";
+        lines[2] = "under the master volume.";
+        lines[3] = "Apply to hear your changes.";
+        if (ui.row == 5) {
+            lines[0] = "What the game does while";
+            lines[1] = "another window has focus:";
+            lines[2] = "keep playing, fall silent,";
+            lines[3] = "or stand still and silent.";
+        }
+    } else if (ui.category == CATEGORY_ACCESSIBILITY && ui.row && ui.row < RowCount()) {
+        const char *help[][4] = { { "Menus open and close at", "once, and the title screen's", "drifting lights hold still.", "" },
+                                  { "Stronger outlines on the", "selected control, which is", "also marked with an arrow.", "" },
+                                  { "Shows drawn frames a second", "and the time a frame takes,", "in the corner of the screen.", "" } };
+        for (unsigned i = 0; i < 4; i++)
+            lines[i] = help[ui.row - 1][i];
+    } else if (ui.category == CATEGORY_GAME && ui.row >= GAME_ROWS && ui.row < 7) {
+        const char *help[][4] = { { "How fast the game runs while", "Space is held. Left Shift", "doubles it. Music keeps", "its tempo." },
+                                  { "A slim bar over the field with", "the place and the time. F2", "hides it and brings it back.", "" },
+                                  { "Closing the window asks", "first, so unsaved progress is", "not lost to a slip.", "" } };
+        for (unsigned i = 0; i < 4; i++)
+            lines[i] = help[ui.row - GAME_ROWS][i];
     } else {
         lines[0] = "Adjust the original game's";
         lines[1] = "options. Apply changes here,";
@@ -627,13 +750,19 @@ bool PcSettingsUi_Draw(void) {
                       255, 1, 1);
             PcUi_LineLabel(font, "IMAGE QUALITY", 325, 417, 800, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
         }
-        PcUiRect rect = { 312, graphics ? 211 + i * 48 + (i >= 4 ? 46 : 0) : 211 + i * 59, 510, graphics ? 44 : 50 };
+        // Seven rows fill the panel at the closer spacing
+        bool close = graphics || RowCount() > 6;
+        PcUiRect rect = { 312, graphics ? 211 + i * 48 + (i >= 4 ? 46 : 0) : 211 + i * (close ? 57 : 59), 510,
+                          close ? 44 : 50 };
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, rect, !ui.sidebar && ui.row == i, (PcUiAction){ PC_UI_ACTION_ROW, i });
-        PcUi_LineLabel(font, Label(i), rect.x + 16, rect.y + 14, 592, PC_UI_INK, PC_UI_TEXT_LABEL);
+        bool unavailable = host.open && GameRow(i);
+        PcUi_LineLabel(font, Label(i), rect.x + 16, rect.y + 14, 592, unavailable ? PC_UI_DISABLED : PC_UI_INK,
+                       PC_UI_TEXT_LABEL);
         PcMenuSkin_Add(PC_MENU_BUTTON, 610, rect.y + 7, 204, 36, 0);
         char value[64];
         Value(i, value, sizeof(value));
-        PcUi_LineCenteredLabel(font, value, 618, rect.y + 15, 800, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        PcUi_LineCenteredLabel(font, unavailable ? "In game" : value, 618, rect.y + 15, 800,
+                               unavailable ? PC_UI_DISABLED : PC_UI_WHITE, PC_UI_TEXT_LABEL);
     }
     if (bindings)
         PcUi_CenteredButtonLabel(font, ui.page ? "Previous bindings" : "More bindings", (PcUiRect){ 550, 576, 272, 40 },

@@ -98,5 +98,46 @@ int main(void) {
     CHECK(!pressed);
     CHECK(!PcUiInput_Read(&input, 0, &pressed, &action));
     puts("Menu input: owner/phase isolation, held-key edges and key bindings pass");
+    // A click on a row walks the game's cursor there with the game's own keys and then confirms. A stand-in list
+    // that reads a press when a key goes down, as the game's lists do, ends on the row, confirmed once.
+    PcUiWalk walk = { .target = 5 };
+    int cursor = 1, confirmed = 0;
+    Uint16 before = 0;
+    for (unsigned tick = 0; tick < 60; tick++) {
+        // The player's own keys are held back while the walk is under way
+        Uint16 given = PcUiWalk_Keys(&walk, cursor, PAD_BUTTON_B | PAD_KEY_UP, PAD_KEY_UP, PAD_KEY_DOWN);
+        Uint16 down = given & ~before;
+        before = given;
+        if (walk.target >= 0 || confirmed == 0)
+            CHECK(!(given & PAD_BUTTON_B) || walk.target < 0);
+        if (down & PAD_KEY_DOWN)
+            cursor++;
+        if (down & PAD_KEY_UP && walk.target >= 0)
+            cursor--;
+        if (down & PAD_BUTTON_A)
+            confirmed++;
+        if (walk.target < 0)
+            break;
+    }
+    CHECK(cursor == 5 && confirmed == 1 && walk.target < 0);
+    // Backwards too
+    walk = (PcUiWalk){ .target = 0 };
+    before = 0;
+    confirmed = 0;
+    for (unsigned tick = 0; tick < 60 && walk.target >= 0; tick++) {
+        Uint16 given = PcUiWalk_Keys(&walk, cursor, 0, PAD_KEY_UP, PAD_KEY_DOWN);
+        Uint16 down = given & ~before;
+        before = given;
+        cursor -= (down & PAD_KEY_UP) != 0;
+        confirmed += (down & PAD_BUTTON_A) != 0;
+    }
+    CHECK(cursor == 0 && confirmed == 1);
+    // A cursor that will not move is given up on, without a confirmation, and the keys are the player's again
+    walk = (PcUiWalk){ .target = 3 };
+    confirmed = 0;
+    for (unsigned tick = 0; tick < 200 && walk.target >= 0; tick++)
+        confirmed += (PcUiWalk_Keys(&walk, 0, 0, PAD_KEY_UP, PAD_KEY_DOWN) & PAD_BUTTON_A) != 0;
+    CHECK(walk.target < 0 && confirmed == 0);
+    CHECK(PcUiWalk_Keys(&walk, 0, PAD_BUTTON_B, PAD_KEY_UP, PAD_KEY_DOWN) == PAD_BUTTON_B);
     return 0;
 }

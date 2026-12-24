@@ -27,6 +27,12 @@ float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float ri
     return x;
 }
 
+float PcUiFrame_ButtonHint(Font *font, u16 button, const char *label, float right, float centerY) {
+    const char *key = PcSettings_KeyLabel(button);
+    float width = PcUi_RoleLabelWidth(font, key, PC_UI_TEXT_KEY_HINT) + 2 * PC_UI_SPACE_SM;
+    return PcUiFrame_KeyHint(font, key, label, right, centerY, SDL_max(width, (float)PC_UI_KEY_HEIGHT), button);
+}
+
 float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float centerY) {
     static const u16 buttons[] = { PAD_KEY_UP, PAD_KEY_DOWN, PAD_KEY_LEFT, PAD_KEY_RIGHT };
     // With the controller in use the four arrow keys give way to one picture of its D-pad

@@ -14,11 +14,15 @@
 #include "menu_ui.h"
 #include "naming_ui.h"
 #include "overlay_ui.h"
+#include "nitro/host_card.h"
 #include "nitro/os.h"
 #include "nnsys/g2d.h"
 #include "nnsys/g3d.h"
 #include "party_ui.h"
+#include "save.h"
+#include "save_ui.h"
 #include "settings.h"
+#include "start_ui.h"
 #include "system/gf_font.h"
 #include "system/printsys.h"
 #include "timing.h"
@@ -516,9 +520,17 @@ int main(int argc, char **argv) {
             return EXIT_FAILURE;
         sprite_archive = intro_path;
     }
+    // Closing the window is one request, which the game may ask about; without this SDL follows it with a second,
+    // to quit, which would answer the question before it was seen.
+    SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL initialization: %s\n", SDL_GetError());
         return EXIT_FAILURE;
+    }
+    if (boot) {
+        // The host's settings are in force from the first frame, whichever save is opened later.
+        char path[1024];
+        PcSettings_OpenHostFile(PcSave_HostFilePath(path, sizeof(path)) ? path : NULL);
     }
     PcVideo video;
     if (!PcVideo_Init(&video)) {
@@ -531,6 +543,12 @@ int main(int argc, char **argv) {
             PC_CANVAS_HEIGHT);
     int result = EXIT_FAILURE;
     PcPixel *pixels = NULL;
+    bool restart = false, screenshot_wanted = false;
+    const char *restart_entry = "--menu";
+    Uint64 stats_since = 0, stats_work = 0;
+    unsigned stats_frames = 0;
+    char restore_save[1024] = "";
+    unsigned restore_number = 0;
     if (boot && (!PcBoot_Start(data_root, entry) || !PcGxVideo_Init(&video))) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Boot initialization: %s", SDL_GetError());
         goto cleanup;
@@ -593,11 +611,43 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&event)) {
             PcSettings_InputEvent(&event);
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                // With a game in progress the player is asked first, if the settings say so; asked again, it closes
+                // Scripted runs have no one to answer, and are stopped by a signal
+                bool scripted = test_turbo || SDL_getenv("POKEBW2_TEST_OFFSCREEN");
+                // A save being written is never cut short: the request is dropped, and can be made again after
+                if (boot && PcSaveUi_IsActive() && !scripted)
+                    continue;
+                if (boot && PcBoot_InGame() && PcSettings_Get()->quitConfirm && !PcOverlayUi_Leaving() && !scripted) {
+                    PcOverlayUi_AskLeave();
+                    continue;
+                }
                 running = false;
                 break;
             }
+            // The host's own keys, which no game button can be bound over: the field's bar, the frame rate, leaving,
+            // and a screenshot
+            if (boot && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !PcSettings_Key(event.key.scancode)) {
+                SDL_Scancode key = event.key.scancode;
+                if (key == SDL_SCANCODE_F2)
+                    PcOverlayUi_ToggleBar();
+                else if (key == SDL_SCANCODE_F3)
+                    PcOverlayUi_ToggleFrameStats();
+                else if (key == SDL_SCANCODE_F10 && PcBoot_InGame() && !PcSaveUi_IsActive())
+                    PcOverlayUi_AskLeave();
+                else if (key == SDL_SCANCODE_F12)
+                    screenshot_wanted = true;
+                if (key == SDL_SCANCODE_F2 || key == SDL_SCANCODE_F3 || key == SDL_SCANCODE_F10 ||
+                    key == SDL_SCANCODE_F12)
+                    continue;
+            }
+            // The question before leaving is over everything: no screen under it sees a key, a click or typed text
+            if (boot && PcOverlayUi_Leaving()) {
+                PcOverlayUi_HandleEvent(&video, &event);
+                continue;
+            }
             if (PcBattleUi_HandleEvent(&video, &event) || PcXtransceiverUi_HandleEvent(&video, &event) ||
                 PcNamingUi_HandleEvent(&video, &event) || PcOverlayUi_HandleEvent(&video, &event) ||
+                (boot && PcStartUi_HandleEvent(&video, &event)) ||
                 PcMenuUi_HandleEvent(&video, &event) ||
                 PcPartyUi_HandleEvent(&video, &event) || PcDexUi_HandleEvent(&video, &event) ||
                 (boot && PcBoot_HandleEvent(&event)))
@@ -608,6 +658,21 @@ int main(int argc, char **argv) {
                 } else if (event.key.scancode == SDL_SCANCODE_TAB) {
                     panel = !panel;
                 }
+            }
+        }
+        if (boot && PcStartUi_ExitRequested())
+            running = false;
+        if (boot && PcStartUi_RestartRequested(restore_save, &restore_number)) {
+            running = false;
+            restart = true;
+        }
+        if (boot) {
+            PcHostAnswer answer = PcOverlayUi_TakeAnswer();
+            if (answer != PC_HOST_STAY)
+                running = false;
+            if (answer == PC_HOST_TITLE) {
+                restart = true;
+                restart_entry = "--title";
             }
         }
         if (!running) {
@@ -621,13 +686,22 @@ int main(int argc, char **argv) {
             DrawDiagnostic(pixels, panel, pointer, canvas_x, canvas_y);
         bool presented;
         unsigned updates = PcGameClock_Advance(&game_clock, SDL_GetTicksNS());
-        // Holding Space runs the game at twice its speed, or four times with Left Shift, unless Space is a game key.
+        // Holding Space runs the game at the speed the settings give, twice as fast by default, or at twice that
+        // with Left Shift, unless Space is a game key.
         const bool *held = SDL_GetKeyboardState(NULL);
+        const PcSettings *host = PcSettings_Get();
         unsigned speed = boot && held[SDL_SCANCODE_SPACE] && !PcSettings_Key(SDL_SCANCODE_SPACE)
-                             ? (held[SDL_SCANCODE_LSHIFT] ? 4 : 2)
+                             ? host->fastForward * (held[SDL_SCANCODE_LSHIFT] ? 2u : 1u)
                              : 1;
         PcAudio_SetSpeed(speed);
         updates *= speed;
+        // Out of focus the game falls silent or stands still, as the settings ask. Scripted runs have no focus.
+        bool unfocused = boot && !test_turbo && !SDL_getenv("POKEBW2_TEST_OFFSCREEN") &&
+                         !(SDL_GetWindowFlags(video.window) & SDL_WINDOW_INPUT_FOCUS);
+        if (boot)
+            PcAudio_SetMuted(unfocused && (host->muteUnfocused || host->pauseUnfocused));
+        if (unfocused && host->pauseUnfocused)
+            updates = 0;
         // Test aid: POKEBW2_TEST_TURBO=N runs N game ticks per presented frame, as fast as the host presents.
         if (test_turbo)
             updates = test_turbo;
@@ -659,6 +733,25 @@ int main(int argc, char **argv) {
         }
         if (presented) {
             frames++;
+            // The frame rate over the last half second, and how long a frame took to make
+            stats_frames++;
+            stats_work += SDL_GetTicksNS() - frameStart;
+            if (frameStart - stats_since >= SDL_NS_PER_SECOND / 2) {
+                if (stats_since)
+                    PcOverlayUi_SetFrameStats(stats_frames * (float)SDL_NS_PER_SECOND / (frameStart - stats_since),
+                                              stats_work / 1000000.0f / stats_frames);
+                stats_since = frameStart;
+                stats_frames = 0;
+                stats_work = 0;
+            }
+            if (screenshot_wanted) {
+                char shot[1024];
+                screenshot_wanted = false;
+                if (PcSave_ScreenshotPath(shot, sizeof(shot)) && PcGxVideo_Screenshot(&video, shot))
+                    SDL_Log("Screenshot saved to %s", shot);
+                else
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Screenshot: %s", SDL_GetError());
+            }
             // Test aid: POKEBW2_TEST_SHOTS=PREFIX:N saves PREFIX<tick>.bmp every N game ticks.
             if (test_shot_every && game_frames / test_shot_every > test_shot_last) {
                 char shot[1024];
@@ -736,6 +829,23 @@ cleanup:
     PcVideo_Destroy(&video);
     PcFs_Shutdown();
     PcHeap_Shutdown();
+    if (restart) {
+        // A copy of the save goes back only now, with the save closed, and the game starts again at its menu
+        if (restore_number && !PcCard_RestoreBackup(restore_save, restore_number))
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Putting back copy %u of %s: %s", restore_number, restore_save,
+                         SDL_GetError());
+        const char **arguments = SDL_calloc((size_t)argc + 1, sizeof(*arguments));
+        for (int i = 0; arguments && i < argc; i++) {
+            bool entry = !strcmp(argv[i], "--boot") || !strcmp(argv[i], "--title") || !strcmp(argv[i], "--new-game");
+            arguments[i] = entry || !strcmp(argv[i], "--menu") ? restart_entry : argv[i];
+        }
+        SDL_Process *process = arguments ? SDL_CreateProcess(arguments, false) : NULL;
+        if (!process)
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Starting the game again: %s", SDL_GetError());
+        else
+            SDL_DestroyProcess(process);
+        SDL_free(arguments);
+    }
     SDL_Quit();
     return result;
 }

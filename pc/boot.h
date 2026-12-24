@@ -12,4 +12,6 @@ bool PcBoot_HandleEvent(const SDL_Event *event);
 // touch panel.
 void PcBoot_Tap(unsigned x, unsigned y);
 void PcBoot_Stop(void);
+// Whether a game is in progress, with something to lose by leaving it
+bool PcBoot_InGame(void);
 #endif

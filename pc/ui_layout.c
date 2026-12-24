@@ -5,6 +5,10 @@ PcUiRect PcUi_RowRect(PcUiRect first, float stride, unsigned row) {
     return first;
 }
 
+PcUiShape PcUi_CutShape(PcUiRect rect, float cut) {
+    return (PcUiShape){ .rect = rect, .topLeft = cut, .bottomRight = cut };
+}
+
 bool PcUi_Contains(PcUiShape shape, float x, float y) {
     float left = x - shape.rect.x, top = y - shape.rect.y;
     float right = shape.rect.width - left, bottom = shape.rect.height - top;

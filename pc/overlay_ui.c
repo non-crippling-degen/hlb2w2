@@ -2,7 +2,13 @@
 #include "app/psel.h"
 #include "field/field.h"
 #include "field/field_menu.h"
+#include "constants/arc.h"
+#include "constants/text_banks.h"
 #include "field/field_msgbg.h"
+#include "field/player_state.h"
+#include "field/zone.h"
+#include "gfl/msg.h"
+#include "system/wipe.h"
 #include "field/scrcmd_shop.h"
 #include "field/subscreen.h"
 #include "gfl/key.h"
@@ -11,6 +17,7 @@
 #include "gx_backend.h"
 #include "party_view.h"
 #include "settings.h"
+#include "start_ui.h"
 #include "system/game_data.h"
 #include "ui_frame.h"
 #include "system/app_taskmenu.h"
@@ -21,7 +28,16 @@
 #include "ui_draw.h"
 #include "ui_widgets.h"
 
-typedef enum { LAYER_NONE, LAYER_FIELD_MENU, LAYER_STARTER, LAYER_CGEAR, LAYER_CHOICE, LAYER_SHOP } Overlay;
+typedef enum {
+    LAYER_NONE,
+    LAYER_FIELD_MENU,
+    LAYER_STARTER,
+    LAYER_CGEAR,
+    LAYER_CHOICE,
+    LAYER_SHOP,
+    LAYER_BAR,
+    LAYER_LEAVE
+} Overlay;
 static Uint16 pendingKeys;
 static int pendingRow = -1;
 static bool cgearOpen;
@@ -31,6 +47,30 @@ static bool choiceShown;
 // The shop's menu, read once a tick
 static ShopNativeState shop;
 static bool shopOpen;
+// The field's bar, hidden for the session by the host's key, and the place it names
+static bool barHidden;
+static u16 barPlace[64];
+static u32 barZone = 0xffffffff;
+// The frame-rate display and the question before leaving
+static bool statsToggled;
+static float statsRate, statsTime;
+static bool leaving;
+static unsigned leaveCursor;
+static PcHostAnswer leaveAnswer;
+static Uint16 leavePrevious;
+enum { LEAVE_STAY, LEAVE_TITLE, LEAVE_QUIT, LEAVE_ANSWERS };
+
+// The bar shows while the player walks about: not in a script, a conversation or a cutscene, which run as events,
+// and not while the place's own banner is up.
+static bool BarShown(void) {
+    if (barHidden || !PcSettings_Get()->hud || GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem)
+        return false;
+    Field *field = GSYS_GetField(g_GameSystem);
+    int wipe;
+    float progress;
+    return field && Field_CheckMapLoadFinished(field) && !GSYS_CheckNowEvent(g_GameSystem) &&
+           !FieldPlaceName_IsNativeActive(Field_GetPlaceName(field)) && !GFL_WipeGetHostState(&wipe, &progress);
+}
 
 bool PcOverlayUi_CGearRunning(void) {
     if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || FieldMenu_IsOpenNative())
@@ -54,6 +94,8 @@ static Overlay Current(void) {
         return LAYER_SHOP;
     if (process == &FIELDMAP_PROC_FUNCS && choiceShown)
         return LAYER_CHOICE;
+    if (BarShown())
+        return LAYER_BAR;
     return LAYER_NONE;
 }
 
@@ -121,7 +163,75 @@ static Uint16 StarterKeys(Uint16 keys) {
     return keys & ~(PAD_KEY_UP | PAD_KEY_DOWN);
 }
 
+// A click on a row of the shop's list, or on one of its answers, walks the game's own cursor there and confirms.
+static Uint16 ShopKeys(Uint16 keys) {
+    static PcUiWalk walk = { .target = -1 };
+    // Nothing to walk to while an amount is chosen or a message is up
+    if (shop.choosing || (shop.message && !shop.asking))
+        pendingRow = -1;
+    if (pendingRow >= 0 && walk.target != pendingRow)
+        walk = (PcUiWalk){ .target = pendingRow };
+    if (pendingRow < 0)
+        walk.target = -1;
+    keys = PcUiWalk_Keys(&walk, shop.asking ? shop.answer : shop.top + shop.row, keys, PAD_KEY_UP, PAD_KEY_DOWN);
+    if (walk.target < 0)
+        pendingRow = -1;
+    return keys;
+}
+
+void PcOverlayUi_ToggleBar(void) {
+    barHidden = !barHidden;
+}
+void PcOverlayUi_SetFrameStats(float framesPerSecond, float milliseconds) {
+    statsRate = framesPerSecond;
+    statsTime = milliseconds;
+}
+void PcOverlayUi_ToggleFrameStats(void) {
+    statsToggled = !statsToggled;
+}
+void PcOverlayUi_AskLeave(void) {
+    // Asked a second time, the window's close button is the answer
+    if (leaving)
+        leaveAnswer = PC_HOST_QUIT;
+    leaving = true;
+    // Nothing clicked or pressed before the question was asked is an answer to it
+    pendingRow = -1;
+    pendingKeys = 0;
+    leaveCursor = LEAVE_STAY;
+    leavePrevious = 0xffff;
+}
+bool PcOverlayUi_Leaving(void) {
+    return leaving;
+}
+PcHostAnswer PcOverlayUi_TakeAnswer(void) {
+    PcHostAnswer answer = leaveAnswer;
+    leaveAnswer = PC_HOST_STAY;
+    return answer;
+}
+static void AnswerLeave(unsigned answer) {
+    leaving = false;
+    leaveAnswer = answer == LEAVE_QUIT ? PC_HOST_QUIT : answer == LEAVE_TITLE ? PC_HOST_TITLE : PC_HOST_STAY;
+}
+
 Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
+    if (leaving) {
+        // The question takes every key, and the game sees none of them
+        Uint16 pressed = (keys | pendingKeys) & ~leavePrevious;
+        leavePrevious = keys;
+        pendingKeys = 0;
+        if (pressed & PAD_KEY_LEFT)
+            leaveCursor = (leaveCursor + LEAVE_ANSWERS - 1) % LEAVE_ANSWERS;
+        if (pressed & PAD_KEY_RIGHT)
+            leaveCursor = (leaveCursor + 1) % LEAVE_ANSWERS;
+        if (pressed & PAD_BUTTON_B)
+            AnswerLeave(LEAVE_STAY);
+        else if (pressed & PAD_BUTTON_A)
+            AnswerLeave(leaveCursor);
+        else if (pendingRow >= 0)
+            AnswerLeave((unsigned)pendingRow);
+        pendingRow = -1;
+        return 0;
+    }
     Overlay overlay = Current();
     if (overlay == LAYER_FIELD_MENU) {
         keys |= pendingKeys;
@@ -137,6 +247,12 @@ Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
     }
     keys |= pendingKeys;
     pendingKeys = 0;
+    if (overlay == LAYER_SHOP)
+        return ShopKeys(keys);
+    if (overlay == LAYER_BAR) {
+        pendingRow = -1;
+        return keys;
+    }
     if (pendingRow >= 0) {
         const u16 *text;
         Font *font;
@@ -158,20 +274,45 @@ bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             cgearOpen = !cgearOpen;
         return true;
     }
+    if (leaving) {
+        if (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN || event->button.button != SDL_BUTTON_LEFT)
+            return event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_WHEEL;
+        PcUiAction answer = PcUi_PointerAction(video, event, &pendingRow, LAYER_LEAVE);
+        if (answer.kind == PC_UI_ACTION_ROW)
+            pendingRow = answer.value;
+        return true;
+    }
     Overlay overlay = Current();
+    // The wheel moves the cursor of a list and changes an amount, as the arrows do
+    if (event->type == SDL_EVENT_MOUSE_WHEEL && (overlay == LAYER_SHOP || overlay == LAYER_CHOICE)) {
+        pendingKeys |= PcUi_EventKey(event);
+        return true;
+    }
     if (overlay == LAYER_NONE || event->type != SDL_EVENT_MOUSE_BUTTON_DOWN ||
         event->button.button != SDL_BUTTON_LEFT)
         return false;
     PcUiAction action = PcUi_PointerAction(video, event, &pendingRow, overlay);
+    if (overlay == LAYER_BAR) {
+        // Only the bar's own hints take a click: the rest of the screen is the field's
+        if (action.kind == PC_UI_ACTION_KEY)
+            pendingKeys |= action.value;
+        return action.kind == PC_UI_ACTION_KEY;
+    }
     if (overlay == LAYER_CGEAR) {
         if (action.kind == PC_UI_ACTION_CUSTOM)
             cgearOpen = false;
         return action.kind == PC_UI_ACTION_CUSTOM;
     }
+    if (overlay == LAYER_FIELD_MENU && action.kind == PC_UI_ACTION_CUSTOM) {
+        PcOverlayUi_AskLeave();
+        return true;
+    }
     if (action.kind == PC_UI_ACTION_ROW)
         pendingRow = action.value;
     else if (action.kind == PC_UI_ACTION_KEY)
         pendingKeys |= action.value;
+    else if (overlay == LAYER_SHOP && shop.message && !shop.asking && !shop.choosing)
+        pendingKeys |= PAD_BUTTON_A; // a click anywhere reads on, as it does for any message
     return true;
 }
 
@@ -225,8 +366,12 @@ static void DrawFieldMenu(void) {
         y += 98;
     }
     float right = PcUiFrame_DirectionHint(menu.font, "Move", 440, 699) - PC_UI_KEY_GROUP_GAP;
-    right = PcUiFrame_KeyHint(menu.font, "Z", "Open", right, 699, 28, PAD_BUTTON_A) - PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_KeyHint(menu.font, "X", "Close", right, 699, 28, PAD_BUTTON_B);
+    right = PcUiFrame_ButtonHint(menu.font, PAD_BUTTON_A, "Open", right, 699) - PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_ButtonHint(menu.font, PAD_BUTTON_B, "Close", right, 699);
+    // Leaving for the title screen, or leaving altogether, is asked about first
+    float leave = PcUiFrame_KeyHint(menu.font, "F10", "Title screen / Quit", 1252, 699, 44, 0);
+    PcUi_Control((PcUiShape){ .rect = { leave, 685, 1252 - leave, PC_UI_KEY_HEIGHT } },
+                 (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
 }
 
 // The game's own shop windows and sprites are left out of the picture while this draws the shop.
@@ -255,7 +400,10 @@ static void DrawShop(void) {
         u32 entry = shop.top + i;
         bool selected = entry == cursor, cancel = entry == (u32)shop.count - 1;
         PcUiRect rect = { 796, 40 + i * 64.0f, 460, 60 };
-        PcMenuSkin_Add(PC_BATTLE_MOVE, rect.x, rect.y, rect.width, rect.height, selected);
+        // A row takes clicks only while the list is being browsed
+        bool browsing = !shop.message && !shop.choosing && !shop.asking;
+        PcUi_SkinControl(PC_BATTLE_MOVE, rect, selected,
+                         (PcUiAction){ browsing ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)entry });
         PcUi_RoleText(font, shop.labels[entry], rect.x + 20, rect.y + 14, rect.x + 330, rect.y + 52,
                       cancel ? PC_UI_MUTED : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         if (cancel)
@@ -264,10 +412,14 @@ static void DrawShop(void) {
         PcUi_RightLabel(font, text, rect.x + 330, rect.y + 14, rect.x + 440, rect.y + 52,
                         shop.prices[entry] > shop.balance ? PC_UI_DANGER : PC_UI_WHITE, PC_UI_TEXT_VALUE);
     }
-    if (shop.top)
+    if (shop.top) {
         PcUi_RoleCenteredLabel(font, "▲", 796, 14, 1256, 40, PC_UI_CYAN, PC_UI_TEXT_LABEL);
-    if (shop.top + 7 < shop.count)
+        PcUi_Control((PcUiShape){ .rect = { 796, 10, 460, 30 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_UP });
+    }
+    if (shop.top + 7 < shop.count) {
         PcUi_RoleCenteredLabel(font, "▼", 796, 486, 1256, 512, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUi_Control((PcUiShape){ .rect = { 796, 484, 460, 30 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
+    }
 
     PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 1);
     u32 item = shop.message ? shop.item : cursor < (u32)shop.count - 1 ? shop.items[cursor] : 0;
@@ -292,15 +444,90 @@ static void DrawShop(void) {
     } else if (shop.asking) {
         static const char *const answers[] = { "Yes", "No" };
         for (u32 i = 0; i < 2; i++) {
-            PcMenuSkin_Add(PC_BATTLE_ACTION, 848, 582 + i * 46, 400, 42, shop.answer == i ? 1 : 4);
+            PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ 848, 582 + i * 46, 400, 42 }, shop.answer == i ? 1 : 4,
+                             (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
             PcUi_RoleCenteredLabel(font, answers[i], 870, 588 + i * 46, 1226, 622 + i * 46,
                                    shop.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
-    float right = PcUiFrame_KeyHint(font, "Esc", "Back", 1252, 701, 42, PAD_BUTTON_B) - PC_UI_KEY_GROUP_GAP;
-    right = PcUiFrame_KeyHint(font, "Enter", shop.choosing ? "Buy" : "Select", right, 701, 54, PAD_BUTTON_A) -
+    float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_B, "Back", 1252, 701) - PC_UI_KEY_GROUP_GAP;
+    right = PcUiFrame_ButtonHint(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", right, 701) -
             PC_UI_KEY_GROUP_GAP;
     PcUiFrame_DirectionHint(font, shop.choosing ? "Amount" : "Browse", right, 701);
+}
+
+// A slim bar along the top of the field: where the player is, the time, and the keys of the two things the lower
+// screen was for. Nothing the port cannot do is shown on it.
+static void DrawBar(void) {
+    FieldMsgBG *printer = Field_GetMsgBGSys(GSYS_GetField(g_GameSystem));
+    Font *font = printer ? MsgBGPrinter_GetFont(printer) : NULL;
+    if (!font)
+        return;
+    u32 zone = PlayerState_GetZoneID(GSYS_GetPlayerState(g_GameSystem));
+    if (zone != barZone) {
+        barZone = zone;
+        barPlace[0] = 0xffff;
+        // Join Avenue's name is the player's own, kept elsewhere; the bar leaves it out
+        if (!IsZoneJoinAvenue((u16)zone) && !IsZoneJoinAvenueSubZone((u16)zone)) {
+            MsgData *names = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_PLACE_NAMES, HEAPID_USER);
+            GFL_MsgDataLoadRawStr(names, ZoneData_GetPlaceNameID((u16)zone), barPlace, SDL_arraysize(barPlace));
+            GFL_MsgDataFree(names);
+        }
+    }
+    RTCDate date;
+    RTCTime time;
+    char clock[16];
+    RTC_GetCachedDateTime(&date, &time);
+    SDL_snprintf(clock, sizeof(clock), "%02u:%02u", time.hour, time.minute);
+    bool contrast = PcSettings_Get()->highContrast != 0;
+    PcUi_Fill(0, 0, PC_UI_WIDTH, 38, -0.40f, PC_UI_PANEL, contrast ? 1 : 0.78f);
+    PcUi_Fill(0, 38, PC_UI_WIDTH, 2, -0.40f, PC_UI_PANEL_LINE, 1);
+    // The pointer of the port's headings, cut in steps
+    for (unsigned i = 0; i < 4; i++)
+        PcUi_Fill(16 + i * 3.0f, 9 + i * 3.0f, 3, 20 - i * 6.0f, -0.42f, PC_UI_ACCENT, 1);
+    PcUi_RoleText(font, barPlace, 40, 5, 520, 38, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    PcUi_CutPanel(576, 0, 128, 40, 8, PC_UI_PANEL_RAISED, 1, PC_UI_ACCENT, 2, -0.42f);
+    PcUi_RoleCenteredLabel(font, clock, 580, 5, 700, 38, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_X, "Menu", 1262, 19) - PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_ButtonHint(font, PAD_BUTTON_Y, "Item", right, 19);
+}
+
+void PcOverlayUi_DrawHost(void) {
+    bool stats = (PcSettings_Get()->showFps != 0) != statsToggled;
+    if (!stats && !leaving)
+        return;
+    // Whatever drew before this began the frame's text; the host's begins it only if nothing did
+    if (!PcUi_Started() && !PcUi_Begin())
+        return;
+    PcUi_FrontText(true);
+    Font *font = PcStartUi_HostFont();
+    if (stats) {
+        char text[48];
+        SDL_snprintf(text, sizeof(text), "%.0f FPS  %.1f ms", statsRate, statsTime);
+        PcUi_Solid(1084, 44, 186, 26, PC_UI_PANEL, 0.85f);
+        PcUi_Fill(1084, 44, 3, 26, -0.62f, PC_UI_ACCENT, 1);
+        PcUi_AlignedLabel(font, text, 1094, 47, 1264, 70, PC_UI_WHITE, 1.3f, PC_UI_FONT_BOLD, 0);
+    }
+    if (!leaving)
+        return;
+    static const char *const answers[LEAVE_ANSWERS] = { "STAY", "TITLE SCREEN", "QUIT" };
+    PcGx.battle_ui = true;
+    PcUi_BeginControls(&pendingRow, LAYER_LEAVE);
+    PcUi_Solid(0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0x000000, 0.62f);
+    // In front of everything, the text included, so these are drawn nearer than the text of what is underneath
+    PcUi_CutPanel(250, 232, 780, 256, PC_UI_CUT + 4, PC_UI_PANEL, 1, PC_UI_ACCENT, 4, -0.63f);
+    PcUi_AlignedLabel(font, "Leave the game?", 270, 258, 1010, 300, PC_UI_WHITE, 2.3f, PC_UI_FONT_BOLD, 0.5f);
+    PcUi_AlignedLabel(font, "Anything since the last save will be lost.", 270, 312, 1010, 342, PC_UI_MUTED, 1.6f,
+                      PC_UI_FONT_BOLD, 0.5f);
+    for (unsigned i = 0; i < LEAVE_ANSWERS; i++) {
+        PcUiRect rect = { 282 + i * 244.0f, 392, 228, 52 };
+        bool chosen = leaveCursor == i;
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
+                      1, chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, chosen ? 3 : 2, -0.65f);
+        PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
+        PcUi_AlignedLabel(font, answers[i], rect.x + 8, rect.y + 13, rect.x + rect.width - 8, rect.y + rect.height,
+                          PC_UI_WHITE, 1.9f, PC_UI_FONT_BOLD, 0.5f);
+    }
 }
 
 bool PcOverlayUi_HasStarterPrompt(void) {
@@ -381,7 +608,11 @@ bool PcOverlayUi_Draw(void) {
         DrawCGear();
     else if (overlay == LAYER_SHOP)
         DrawShop();
-    else {
+    else if (overlay == LAYER_BAR) {
+        DrawBar();
+        // The bar is only a strip of the field's own frame, which goes on being drawn as it was
+        return false;
+    } else {
         // The chosen row: a pale wash over it, which leaves its text dark, inside a strong line
         PcUiRect r = { choiceRow.x - 6, choiceRow.y - 4, choiceRow.width + 12, choiceRow.height + 10 };
         PcUi_Solid(r.x, r.y, r.width, r.height, 0x35c8ee, 0.28f);

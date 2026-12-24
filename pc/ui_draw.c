@@ -125,6 +125,9 @@ bool PcUi_LoadFonts(const char *basePath) {
     return true;
 }
 
+static bool started;
+// Text is drawn at one depth, in front of every panel; a panel over other text needs its own text nearer still
+static float textDepth = -0.6f;
 bool PcUi_Begin(void) {
     if (!PcUi_LoadFonts(SDL_GetBasePath()))
         return false;
@@ -133,7 +136,15 @@ bool PcUi_Begin(void) {
     SDL_memcpy(atlas, fontPixels, sizeof(fontPixels));
     atlas[255 * PC_UI_ATLAS_WIDTH + 255] = 0xffff;
     glyphFrame++;
+    started = true;
     return true;
+}
+bool PcUi_Started(void) {
+    return started;
+}
+void PcUi_NewFrame(void) {
+    started = false;
+    textDepth = -0.6f;
 }
 
 static u32 Glyph(Font *font, u16 code, PcUiFont style) {
@@ -286,6 +297,9 @@ static float Stretch(Font *font, PcUiFont style) {
     return !font && style == PC_UI_FONT_HEADING ? 0.8f : 1;
 }
 
+void PcUi_FrontText(bool front) {
+    textDepth = front ? -0.7f : -0.6f;
+}
 static void DrawGlyph(u32 glyph, PcUiFont style, float x, float y, float right, float bottom, u32 color, float scale) {
     float horizontal = scale * Stretch(glyphs[style][glyph].source, style);
     float left = glyphs[style][glyph].left;
@@ -294,7 +308,7 @@ static void DrawGlyph(u32 glyph, PcUiFont style, float x, float y, float right, 
     float height = SDL_min(16 * scale, bottom - y);
     if (width <= 0 || height <= 0)
         return;
-    PcUi_Quad(x, y, width, height, -0.6f, ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
+    PcUi_Quad(x, y, width, height, textDepth, ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
               (color & 255) / 255.0f, PcUi_FontTexture(), (glyph & 15) * 16 + (style ? 256 : 0) + left,
               (glyph >> 4) * 16 + (style == PC_UI_FONT_HEADING ? 128 : 0), width / horizontal, height / scale);
 }
@@ -513,4 +527,34 @@ void PcUi_Solid(float x, float y, float width, float height, u32 color, float al
               (color & 255) / 255.0f, PcUi_FontTexture(), 255, 255, 1, 1);
     for (u32 i = first; i < PcGx.vertex_count; i++)
         PcGx.vertices[i].color[3] = alpha;
+}
+
+void PcUi_Fill(float x, float y, float width, float height, float depth, u32 color, float alpha) {
+    u32 first = PcGx.vertex_count;
+    if (width <= 0 || height <= 0)
+        return;
+    PcUi_Quad(x, y, width, height, depth, ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
+              (color & 255) / 255.0f, PcUi_FontTexture(), 255, 255, 1, 1);
+    for (u32 i = first; i < PcGx.vertex_count; i++)
+        PcGx.vertices[i].color[3] = alpha;
+}
+
+// The cut corners as bands one step high: each band starts a step further in at the top left, and ends a step
+// further in at the bottom right.
+static void CutFill(float x, float y, float width, float height, float cut, float depth, u32 color, float alpha) {
+    const float step = 4;
+    cut = SDL_min(cut, SDL_min(width, height) / 2);
+    for (float row = 0; row < cut; row += step)
+        PcUi_Fill(x + cut - row, y + row, width - (cut - row), SDL_min(step, cut - row), depth, color, alpha);
+    PcUi_Fill(x, y + cut, width, height - 2 * cut, depth, color, alpha);
+    for (float row = 0; row < cut; row += step)
+        PcUi_Fill(x, y + height - cut + row, width - row - step, SDL_min(step, cut - row), depth, color, alpha);
+}
+
+void PcUi_CutPanel(float x, float y, float width, float height, float cut, u32 fill, float fillAlpha, u32 border,
+                   float borderWidth, float depth) {
+    if (borderWidth > 0)
+        CutFill(x, y, width, height, cut, depth, border, 1);
+    CutFill(x + borderWidth, y + borderWidth, width - 2 * borderWidth, height - 2 * borderWidth,
+            SDL_max(cut - borderWidth, 0), depth - 0.01f, fill, fillAlpha);
 }

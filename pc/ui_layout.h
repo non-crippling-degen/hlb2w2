@@ -37,6 +37,8 @@ typedef struct {
 } PcUiControls;
 
 PcUiRect PcUi_RowRect(PcUiRect first, float stride, unsigned row);
+// The outline of a panel cut at its top left and bottom right, as PcUi_CutPanel draws it
+PcUiShape PcUi_CutShape(PcUiRect rect, float cut);
 bool PcUi_Contains(PcUiShape shape, float x, float y);
 void PcUiControls_Begin(PcUiControls *controls, const void *owner, unsigned phase);
 bool PcUiControls_Add(PcUiControls *controls, PcUiShape shape, PcUiAction action);

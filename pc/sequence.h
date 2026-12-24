@@ -24,4 +24,9 @@ void PcSequence_Modulation(unsigned player, unsigned mask, int depth, int speed)
 bool PcSequence_ReplaceWave(PcSoundResource archive, unsigned index, PcSoundResource source, unsigned source_index);
 void PcSequence_ClearWaveReplacements(void);
 void PcSequence_Render(float *stereo, size_t frames);
+// The loudest sample the player has put out since this was last called for it. One past the last player stands for
+// the channels no player owns.
+float PcSequence_TakePeak(unsigned player);
+// The host's volume for a player, 0 to 1, on top of the game's own.
+void PcSequence_SetGain(unsigned player, float gain);
 #endif

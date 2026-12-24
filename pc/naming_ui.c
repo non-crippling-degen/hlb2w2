@@ -16,6 +16,10 @@ static int presses[32];
 static unsigned pressCount;
 static SDL_Window *typing;
 static int owner;
+// Arrows clicked in the footer, read once with the pad, and the name being entered: presses queued for one name are
+// never fed to the next
+static Uint16 clickedPad;
+static const void *session;
 
 bool PcNamingUi_IsActive(void) {
     NameEntryNativeState state;
@@ -65,12 +69,26 @@ bool PcNamingUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     PcUiAction action = PcUi_PointerAction(video, event, &owner, 0);
     if (action.kind == PC_UI_ACTION_CUSTOM)
         Press(action.value);
+    else if (action.kind == PC_UI_ACTION_KEY) {
+        // The footer's hints are the pad's buttons: each does here what the button does
+        if (action.value == PAD_BUTTON_START)
+            Press(PRESS_KIND + NAME_ENTRY_KEY_OK);
+        else if (action.value == PAD_BUTTON_B)
+            Press(PRESS_KIND + NAME_ENTRY_KEY_BACKSPACE);
+        else if (action.value == PAD_BUTTON_SELECT && !state.locked)
+            Press(PRESS_KIND + NAME_ENTRY_KEY_TYPE + (int)((state.keyboard + 1) % 4));
+        else if (action.value == PAD_BUTTON_A)
+            Press((int)state.cursorY * 32 + (int)state.cursorX);
+        else
+            clickedPad |= (Uint16)action.value & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
+    }
     return true;
 }
 
 Uint16 PcNamingUi_Pad(void) {
     const bool *held = SDL_GetKeyboardState(NULL);
-    Uint16 pad = PcSettings_MenuGamepad();
+    Uint16 pad = PcSettings_MenuGamepad() | clickedPad;
+    clickedPad = 0;
     if (held[SDL_SCANCODE_UP])
         pad |= PAD_KEY_UP;
     if (held[SDL_SCANCODE_DOWN])
@@ -90,9 +108,13 @@ static void Feed(const NameEntryNativeState *state) {
     SDL_memmove(presses, presses + 1, --pressCount * sizeof(presses[0]));
     if (press >= PRESS_CHAR)
         NameEntry_PressNativeChar((u16)(press - PRESS_CHAR));
-    else if (press >= PRESS_KIND)
+    else if (press >= PRESS_KIND) {
         NameEntry_PressNativeKind(press - PRESS_KIND);
-    else
+        // The keys change under a new page and the name is over after OK: what was queued behind either was aimed
+        // at keys that are no longer there
+        if (press - PRESS_KIND != NAME_ENTRY_KEY_BACKSPACE)
+            pressCount = 0;
+    } else
         NameEntry_PressNativeKey(press % 32, press / 32);
 }
 
@@ -120,7 +142,14 @@ bool PcNamingUi_Draw(void) {
             SDL_StopTextInput(typing);
         typing = NULL;
         pressCount = 0;
+        clickedPad = 0;
+        session = NULL;
         return false;
+    }
+    if (session != state.param) {
+        session = state.param;
+        pressCount = 0;
+        clickedPad = 0;
     }
     if (!PcUi_Begin())
         return false;
@@ -213,7 +242,10 @@ bool PcNamingUi_Draw(void) {
                              (rect[3] - rect[1]) * area.height / (high[1] - low[1]) - 4 };
             bool blank = c == 0 || c == ' ' || c == 0x3000 || c == 0xffff;
             u16 text[2] = { c, 0xffff };
-            Key(font, NULL, blank ? NULL : text, key, at ? 1 : blank ? 2 : 0, y * 32 + column, PC_UI_TEXT_CARD_TITLE);
+            // A place without a character is no key, and shows only while the cursor passes over it
+            if (blank && !at)
+                continue;
+            Key(font, NULL, blank ? NULL : text, key, blank ? 2 : at, y * 32 + column, PC_UI_TEXT_CARD_TITLE);
         }
     }
     for (int i = 0; i < 4; i++)

@@ -1,20 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
  <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#020305"/><stop offset=".55" stop-color="#070a10"/><stop offset="1" stop-color="#0c1018"/></linearGradient>
+  <linearGradient id="fade" x2="0" y2="1"><stop stop-color="#0c1018" stop-opacity="1"/><stop offset="1" stop-color="#0c1018" stop-opacity="0"/></linearGradient>
   <pattern id="cells" patternUnits="userSpaceOnUse" width="42" height="24">
-   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="#3fd0ee" fill="none"/>
+   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="#8fa3b8" fill="none"/>
   </pattern>
  </defs>
- <path fill="#05070b" d="M0 0H640V360H0Z"/>
- <path fill="url(#cells)" opacity=".05" d="M0 0H640V340H0Z"/>
- <path fill="#0b1620" opacity=".8" d="M380 0H640V190Z"/>
- <path fill="#0b1620" opacity=".6" d="M0 180L210 340H0Z"/>
- <path fill="#17c6e6" opacity=".06" d="M300 340L420 0H452L332 340Z"/>
- <path fill="#17c6e6" opacity=".04" d="M344 340L464 0H476L356 340Z"/>
- <path fill="#111317" d="M0 22H300L286 54H0Z"/>
- <path fill="#17c6e6" d="M0 54H286L285 56H0Z"/>
- <path fill="#17c6e6" d="M20 31L28 38L20 45Z"/>
- <path fill="#17c6e6" opacity=".35" d="M292 22H300L286 54H278Z"/>
- <path fill="#0d0f13" d="M0 340H640V360H0Z"/>
+ <path fill="url(#sky)" d="M0 0H640V360H0Z"/>
+ <!-- A checkerboard floor going back to the horizon: each row nearer is taller, each column spreads from the centre -->
+ <g fill="#141922">
+  <path d="M0 188H640V190H0Z" opacity=".6"/>
+  <path d="M293 190H320L320 198H288Z M347 190H374L384 198H352Z M239 190H266L256 198H224Z M401 190H428L448 198H416Z M185 190H212L192 198H160Z M455 190H482L512 198H480Z M131 190H158L128 198H96Z M509 190H536L576 198H544Z M77 190H104L64 198H32Z M563 190H590L640 198H608Z"/>
+  <path d="M320 198H352L360 212H320Z M256 198H288L280 212H240Z M384 198H416L440 212H400Z M192 198H224L200 212H160Z M448 198H480L520 212H480Z M128 198H160L120 212H80Z M512 198H544L600 212H560Z M64 198H96L40 212H0Z M576 198H608L640 207V212Z"/>
+  <path d="M280 212H320L320 234H268Z M360 212H400L424 234H372Z M200 212H240L216 234H164Z M440 212H480L528 234H476Z M120 212H160L112 234H60Z M520 212H560L632 234H580Z M40 212H80L8 234H0Z M600 212H640V234Z"/>
+  <path d="M320 234H372L390 270H320Z M216 234H268L250 270H180Z M424 234H476L530 270H460Z M112 234H164L110 270H40Z M528 234H580L640 264V270H600Z M8 234H60L0 266Z"/>
+  <path d="M250 270H320L320 340H216Z M390 270H460L528 340H424Z M110 270H180L112 340H8Z M530 270H600L640 300V340H632Z M0 270H40L0 310Z"/>
+ </g>
+ <path fill="url(#fade)" d="M0 186H640V250H0Z" opacity=".85"/>
+ <!-- Crystalline facets, as of ice seen through dark glass -->
+ <path fill="#101622" opacity=".9" d="M420 0H640V150L540 60Z"/>
+ <path fill="#161e2c" opacity=".7" d="M540 60L640 150V40Z"/>
+ <path fill="#0d121b" opacity=".9" d="M0 0H150L60 70L0 120Z"/>
+ <path fill="#141b28" opacity=".6" d="M150 0H210L60 70Z"/>
+ <path fill="#8fa3b8" opacity=".05" d="M330 186L420 0H450L352 186Z"/>
+ <path fill="#8fa3b8" opacity=".03" d="M366 186L462 0H472L376 186Z"/>
+ <path fill="url(#cells)" opacity=".045" d="M0 0H640V186H0Z"/>
+ <!-- The foot of the screen, where the key hints sit -->
+ <path fill="#07090d" d="M0 340H640V360H0Z"/>
  <path fill="#3b3f47" d="M0 340H640V341H0Z"/>
- <path fill="#17c6e6" d="M0 340H92L91 341H0Z"/>
 </svg>

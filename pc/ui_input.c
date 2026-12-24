@@ -127,3 +127,29 @@ Uint16 PcUiInput_Read(PcUiInput *input, Uint16 keys, Uint16 *pressed, PcUiAction
     input->action = (PcUiAction){ 0 };
     return keys;
 }
+
+Uint16 PcUiWalk_Keys(PcUiWalk *walk, int cursor, Uint16 keys, Uint16 back, Uint16 forward) {
+    if (walk->target < 0) {
+        walk->phase = walk->waited = 0;
+        return keys;
+    }
+    // A cursor that will not move is let be
+    if (walk->waited > 40) {
+        walk->target = -1;
+        return keys;
+    }
+    keys &= ~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT | PAD_BUTTON_A | PAD_BUTTON_B);
+    // Each step is a press held for two ticks and let go for two, which the game reads once whether it looks every
+    // tick or every other.
+    if (cursor == walk->target) {
+        if (walk->phase % 4 >= 2) {
+            walk->phase++;
+            return keys;
+        }
+        walk->target = -1;
+        return keys | PAD_BUTTON_A;
+    }
+    walk->waited = cursor == walk->from ? walk->waited + 1 : 0;
+    walk->from = cursor;
+    return walk->phase++ % 4 < 2 ? keys | (cursor < walk->target ? forward : back) : keys;
+}

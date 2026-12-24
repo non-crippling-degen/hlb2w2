@@ -3,6 +3,11 @@
 #include <stdio.h>
 
 int main(void) {
+    // A panel cut at two corners takes a click on its face and none in the corners cut away
+    PcUiShape cut = PcUi_CutShape((PcUiRect){ 100, 100, 200, 60 }, 12);
+    CHECK(PcUi_Contains(cut, 200, 130) && PcUi_Contains(cut, 113, 101) && PcUi_Contains(cut, 101, 113));
+    CHECK(!PcUi_Contains(cut, 101, 101) && !PcUi_Contains(cut, 299, 159) && PcUi_Contains(cut, 299, 101));
+    CHECK(PcUi_Contains(cut, 101, 159) && !PcUi_Contains(cut, 99, 130) && !PcUi_Contains(cut, 200, 160));
     PcUiControls controls = { 0 };
     int owner = 0, nextOwner = 0;
     PcUiControls_Begin(&controls, &owner, 1);

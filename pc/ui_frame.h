@@ -10,6 +10,8 @@ void PcUiFrame_Draw(Font *font, PcMenuSkinAsset body, const char *title, const c
 float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float right, float centerY, float keyWidth,
                         u16 button);
 
+// A hint for one of the game's buttons where the game itself reads the keys: it names the key the player bound to it.
+float PcUiFrame_ButtonHint(Font *font, u16 button, const char *label, float right, float centerY);
 float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float centerY);
 
 #endif

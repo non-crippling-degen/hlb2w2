@@ -21,6 +21,20 @@
         }                                                                                                              \
     } while (0)
 
+// The first byte of a file, or -1
+static int FirstByte(const char *path) {
+    size_t size;
+    u8 *data = SDL_LoadFile(path, &size);
+    int value = data && size ? data[0] : -1;
+    SDL_free(data);
+    return value;
+}
+static BOOL WriteFirstByte(const char *path, u8 value) {
+    BOOL written = PcCard_OpenBackup(path) && writeFlashWaitSuccess(0, &value, 1, NULL);
+    PcCard_CloseBackup();
+    return written;
+}
+
 static unsigned read_errors;
 static void ReadError(void) {
     read_errors++;
@@ -137,7 +151,50 @@ int main(void) {
     CHECK(!PcCard_OpenBackup(path));
     CHECK(unlink(path) == 0);
 #endif
+    // The save as it stood before each change is kept beside it, the newest first, five deep
+    char copies[PC_CARD_BACKUPS + 1][300];
+    for (unsigned i = 0; i <= PC_CARD_BACKUPS; i++) {
+        SDL_snprintf(copies[i], sizeof(copies[i]), "%s.bak%u", path, i + 1);
+        SDL_RemovePath(copies[i]);
+    }
+    char named[300];
+    CHECK(PcCard_BackupPath(path, 1, named, sizeof(named)) && SDL_strcmp(named, copies[0]) == 0);
+    CHECK(!PcCard_BackupPath(path, 0, named, sizeof(named)));
+    CHECK(!PcCard_BackupPath(path, PC_CARD_BACKUPS + 1, named, sizeof(named)));
+    CHECK(!PcCard_ValidImage(path));
+    // A save's first write has nothing to keep
+    CHECK(WriteFirstByte(path, 1) && FirstByte(path) == 1 && FirstByte(copies[0]) == -1);
+    CHECK(PcCard_ValidImage(path));
+    // Each later save keeps the one before it, and the sixth copy is never made
+    for (u8 value = 2; value <= 7; value++)
+        CHECK(WriteFirstByte(path, value));
+    CHECK(FirstByte(path) == 7 && FirstByte(copies[0]) == 6 && FirstByte(copies[4]) == 2);
+    CHECK(FirstByte(copies[PC_CARD_BACKUPS]) == -1);
+    // Writes that follow one another at once are one save, with one copy
+    CHECK(PcCard_OpenBackup(path));
+    u8 burst = 8;
+    CHECK(writeFlashWaitSuccess(0, &burst, 1, NULL));
+    burst = 9;
+    CHECK(writeFlashWaitSuccess(0, &burst, 1, NULL));
+    // An open save is not replaced under the game
+    CHECK(!PcCard_RestoreBackup(path, 1));
+    PcCard_CloseBackup();
+    CHECK(FirstByte(path) == 9 && FirstByte(copies[0]) == 7 && FirstByte(copies[1]) == 6);
+    // Putting a copy back keeps the save it replaces as the newest copy
+    CHECK(PcCard_RestoreBackup(path, 3) && FirstByte(path) == 5);
+    CHECK(FirstByte(copies[0]) == 9 && FirstByte(copies[1]) == 7 && FirstByte(copies[3]) == 5);
+    CHECK(PcCard_OpenBackup(path));
+    CHECK(readFlashWaitSuccess(0, restored, 1, ReadError) && restored[0] == 5);
+    PcCard_CloseBackup();
+    // A copy that is no save is refused, and the save stays as it is
+    SDL_IOStream *broken = SDL_IOFromFile(copies[1], "wb");
+    CHECK(broken && SDL_WriteIO(broken, source, 3) == 3 && SDL_CloseIO(broken));
+    CHECK(!PcCard_ValidImage(copies[1]) && !PcCard_RestoreBackup(path, 2) && FirstByte(path) == 5);
+    CHECK(!PcCard_RestoreBackup(path, 0) && !PcCard_RestoreBackup(path, PC_CARD_BACKUPS + 1));
+    for (unsigned i = 0; i <= PC_CARD_BACKUPS; i++)
+        SDL_RemovePath(copies[i]);
+    CHECK(SDL_RemovePath(path));
     SDL_Quit();
-    puts("Original backup callbacks, 64-bit buffers, persistence and save bounds passed");
+    puts("Original backup callbacks, 64-bit buffers, persistence, save bounds and kept copies passed");
     return EXIT_SUCCESS;
 }

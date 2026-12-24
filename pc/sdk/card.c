@@ -24,6 +24,9 @@ static CARDResult result;
 static bool lock_ids[LOCK_COUNT];
 static SDL_SpinLock lock_guard;
 static SDL_Mutex *backup_mutex;
+// When the save was last written to, to tell one save by the game from the next
+static Uint64 last_write;
+static bool written;
 
 static bool PathMissing(const char *path) {
 #ifdef _WIN32
@@ -86,10 +89,116 @@ static BOOL CreateBackup(void) {
     return backup_file != NULL;
 }
 
+BOOL PcCard_HasFile(void) {
+    return backup_file != NULL;
+}
+
+BOOL PcCard_BackupPath(const char *save, unsigned number, char *path, u32 size) {
+    return save && number >= 1 && number <= PC_CARD_BACKUPS &&
+           SDL_snprintf(path, size, "%s.bak%u", save, number) < (int)size;
+}
+
+BOOL PcCard_ValidImage(const char *path) {
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size < BACKUP_SIZE ||
+        info.size > BACKUP_SIZE + 544)
+        return FALSE;
+    SDL_IOStream *file = SDL_IOFromFile(path, "rb");
+    if (!file)
+        return FALSE;
+    // An erased image is no save
+    BOOL holds = FALSE;
+    u8 block[4096];
+    for (unsigned i = 0; i < BACKUP_SIZE / sizeof(block) && !holds; i++) {
+        if (SDL_ReadIO(file, block, sizeof(block)) != sizeof(block))
+            break;
+        for (unsigned j = 0; j < sizeof(block) && !holds; j++)
+            holds = block[j] != 0xff;
+    }
+    SDL_CloseIO(file);
+    return holds;
+}
+
+// The copies move down one place, the oldest drops off, and the file given becomes the newest. It is copied beside
+// its place and moved in, so a copy is whole or absent.
+static BOOL KeepCopy(const char *save, const char *source) {
+    char from[1024], to[1024];
+    if (!PcCard_BackupPath(save, 1, to, sizeof(to)) || SDL_snprintf(from, sizeof(from), "%s.tmp", to) >= (int)sizeof(from))
+        return FALSE;
+    if (!SDL_CopyFile(source, from))
+        return FALSE;
+    for (unsigned number = PC_CARD_BACKUPS; number > 1; number--) {
+        char older[1024], newer[1024];
+        PcCard_BackupPath(save, number, older, sizeof(older));
+        PcCard_BackupPath(save, number - 1, newer, sizeof(newer));
+        SDL_PathInfo info;
+        if (SDL_GetPathInfo(newer, &info) && !SDL_RenamePath(newer, older)) {
+            SDL_RemovePath(from);
+            return FALSE;
+        }
+    }
+    if (!SDL_RenamePath(from, to)) {
+        SDL_RemovePath(from);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL SameImage(const char *path, const u8 *image) {
+    size_t size;
+    u8 *data = SDL_LoadFile(path, &size);
+    BOOL same = data && size >= BACKUP_SIZE && SDL_memcmp(data, image, BACKUP_SIZE) == 0;
+    SDL_free(data);
+    return same;
+}
+
+// Before the game changes a save that holds something: keep it as it stands. A save is many writes close together,
+// so one that follows another within a few seconds belongs to the same save. Failing to keep a copy is reported and
+// does not stop the game saving.
+static void KeepBeforeWrite(void) {
+    Uint64 now = SDL_GetTicks();
+    bool sameSave = written && now - last_write < 5000;
+    last_write = now;
+    written = true;
+    if (sameSave || !backup_file)
+        return;
+    bool holds = false;
+    for (unsigned i = 0; i < BACKUP_SIZE && !holds; i++)
+        holds = backup[i] != 0xff;
+    char newest[1024];
+    if (!holds || !PcCard_BackupPath(backup_path, 1, newest, sizeof(newest)) || SameImage(newest, backup))
+        return;
+    if (!KeepCopy(backup_path, backup_path))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Keeping a copy of the save before writing: %s", SDL_GetError());
+}
+
+BOOL PcCard_RestoreBackup(const char *save, unsigned number) {
+    char chosen[1024], staged[1024];
+    if (backup_path)
+        return SDL_SetError("The save is open");
+    if (!PcCard_BackupPath(save, number, chosen, sizeof(chosen)) || !PcCard_ValidImage(chosen))
+        return SDL_SetError("That copy of the save cannot be used");
+    // The chosen copy is set aside first: keeping the present save moves every copy down a place
+    if (SDL_snprintf(staged, sizeof(staged), "%s.restore", save) >= (int)sizeof(staged) ||
+        !SDL_CopyFile(chosen, staged))
+        return FALSE;
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(save, &info) && PcCard_ValidImage(save) && !KeepCopy(save, save)) {
+        SDL_RemovePath(staged);
+        return FALSE;
+    }
+    if (!SDL_RenamePath(staged, save)) {
+        SDL_RemovePath(staged);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 BOOL PcCard_OpenBackup(const char *path) {
     SDL_PathInfo info;
     PcCard_CloseBackup();
     SDL_memset(backup, 0xff, sizeof(backup));
+    written = false;
     backup_path = SDL_strdup(path);
     backup_mutex = SDL_CreateMutex();
     if (!backup_path || !backup_mutex) {
@@ -167,6 +276,7 @@ BOOL CARDi_RequestStreamCommand(uptr src, uptr dest, u32 size, MIDmaCallback cal
             SDL_memcpy((void *)dest, backup + offset, size);
             result = CARD_RESULT_SUCCESS;
         } else if (request == CARD_REQ_WRITE_BACKUP && src) {
+            KeepBeforeWrite();
             // A short initial write must not leave a truncated save at the final path.
             if (!backup_file)
                 CreateBackup();

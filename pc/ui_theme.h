@@ -36,6 +36,17 @@ enum {
     PC_UI_KEY_GAP = PC_UI_SPACE_MD
 };
 #define PC_UI_DEFAULT_COLOR 0xffffffffu
+// Each version has its accent: electric blue and cyan for Black 2, warm orange and red for White 2. The port's own
+// panels are near-black for both.
+#ifdef WHITE2
+enum { PC_UI_ACCENT = 0xff8a2a, PC_UI_ACCENT_DEEP = 0xa3301c, PC_UI_ACCENT_PALE = 0xffd9a8 };
+#else
+enum { PC_UI_ACCENT = 0x21c8f0, PC_UI_ACCENT_DEEP = 0x0b5d86, PC_UI_ACCENT_PALE = 0xb6f2ff };
+#endif
+enum { PC_UI_PANEL = 0x0b0d12, PC_UI_PANEL_RAISED = 0x171a21, PC_UI_PANEL_LINE = 0x3a3f4a };
+// The corner cut of the port's panels, shared by their drawing and their hit tests, and how long its short
+// transitions take, in milliseconds
+enum { PC_UI_CUT = 12, PC_UI_TRANSITION_MS = 160 };
 
 typedef enum {
     PC_UI_TEXT_SCREEN_TITLE,

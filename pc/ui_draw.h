@@ -18,10 +18,22 @@ typedef enum { PC_UI_FONT_REGULAR, PC_UI_FONT_BOLD, PC_UI_FONT_HEADING, PC_UI_FO
 bool PcUi_LoadFonts(const char *basePath);
 void PcUi_Shutdown(void);
 bool PcUi_Begin(void);
+// Whether something has begun this frame's text and pictures already: beginning again would take them back
+bool PcUi_Started(void);
+void PcUi_NewFrame(void);
+// Text drawn from here on goes in front of panels as deep as -0.69, which cover the text drawn before: for a
+// question over a whole screen. Until the next frame, or until it is turned off.
+void PcUi_FrontText(bool front);
 u32 PcUi_FontTexture(void);
 void PcUi_Quad(float x, float y, float width, float height, float depth, float red, float green, float blue,
                u32 texture, float u, float v, float textureWidth, float textureHeight);
 void PcUi_Solid(float x, float y, float width, float height, u32 color, float alpha);
+// A flat rectangle at a depth of its own: behind the text at -0.40 and nearer at lower values.
+void PcUi_Fill(float x, float y, float width, float height, float depth, u32 color, float alpha);
+// A panel with its top left and bottom right corners cut away in steps of the canvas's pixels, the shape of the
+// port's controls: a border of the given width around a fill. PcUi_CutShape gives the same outline for hit tests.
+void PcUi_CutPanel(float x, float y, float width, float height, float cut, u32 fill, float fillAlpha, u32 border,
+                   float borderWidth, float depth);
 float PcUi_Text(Font *font, const u16 *text, float x, float y, float right, float bottom, u32 color, float scale,
                 PcUiFont style);
 // Fitted labels stay on one line; explicit newlines become spaces. The scale is an upper bound.
