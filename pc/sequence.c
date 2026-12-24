@@ -135,8 +135,15 @@ BOOL SND_NoteOn(SNDExChannel *channel, int key, int velocity, s32 length, const 
         }
         if (!Contains(wave, offset, 12))
             return FALSE;
-        SNDWaveParam shape;
-        SDL_memcpy(&shape, wave.data + offset, sizeof(shape));
+        // The file's twelve bytes, read one field at a time: the structure this build has is a wider one, which
+        // took the length for the loop's start and the first samples for the length.
+        const uint8_t *record = wave.data + offset;
+        SNDWaveParam shape = { .format = record[0],
+                               .loopflag = record[1],
+                               .rate = Read16(record + 2),
+                               .timer = Read16(record + 4),
+                               .loopstart = Read16(record + 6),
+                               .looplen = Read32(record + 8) };
         size_t bytes = ((size_t)shape.loopstart + shape.looplen) * 4;
         if (!Contains(wave, offset + 12, bytes) || shape.format > 2 || (shape.format == 2 && bytes < 4))
             return FALSE;
@@ -259,7 +266,7 @@ void PcSequence_Shutdown(void) {
     }
 }
 bool PcSequence_Start(unsigned player, PcSoundResource sequence, PcSoundResource bank, const PcSoundResource waves[4],
-                      unsigned volume, unsigned priority) {
+                      unsigned volume, unsigned priority, unsigned channels) {
     if (player >= SND_PLAYER_NUM || !Contains(sequence, 0, 28) || SDL_memcmp(sequence.data, "SSEQ", 4) ||
         !Contains(bank, 0, 60) || SDL_memcmp(bank.data, "SBNK", 4))
         return false;
@@ -270,6 +277,8 @@ bool PcSequence_Start(unsigned player, PcSoundResource sequence, PcSoundResource
     banks[player].file = bank;
     SDL_memcpy(banks[player].waves, waves, sizeof(banks[player].waves));
     SND_StartSeq7(player, sequence.data + offset, 0, &banks[player].header);
+    if (channels)
+        SND_SetTrackAllocatableChannel7(player, 0xffff, channels);
     SNDi_Work.player[player].volume = (u8)volume;
     SNDi_Work.player[player].prio = (u8)priority;
     return true;

@@ -438,8 +438,11 @@ static void StartSequence(u32 number, int player) {
         if (wave)
             waves[i] = SoundFile(wave->fileId);
     }
+    // As NNS_SndArcPlayerStartSeq does: the channels the sequence's own player may take, and the priority its notes
+    // take them with, which is what lets a sound effect take a channel from the music.
+    const NNSSndArcPlayerInfo *owner = NNS_SndArcGetPlayerInfo(seq->param.playerNo);
     if (!PcSequence_Start(player, SoundFile(seq->fileId), SoundFile(bank->fileId), waves, seq->param.volume,
-                          seq->param.playerPrio))
+                          seq->param.channelPrio, owner ? owner->allocChBitFlag : 0))
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Starting sequence %u on player %d", number, player);
     sequence_volume[player] = seq->param.volume;
     sequence_ids[player] = number;

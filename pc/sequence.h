@@ -9,8 +9,9 @@ typedef struct {
 } PcSoundResource;
 void PcSequence_Init(void);
 void PcSequence_Shutdown(void);
+// priority is the priority of the sequence's channels; channels the ones it may take, or 0 for any.
 bool PcSequence_Start(unsigned player, PcSoundResource sequence, PcSoundResource bank, const PcSoundResource waves[4],
-                      unsigned volume, unsigned priority);
+                      unsigned volume, unsigned priority, unsigned channels);
 void PcSequence_Stop(unsigned player);
 void PcSequence_Pause(unsigned player, bool paused);
 bool PcSequence_Active(unsigned player);
