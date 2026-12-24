@@ -1,0 +1,11 @@
+470c
+    MCSS_SetAnimationEndCallback(wk->mcss, (uptr)wk, HallOfFameDemoMain_McssCallBack, 0);
+.
+460c
+static void HallOfFameDemoMain_McssCallBack(uptr param, fx32 frame) {
+.
+40c
+static void HallOfFameDemoMain_McssCallBack(uptr param, fx32 frame);
+.
+w
+q

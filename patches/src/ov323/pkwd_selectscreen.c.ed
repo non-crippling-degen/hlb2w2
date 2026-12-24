@@ -1,0 +1,8 @@
+843c
+            Pokewood_GetLoadedMovieField(POKEWOOD_BLOCK_FIELD_PKM_0, (uptr)pkm);
+.
+840c
+                Pokewood_GetLoadedMovieField(POKEWOOD_BLOCK_FIELD_PKM_0 + j, (uptr)pkm);
+.
+w
+q

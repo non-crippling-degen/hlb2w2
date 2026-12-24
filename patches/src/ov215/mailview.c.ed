@@ -1,0 +1,9 @@
+228a
+    // BUG: the task manager lives in the buffer just freed, and MailSys_Update still updates it once more in the call
+    // that unloads the view
+#ifdef BUGFIX
+    work->tcbMgr = NULL;
+#endif
+.
+w
+q

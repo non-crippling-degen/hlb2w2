@@ -1,0 +1,25 @@
+2636a
+#ifdef POKEBW2_PC
+    MI_CpuCopy8(param->mons, work->nativeTargets, sizeof(work->nativeTargets));
+#endif
+.
+1243a
+    state->rule = work->rule;
+    MI_CpuCopy8(work->nativeTargets, state->targets, sizeof(state->targets));
+    state->stops = NULL;
+    state->stopCount = 0;
+    if (work->screen == 3) {
+        BOOL triple = work->rule == BTL_STYLE_TRIPLE;
+        state->stops = triple ? BTLV_SCD_TARGET_STOPS_TRIPLE[work->pokeIndex][work->pos]
+                              : BTLV_SCD_TARGET_STOPS_DOUBLE[work->pokeIndex][work->pos];
+        state->stopCount = triple ? BTLV_SCD_TARGET_STOP_COUNTS_TRIPLE[work->pokeIndex][work->pos]
+                                  : BTLV_SCD_TARGET_STOP_COUNTS_DOUBLE[work->pokeIndex][work->pos];
+    }
+    MI_CpuCopy8(work->mons, state->rotation, sizeof(state->rotation));
+    state->rotationSlot = work->pokeSlot;
+.
+61a
+    BtlvInputTargetEntry nativeTargets[6];
+.
+w
+q

@@ -1,0 +1,20 @@
+32a
+#ifdef POKEBW2_PC
+typedef struct {
+    u32 count;
+    int cursor; // count for the Call button
+    BOOL callShown;
+    Font *font;
+    const u16 *prompt;
+    const u16 *call;
+    const u16 *names[LOCAL_TVT_SELECT_MAX];
+    u8 selected[LOCAL_TVT_SELECT_MAX];
+    u8 disabled[LOCAL_TVT_SELECT_MAX];
+} LocalTvtCallSelectNativeState;
+// The list of persons while the player picks from it, and the row the cursor is put on
+BOOL LocalTvtCallSelect_GetNativeState(LocalTvtCallSelectNativeState *state);
+void LocalTvtCallSelect_SetNativeCursor(int cursor);
+#endif
+.
+w
+q

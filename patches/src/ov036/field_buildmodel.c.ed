@@ -1,0 +1,6 @@
+883c
+    FieldChunkPropHolder **props =
+        GFL_HeapAllocate(system->heapId, 32 * sizeof(FieldChunkPropHolder *), TRUE, "field_buildmodel.c", 1846);
+.
+w
+q

@@ -1,0 +1,9 @@
+89a
+#ifdef POKEBW2_PC
+// The question the screen asks, once it has printed one
+BOOL NameEntry_GetNativePrompt(const u16 **text, Font **font);
+#endif
+
+.
+w
+q

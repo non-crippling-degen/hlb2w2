@@ -1,0 +1,7 @@
+120a
+#ifdef POKEBW2_PC
+    (void)msgData;
+#endif
+.
+w
+q

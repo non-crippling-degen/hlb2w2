@@ -1,0 +1,14 @@
+594a
+#ifdef POKEBW2_PC
+    if (PcSettings_InstantText()) {
+        wait = -100;
+    }
+#endif
+.
+11a
+#ifdef POKEBW2_PC
+#include "host_settings.h"
+#endif
+.
+w
+q

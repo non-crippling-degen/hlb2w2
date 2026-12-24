@@ -1,0 +1,14 @@
+83a
+// The open menu's seven slots (six items in two columns, then the button that closes it), as FIELD_MENU_ITEM_ and
+// their names, and the slot the cursor is on
+typedef struct {
+    u32 items[7];
+    const u16 *names[7];
+    u32 cursor;
+    Font *font;
+} FieldMenuNativeState;
+BOOL FieldMenu_GetNativeState(FieldMenuNativeState *state);
+void FieldMenu_SetNativeCursor(u32 slot);
+.
+w
+q

@@ -1,0 +1,5 @@
+333c
+                PokeParty_SetParam(demoParam->pkm, PKM_PARAM_NICKNAME, (uptr)name);
+.
+w
+q

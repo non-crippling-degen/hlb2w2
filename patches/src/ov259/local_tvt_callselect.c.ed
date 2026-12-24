@@ -1,0 +1,68 @@
+308a
+#ifdef POKEBW2_PC
+        {
+            const u16 *text = GFL_StrBufGetStringPtr(name);
+            u32 length = 0;
+
+            while (length + 1 < NELEMS(list->items[i].nativeName) && text[length] != 0xffff) {
+                list->items[i].nativeName[length] = text[length];
+                length++;
+            }
+            list->items[i].nativeName[length] = 0xffff;
+        }
+#endif
+.
+186a
+#ifdef POKEBW2_PC
+    sNativeSelect = NULL;
+#endif
+.
+185a
+#ifdef POKEBW2_PC
+BOOL LocalTvtCallSelect_GetNativeState(LocalTvtCallSelectNativeState *state) {
+    LocalTvtCallSelect *select = sNativeSelect;
+    int i;
+
+    if (select == NULL || select->seq != SEQ_SELECT || select->setup.count == 0) {
+        return FALSE;
+    }
+    state->count = select->list.count;
+    state->cursor = select->list.cursor;
+    state->callShown = LocalTvtCallButton_IsShown(&select->list.button);
+    state->font = LocalTvtMessage_GetFont(select->setup.message);
+    state->prompt = GFL_StrBufGetStringPtr(select->list.button.promptStr);
+    state->call = GFL_StrBufGetStringPtr(select->list.button.callStr);
+    for (i = 0; i < LOCAL_TVT_SELECT_MAX; i++) {
+        state->names[i] = select->list.items[i].nativeName;
+        state->selected[i] = i < select->list.count && LocalTvtCallItem_IsSelected(&select->list.items[i]);
+        state->disabled[i] = select->list.items[i].disabled;
+    }
+    return TRUE;
+}
+
+void LocalTvtCallSelect_SetNativeCursor(int cursor) {
+    if (sNativeSelect != NULL && cursor >= 0 && cursor <= sNativeSelect->list.count) {
+        sNativeSelect->list.cursor = cursor;
+    }
+}
+#endif
+
+.
+182a
+#ifdef POKEBW2_PC
+    sNativeSelect = select;
+#endif
+.
+120a
+#ifdef POKEBW2_PC
+static LocalTvtCallSelect *sNativeSelect;
+#endif
+
+.
+68a
+#ifdef POKEBW2_PC
+    u16 nativeName[32];
+#endif
+.
+w
+q

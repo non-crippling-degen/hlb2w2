@@ -1,0 +1,10 @@
+190a
+#ifdef POKEBW2_PC
+const u16 *LocalTvtMessage_GetNativeText(LocalTvtMessage *message) {
+    return GFL_StrBufGetStringPtr(message->strbuf);
+}
+#endif
+
+.
+w
+q

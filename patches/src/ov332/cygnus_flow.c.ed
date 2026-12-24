@@ -1,0 +1,5 @@
+1203c
+        PokeParty_SetParam(pkm, PKM_PARAM_OT_NAME_RAW, (uptr)GetPlayerName(GetGameDataPlayerInfo(data->gameData)));
+.
+w
+q

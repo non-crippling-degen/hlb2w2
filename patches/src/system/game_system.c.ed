@@ -1,0 +1,12 @@
+418a
+#endif
+.
+408a
+#ifdef POKEBW2_PC
+    // The host has no wireless device, so a C-Gear that is switched on never starts its communications.
+    (void)gsys;
+    return FALSE;
+#else
+.
+w
+q

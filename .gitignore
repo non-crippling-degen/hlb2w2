@@ -1,0 +1,6 @@
+upstream/
+build/
+*.nds
+*.sav
+*.srm
+.DS_Store

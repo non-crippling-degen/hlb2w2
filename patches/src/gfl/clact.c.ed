@@ -1,0 +1,17 @@
+90a
+#endif
+.
+89a
+#ifdef POKEBW2_PC
+    // These are the renderer core's bDrawEnable, zFor3DSoftwareSprite and currentOam, which the host's wider pointers
+    // put further in
+    u8 unk0[offsetof(NNSG2dRndCoreInstance, bDrawEnable)];
+#else
+.
+0a
+#ifdef POKEBW2_PC
+#include <stddef.h>
+#endif
+.
+w
+q

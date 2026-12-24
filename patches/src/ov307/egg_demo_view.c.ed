@@ -1,0 +1,11 @@
+472c
+static void EggDemoView_OnAnimationEnd(uptr param, fx32 frame) {
+.
+464c
+        NNS_G2dSetAnimCtrlCallBackFunctor(&mcAnim->animCtrl, NNS_G2D_ANMCALLBACKTYPE_LAST_FRM, (uptr)view,
+.
+101c
+static void EggDemoView_OnAnimationEnd(uptr param, fx32 frame);
+.
+w
+q

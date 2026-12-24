@@ -1,0 +1,15 @@
+2205a
+#endif
+.
+2204a
+#ifndef BUGFIX
+.
+2195a
+    // BUG: CGearSw_ExitGraphics shows the panels a last time, which frees the tasks of the manager and loads colors
+    // through the fade, after both have been freed
+#ifdef BUGFIX
+    CGearSw_ExitGraphics(work);
+#endif
+.
+w
+q

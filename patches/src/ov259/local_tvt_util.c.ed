@@ -1,0 +1,74 @@
+674a
+#ifdef POKEBW2_PC
+    sNativePokeSelect = NULL;
+#endif
+.
+593a
+#ifdef POKEBW2_PC
+    sNativePokeSelect = select;
+#endif
+.
+418a
+#ifdef POKEBW2_PC
+    sNativeMenu = NULL;
+#endif
+.
+415a
+#ifdef POKEBW2_PC
+BOOL LocalTvtMenu_GetNativeState(LocalTvtMenuNativeState *state) {
+    LocalTvtMenu *menu = sNativeMenu;
+
+    if (menu == NULL || menu->end) {
+        return FALSE;
+    }
+    state->count = menu->setup.count;
+    state->selected = menu->selected;
+    state->font = LocalTvtMessage_GetFont(menu->setup.message);
+    MI_CpuCopy8(menu->nativeItems, state->items, sizeof(state->items));
+    return TRUE;
+}
+
+void LocalTvtMenu_SetNativeSelected(int index) {
+    if (sNativeMenu != NULL && index >= 0 && index < (int)sNativeMenu->setup.count) {
+        sNativeMenu->selected = index;
+    }
+}
+
+BOOL LocalTvtPokeSelect_IsNativeActive(void) {
+    return sNativePokeSelect != NULL;
+}
+#endif
+
+.
+412a
+#ifdef POKEBW2_PC
+    sNativeMenu = menu;
+#endif
+.
+403a
+#ifdef POKEBW2_PC
+        {
+            const u16 *text = LocalTvtMessage_GetNativeText(menu->setup.message);
+            u32 length = 0;
+
+            while (length + 1 < NELEMS(menu->nativeItems[i]) && text[length] != 0xffff) {
+                menu->nativeItems[i][length] = text[length];
+                length++;
+            }
+            menu->nativeItems[i][length] = 0xffff;
+        }
+#endif
+.
+120a
+#ifdef POKEBW2_PC
+static LocalTvtMenu *sNativeMenu;
+static LocalTvtPokeSelect *sNativePokeSelect;
+#endif
+.
+119a
+#ifdef POKEBW2_PC
+    u16 nativeItems[LOCAL_TVT_TOPIC_MAX][64];
+#endif
+.
+w
+q

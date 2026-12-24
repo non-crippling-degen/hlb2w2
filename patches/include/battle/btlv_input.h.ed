@@ -1,0 +1,25 @@
+127a
+
+#ifdef POKEBW2_PC
+typedef struct {
+    u32 screen;
+    u32 cursor;
+    BOOL ready;
+    u8 enabled[8];
+    const u16 *choices[2];
+    u32 rule; // BTL_STYLE_*
+    // The target screen: its panels in the game's order, and the groups a move may aim at, the last being Cancel
+    BtlvInputTargetEntry targets[6];
+    const BtlvInputKeyStop *stops;
+    u32 stopCount;
+    // The rotation screen: the three Pokémon, and the slot whose moves show (0 is the one in front)
+    BattleMon *rotation[3];
+    u32 rotationSlot;
+} BtlvInputNativeState;
+BOOL BtlvInput_GetNativeState(const BtlvInput *work, BtlvInputNativeState *state);
+BOOL BtlvInput_PressNativeButton(BtlvInput *work, u32 screen, u32 button);
+#endif
+.
+37,47d
+w
+q

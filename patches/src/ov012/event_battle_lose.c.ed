@@ -1,0 +1,5 @@
+47c
+    GameEvent *event = GameEvent_Create(gsys, NULL, EventBattleLose_Callback, sizeof(BattleLoseData));
+.
+w
+q

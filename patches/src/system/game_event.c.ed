@@ -1,0 +1,14 @@
+67a
+#ifdef POKEBW2_PC
+    size *= 2; // as GameEvent_Create does
+#endif
+.
+45a
+#ifdef POKEBW2_PC
+    // Many callers give their work's size as the number it had with four-byte pointers. No layout grows past twice
+    // that with eight-byte ones.
+    size *= 2;
+#endif
+.
+w
+q

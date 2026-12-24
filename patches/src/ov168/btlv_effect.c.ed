@@ -1,0 +1,23 @@
+384a
+#ifdef POKEBW2_PC
+        PcBattleBackdrop_ArenaEnd();
+#endif
+.
+383c
+#ifdef POKEBW2_PC
+        // The host draws the field map the battle started on in front of the arena model; the Pokémon stand on the
+        // map's own ground.
+        if (!PcBattleBackdrop_Active())
+#endif
+            BtlvStage_Draw(sBtlvEffect->stage);
+#ifdef POKEBW2_PC
+        PcBattleBackdrop_ArenaBegin();
+#endif
+.
+43a
+#ifdef POKEBW2_PC
+#include "host_battle_backdrop.h"
+#endif
+.
+w
+q

@@ -1,0 +1,8 @@
+22a
+#ifdef POKEBW2_PC
+// The lower screen's text once one has printed, and its Yes / No menu while that is open (NULL otherwise)
+BOOL Psel_GetNativeState(const u16 **text, Font **font, AppTaskMenu **yesNo);
+#endif
+.
+w
+q

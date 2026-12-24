@@ -1,0 +1,59 @@
+639a
+#ifdef POKEBW2_PC
+        {
+            const u16 *text = GFL_StrBufGetStringPtr(setup.name);
+            u32 length = 0;
+
+            while (length + 1 < NELEMS(sNativeNames[i]) && text[length] != 0xffff) {
+                sNativeNames[i][length] = text[length];
+                length++;
+            }
+            sNativeNames[i][length] = 0xffff;
+        }
+#endif
+.
+323a
+#ifdef POKEBW2_PC
+BOOL FieldMenu_GetNativeState(FieldMenuNativeState *state) {
+    FieldMenu *menu = sNativeFieldMenu;
+    int i;
+
+    if (menu == NULL) {
+        return FALSE;
+    }
+    for (i = 0; i < FIELD_MENU_SLOT_COUNT; i++) {
+        state->items[i] = FIELD_MENU_ITEMS[menu->menuType][i];
+        state->names[i] = sNativeNames[i];
+    }
+    state->cursor = menu->cursorY >= 3 ? FIELD_MENU_SLOT_BOTTOM : menu->cursorX + menu->cursorY * 2;
+    state->font = MsgBGPrinter_GetFont(Field_GetMsgBGSys(menu->field));
+    return TRUE;
+}
+
+void FieldMenu_SetNativeCursor(u32 slot) {
+    FieldMenu *menu = sNativeFieldMenu;
+
+    if (menu == NULL || slot >= FIELD_MENU_SLOT_COUNT) {
+        return;
+    }
+    menu->cursorX = slot == FIELD_MENU_SLOT_BOTTOM ? 0 : slot % 2;
+    menu->cursorY = slot == FIELD_MENU_SLOT_BOTTOM ? 3 : slot / 2;
+    menu->cursorDirty = TRUE;
+}
+#endif
+
+.
+289a
+#endif
+.
+288a
+#ifdef POKEBW2_PC
+    // The host has no touch screen to come back from, so the cursor shows from the start.
+    menu->cursorDirty = menu->keyMode = TRUE;
+#else
+.
+124a
+static u16 sNativeNames[FIELD_MENU_SLOT_COUNT][24];
+.
+w
+q

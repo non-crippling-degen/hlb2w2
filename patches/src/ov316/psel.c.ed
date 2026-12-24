@@ -1,0 +1,66 @@
+1497a
+#ifdef POKEBW2_PC
+    sNativeYesNo = NULL;
+#endif
+.
+1491a
+#ifdef POKEBW2_PC
+    sNativeYesNo = wk->yesNo;
+#endif
+.
+1409a
+#ifdef POKEBW2_PC
+    {
+            const u16 *text = GFL_StrBufGetStringPtr(str);
+            u32 length = 0;
+
+            while (length + 1 < NELEMS(sNativeText) && text[length] != 0xffff) {
+                sNativeText[length] = text[length];
+                length++;
+            }
+            sNativeText[length] = 0xffff;
+    }
+    sNativeFont = wk->font;
+#endif
+.
+1333a
+#ifdef POKEBW2_PC
+    {
+            const u16 *text = GFL_StrBufGetStringPtr(wk->strbuf);
+            u32 length = 0;
+
+            while (length + 1 < NELEMS(sNativeText) && text[length] != 0xffff) {
+                sNativeText[length] = text[length];
+                length++;
+            }
+            sNativeText[length] = 0xffff;
+    }
+    sNativeFont = wk->font;
+#endif
+.
+482a
+#ifdef POKEBW2_PC
+    sNativeFont = NULL;
+    sNativeYesNo = NULL;
+#endif
+.
+481a
+#ifdef POKEBW2_PC
+static u16 sNativeText[128];
+static Font *sNativeFont;
+static AppTaskMenu *sNativeYesNo;
+
+BOOL Psel_GetNativeState(const u16 **text, Font **font, AppTaskMenu **yesNo) {
+    if (sNativeFont == NULL) {
+        return FALSE;
+    }
+    *text = sNativeText;
+    *font = sNativeFont;
+    *yesNo = sNativeYesNo;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

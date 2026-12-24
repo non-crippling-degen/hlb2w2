@@ -1,0 +1,16 @@
+61a
+#ifdef POKEBW2_PC
+typedef struct {
+    u32 count;
+    int selected;
+    Font *font;
+    u16 items[LOCAL_TVT_TOPIC_MAX][64];
+} LocalTvtMenuNativeState;
+// The menu of topics while it is open, and the topic the cursor is put on
+BOOL LocalTvtMenu_GetNativeState(LocalTvtMenuNativeState *state);
+void LocalTvtMenu_SetNativeSelected(int index);
+BOOL LocalTvtPokeSelect_IsNativeActive(void);
+#endif
+.
+w
+q

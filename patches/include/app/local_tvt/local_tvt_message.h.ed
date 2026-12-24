@@ -1,0 +1,8 @@
+27a
+#ifdef POKEBW2_PC
+// The text last printed, with its words filled in
+const u16 *LocalTvtMessage_GetNativeText(LocalTvtMessage *message);
+#endif
+.
+w
+q

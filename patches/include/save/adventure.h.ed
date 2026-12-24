@@ -1,0 +1,13 @@
+36a
+#ifdef POKEBW2_PC
+#pragma pack(pop)
+#endif
+.
+7a
+#ifdef POKEBW2_PC
+// The DS compiler aligns 64-bit members to 4 bytes. Keep the card's layout on hosts that align them to 8.
+#pragma pack(push, 4)
+#endif
+.
+w
+q

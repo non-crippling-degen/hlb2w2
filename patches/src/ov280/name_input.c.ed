@@ -1,0 +1,35 @@
+2733a
+#ifdef POKEBW2_PC
+    sNativeMessage = message;
+#endif
+.
+2711a
+#ifdef POKEBW2_PC
+    sNativeMessage = message;
+#endif
+.
+2695a
+#ifdef POKEBW2_PC
+    sNativeMessage = NULL;
+#endif
+.
+2694a
+#ifdef POKEBW2_PC
+BOOL NameEntry_GetNativePrompt(const u16 **text, Font **font) {
+    if (sNativeMessage == NULL) {
+        return FALSE;
+    }
+    *text = GFL_StrBufGetStringPtr(sNativeMessage->buf);
+    *font = sNativeMessage->font;
+    return TRUE;
+}
+#endif
+
+.
+304a
+#ifdef POKEBW2_PC
+static NameEntryMessage *sNativeMessage;
+#endif
+.
+w
+q
