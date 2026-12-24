@@ -2,6 +2,47 @@
 #ifdef POKEBW2_PC
 // The question the screen asks, once it has printed one
 BOOL NameEntry_GetNativePrompt(const u16 **text, Font **font);
+
+// What the host draws its own keyboard from. Nothing here is a copy: the name, the keyboard and the cursor are the
+// screen's own.
+enum {
+    NAME_ENTRY_KEY_NONE,
+    NAME_ENTRY_KEY_CHAR,
+    // The four keyboards, in order
+    NAME_ENTRY_KEY_TYPE,
+    NAME_ENTRY_KEY_BACKSPACE = 6,
+    NAME_ENTRY_KEY_OK,
+    NAME_ENTRY_KEY_SWITCH_PAGE,
+    NAME_ENTRY_KEY_SPACE,
+};
+typedef struct {
+    const NameEntryParam *param;
+    Font *font;
+    // The name so far, not terminated
+    const u16 *text;
+    u32 length;
+    u32 maxLength;
+    // Which keyboard shows, how many positions it has each way, and the one the cursor is on
+    u32 keyboard;
+    u32 width;
+    u32 height;
+    int cursorX;
+    int cursorY;
+    // Whether the keyboard takes input now, and whether it is held to the one it shows
+    BOOL ready;
+    BOOL locked;
+} NameEntryNativeState;
+BOOL NameEntry_GetNativeState(NameEntryNativeState *state);
+// What is at a position of the keyboard: the kind of key, its character if it has one, and where it sits on the
+// console's screen, in tiles. FALSE where there is no key.
+BOOL NameEntry_GetNativeKey(int x, int y, int *kind, u16 *c, int rect[4]);
+// Whether a character can be entered now: one of the keyboards has it, or the one that shows if it is held to it
+BOOL NameEntry_HasNativeChar(u16 c);
+// Presses the key at a position, as a touch does, on the keyboard's next frame
+void NameEntry_PressNativeKey(int x, int y);
+// Enters a character, or presses the key of a kind (NAME_ENTRY_KEY_TYPE + n, backspace, OK)
+void NameEntry_PressNativeChar(u16 c);
+void NameEntry_PressNativeKind(int kind);
 #endif
 
 .

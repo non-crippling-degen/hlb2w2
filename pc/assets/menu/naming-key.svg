@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="120" viewBox="0 0 40 120">
+ <g>
+  <path d="M1 5L5 1H39V25L35 29H1Z" fill="#17191e" stroke="#020304" stroke-width="2"/>
+  <path d="M2.5 5.6L5.6 2.5H37.5V24.4L34.4 27.5H2.5Z" fill="none" stroke="#3d4149" stroke-width="1"/>
+  <path d="M37 21V24L34 27H31Z" fill="#5b616c"/>
+ </g>
+ <g transform="translate(0 30)">
+  <path d="M1 5L5 1H39V25L35 29H1Z" fill="#007d9c" stroke="#020304" stroke-width="2"/>
+  <path d="M2.5 5.6L5.6 2.5H37.5V24.4L34.4 27.5H2.5Z" fill="none" stroke="#63e6ff" stroke-width="1.5"/>
+  <path d="M3 6L6 3H20L9 27H3Z" fill="#12b3d6" opacity=".55"/>
+  <path d="M37 21V24L34 27H31Z" fill="#c8f7ff"/>
+ </g>
+ <g transform="translate(0 60)">
+  <path d="M1 5L5 1H39V25L35 29H1Z" fill="#0c0e11" stroke="#020304" stroke-width="2"/>
+  <path d="M2.5 5.6L5.6 2.5H37.5V24.4L34.4 27.5H2.5Z" fill="none" stroke="#22252b" stroke-width="1"/>
+ </g>
+ <g transform="translate(0 90)">
+  <path d="M1 5L5 1H39V25L35 29H1Z" fill="#06080b" stroke="#020304" stroke-width="2"/>
+  <path d="M2.5 5.6L5.6 2.5H37.5V24.4L34.4 27.5H2.5Z" fill="none" stroke="#17c6e6" stroke-width="1.5"/>
+ </g>
+</svg>

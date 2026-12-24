@@ -24,6 +24,8 @@ PcMenuSkinGeometry PcMenuSkin_GetGeometry(PcMenuSkinAsset asset) {
         return (PcMenuSkinGeometry){ 8, 60, 16, 16, 10, 0, 10, 0 };
     case PC_MENU_FIELD_COMMAND:
         return (PcMenuSkinGeometry){ 2, 88, 290, 35, 12, 0, 12, 0 };
+    case PC_MENU_NAMING_KEY:
+        return (PcMenuSkinGeometry){ 4, 30, 8, 8, 4, 0, 4, 0 };
     case PC_MENU_FIELD_ICON:
         return (PcMenuSkinGeometry){ .states = 4 };
     case PC_MENU_MARKING:

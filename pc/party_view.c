@@ -105,6 +105,11 @@ static u32 HpColor(u32 hp, u32 maximum) {
     return hp * 5 <= maximum ? PC_UI_DANGER : hp * 2 <= maximum ? PC_UI_WARNING : 0x58dc54;
 }
 
+void PcPartyView_DrawIcon(PartyPkm *pkm, float x, float y) {
+    animationFrame++;
+    DrawIcon(pkm, PARTY_SIZE - 1, x, y, true);
+}
+
 void PcPartyView_DrawPreview(Font *font, PokeParty *party) {
     unsigned count = SDL_min(PokeParty_GetPkmCount(party), PARTY_SIZE);
     if (!count)

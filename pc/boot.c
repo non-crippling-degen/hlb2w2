@@ -60,6 +60,7 @@
 #include "gfl/ui.h"
 #include "gx_backend.h"
 #include "menu_ui.h"
+#include "naming_ui.h"
 #include "overlay_ui.h"
 #include "nitro/host_gx.h"
 #include "nitro/os.h"
@@ -484,9 +485,9 @@ void PcBoot_Stop(void) {
 }
 void PcBoot_Draw(void) {
     PcViewport scene = { 48, 0, 288, 216 };
-    BOOL naming = GCTX_ProcMgrCurrentFunctions() == &NAME_ENTRY_PROC_FUNCTIONS;
-    if (naming)
-        scene = (PcViewport){ 128, 12, 256, 192 };
+    // The name entry is drawn whole by the port, from the game's own keyboard
+    if (PcNamingUi_Draw())
+        return;
     BOOL calling = PcXtransceiverUi_IsActive();
     if (calling)
         scene.x = 0; // Leave the right edge free for contacts and topics without scaling the video.
@@ -685,6 +686,8 @@ u16 PcPad_Read(void) {
         if (replayCursor)
             return MapNativeUiKeys((u16)replayKeys);
     }
+    if (PcNamingUi_IsActive())
+        return MapNativeUiKeys(PcNamingUi_Pad());
     u16 pad = PcUi_KeyboardPad(PcMenuUi_IsActive() || PcDexUi_IsActive() || PcPartyUi_IsActive() ||
                                PcBattleUi_IsActive() || FieldMenu_IsOpenNative());
     if (FieldMenu_IsOpenNative() && SDL_GetKeyboardState(NULL)[SDL_SCANCODE_ESCAPE])
@@ -831,13 +834,8 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
     if (!PcViewport_MapPointer(PcSettings_Viewport(pixelWidth, pixelHeight), mouseX * pixelWidth / width,
                                mouseY * pixelHeight / height, &canvasX, &canvasY))
         return FALSE;
-    if (GCTX_ProcMgrCurrentFunctions() == &NAME_ENTRY_PROC_FUNCTIONS) {
-        if (canvasX < 128 || canvasX >= 384 || canvasY < 12 || canvasY >= 204)
-            return FALSE;
-        *x = (u32)(canvasX - 128);
-        *y = (u32)(canvasY - 12);
-        return TRUE;
-    }
+    if (GCTX_ProcMgrCurrentFunctions() == &NAME_ENTRY_PROC_FUNCTIONS)
+        return FALSE;
     if (PcOverlayUi_CGearRunning() || PcOverlayUi_IsActive()) {
         // The port handles these overlays directly.
         return FALSE;

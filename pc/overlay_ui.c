@@ -1,5 +1,4 @@
 #include "overlay_ui.h"
-#include "app/name_entry.h"
 #include "app/psel.h"
 #include "field/field.h"
 #include "field/field_menu.h"
@@ -19,7 +18,7 @@
 #include "ui_draw.h"
 #include "ui_widgets.h"
 
-typedef enum { LAYER_NONE, LAYER_FIELD_MENU, LAYER_NAMING, LAYER_STARTER, LAYER_CGEAR } Overlay;
+typedef enum { LAYER_NONE, LAYER_FIELD_MENU, LAYER_STARTER, LAYER_CGEAR } Overlay;
 static Uint16 pendingKeys;
 static int pendingRow = -1;
 static bool cgearOpen;
@@ -38,8 +37,6 @@ static Overlay Current(void) {
     const GameProcFunctions *process = GCTX_ProcMgrCurrentFunctions();
     if (process == &FIELDMAP_PROC_FUNCS && FieldMenu_IsOpenNative())
         return LAYER_FIELD_MENU;
-    if (process == &NAME_ENTRY_PROC_FUNCTIONS)
-        return LAYER_NAMING;
     if (process == &PselProcFunctions)
         return LAYER_STARTER;
     if ((cgearOpen || SDL_getenv("POKEBW2_TEST_CGEAR")) && PcOverlayUi_CGearRunning())
@@ -149,7 +146,7 @@ bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         return true;
     }
     Overlay overlay = Current();
-    if (overlay == LAYER_NONE || overlay == LAYER_NAMING || event->type != SDL_EVENT_MOUSE_BUTTON_DOWN ||
+    if (overlay == LAYER_NONE || event->type != SDL_EVENT_MOUSE_BUTTON_DOWN ||
         event->button.button != SDL_BUTTON_LEFT)
         return false;
     PcUiAction action = PcUi_PointerAction(video, event, &pendingRow, overlay);
@@ -244,13 +241,6 @@ static void DrawStarter(void) {
                (PcUiAction){ answers.ready ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
 }
 
-static void DrawNaming(void) {
-    const u16 *text;
-    Font *font;
-    if (NameEntry_GetNativePrompt(&text, &font) && text[0] != 0xffff)
-        TextBox(font, text, (PcUiRect){ 24, 96, 380, 104 });
-}
-
 static void DrawCGear(void) {
     FieldMsgBG *printer = Field_GetMsgBGSys(GSYS_GetField(g_GameSystem));
     Font *font = printer ? MsgBGPrinter_GetFont(printer) : NULL;
@@ -295,7 +285,5 @@ bool PcOverlayUi_Draw(void) {
         DrawStarter();
     else if (overlay == LAYER_CGEAR)
         DrawCGear();
-    else
-        DrawNaming();
     return true;
 }

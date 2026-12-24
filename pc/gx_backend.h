@@ -33,7 +33,7 @@ typedef struct {
     bool dex_ui;
     bool party_ui;
     u32 menu_layer_count;
-    PcMenuSkinLayer menu_layers[64];
+    PcMenuSkinLayer menu_layers[160];
     bool party_overview;
     bool party_overview_data;
     u32 party_selected;

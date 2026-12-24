@@ -25,6 +25,8 @@ typedef struct {
 
 void PcPartyView_ReadMember(PcPartyMember *member, PartyPkm *pkm);
 void PcPartyView_DrawPreview(Font *font, PokeParty *party);
+// One Pokémon's icon on its own, 64 pixels square
+void PcPartyView_DrawIcon(PartyPkm *pkm, float x, float y);
 bool PcPartyView_Draw(const PcPartyView *view);
 void PcPartyView_DrawDetails(const PcPartyView *view);
 void PcPartyView_DrawMoves(const PcPartyView *view);

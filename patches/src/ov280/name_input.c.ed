@@ -25,10 +25,159 @@ BOOL NameEntry_GetNativePrompt(const u16 **text, Font **font) {
 }
 #endif
 
+#ifdef POKEBW2_PC
+BOOL NameEntry_GetNativeState(NameEntryNativeState *state) {
+    NameEntryWork *work = sNativeWork;
+
+    if (work == NULL) {
+        return FALSE;
+    }
+    state->param = work->param;
+    state->font = work->font;
+    state->text = work->box.text;
+    state->length = work->box.length;
+    state->maxLength = work->box.maxLength;
+    state->keyboard = work->keyboard.type;
+    state->width = work->keyboard.layout.width;
+    state->height = work->keyboard.layout.height;
+    state->cursorX = work->keyboard.pos.x;
+    state->cursorY = work->keyboard.pos.y;
+    state->ready = work->task.func == NameEntryTask_Input && work->keyboard.state == KEYBOARD_STATE_INPUT;
+    state->locked = work->keyboard.locked;
+    return TRUE;
+}
+
+BOOL NameEntry_GetNativeKey(int x, int y, int *kind, u16 *c, int rect[4]) {
+    KeyPos pos;
+    KeyRect keyRect;
+    KeyLayout *layout;
+
+    if (sNativeWork == NULL) {
+        return FALSE;
+    }
+    layout = &sNativeWork->keyboard.layout;
+    pos.x = x;
+    pos.y = y;
+    *c = 0;
+    *kind = KeyLayout_GetChar(layout, &pos, c);
+    if (*kind == KEY_KIND_NONE || !KeyLayout_GetRect(layout, &pos, &keyRect)) {
+        return FALSE;
+    }
+    rect[0] = keyRect.left;
+    rect[1] = keyRect.top;
+    rect[2] = keyRect.right;
+    rect[3] = keyRect.bottom;
+    return TRUE;
+}
+
+BOOL NameEntry_HasNativeChar(u16 c) {
+    Keyboard *kb;
+    u32 type;
+    KeyPos pos;
+    KeyLayout layout;
+    u16 found;
+
+    if (sNativeWork == NULL) {
+        return FALSE;
+    }
+    kb = &sNativeWork->keyboard;
+    for (type = KEYBOARD_TYPE_0; type <= KEYBOARD_TYPE_2; type++) {
+        if (kb->locked && type != kb->type) {
+            continue;
+        }
+        KeyLayout_Init(&layout, type, NameEntry_GetLayoutIndex(type, 0, 0), kb->keyboards, kb->heapId);
+        for (pos.y = 0; pos.y < layout.height; pos.y++) {
+            for (pos.x = 0; pos.x < layout.width; pos.x++) {
+                if (KeyLayout_GetChar(&layout, &pos, &found) == KEY_KIND_CHAR && found == c) {
+                    return TRUE;
+                }
+            }
+        }
+    }
+    return FALSE;
+}
+
+void NameEntry_PressNativeKey(int x, int y) {
+    sNativePress.set = TRUE;
+    sNativePress.kind = KEY_KIND_NONE;
+    sNativePress.x = x;
+    sNativePress.y = y;
+}
+
+void NameEntry_PressNativeChar(u16 c) {
+    sNativePress.set = TRUE;
+    sNativePress.kind = KEY_KIND_CHAR;
+    sNativePress.c = c;
+}
+
+void NameEntry_PressNativeKind(int kind) {
+    sNativePress.set = TRUE;
+    sNativePress.kind = kind;
+}
+
+// The host's press becomes what a touch or a button would have made of it, and is chosen as theirs is
+static BOOL Keyboard_TakeNativePress(Keyboard *kb, KeyInput *input) {
+    if (!sNativePress.set) {
+        return FALSE;
+    }
+    sNativePress.set = FALSE;
+    if (sNativePress.kind == KEY_KIND_NONE) {
+        kb->pos.x = sNativePress.x;
+        kb->pos.y = sNativePress.y;
+        input->pos = kb->pos;
+        input->moved = TRUE;
+        return TRUE;
+    }
+    input->button = sNativePress.kind;
+    if (sNativePress.kind == KEY_KIND_CHAR) {
+        kb->lastChar = sNativePress.c;
+        input->pos = kb->pos;
+    } else {
+        KeyLayout_FindKind(&kb->layout, sNativePress.kind, &input->pos);
+    }
+    return TRUE;
+}
+#endif
+
+.
+2135a
+            acted = Keyboard_TakeNativePress(kb, &input);
+        }
+#endif
+        if (!acted) {
+.
+2134a
+#ifdef POKEBW2_PC
+.
+601a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+595a
+#ifdef POKEBW2_PC
+    sNativeWork = work;
+    sNativePress.set = FALSE;
+#endif
+.
+371a
+#ifdef POKEBW2_PC
+static NameEntryWork *sNativeWork;
+static BOOL Keyboard_TakeNativePress(Keyboard *kb, KeyInput *input);
+#endif
+
 .
 304a
 #ifdef POKEBW2_PC
 static NameEntryMessage *sNativeMessage;
+// The host's press, taken by the keyboard on its next frame of input
+static struct {
+    BOOL set;
+    int kind;
+    int x;
+    int y;
+    u16 c;
+} sNativePress;
 #endif
 .
 w

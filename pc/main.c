@@ -12,6 +12,7 @@
 #include "gx_backend.h"
 #include "heap.h"
 #include "menu_ui.h"
+#include "naming_ui.h"
 #include "overlay_ui.h"
 #include "nitro/os.h"
 #include "nnsys/g2d.h"
@@ -596,7 +597,7 @@ int main(int argc, char **argv) {
                 break;
             }
             if (PcBattleUi_HandleEvent(&video, &event) || PcXtransceiverUi_HandleEvent(&video, &event) ||
-                PcOverlayUi_HandleEvent(&video, &event) ||
+                PcNamingUi_HandleEvent(&video, &event) || PcOverlayUi_HandleEvent(&video, &event) ||
                 PcMenuUi_HandleEvent(&video, &event) ||
                 PcPartyUi_HandleEvent(&video, &event) || PcDexUi_HandleEvent(&video, &event) ||
                 (boot && PcBoot_HandleEvent(&event)))

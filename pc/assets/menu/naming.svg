@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+ <defs>
+  <pattern id="cells" patternUnits="userSpaceOnUse" width="42" height="24">
+   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="#3fd0ee" fill="none"/>
+  </pattern>
+ </defs>
+ <path fill="#05070b" d="M0 0H640V360H0Z"/>
+ <path fill="url(#cells)" opacity=".05" d="M0 0H640V340H0Z"/>
+ <path fill="#0b1620" opacity=".8" d="M420 0H640V150Z"/>
+ <path fill="#0b1620" opacity=".6" d="M0 210L170 340H0Z"/>
+ <path d="M46 59L55 50H594V321L585 330H46Z" fill="#111317" stroke="#020304" stroke-width="4"/>
+ <path d="M48 60L56 52H592V320L584 328H48Z" fill="none" stroke="#3b3f47" stroke-width="1"/>
+ <path d="M48 60L56 52H592V75H48Z" fill="#191c22"/>
+ <path d="M48 75H592V76H48Z" fill="#17c6e6"/>
+ <path d="M48 76H170L166 78H48Z" fill="#17c6e6"/>
+ <path d="M56 57L63 63.5L56 70Z" fill="#17c6e6"/>
+ <path d="M560 52H592V75H545Z" fill="#17c6e6" opacity=".10"/>
+ <path d="M592 300V320L584 328H564Z" fill="#17c6e6" opacity=".22"/>
+ <path fill="#0d0f13" d="M0 340H640V360H0Z"/>
+ <path fill="#3b3f47" d="M0 340H640V341H0Z"/>
+ <path fill="#17c6e6" d="M0 340H92L91 341H0Z"/>
+</svg>
