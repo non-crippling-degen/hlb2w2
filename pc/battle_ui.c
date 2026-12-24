@@ -340,7 +340,7 @@ static void Footer(Font *font, bool choosing) {
     PcUiFrame_DirectionHint(font, "Select", right, center);
 }
 
-static void Message(const BtlvNativeState *state, bool choosing, bool decision) {
+static void Message(const BtlvNativeState *state, bool decision) {
     u16 text[1024];
     u32 out = 0;
     for (u32 i = 0; i < 1023 && state->message[i] != 0xffff && out + 7 < SDL_arraysize(text); i++) {
@@ -355,17 +355,11 @@ static void Message(const BtlvNativeState *state, bool choosing, bool decision) 
         }
     }
     text[out] = 0xffff;
-    if (choosing) {
-        PcUiTextFit fit = PcUi_FitText(state->font, text, PC_UI_TEXT_VALUE, 534);
-        PcUi_RoleCenteredText(state->font, text, 30, 573 - PC_UI_FONT_CELL / 2 * fit.scale, 582, 600,
-                              PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
-    } else {
-        PcUi_RoleParagraph(state->font, text, 30, 592,
-                           state->statsMode ? 620
-                           : decision       ? 820
-                                            : 890,
-                           664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
-    }
+    PcUi_RoleParagraph(state->font, text, 30, 592,
+                       state->statsMode ? 620
+                       : decision       ? 820
+                                        : 890,
+                       664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
 }
 
 static void HealthBar(float x, float y, float width, float height, float fill) {
@@ -461,39 +455,39 @@ static void DrawGauges(const BtlvNativeState *state, float panelTop, bool triple
             DrawGauge(state, positions[side][i], side ? counts[side] - 1 - i : i, counts[side], panelTop, triple);
 }
 
-// The target screen: the opponent's panels above the player's, laid out as the Pokémon stand, and Back.
+// The target screen, where the move grid was: the opponent's panels above the player's, laid out as the Pokémon
+// stand, under Back.
 static void DrawTargets(const BtlvNativeState *state, const BtlvInputNativeState *input) {
     bool triple = input->rule == BTL_STYLE_TRIPLE;
     u32 columns = triple ? 3 : 2;
     // Each panel's row and column, by the game's panel number
     static const u8 cells[2][6][2] = { { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 0, 0 } },
                                        { { 1, 0 }, { 0, 2 }, { 1, 1 }, { 0, 1 }, { 1, 2 }, { 0, 0 } } };
-    float width = (652 - (columns - 1) * 4.0f) / columns;
+    float left = 1274 - columns * 178.0f;
     for (u32 i = 0; i < columns * 2; i++) {
         const BtlvInputTargetEntry *target = &input->targets[i];
-        PcUiRect rect = { 616 + cells[triple][i][1] * (width + 4), 546 + cells[triple][i][0] * 62, width, 58 };
+        PcUiRect rect = { left + cells[triple][i][1] * 178, gridTop + cells[triple][i][0] * 64, 172, 60 };
         bool aimed = StopCovers(input, targetCursor, (int)i) && input->enabled[i];
         PcUi_SkinControl(PC_BATTLE_MOVE, rect, aimed ? 1 : input->enabled[i] ? 0 : 2,
                          (PcUiAction){ input->enabled[i] ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
         if (!target->hp || !target->pkm) {
-            PcUi_RoleCenteredLabel(state->font, "—", rect.x + 12, rect.y + 12, rect.x + rect.width - 12, rect.y + 52,
-                                   PC_UI_INK_MUTED, PC_UI_TEXT_CARD_TITLE);
+            PcUi_RoleCenteredLabel(state->font, "—", rect.x + 12, rect.y + 15, rect.x + rect.width - 12, rect.y + 54,
+                                   PC_UI_INK_MUTED, PC_UI_TEXT_VALUE);
             continue;
         }
         u16 name[32];
         PokeParty_GetParam(target->pkm, PKM_PARAM_NICKNAME_RAW, name);
-        PcUi_RoleText(state->font, name, rect.x + 16, rect.y + 2, rect.x + rect.width - 12, rect.y + 34,
-                      input->enabled[i] ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_VALUE);
+        PcUi_RoleText(state->font, name, rect.x + 11, rect.y + 5, rect.x + 164, rect.y + 33,
+                      input->enabled[i] ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_BODY);
         float fill = target->maxHp > 0 ? SDL_clamp((float)target->hp / target->maxHp, 0, 1) : 0;
-        PcUi_Solid(rect.x + 16, rect.y + 38, rect.width - 40, 9, 0x3c4050, 1);
-        HealthBar(rect.x + 16, rect.y + 38, rect.width - 40, 9, fill);
+        PcUi_Solid(rect.x + 12, rect.y + 40, 148, 9, 0x3c4050, 1);
+        HealthBar(rect.x + 12, rect.y + 40, 148, 9, fill);
     }
     bool back = input->stopCount && targetCursor == input->stopCount - 1;
-    PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ 12, 606, 168, 60 }, back ? 1 : 4,
+    PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ left, gridTop - 38, 1268 - left, 36 }, back ? 1 : 4,
                      (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
-    PcUi_RoleCenteredLabel(state->font, "Back", 24,
-                           636 - PC_UI_FONT_CELL / 2 * PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale, 168, 664,
-                           PC_UI_DEFAULT_COLOR, PC_UI_TEXT_CARD_TITLE);
+    PcUi_RoleCenteredLabel(state->font, "BACK", left + 8, gridTop - 31, 1260, gridTop - 2, back ? PC_UI_INK : PC_UI_WHITE,
+                           PC_UI_TEXT_LABEL);
 }
 
 static void MoveInfo(Font *font, u16 move) {
@@ -590,12 +584,9 @@ bool PcBattleUi_Draw(void) {
     bool triple = input.rule == BTL_STYLE_TRIPLE;
     // A triple battle's three gauges stand in a row over the message box; the others go beside it
     bool beside = !triple && !state.statsMode && input.screen != 4;
-    if (targeting)
-        PcMenuSkin_Add(PC_BATTLE_PANEL, 0, 538, 1280, 182, 0);
-    else
-        PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, 1280, 150, state.statsMode || input.screen == 4);
-    DrawGauges(&state, targeting ? 538 : beside ? 678 : 570, triple);
-    Message(&state, targeting, input.screen == 4);
+    PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, 1280, 150, state.statsMode || input.screen == 4);
+    DrawGauges(&state, beside ? 678 : 570, triple);
+    Message(&state, input.screen == 4);
     if (choosing) {
         DrawGrid(&state, &input);
         return true;
