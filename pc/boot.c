@@ -343,16 +343,46 @@ static void TestEvents(void) {
     }
 }
 
-// Test aid: POKEBW2_TEST_STARTER=TICK opens the first Pokémon's choice from the field once that game tick has passed.
-static void TestStarter(void) {
-    static bool done;
+// Test aid: POKEBW2_TEST_STARTER=TICK opens the first Pokémon's choice from the field once that game tick has passed,
+// as the script that offers it does: the field fades out and closes, the choice runs, and the field opens again.
+static GameEventReturnCode TestStarterEvent(GameEvent *event, u32 *state, void *data) {
     static u16 result;
     static PselParam param = { &result, 0 };
+    (void)data;
+    switch (*state) {
+    case 0:
+        GameEvent_ChainNext(event, CallFieldMapEntranceOutTransitionDefault(g_GameSystem, GSYS_GetField(g_GameSystem),
+                                                                            FIELD_TRANSITION_FADE_BLACK, 0));
+        break;
+    case 1:
+        GameEvent_ChainNext(event, CreateFieldCloseEvent(g_GameSystem, GSYS_GetField(g_GameSystem)));
+        break;
+    case 2:
+        GSYS_QueueProc(g_GameSystem, OVERLAY_PSEL, &PselProcFunctions, &param);
+        break;
+    case 3:
+        if (GSYS_GetProcMgrState(g_GameSystem) != 0)
+            return GAMEEVENT_CONTINUE;
+        SDL_Log("Test aid: first Pokémon choice returned %u", result);
+        GameEvent_ChainNext(event, EventFieldOpen_CreateHeadless(g_GameSystem));
+        break;
+    case 4:
+        GameEvent_ChainNext(event, CallFieldMapEntranceInTransition(g_GameSystem, GSYS_GetField(g_GameSystem),
+                                                                    FIELD_TRANSITION_FADE_BLACK, 0, 1, 0, 0));
+        break;
+    default:
+        return GAMEEVENT_DONE;
+    }
+    (*state)++;
+    return GAMEEVENT_CONTINUE;
+}
+static void TestStarter(void) {
+    static bool done;
     const char *value = SDL_getenv("POKEBW2_TEST_STARTER");
     if (done || !value || ticks < SDL_strtoull(value, NULL, 10) ||
         GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
         return;
-    GSYS_QueueProc(g_GameSystem, OVERLAY_PSEL, &PselProcFunctions, &param);
+    GSYS_SetNowEvent(g_GameSystem, GameEvent_Create(g_GameSystem, NULL, TestStarterEvent, 0));
     done = true;
 }
 // A lost battle has already faded the field out and closed it by the time its loss is handled.
