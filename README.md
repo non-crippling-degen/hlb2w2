@@ -79,6 +79,8 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_PAD_HINTS=1` | Shows the controller's button marks in the hints without a press |
 | `POKEBW2_TEST_FRAME_TIMES=TICK` | Logs at exit how long frames took and how far apart they came, from that tick on |
 | `POKEBW2_TEST_YESNO=TICK` | Asks a yes/no question in the field once that tick has passed |
+| `POKEBW2_TEST_SHOP=TICK` | Opens the first Poké Mart's counter in the field once that tick has passed |
+| `POKEBW2_TEST_BOX=TICK` | Opens the PC Box, to move Pokémon, once that tick has passed |
 
 ## Credits
 

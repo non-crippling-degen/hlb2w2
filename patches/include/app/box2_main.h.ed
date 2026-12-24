@@ -1,0 +1,21 @@
+434a
+#ifdef POKEBW2_PC
+// The open box, or NULL as it closes
+void Box2Main_SetNativeSys(Box2SysWork *syswk);
+// The box's font, NULL until it is loaded, and the Pokémon the upper screen shows; FALSE when it shows none
+BOOL Box2Main_GetNativeInfo(Font **font, Box2NativeInfo *out);
+#endif
+.
+264a
+#ifdef POKEBW2_PC
+// The upper screen's Pokémon as the PC port draws it
+typedef struct {
+    Box2PokeInfo info;
+    u32 form;
+    u16 name[16];
+} Box2NativeInfo;
+#endif
+
+.
+w
+q

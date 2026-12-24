@@ -1,0 +1,8 @@
+976a
+#ifdef POKEBW2_PC
+    // The port draws the Pokémon itself, beside the box
+    Box2Obj_SetVisible(syswk->app, id, FALSE);
+#endif
+.
+w
+q

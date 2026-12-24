@@ -1,0 +1,37 @@
+11a
+
+#ifdef POKEBW2_PC
+// The open shop menu as the PC port draws it: the list with its Cancel row last, the cursor as the first row shown and
+// the row under it, the item being bought, and the message, NULL while the list is browsed
+typedef struct {
+    Font *font;
+    // The descriptions of the items, or of a tutor's moves
+    MsgData *info;
+    u8 listMode;
+    u8 currency;
+    BOOL choosing;
+    BOOL asking;
+    u8 answer;
+    u16 count;
+    u16 top;
+    u16 row;
+    const u16 *labels[46];
+    u16 items[46];
+    u32 prices[46];
+    u16 currencyItem;
+    u32 balance;
+    u16 item;
+    u32 price;
+    s16 amount;
+    const u16 *message;
+} ShopNativeState;
+
+BOOL ScrcmdShop_GetNativeState(ShopNativeState *out);
+BOOL ScrcmdShop_RunNativeTest(GameSystem *gsys);
+#endif
+.
+7a
+#include "gfl/msg.h"
+.
+w
+q

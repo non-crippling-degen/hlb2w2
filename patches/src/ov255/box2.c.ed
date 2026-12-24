@@ -1,0 +1,12 @@
+67a
+#ifdef POKEBW2_PC
+    Box2Main_SetNativeSys(NULL);
+#endif
+.
+50a
+#ifdef POKEBW2_PC
+    Box2Main_SetNativeSys(syswk);
+#endif
+.
+w
+q

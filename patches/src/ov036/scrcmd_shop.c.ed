@@ -1,0 +1,81 @@
+1781a
+
+#ifdef POKEBW2_PC
+BOOL ScrcmdShop_GetNativeState(ShopNativeState *out) {
+    ShopUIWork *wk = sNativeShop;
+    u16 i;
+
+    if (wk == NULL || wk->state == SHOP_UI_SEQ_INIT || wk->state == SHOP_UI_SEQ_EXIT) {
+        return FALSE;
+    }
+    out->font = wk->font;
+    out->info = wk->listMode == SHOP_LIST_MOVES ? wk->moveInfoMsgData : wk->itemInfoMsgData;
+    out->listMode = wk->listMode;
+    out->currency = wk->currency;
+    out->count = wk->entryCount + 1;
+    BmpMenuList_GetPos(wk->list, &out->top, &out->row);
+    for (i = 0; i < out->count; i++) {
+        out->labels[i] = GFL_StrBufGetStringPtr(wk->options[i].text);
+        out->items[i] = i < wk->entryCount ? wk->entries[i].item : 0;
+        out->prices[i] = i < wk->entryCount ? wk->entries[i].price : 0;
+    }
+    out->currencyItem = MOVE_TUTOR_CURRENCY_ITEMS[wk->tutorIndex];
+    out->balance = ShopUI_GetBalance(wk);
+    out->item = wk->item;
+    out->price = wk->price;
+    out->amount = wk->amount;
+    out->choosing = wk->state == SHOP_UI_SEQ_SHOW_AMOUNT || wk->state == SHOP_UI_SEQ_CHOOSE_AMOUNT;
+    out->asking = wk->state == SHOP_UI_SEQ_WAIT_CONFIRM;
+    out->answer = out->asking ? wk->confirmDialog->cursorPos : 0;
+    out->message = NULL;
+    if (wk->state != SHOP_UI_SEQ_BROWSE && wk->state != SHOP_UI_SEQ_RETURN_TO_LIST) {
+        out->message = GFL_StrBufGetStringPtr(wk->message);
+    }
+    return TRUE;
+}
+
+// Test aid: the first Poké Mart's counter without its script or its camera. Call it each tick until it returns TRUE.
+BOOL ScrcmdShop_RunNativeTest(GameSystem *gsys) {
+    static ShopUIWork *wk;
+    GameData *gameData = GSYS_GetGameData(gsys);
+
+    if (wk == NULL) {
+        wk = GFL_HeapAllocate(HEAPID_GAMEEVENT, sizeof(ShopUIWork), TRUE, "scrcmd_shop.c", 293);
+        wk->font = MsgBGPrinter_GetFont(Field_GetMsgBGSys(GSYS_GetField(gsys)));
+        wk->trainerCard = getTrainerCardDataBlkAddress(gameData);
+        wk->heapId = HEAPID_FIELDMAP;
+        wk->bag = GameData_GetBag(gameData);
+        wk->bsubwayScore = SaveControl_GetBlockPtr(GameData_GetSaveControl(gameData), SAVE_BLOCK_BSUBWAY_SCORE);
+        wk->records = GameData_GetRecords(gameData);
+        wk->keyData = getKeyDataBlkAddress(GameData_GetSaveControl(gameData));
+        setAlphaBlend_wrapper(FALSE);
+    }
+    if (!ShopUI_Update(gsys, wk, SHOP_ID_BADGE_MART, 0)) {
+        return FALSE;
+    }
+    setAlphaBlend_wrapper(TRUE);
+    GFL_HeapFree(wk);
+    wk = NULL;
+    return TRUE;
+}
+#endif
+.
+1073a
+#ifdef POKEBW2_PC
+        sNativeShop = NULL;
+#endif
+.
+828a
+#ifdef POKEBW2_PC
+    sNativeShop = wk;
+#endif
+.
+570a
+#ifdef POKEBW2_PC
+// The shop menu that is open, for the PC port to draw
+static ShopUIWork *sNativeShop;
+#endif
+
+.
+w
+q

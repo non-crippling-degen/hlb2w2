@@ -1,0 +1,37 @@
+2552a
+#ifdef POKEBW2_PC
+    sNativeInfoShown = FALSE;
+#endif
+.
+2473a
+#ifdef POKEBW2_PC
+        sNativeInfo.info = *info;
+        sNativeInfo.form = PML_PkmGetParam(pkm, PKM_PARAM_FORM, NULL);
+        PML_PkmGetParam(pkm, PKM_PARAM_NICKNAME_RAW, sNativeInfo.name);
+        sNativeInfoShown = TRUE;
+#endif
+.
+2430a
+#ifdef POKEBW2_PC
+static Box2SysWork *sNativeSys;
+static Box2NativeInfo sNativeInfo;
+static BOOL sNativeInfoShown;
+
+void Box2Main_SetNativeSys(Box2SysWork *syswk) {
+    sNativeSys = syswk;
+    sNativeInfoShown = FALSE;
+}
+
+BOOL Box2Main_GetNativeInfo(Font **font, Box2NativeInfo *out) {
+    *font = sNativeSys != NULL && sNativeSys->app != NULL ? sNativeSys->app->font : NULL;
+    if (*font == NULL || !sNativeInfoShown) {
+        return FALSE;
+    }
+    *out = sNativeInfo;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

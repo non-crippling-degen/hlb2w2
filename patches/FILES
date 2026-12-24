@@ -1,3 +1,4 @@
+include/app/box2_main.h
 include/app/local_tvt/local_tvt_callselect.h
 include/app/local_tvt/local_tvt_message.h
 include/app/local_tvt/local_tvt_util.h
@@ -5,6 +6,7 @@ include/app/name_entry.h
 include/app/psel.h
 include/battle/btlv_input.h
 include/field/field_menu.h
+include/field/scrcmd_shop.h
 include/save/adventure.h
 include/save/box.h
 include/save/high_link.h
@@ -18,11 +20,15 @@ src/ov012/event_battle_lose.c
 src/ov036/field_buildmodel.c
 src/ov036/field_menu.c
 src/ov036/field_msgbg.c
+src/ov036/scrcmd_shop.c
 src/ov036/talkmsgwin.c
 src/ov079/c_gear_sw.c
 src/ov168/btlv_effect.c
 src/ov168/btlv_input.c
 src/ov215/mailview.c
+src/ov255/box2.c
+src/ov255/box2_main.c
+src/ov255/box2_obj.c
 src/ov259/local_tvt_callselect.c
 src/ov259/local_tvt_message.c
 src/ov259/local_tvt_person_mother.c

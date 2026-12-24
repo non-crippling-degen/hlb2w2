@@ -3,6 +3,7 @@
 #include "field/field.h"
 #include "field/field_menu.h"
 #include "field/field_msgbg.h"
+#include "field/scrcmd_shop.h"
 #include "field/subscreen.h"
 #include "gfl/key.h"
 #include "gfl/proc.h"
@@ -15,17 +16,21 @@
 #include "system/app_taskmenu.h"
 #include "system/bmp_menulist.h"
 #include "system/game_system.h"
+#include "ui_assets.h"
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_widgets.h"
 
-typedef enum { LAYER_NONE, LAYER_FIELD_MENU, LAYER_STARTER, LAYER_CGEAR, LAYER_CHOICE } Overlay;
+typedef enum { LAYER_NONE, LAYER_FIELD_MENU, LAYER_STARTER, LAYER_CGEAR, LAYER_CHOICE, LAYER_SHOP } Overlay;
 static Uint16 pendingKeys;
 static int pendingRow = -1;
 static bool cgearOpen;
 // The row a list of choices has its cursor on, where the field's 4:3 screen puts it on the wide one
 static PcUiRect choiceRow;
 static bool choiceShown;
+// The shop's menu, read once a tick
+static ShopNativeState shop;
+static bool shopOpen;
 
 bool PcOverlayUi_CGearRunning(void) {
     if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || FieldMenu_IsOpenNative())
@@ -45,6 +50,8 @@ static Overlay Current(void) {
         return LAYER_STARTER;
     if ((cgearOpen || SDL_getenv("POKEBW2_TEST_CGEAR")) && PcOverlayUi_CGearRunning())
         return LAYER_CGEAR;
+    if (process == &FIELDMAP_PROC_FUNCS && shopOpen)
+        return LAYER_SHOP;
     if (process == &FIELDMAP_PROC_FUNCS && choiceShown)
         return LAYER_CHOICE;
     return LAYER_NONE;
@@ -222,6 +229,80 @@ static void DrawFieldMenu(void) {
     PcUiFrame_KeyHint(menu.font, "X", "Close", right, 699, 28, PAD_BUTTON_B);
 }
 
+// The game's own shop windows and sprites are left out of the picture while this draws the shop.
+bool PcOverlayUi_ShopOpen(void) {
+    return Current() == LAYER_SHOP;
+}
+
+static void DrawShop(void) {
+    static const char *const titles[] = { "POKÉ MART", "BATTLE POINTS", "MOVE TUTOR" };
+    static const char *const funds[] = { "MONEY", "BP", "SHARDS" };
+    // The game's fonts draw the dollar sign as the Pokémon dollar's
+    const char *sign = shop.currency ? "" : "$";
+    Font *font = shop.font;
+    char text[32];
+    PcMenuSkin_Add(PC_MENU_FIELD_SHADE, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
+    PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 40, 320, 52, 0);
+    PcUi_RoleLabel(font, titles[shop.currency], 44, 50, 330, 90, PC_UI_CYAN, PC_UI_TEXT_CARD_TITLE);
+    PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 100, 320, 52, 0);
+    PcUi_RoleLabel(font, funds[shop.currency], 44, 114, 180, 146, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+    SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.balance);
+    PcUi_RightLabel(font, text, 180, 108, 326, 148, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+
+    // The game's list keeps seven rows on screen
+    u32 cursor = shop.top + shop.row;
+    for (u32 i = 0; i < 7 && shop.top + i < shop.count; i++) {
+        u32 entry = shop.top + i;
+        bool selected = entry == cursor, cancel = entry == (u32)shop.count - 1;
+        PcUiRect rect = { 796, 40 + i * 64.0f, 460, 60 };
+        PcMenuSkin_Add(PC_BATTLE_MOVE, rect.x, rect.y, rect.width, rect.height, selected);
+        PcUi_RoleText(font, shop.labels[entry], rect.x + 20, rect.y + 14, rect.x + 330, rect.y + 52,
+                      cancel ? PC_UI_MUTED : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        if (cancel)
+            continue;
+        SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.prices[entry]);
+        PcUi_RightLabel(font, text, rect.x + 330, rect.y + 14, rect.x + 440, rect.y + 52,
+                        shop.prices[entry] > shop.balance ? PC_UI_DANGER : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    }
+    if (shop.top)
+        PcUi_RoleCenteredLabel(font, "▲", 796, 14, 1256, 40, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+    if (shop.top + 7 < shop.count)
+        PcUi_RoleCenteredLabel(font, "▼", 796, 486, 1256, 512, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+
+    PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 1);
+    u32 item = shop.message ? shop.item : cursor < (u32)shop.count - 1 ? shop.items[cursor] : 0;
+    float left = 30;
+    if (item && shop.listMode != 2) {
+        PcUi_ItemIcon(item, 6, 26, 584, 80);
+        left = 118;
+    }
+    if (shop.message) {
+        PcUi_RoleParagraph(font, shop.message, left, 592, 820, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+    } else if (item) {
+        u16 info[512];
+        GFL_MsgDataLoadRawStr(shop.info, item, info, SDL_arraysize(info));
+        PcUi_RoleParagraph(font, info, left, 586, 1250, 670, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+    }
+    if (shop.choosing) {
+        PcMenuSkin_Add(PC_BATTLE_ACTION, 848, 582, 400, 88, 1);
+        SDL_snprintf(text, sizeof(text), "x %02d", shop.amount);
+        PcUi_RoleLabel(font, text, 872, 606, 1000, 650, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
+        SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)(shop.price * shop.amount));
+        PcUi_RightLabel(font, text, 1000, 606, 1226, 650, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
+    } else if (shop.asking) {
+        static const char *const answers[] = { "Yes", "No" };
+        for (u32 i = 0; i < 2; i++) {
+            PcMenuSkin_Add(PC_BATTLE_ACTION, 848, 582 + i * 46, 400, 42, shop.answer == i ? 1 : 4);
+            PcUi_RoleCenteredLabel(font, answers[i], 870, 588 + i * 46, 1226, 622 + i * 46,
+                                   shop.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        }
+    }
+    float right = PcUiFrame_KeyHint(font, "Esc", "Back", 1252, 701, 42, PAD_BUTTON_B) - PC_UI_KEY_GROUP_GAP;
+    right = PcUiFrame_KeyHint(font, "Enter", shop.choosing ? "Buy" : "Select", right, 701, 54, PAD_BUTTON_A) -
+            PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_DirectionHint(font, shop.choosing ? "Amount" : "Browse", right, 701);
+}
+
 bool PcOverlayUi_HasStarterPrompt(void) {
     const u16 *text;
     Font *font;
@@ -286,6 +367,7 @@ bool PcOverlayUi_Draw(void) {
     choiceShown = BmpMenuList_GetNativeCursor(&bg, row) && bg < 4;
     if (choiceShown)
         choiceRow = (PcUiRect){ 160 + row[0] * 3.75f, row[1] * 3.75f, row[2] * 3.75f, row[3] * 3.75f };
+    shopOpen = ScrcmdShop_GetNativeState(&shop);
     Overlay overlay = Current();
     if (overlay == LAYER_NONE || !PcUi_Begin())
         return false;
@@ -297,6 +379,8 @@ bool PcOverlayUi_Draw(void) {
         DrawStarter();
     else if (overlay == LAYER_CGEAR)
         DrawCGear();
+    else if (overlay == LAYER_SHOP)
+        DrawShop();
     else {
         // The chosen row: a pale wash over it, which leaves its text dark, inside a strong line
         PcUiRect r = { choiceRow.x - 6, choiceRow.y - 4, choiceRow.width + 12, choiceRow.height + 10 };

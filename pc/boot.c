@@ -1,6 +1,8 @@
 #include "boot.h"
+#include "box_ui.h"
 #include "app/bag.h"
 #include "app/boot_screens.h"
+#include "app/box2.h"
 #include "app/cdemo.h"
 #include "app/config_panel.h"
 #include "app/demo3d.h"
@@ -42,6 +44,7 @@
 #include "field/field_3dci.h"
 #include "field/field_menu.h"
 #include "field/mailsys.h"
+#include "field/scrcmd_shop.h"
 #include "field/trcard_sys.h"
 #include "filesystem.h"
 #include "gfl/arc.h"
@@ -400,6 +403,39 @@ static void TestYesNo(void) {
     GSYS_SetNowEvent(g_GameSystem, GameEvent_Create(g_GameSystem, NULL, TestYesNoEvent, 0));
     done = true;
 }
+// Test aids: POKEBW2_TEST_SHOP=TICK opens the first Poké Mart's counter in the field once that game tick has passed,
+// and POKEBW2_TEST_BOX=TICK the PC Box, to move Pokémon.
+static GameEventReturnCode TestShopEvent(GameEvent *event, u32 *state, void *work) {
+    (void)state;
+    (void)work;
+    return ScrcmdShop_RunNativeTest(GameEvent_GetGameSystem(event)) ? GAMEEVENT_DONE : GAMEEVENT_CONTINUE;
+}
+static void TestShop(void) {
+    static bool done;
+    const char *shop = SDL_getenv("POKEBW2_TEST_SHOP"), *box = SDL_getenv("POKEBW2_TEST_BOX");
+    const char *value = shop ? shop : box;
+    if (done || !value || ticks < SDL_strtoull(value, NULL, 10) ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    done = true;
+    if (shop) {
+        GSYS_SetNowEvent(g_GameSystem, GameEvent_Create(g_GameSystem, NULL, TestShopEvent, 0));
+        return;
+    }
+    static Box2Param param;
+    GameData *gameData = GSYS_GetGameData(g_GameSystem);
+    param = (Box2Param){ .gameData = gameData,
+                         .boxes = GameData_GetBoxSaveAccessor(gameData),
+                         .party = GameData_GetParty(gameData),
+                         .bag = GameData_GetBag(gameData),
+                         .playerInfo = GetGameDataPlayerInfo(gameData),
+                         .trainerData = getTrainerDataBlkAddress(GameData_GetSaveControl(gameData)),
+                         .mode = BOX2_MODE_MOVE_POKEMON };
+    Field *field = GSYS_GetField(g_GameSystem);
+    GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(
+                                       g_GameSystem, field, OVERLAY_BOX2, GAME_PROC_REFERENCE(BOX2_PROC_FUNCTIONS),
+                                       &param, NULL, NULL));
+}
 static void TestStarter(void) {
     static bool done;
     const char *value = SDL_getenv("POKEBW2_TEST_STARTER");
@@ -447,6 +483,7 @@ void PcBoot_Update(void) {
     TestFullMenu();
     TestStarter();
     TestYesNo();
+    TestShop();
     TestGameClear();
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene;
@@ -513,6 +550,8 @@ void PcBoot_Draw(void) {
     if (PcNamingUi_Draw())
         return;
     BOOL calling = PcXtransceiverUi_IsActive();
+    if (PcBoxUi_IsActive())
+        scene = PcBoxUi_Scene;
     if (calling)
         scene.x = 0; // Leave the right edge free for contacts and topics without scaling the video.
     GFL_G3DSysCheckSwapBuffers();
@@ -566,8 +605,9 @@ void PcBoot_Draw(void) {
     PcGx.composite_scene = true;
     PcGx.scene_viewport = PcGx.wide_scene ? (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT } : scene;
     BOOL battleScene = PcBattleUi_IsActive();
-    // BG1 carries the lower edge of the original pull-down menu.
-    unsigned fieldLayers = fieldScene && FieldMenu_IsOpenNative() ? 15 & ~(1u << 1) : 15;
+    // BG1 carries the lower edge of the original pull-down menu; BG1 and BG2 the shop's own windows.
+    unsigned fieldLayers =
+        fieldScene && PcOverlayUi_ShopOpen() ? 9 : fieldScene && FieldMenu_IsOpenNative() ? 15 & ~(1u << 1) : 15;
     if (battleScene) {
         PcBattleBackdrop_Compose();
         // BG0 is the arena. Messages and gauges are composed from their original live state below.
@@ -606,7 +646,7 @@ void PcBoot_Draw(void) {
         PcGx_DrawBackgroundRegion(0, (PcViewport){ right, 0, PC_CANVAS_WIDTH - right, PC_CANVAS_HEIGHT },
                                   (SDL_FRect){ seasonBanner ? 255 : 0, 0, edgeWidth, 192 }, 1u << 3);
     }
-    if (!battleScene) {
+    if (!battleScene && !PcOverlayUi_ShopOpen()) {
         if (placeBanner && !seasonBanner)
             PcGx_DrawBannerObjects(0, scene);
         else
@@ -639,7 +679,7 @@ void PcBoot_Draw(void) {
         return;
     if (calling && PcXtransceiverUi_Draw())
         return;
-    if (PcOverlayUi_Draw())
+    if (PcOverlayUi_Draw() || PcBoxUi_Draw())
         return;
     bool partyDrawn = PcPartyUi_Draw();
     bool menuDrawn = PcMenuUi_Draw();
@@ -872,6 +912,14 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
             return FALSE;
         *x = (u32)((canvasX - lower.x) * 256 / lower.width);
         *y = (u32)((canvasY - lower.y) * 192 / lower.height);
+        return TRUE;
+    }
+    if (PcBoxUi_IsActive()) {
+        PcViewport box = PcBoxUi_Scene;
+        if (canvasX < box.x || canvasX >= box.x + box.width || canvasY < box.y || canvasY >= box.y + box.height)
+            return FALSE;
+        *x = (u32)((canvasX - box.x) * 256 / box.width);
+        *y = (u32)((canvasY - box.y) * 192 / box.height);
         return TRUE;
     }
     if (canvasX < 48 || canvasX >= 336)

@@ -6,6 +6,7 @@
 bool PcOverlayUi_CGearRunning(void);
 bool PcOverlayUi_IsActive(void);
 bool PcOverlayUi_HasStarterPrompt(void);
+bool PcOverlayUi_ShopOpen(void);
 bool PcOverlayUi_Draw(void);
 bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event);
 Uint16 PcOverlayUi_FilterKeys(Uint16 keys);
