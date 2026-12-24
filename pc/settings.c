@@ -3,20 +3,29 @@
 #include "nitro/host_card.h"
 #include "save/config.h"
 
-static PcSettings current = { .vsync = 1, .frameLimit = 1, .volume = 10, .controller = 1, .deadzone = 2 };
+#define DEFAULT_KEYS                                                                                                  \
+    SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_Z, SDL_SCANCODE_X,        \
+        SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_RETURN, SDL_SCANCODE_BACKSPACE
+#define DEFAULT_BUTTONS                                                                                               \
+    SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT,                           \
+        SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_NORTH,   \
+        SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,                 \
+        SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK
+// The settings start as the defaults: the save that holds them is only opened once the title screen is passed, and
+// the keys and buttons have to work before that.
+static PcSettings current = { .vsync = 1,
+                              .frameLimit = 1,
+                              .volume = 10,
+                              .controller = 1,
+                              .deadzone = 2,
+                              .leftStick = 1,
+                              .keys = { DEFAULT_KEYS },
+                              .controllerButtons = { DEFAULT_BUTTONS } };
 static const Uint16 buttons[PC_SETTINGS_KEYS] = { PAD_KEY_UP,   PAD_KEY_DOWN, PAD_KEY_LEFT,     PAD_KEY_RIGHT,
                                                   PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_X,     PAD_BUTTON_Y,
                                                   PAD_BUTTON_L, PAD_BUTTON_R, PAD_BUTTON_START, PAD_BUTTON_SELECT };
-static const Uint16 defaultKeys[PC_SETTINGS_KEYS] = { SDL_SCANCODE_UP,    SDL_SCANCODE_DOWN,   SDL_SCANCODE_LEFT,
-                                                      SDL_SCANCODE_RIGHT, SDL_SCANCODE_Z,      SDL_SCANCODE_X,
-                                                      SDL_SCANCODE_S,     SDL_SCANCODE_A,      SDL_SCANCODE_Q,
-                                                      SDL_SCANCODE_W,     SDL_SCANCODE_RETURN, SDL_SCANCODE_BACKSPACE };
-static const Uint16 defaultButtons[PC_SETTINGS_KEYS] = {
-    SDL_GAMEPAD_BUTTON_DPAD_UP,        SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
-    SDL_GAMEPAD_BUTTON_DPAD_RIGHT,     SDL_GAMEPAD_BUTTON_SOUTH,     SDL_GAMEPAD_BUTTON_EAST,
-    SDL_GAMEPAD_BUTTON_NORTH,          SDL_GAMEPAD_BUTTON_WEST,      SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
-    SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_START,     SDL_GAMEPAD_BUTTON_BACK
-};
+static const Uint16 defaultKeys[PC_SETTINGS_KEYS] = { DEFAULT_KEYS };
+static const Uint16 defaultButtons[PC_SETTINGS_KEYS] = { DEFAULT_BUTTONS };
 void PcSettings_Defaults(PcSettings *settings) {
     *settings =
         (PcSettings){ .vsync = 1, .frameLimit = 1, .volume = 10, .controller = 1, .deadzone = 2, .leftStick = 1 };

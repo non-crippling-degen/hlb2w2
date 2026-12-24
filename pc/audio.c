@@ -259,6 +259,8 @@ static bool LoadStream(int number, u32 offset) {
 }
 
 static unsigned game_speed = 1;
+// The sequence queue is refilled to the target when it falls under the low mark, in frames at 48 kHz: 50 and 100 ms
+enum { SEQUENCE_QUEUE_LOW = 2400, SEQUENCE_QUEUE_TARGET = 4800 };
 
 void PcAudio_SetSpeed(unsigned speed) {
     game_speed = speed;
@@ -288,21 +290,31 @@ void PcAudio_Update(void) {
             GFL_SndBGMFadeIn(fade_in);
         }
         // A fast-forwarded tick is a shorter stretch of real time, so the music keeps its tempo.
-        float samples[800 * 2];
-        unsigned count = 800 / game_speed;
-        PcSequence_Render(samples, count);
-        if (mono_output) {
-            for (unsigned i = 0; i < count; i++) {
-                float sample = (samples[i * 2] + samples[i * 2 + 1]) * 0.5f;
-                samples[i * 2] = samples[i * 2 + 1] = sample;
+        unsigned pending = 800 / game_speed;
+        // Each tick queues what the device plays in a tick, so the queue only ever holds what it happened to start
+        // with. A slow frame, ticks the clock gave up on or a device that runs a little fast uses that up, and from
+        // then on every read of the device comes up short, which crackles until something refills it. Refill it.
+        int queued = SDL_GetAudioStreamQueued(sequence_stream) / (int)(2 * sizeof(float));
+        if (queued < SEQUENCE_QUEUE_LOW)
+            pending += (unsigned)(SEQUENCE_QUEUE_TARGET - queued);
+        while (pending) {
+            float samples[800 * 2];
+            unsigned count = SDL_min(pending, 800u);
+            pending -= count;
+            PcSequence_Render(samples, count);
+            if (mono_output) {
+                for (unsigned i = 0; i < count; i++) {
+                    float sample = (samples[i * 2] + samples[i * 2 + 1]) * 0.5f;
+                    samples[i * 2] = samples[i * 2 + 1] = sample;
+                }
             }
+            for (unsigned i = 0; i < count * 2; i++)
+                sequence_peak = SDL_max(sequence_peak, SDL_fabsf(samples[i]));
+            // Bounded fast-forward tests still advance the sequence clock without building an unlimited audio queue.
+            if (SDL_GetAudioStreamQueued(sequence_stream) < 48000 * 2 * (int)sizeof(float) / 4 &&
+                !SDL_PutAudioStreamData(sequence_stream, samples, (int)(count * 2 * sizeof(float))))
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Sequence output: %s", SDL_GetError());
         }
-        for (unsigned i = 0; i < count * 2; i++)
-            sequence_peak = SDL_max(sequence_peak, SDL_fabsf(samples[i]));
-        // Bounded fast-forward tests still advance the sequence clock without building an unlimited audio queue.
-        if (SDL_GetAudioStreamQueued(sequence_stream) < 48000 * 2 * (int)sizeof(float) / 4 &&
-            !SDL_PutAudioStreamData(sequence_stream, samples, (int)(count * 2 * sizeof(float))))
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Sequence output: %s", SDL_GetError());
     }
     for (unsigned i = 0; i < SDL_arraysize(voices); i++)
         if (voices[i].frames > 0)
@@ -319,7 +331,8 @@ void PcAudio_Update(void) {
             return;
         }
     }
-    if (SDL_GetAudioStreamQueued(music.stream) < 4096) {
+    // Topped up while under 4096 frames are left: a frame that runs long must not find it empty.
+    if (SDL_GetAudioStreamQueued(music.stream) < 4096 * (int)(music.channels * sizeof(s16))) {
         if (music.position == music.sample_count) {
             if (music.loop)
                 music.position = music.loop_start;

@@ -10,6 +10,10 @@ int main(void) {
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
     char path[256];
     SDL_snprintf(path, sizeof(path), "settings-test-%llu.sav", (unsigned long long)SDL_GetPerformanceCounter());
+    // The keys and buttons are bound before any save is opened: the title screen comes first.
+    CHECK(PcSettings_Get()->keys[4] == SDL_SCANCODE_Z && PcSettings_Get()->keys[10] == SDL_SCANCODE_RETURN);
+    CHECK(PcSettings_Get()->controllerButtons[4] == SDL_GAMEPAD_BUTTON_SOUTH && PcSettings_Get()->leftStick);
+    CHECK(PcSettings_Get()->controllerButtons[10] == SDL_GAMEPAD_BUTTON_START);
     CHECK(PcCard_OpenBackup(path));
     PcSettings_Load();
     CHECK(PcSettings_Get()->volume == 10 && PcSettings_Get()->keys[4] == SDL_SCANCODE_Z);
