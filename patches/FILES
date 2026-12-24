@@ -11,6 +11,7 @@ include/save/high_link.h
 include/save/records.h
 include/save/timesig_savedata.h
 include/save/trainer_game_info.h
+include/system/bmp_menulist.h
 lib/nitro/include/nitro/hw.h
 src/gfl/clact.c
 src/ov012/event_battle_lose.c
@@ -33,6 +34,7 @@ src/ov307/egg_demo_view.c
 src/ov316/psel.c
 src/ov323/pkwd_selectscreen.c
 src/ov332/cygnus_flow.c
+src/system/bmp_menulist.c
 src/system/bmp_winframe.c
 src/system/game_event.c
 src/system/game_system.c

@@ -1,0 +1,42 @@
+175a
+#ifdef POKEBW2_PC
+    if (sNativeList == list) {
+        sNativeList = NULL;
+    }
+#endif
+.
+112a
+#ifdef POKEBW2_PC
+    sNativeList = list;
+    sNativeFrames = 4;
+#endif
+.
+107a
+#ifdef POKEBW2_PC
+static BmpMenuList *sNativeList;
+static u32 sNativeFrames;
+
+BOOL BmpMenuList_GetNativeCursor(u8 *bg, int rect[4]) {
+    BmpMenuList *list = sNativeList;
+    BmpWin *window;
+
+    if (list == NULL || sNativeFrames == 0) {
+        return FALSE;
+    }
+    sNativeFrames--;
+    if (list->wait != 0 || list->header.cursorDisplay != BMPMENULIST_CURSOR_SHOW) {
+        return FALSE;
+    }
+    window = list->header.printWindow->window;
+    *bg = BmpWin_GetBGIndex(window);
+    rect[0] = BmpWin_GetPosX(window) * 8;
+    rect[1] = BmpWin_GetPosY(window) * 8 + RowY(list, list->cursorRow);
+    rect[2] = BmpWin_GetSizeX(window) * 8;
+    rect[3] = list->header.fontSizeY;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

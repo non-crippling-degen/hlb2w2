@@ -13,15 +13,19 @@
 #include "system/game_data.h"
 #include "ui_frame.h"
 #include "system/app_taskmenu.h"
+#include "system/bmp_menulist.h"
 #include "system/game_system.h"
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_widgets.h"
 
-typedef enum { LAYER_NONE, LAYER_FIELD_MENU, LAYER_STARTER, LAYER_CGEAR } Overlay;
+typedef enum { LAYER_NONE, LAYER_FIELD_MENU, LAYER_STARTER, LAYER_CGEAR, LAYER_CHOICE } Overlay;
 static Uint16 pendingKeys;
 static int pendingRow = -1;
 static bool cgearOpen;
+// The row a list of choices has its cursor on, where the field's 4:3 screen puts it on the wide one
+static PcUiRect choiceRow;
+static bool choiceShown;
 
 bool PcOverlayUi_CGearRunning(void) {
     if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || FieldMenu_IsOpenNative())
@@ -41,6 +45,8 @@ static Overlay Current(void) {
         return LAYER_STARTER;
     if ((cgearOpen || SDL_getenv("POKEBW2_TEST_CGEAR")) && PcOverlayUi_CGearRunning())
         return LAYER_CGEAR;
+    if (process == &FIELDMAP_PROC_FUNCS && choiceShown)
+        return LAYER_CHOICE;
     return LAYER_NONE;
 }
 
@@ -274,6 +280,12 @@ static void DrawCGear(void) {
 bool PcOverlayUi_Draw(void) {
     if (cgearOpen && !PcOverlayUi_CGearRunning())
         cgearOpen = false;
+    // Asked once a tick: the list counts the asking down from its last frame of input
+    u8 bg;
+    int row[4];
+    choiceShown = BmpMenuList_GetNativeCursor(&bg, row) && bg < 4;
+    if (choiceShown)
+        choiceRow = (PcUiRect){ 160 + row[0] * 3.75f, row[1] * 3.75f, row[2] * 3.75f, row[3] * 3.75f };
     Overlay overlay = Current();
     if (overlay == LAYER_NONE || !PcUi_Begin())
         return false;
@@ -285,5 +297,14 @@ bool PcOverlayUi_Draw(void) {
         DrawStarter();
     else if (overlay == LAYER_CGEAR)
         DrawCGear();
+    else {
+        // The chosen row: a pale wash over it, which leaves its text dark, inside a strong line
+        PcUiRect r = { choiceRow.x - 6, choiceRow.y - 4, choiceRow.width + 12, choiceRow.height + 10 };
+        PcUi_Solid(r.x, r.y, r.width, r.height, 0x35c8ee, 0.28f);
+        PcUi_Solid(r.x, r.y, r.width, 4, 0x0fa9d8, 1);
+        PcUi_Solid(r.x, r.y + r.height - 4, r.width, 4, 0x0fa9d8, 1);
+        PcUi_Solid(r.x, r.y, 4, r.height, 0x0fa9d8, 1);
+        PcUi_Solid(r.x + r.width - 4, r.y, 4, r.height, 0x0fa9d8, 1);
+    }
     return true;
 }

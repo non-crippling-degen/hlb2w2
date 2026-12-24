@@ -377,6 +377,29 @@ static GameEventReturnCode TestStarterEvent(GameEvent *event, u32 *state, void *
     (*state)++;
     return GAMEEVENT_CONTINUE;
 }
+// Test aid: POKEBW2_TEST_YESNO=TICK asks a yes/no question in the field once that game tick has passed.
+static GameEventReturnCode TestYesNoEvent(GameEvent *event, u32 *state, void *work) {
+    static ListMenuUI *menu;
+    (void)work;
+    FieldMsgBG *messages = Field_GetMsgBGSys(GSYS_GetField(GameEvent_GetGameSystem(event)));
+    if (*state == 0) {
+        menu = MsgBGPrinter_CreateYesNoMenu(messages, 0);
+        (*state)++;
+    } else if (MsgBGPrinter_YesNoMenuMain(menu) != MSGBG_YES_NO_WAITING) {
+        MsgBGPrinter_DeleteMenuFunc(menu);
+        return GAMEEVENT_DONE;
+    }
+    return GAMEEVENT_CONTINUE;
+}
+static void TestYesNo(void) {
+    static bool done;
+    const char *value = SDL_getenv("POKEBW2_TEST_YESNO");
+    if (done || !value || ticks < SDL_strtoull(value, NULL, 10) ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    GSYS_SetNowEvent(g_GameSystem, GameEvent_Create(g_GameSystem, NULL, TestYesNoEvent, 0));
+    done = true;
+}
 static void TestStarter(void) {
     static bool done;
     const char *value = SDL_getenv("POKEBW2_TEST_STARTER");
@@ -423,6 +446,7 @@ void PcBoot_Update(void) {
     TestEvents();
     TestFullMenu();
     TestStarter();
+    TestYesNo();
     TestGameClear();
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene;
