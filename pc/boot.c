@@ -648,6 +648,21 @@ static void DrawScene(void) {
     else if (PcOverlayUi_HasStarterPrompt()) {
         // BG1 and BG2 contain the starter window, text and answers drawn by the overlay.
         PcGx_DrawBackgroundLayers(0, scene, 256, 192, (1u << 0) | (1u << 3));
+    } else if (PcBoxUi_IsActive()) {
+        // The box's wallpaper, then its frames and windows, join the port's own pass, each at a depth of its own,
+        // so that the port's panels can lie between them. Its fixed frame (BG2) is the port's to draw.
+        u32 first = PcGx.vertex_count;
+        PcGx_DrawBackgroundLayers(0, scene, 256, 192, 1u << 3);
+        for (u32 i = first; i < PcGx.vertex_count; i++) {
+            PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
+            PcGx.vertices[i].clip[2] = -0.30f;
+        }
+        first = PcGx.vertex_count;
+        PcGx_DrawBackgroundLayers(0, scene, 256, 192, (1u << 0) | (1u << 1));
+        for (u32 i = first; i < PcGx.vertex_count; i++) {
+            PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
+            PcGx.vertices[i].clip[2] = -0.45f;
+        }
     } else
         PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
     bool seasonBanner = EventSeasonBanner_IsNativeActive();
@@ -662,10 +677,16 @@ static void DrawScene(void) {
                                   (SDL_FRect){ seasonBanner ? 255 : 0, 0, edgeWidth, 192 }, 1u << 3);
     }
     if (!battleScene && !PcOverlayUi_ShopOpen()) {
+        u32 first = PcGx.vertex_count;
         if (placeBanner && !seasonBanner)
             PcGx_DrawBannerObjects(0, scene);
         else
             PcGx_DrawObjects(0, scene);
+        // The box's sprites (its Pokémon, the hand, the arrows) go over the port's panels and under its text
+        for (u32 i = first; PcBoxUi_IsActive() && i < PcGx.vertex_count; i++) {
+            PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
+            PcGx.vertices[i].clip[2] = -0.50f;
+        }
     }
     if (GCTX_ProcMgrCurrentFunctions() == &CONFIG_PANEL_PROC_FUNCTIONS ||
         GCTX_ProcMgrCurrentFunctions() == &PSTATUS_PROC_FUNCTIONS ||

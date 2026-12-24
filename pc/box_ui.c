@@ -59,6 +59,47 @@ bool PcBoxUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     return true;
 }
 
+// The lower screen's pixels on the port's grid: the box keeps the console's layout, which is what lets every touch
+// and drag land where the game expects it.
+static float BoxX(float x) {
+    return (PcBoxUi_Scene.x + x * PcBoxUi_Scene.width / 256) * PC_UI_WIDTH / PC_CANVAS_WIDTH;
+}
+static float BoxY(float y) {
+    return (PcBoxUi_Scene.y + y * PcBoxUi_Scene.height / 192) * PC_UI_HEIGHT / PC_CANVAS_HEIGHT;
+}
+static void BoxFill(float left, float top, float right, float bottom, float depth, u32 color, float alpha) {
+    PcUi_Fill(BoxX(left), BoxY(top), BoxX(right) - BoxX(left), BoxY(bottom) - BoxY(top), depth, color, alpha);
+}
+
+// The frame around the tray, in place of the console's: the port's panel everywhere but over the box's name and
+// its wallpaper, which stay the game's, with a place marked for each of the thirty Pokémon. It lies over the
+// wallpaper and under the game's own frames, windows and sprites.
+static void TrayFrame(void) {
+    enum { LEFT = 6, RIGHT = 162, NAME_TOP = 18, NAME_BOTTOM = 39, TRAY_TOP = 40, TRAY_BOTTOM = 162 };
+    const float depth = -0.40f;
+    BoxFill(0, 0, 256, NAME_TOP, depth, PC_UI_PANEL, 1);
+    BoxFill(0, NAME_BOTTOM, 256, TRAY_TOP, depth, PC_UI_PANEL, 1);
+    BoxFill(0, TRAY_BOTTOM, 256, 192, depth, PC_UI_PANEL, 1);
+    BoxFill(0, NAME_TOP, LEFT, TRAY_BOTTOM, depth, PC_UI_PANEL, 1);
+    BoxFill(RIGHT, NAME_TOP, 256, TRAY_BOTTOM, depth, PC_UI_PANEL, 1);
+    // A line of the accent round the tray, and a quieter one round the name
+    BoxFill(LEFT, TRAY_TOP, RIGHT, TRAY_TOP + 1, -0.41f, PC_UI_ACCENT, 1);
+    BoxFill(LEFT, TRAY_BOTTOM - 1, RIGHT, TRAY_BOTTOM, -0.41f, PC_UI_ACCENT, 1);
+    BoxFill(LEFT, TRAY_TOP, LEFT + 1, TRAY_BOTTOM, -0.41f, PC_UI_ACCENT, 1);
+    BoxFill(RIGHT - 1, TRAY_TOP, RIGHT, TRAY_BOTTOM, -0.41f, PC_UI_ACCENT, 1);
+    BoxFill(LEFT, NAME_TOP, RIGHT, NAME_TOP + 1, -0.41f, PC_UI_PANEL_LINE, 1);
+    BoxFill(LEFT, NAME_BOTTOM - 1, RIGHT, NAME_BOTTOM, -0.41f, PC_UI_PANEL_LINE, 1);
+    // Each place is where the game puts its Pokémon and takes its touch: 24 pixels square from (12, 40)
+    for (unsigned i = 0; i < 30; i++) {
+        float x = 12 + (i % 6) * 24.0f, y = 40 + (i / 6) * 24.0f;
+        BoxFill(x + 1, y + 1, x + 23, y + 23, -0.41f, 0x000000, 0.16f);
+        BoxFill(x + 1, y + 22, x + 23, y + 23, -0.42f, 0xffffff, 0.22f);
+        BoxFill(x + 22, y + 1, x + 23, y + 23, -0.42f, 0xffffff, 0.22f);
+    }
+    // The empty side of the frame, where the party and the menus come in
+    BoxFill(RIGHT + 6, NAME_TOP, RIGHT + 7, TRAY_BOTTOM, -0.41f, PC_UI_PANEL_LINE, 1);
+}
+
 // Which box, of how many, what it is called and how full it is, with arrows to the boxes beside it
 static void BoxBar(Font *font, const Box2NativeState *state) {
     static const char *const modes[] = { "DEPOSIT", "WITHDRAW", "MOVE POKéMON", "MOVE ITEMS", "BATTLE BOX", "DREAM WORLD" };
@@ -121,6 +162,7 @@ bool PcBoxUi_Draw(void) {
     PcUiFrame_Header(font, "PC BOX", "STORAGE");
     PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_TOP, PC_UI_WIDTH, PC_UI_FOOTER_HEIGHT, 0);
     PcUi_BeginControls(&owner, OWNER_BOX);
+    TrayFrame();
     Box2NativeState state;
     if (Box2Main_GetNativeState(&state))
         BoxBar(font, &state);
