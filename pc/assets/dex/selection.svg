@@ -1,5 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="375" height="61" viewBox="0 0 375 61">
- <path d="M0 0h375v61H0z" fill="#101119"/>
- <path d="M2 4h357v46l-8 8H2z" fill="#28304c" stroke="#f4f4f4" stroke-width="3"/>
- <path fill="#f4f4f4" d="M19 17l15 14-15 14z"/>
+<defs>
+ <pattern id="grid" width="14" height="14" patternUnits="userSpaceOnUse">
+  <path d="M0 14V0H14" fill="none" stroke="#53dac2" stroke-opacity=".28" stroke-width="2"/>
+ </pattern>
+</defs>
+ <path fill="#087866" d="M0 0H375V61H0Z"/>
+ <path fill="url(#grid)" d="M0 0H375V61H0Z"/>
+ <path fill="#265532" stroke="#c7f961" stroke-width="3" d="M2 4H359V50L351 58H2Z"/>
+ <path fill="#e1ff8b" d="M16 17L30 31L16 45Z"/>
 </svg>

@@ -72,6 +72,9 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_GAME_CLEAR=TICK` | The ending |
 | `POKEBW2_TEST_STARTER=TICK` | The first partner's choice |
 | `POKEBW2_TEST_CGEAR=1` | Gives the player a C-Gear and keeps its overlay open |
+| `POKEBW2_TEST_PARTY=N` | Fills the party to N with Pokémon in different states, and the Pokédex with a few entries |
+| `POKEBW2_TEST_EVENTS=FILE` | Posts key presses, clicks and typed text at given ticks |
+| `POKEBW2_TEST_SIZE=WxH` | Renders the hidden window at that size |
 
 ## Credits
 

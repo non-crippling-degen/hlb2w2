@@ -1,4 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="64" viewBox="0 0 32 64">
- <rect x="1" y="1" width="30" height="30" rx="3" fill="#1e2132" stroke="#70758c"/>
- <rect x="1.5" y="33.5" width="29" height="29" rx="3" fill="#28304c" stroke="#f4f4f4" stroke-width="2"/>
+<defs>
+ <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#222b39"/><stop offset="1" stop-color="#141b25"/></linearGradient>
+ <linearGradient id="hot" x2="0" y2="1"><stop stop-color="#af3834"/><stop offset="1" stop-color="#741d25"/></linearGradient>
+ <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#e1e6e5"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
+</defs>
+ <rect x="1" y="1" width="30" height="30" rx="3" fill="url(#panel)" stroke="url(#rim)"/>
+ <rect x="1.5" y="33.5" width="29" height="29" rx="3" fill="url(#hot)" stroke="#ffe370" stroke-width="2"/>
 </svg>

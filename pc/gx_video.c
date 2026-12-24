@@ -332,6 +332,10 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     SDL_GPUTexture *swapchain = NULL;
     Uint32 width = 1280, height = 720;
     bool offscreen = (SDL_GetWindowFlags(video->window) & SDL_WINDOW_HIDDEN) != 0;
+    // Test aid: POKEBW2_TEST_SIZE=WIDTHxHEIGHT renders a hidden window at that size.
+    const char *size = offscreen ? SDL_getenv("POKEBW2_TEST_SIZE") : NULL;
+    if (size)
+        SDL_sscanf(size, "%ux%u", &width, &height);
     if (!offscreen) {
         if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, video->window, &swapchain, &width, &height)) {
             SDL_CancelGPUCommandBuffer(commands);

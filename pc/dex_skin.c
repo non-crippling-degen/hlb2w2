@@ -87,6 +87,10 @@ static const char *const skinNames[SKIN_COUNT] = {
     "battle/keys",
     "menu/settings",
     "menu/settings-selection",
+    "menu/field-icon",
+    "menu/cgear",
+    "menu/call-header",
+    "menu/call-party",
 };
 
 static struct {

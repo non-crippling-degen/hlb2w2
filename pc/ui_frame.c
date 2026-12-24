@@ -52,6 +52,11 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
     PcUi_RoleLabel(font, hint, 26, 682, browse ? 810 : 1000, 714, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
     if (browse)
         PcUi_RoleLabel(font, "Browse", 914, 680, 1005, 712, color, PC_UI_TEXT_FOOTER);
+    // The roster and Pokédex use their own footer with browse keys.
+    if (!browse) {
+        PcMenuSkin_Add(PC_BATTLE_KEY, 1025, 674, 27, 28, 0);
+        PcMenuSkin_Add(PC_BATTLE_KEY, 1162, 674, 27, 28, 0);
+    }
     PcUi_RoleCenteredLabel(font, "Z", 1025, 677, 1052, 712, color, PC_UI_TEXT_FOOTER);
     PcUi_RoleCenteredLabel(font, "X", 1162, 677, 1189, 712, color, PC_UI_TEXT_FOOTER);
     PcUi_RoleLabel(font, action, 1060, 680, 1150, 712, color, PC_UI_TEXT_FOOTER);

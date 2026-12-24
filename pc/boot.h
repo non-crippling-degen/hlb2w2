@@ -8,5 +8,8 @@ bool PcBoot_Start(const char *root, PcBootEntry entry);
 void PcBoot_Update(void);
 void PcBoot_Draw(void);
 bool PcBoot_HandleEvent(const SDL_Event *event);
+// Touches the lower screen at a point of its 256x192 for one game tick, for a button the game reads only from the
+// touch panel.
+void PcBoot_Tap(unsigned x, unsigned y);
 void PcBoot_Stop(void);
 #endif

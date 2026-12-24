@@ -1,7 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="565" viewBox="0 0 1280 565">
- <path d="M0 0h1280v565H0z" fill="#101119"/>
- <path d="M28 75h638v473l-12 12H28z" fill="#181a28" stroke="#70758c" stroke-width="3"/>
- <path d="M52 117H642" fill="none" stroke="#3c4050" stroke-width="1.5"/>
- <path d="M690 69h564v243l-12 12H690z" fill="#181a28" stroke="#70758c" stroke-width="3"/>
- <path d="M690 338h564v210l-12 12H690z" fill="#181a28" stroke="#70758c" stroke-width="3"/>
+<defs>
+ <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#114481"/><stop offset="1" stop-color="#08234c"/></linearGradient>
+ <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#f1f6ff"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
+ <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+  <path d="M0 20V0H20" fill="none" stroke="#2881d0" stroke-opacity=".28" stroke-width="2"/>
+ </pattern>
+</defs>
+ <path d="M0 0h1280v565H0z" fill="#0d3d78"/>
+ <path fill="url(#grid)" d="M0 0H1280V565H0Z"/>
+ <path d="M28 89l14-14h624v473l-12 12H28z" fill="url(#panel)" stroke="url(#rim)" stroke-width="2"/>
+ <path d="M52 117H642" fill="none" stroke="#537191" stroke-width="1.5"/>
+ <path d="M690 83l14-14h550v243l-12 12H690z" fill="url(#panel)" stroke="url(#rim)" stroke-width="2"/>
+ <path d="M690 352l14-14h550v210l-12 12H690z" fill="url(#panel)" stroke="url(#rim)" stroke-width="2"/>
+ <path d="M695 88h6v215h-6zM695 356h6v184h-6z" fill="#62dfff"/>
+ <g fill="none" stroke="#5cb6ff" opacity=".12" stroke-width="12">
+  <circle cx="346" cy="342" r="176"/>
+  <circle cx="346" cy="342" r="54"/>
+  <path d="M170 342H292M400 342H522"/>
+ </g>
 </svg>

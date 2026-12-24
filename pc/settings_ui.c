@@ -569,8 +569,9 @@ bool PcSettingsUi_Draw(void) {
         PcUiRect rect = { 24, 112 + i * 70, 248, 60 };
         if (i == ui.category)
             PcMenuSkin_Add(PC_MENU_SETTINGS_SELECTION, rect.x, rect.y, rect.width, rect.height, 0);
-        PcUi_Control(PcUi_SkinShape(PC_MENU_ROW, rect), (PcUiAction){ PC_UI_ACTION_TAB, i });
-        PcUi_LineLabel(font, categories[i], 86, rect.y + 18, 260, i == ui.category ? PC_UI_CYAN : PC_UI_WHITE,
+        PcUi_Control((PcUiShape){ .rect = rect, .topLeft = 8, .bottomRight = 8 },
+                     (PcUiAction){ PC_UI_ACTION_TAB, i });
+        PcUi_LineLabel(font, categories[i], 86, rect.y + 18, 260, i == ui.category ? PC_UI_WARNING : PC_UI_WHITE,
                        PC_UI_TEXT_BUTTON);
     }
     PcUi_LineLabel(font, categories[ui.category], 320, 111, 820, PC_UI_INK, PC_UI_TEXT_PANEL_TITLE);
@@ -617,8 +618,10 @@ bool PcSettingsUi_Draw(void) {
         }
         bool graphics = ui.category == CATEGORY_GRAPHICS;
         if (graphics && i == 4) {
-            PcMenuSkin_Add(PC_MENU_BUTTON, 312, 410, 510, 32, 0);
-            PcUi_LineLabel(font, "IMAGE QUALITY", 328, 415, 800, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+            // The band of the panel's first heading, drawn behind the text as that one is.
+            PcUi_Quad(298, 410, 528, 30, -0.59f, 0x24 / 255.0f, 0x43 / 255.0f, 0x4b / 255.0f, PcUi_FontTexture(), 255,
+                      255, 1, 1);
+            PcUi_LineLabel(font, "IMAGE QUALITY", 325, 417, 800, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
         }
         PcUiRect rect = { 312, graphics ? 211 + i * 48 + (i >= 4 ? 46 : 0) : 211 + i * 59, 510, graphics ? 44 : 50 };
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, rect, !ui.sidebar && ui.row == i, (PcUiAction){ PC_UI_ACTION_ROW, i });
@@ -690,7 +693,7 @@ bool PcSettingsUi_Draw(void) {
                    306, 621, 1238, PC_UI_INK, PC_UI_TEXT_CAPTION);
     const char *buttons[] = { "Apply", "Revert", "Restore defaults" };
     for (unsigned i = 0; i < 3; i++)
-        PcUi_CenteredButtonLabel(font, buttons[i], (PcUiRect){ 284 + i * 182, 667, 170, 40 },
+        PcUi_CenteredButtonLabel(font, buttons[i], (PcUiRect){ 284 + i * 182, 667, i == 2 ? 208 : 170, 40 },
                                  !ui.sidebar && ui.row == RowCount() + i, true, (PcUiAction){ PC_UI_ACTION_CUSTOM, i });
     PcUiFrame_KeyHint(font, "Esc", "Back", 1250, 686, 44, PAD_BUTTON_B);
     PcUiFrame_KeyHint(font, "Enter", "Select", 1114, 686, 64, PAD_BUTTON_A);

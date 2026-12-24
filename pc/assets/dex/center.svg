@@ -1,6 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="421" height="565" viewBox="0 0 421 565">
+<defs>
+ <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#222b39"/><stop offset="1" stop-color="#141b25"/></linearGradient>
+ <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#e1e6e5"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
+</defs>
  <path d="M0 0h421v565H0z" fill="#101119"/>
- <path d="M4 17h413v532l-12 12H4z" fill="#181a28" stroke="#70758c" stroke-width="3"/>
- <ellipse cx="211" cy="407" rx="139" ry="58" fill="#1e2132" stroke="#3c4050" stroke-width="2"/>
+ <path d="M4 31l14-14h399v532l-12 12H4z" fill="url(#panel)" stroke="url(#rim)" stroke-width="3"/>
+ <defs>
+  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+   <path fill="none" stroke="#8bdce3" stroke-opacity=".12" d="M20 0H0V20"/>
+  </pattern>
+  <radialGradient id="glow"><stop stop-color="#337e92"/><stop offset="1" stop-color="#132638"/></radialGradient>
+ </defs>
+ <path fill="url(#glow)" d="M9 35L22 22H412V541L397 556H9Z"/>
+ <path fill="url(#grid)" d="M9 35L22 22H412V541L397 556H9Z"/>
+ <g fill="none" stroke="#79c7cc" opacity=".58">
+  <ellipse cx="211" cy="407" rx="145" ry="50" stroke-width="3"/>
+  <ellipse cx="211" cy="407" rx="126" ry="42"/>
+  <path d="M30 78V44H63M357 44H390V78M30 467V501H63M357 501H390V467" stroke-width="4"/>
+ </g>
  <path fill="#c8cbd8" d="M27 238L11 254l16 16v-11l-6-5 6-5zM394 238l16 16-16 16v-11l6-5-6-5z"/>
 </svg>

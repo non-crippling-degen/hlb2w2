@@ -1,4 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="398" height="114" viewBox="0 0 398 114">
- <path d="M0 0h398v114H0z" fill="#1e2132"/>
- <path d="M.5 .5H397.5V113.5H.5ZM0 38.5H398M0 76.5H398M80 .5V113.5M267 .5V113.5" fill="none" stroke="#3c4050" stroke-width="1"/>
+<defs>
+ <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#222b39"/><stop offset="1" stop-color="#141b25"/></linearGradient>
+</defs>
+ <path d="M0 0h398v114H0z" fill="url(#panel)"/>
+ <path d="M.5 .5H397.5V113.5H.5ZM0 38.5H398M0 76.5H398M80 .5V113.5M267 .5V113.5" fill="none" stroke="#48596b" stroke-width="1"/>
 </svg>

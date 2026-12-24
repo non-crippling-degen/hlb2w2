@@ -95,13 +95,13 @@ static const char *Status(const PcPartyMember *member) {
         return "Egg";
     if (!member->hp)
         return "Fainted";
-    static const char *const names[] = { "", "Sleep", "Poison", "Burn", "Freeze", "Paralysis" };
+    static const char *const names[] = { "", "Paralysis", "Sleep", "Freeze", "Burn", "Poison" };
     u32 status = member->status;
     return status < SDL_arraysize(names) ? names[status] : "";
 }
 
 static u32 HpColor(u32 hp, u32 maximum) {
-    return hp * 5 <= maximum ? PC_UI_DANGER : hp * 2 <= maximum ? PC_UI_WARNING : 0x68dfa2;
+    return hp * 5 <= maximum ? PC_UI_DANGER : hp * 2 <= maximum ? PC_UI_WARNING : 0x58dc54;
 }
 
 static void DrawRoster(const PcPartyView *view) {
@@ -116,7 +116,7 @@ static void DrawRoster(const PcPartyView *view) {
             continue;
         }
         if (view->interactiveRows)
-            PcUi_Control((PcUiShape){ .rect = { 2, y + 4, 358, 82 }, .topRight = 20 },
+            PcUi_Control((PcUiShape){ .rect = { 2, y + 4, 358, 82 }, .bottomRight = 10 },
                          (PcUiAction){ view->rowAction, (int)slot });
         const PcPartyMember *member = &view->members[slot];
         PartyPkm *pkm = member->pkm;
@@ -133,13 +133,13 @@ static void DrawRoster(const PcPartyView *view) {
             PcGx.party_hp_rows |= 1u << slot;
             SDL_snprintf(number, sizeof(number), "Lv.%u", member->level);
             float width = PcUi_RoleLabelWidth(font, number, PC_UI_TEXT_CAPTION);
-            PcUi_RoleLabel(font, number, 343 - width, y + 12, 345, y + 35, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_CAPTION);
+            PcUi_RoleLabel(font, number, 343 - width, y + 12, 345, y + 35, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
             u32 hp = member->hp;
             u32 maxHp = member->maxHp;
             if (maxHp && hp)
                 PcUi_Solid(124, y + 45, 216 * SDL_min(hp, maxHp) / (float)maxHp, 7, HpColor(hp, maxHp), 1);
             SDL_snprintf(number, sizeof(number), "%u / %u HP", hp, maxHp);
-            PcUi_RoleLabel(font, number, 122, y + 59, 260, y + 81, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_CAPTION);
+            PcUi_RoleLabel(font, number, 122, y + 59, 260, y + 81, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
         }
         const char *status = member->inBattle && member->hp ? "In battle" : Status(member);
         float width = PcUi_RoleLabelWidth(font, status, PC_UI_TEXT_CAPTION);
@@ -332,8 +332,8 @@ bool PcPartyView_Draw(const PcPartyView *view) {
     char text[48];
     SDL_snprintf(text, sizeof(text), "%u / 6 POKÉMON", view->count);
     PcUi_RoleLabel(view->font, text, 779, 32, 1080, 65, PC_UI_MUTED, PC_UI_TEXT_VALUE);
-    const PcUiShape tabs[] = { { .rect = { 796, 102, 192, 40 }, .topRight = 40 },
-                               { .rect = { 958, 102, 306, 40 }, .topRight = 40, .bottomLeft = 40 } };
+    const PcUiShape tabs[] = { { .rect = { 796, 102, 172, 40 }, .bottomRight = 8 },
+                               { .rect = { 978, 102, 266, 40 }, .bottomRight = 8 } };
     PcUi_TabLabel(view->font, "PARTY", tabs[0], !view->overview);
     PcUi_TabLabel(view->font, "OVERVIEW", tabs[1], view->overview);
     if (view->interactiveTabs) {

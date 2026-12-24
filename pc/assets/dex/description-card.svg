@@ -1,4 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="484" height="222" viewBox="0 0 484 222">
+<defs>
+ <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#222b39"/><stop offset="1" stop-color="#141b25"/></linearGradient>
+ <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#e1e6e5"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
+</defs>
  <path d="M0 0h484v222H0z" fill="#101119"/>
- <path d="M8 6h466v196l-12 12H8z" fill="#181a28" stroke="#70758c" stroke-width="3"/>
+ <path d="M8 20l14-14h452v196l-12 12H8z" fill="url(#panel)" stroke="url(#rim)" stroke-width="3"/>
 </svg>

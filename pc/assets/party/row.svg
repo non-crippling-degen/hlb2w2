@@ -1,9 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="375" height="356" viewBox="0 0 375 356">
- <path d="M0 0h375v356H0z" fill="#101119"/>
- <path d="M2 4h358v72l-10 10H2z" fill="#181a28" stroke="#70758c" stroke-width="2"/>
- <path d="M3 94h356v70l-10 10H3z" fill="#28304c" stroke="#f4f4f4" stroke-width="3"/>
- <path d="M3 183h356v70l-10 10H3z" fill="#2c2a1c" stroke="#ffca55" stroke-width="3"/>
- <path d="M2 271h358v72l-10 10H2z" fill="#101119" stroke="#3c4050" stroke-width="2"/>
- <path fill="#f4f4f4" d="M18 117L31 130L18 143Z"/>
- <path fill="#ffca55" d="M18 206L31 219L18 232Z"/>
+<defs>
+ <linearGradient id="normal" x2="0" y2="1"><stop stop-color="#263870"/><stop offset="1" stop-color="#162348"/></linearGradient>
+ <linearGradient id="focus" x2="0" y2="1"><stop stop-color="#1874ad"/><stop offset="1" stop-color="#234485"/></linearGradient>
+ <pattern id="grid" width="14" height="14" patternUnits="userSpaceOnUse">
+  <path d="M0 14V0H14" fill="none" stroke="#8499cc" stroke-opacity=".28" stroke-width="2"/>
+ </pattern>
+</defs>
+ <path fill="#101119" d="M0 0H375V356H0Z"/>
+ <path fill="url(#grid)" d="M0 0H375V356H0Z" opacity=".45"/>
+ <g transform="translate(0 0)">
+  <path d="M2 4H360V76L350 86H2Z" fill="url(#normal)" stroke="#c0d3ef" stroke-width="3"/>
+  <path d="M8 9H355V33H8Z" fill="#fff" opacity=".045"/>
+  <path d="M10 79H345L352 68" fill="none" stroke="#c0d3ef" opacity=".45" stroke-width="2"/>
+ </g>
+ <g transform="translate(0 89)">
+  <path d="M2 4H360V76L350 86H2Z" fill="url(#focus)" stroke="#86f5ff" stroke-width="4"/>
+  <path d="M8 9H355V33H8Z" fill="#fff" opacity=".045"/>
+  <path d="M10 79H345L352 68" fill="none" stroke="#86f5ff" opacity=".45" stroke-width="2"/>
+ </g>
+ <g transform="translate(0 178)">
+  <path d="M2 4H360V76L350 86H2Z" fill="#62421f" stroke="#ffcf52" stroke-width="3"/>
+  <path d="M8 9H355V33H8Z" fill="#fff" opacity=".045"/>
+  <path d="M10 79H345L352 68" fill="none" stroke="#ffcf52" opacity=".45" stroke-width="2"/>
+ </g>
+ <g transform="translate(0 267)">
+  <path d="M2 4H360V76L350 86H2Z" fill="#161c2a" stroke="#414c60" stroke-width="2"/>
+  <path d="M8 9H355V33H8Z" fill="#fff" opacity=".045"/>
+  <path d="M10 79H345L352 68" fill="none" stroke="#414c60" opacity=".45" stroke-width="2"/>
+ </g>
+ <path fill="#fff" d="M14 119L29 133L14 147Z"/>
+ <path fill="#ffca55" d="M14 208L29 222L14 236Z"/>
 </svg>

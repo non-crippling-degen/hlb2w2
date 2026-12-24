@@ -304,12 +304,12 @@ static void DrawBag(BBagWork *work) {
             PcUi_LineLabel(font, "CHOOSE AN ITEM", 735, 451, 1220, PC_UI_CYAN, PC_UI_TEXT_SECTION);
             PcUi_LineLabel(font, "Select an item to use in battle.", 735, 500, 1220, PC_UI_DEFAULT_COLOR,
                            PC_UI_TEXT_BODY);
-            PcUi_ButtonLabel(font, "Back to pockets", (PcUiRect){ 734, 605, 490, 36 }, cursor == 6,
+            PcUi_ButtonLabel(font, "Back to pockets", (PcUiRect){ 734, 598, 490, 36 }, cursor == 6,
                              (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 6 });
         }
-        PcUi_ButtonLabel(font, "< Previous", (PcUiRect){ 42, 605, 190, 36 }, false,
+        PcUi_ButtonLabel(font, "< Previous", (PcUiRect){ 42, 600, 190, 36 }, false,
                          (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 7 });
-        PcUi_ButtonLabel(font, "Next >", (PcUiRect){ 460, 605, 190, 36 }, false,
+        PcUi_ButtonLabel(font, "Next >", (PcUiRect){ 460, 600, 190, 36 }, false,
                          (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 8 });
     }
 }
@@ -330,16 +330,16 @@ static void DrawPartyActions(BPlistWork *work, BPlistNativePhase phase, u32 curs
         for (u32 i = 0; i < 4; i++) {
             PcUi_Control((PcUiShape){ .rect = { 850, 447 + i * 34, 398, 34 } },
                          (PcUiAction){ PC_UI_ACTION_MENU, start + i });
-            PcUi_LineLabel(font, labels[i], 872, 450 + i * 34, 1230, cursor == start + i ? PC_UI_CYAN : PC_UI_WHITE,
+            PcUi_LineLabel(font, labels[i], 872, 450 + i * 34, 1230, cursor == start + i ? PC_UI_WARNING : PC_UI_WHITE,
                            PC_UI_TEXT_BODY);
         }
     } else if (phase == BPLIST_NATIVE_CONFIRM) {
         PcGx.party_menu_row = cursor < 2 ? cursor : 0xff;
         for (u32 i = 0; i < 2; i++)
             PcUi_Control((PcUiShape){ .rect = { 850, 447 + i * 34, 398, 34 } }, (PcUiAction){ PC_UI_ACTION_MENU, i });
-        PcUi_LineLabel(font, "Learn this move", 872, 450, 1230, cursor == 0 ? PC_UI_CYAN : PC_UI_WHITE,
+        PcUi_LineLabel(font, "Learn this move", 872, 450, 1230, cursor == 0 ? PC_UI_WARNING : PC_UI_WHITE,
                        PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Cancel", 872, 484, 1230, cursor == 1 ? PC_UI_CYAN : PC_UI_WHITE, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "Cancel", 872, 484, 1230, cursor == 1 ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_BODY);
     } else if (work->page >= 3 && work->page <= 7) {
         u32 slot = work->page == 4 || work->page == 7 ? work->param->slot : cursor;
         BPlistPokemon *mon = &work->pokemon[BPlistMain_GetPartySlot(work, shownParty)];
@@ -394,7 +394,6 @@ static void DrawParty(BPlistWork *work) {
         member->hp = mon->hp;
         member->maxHp = mon->maxHp;
         member->level = mon->level;
-        member->status = mon->status;
         member->type1 = mon->type1;
         member->type2 = mon->type2;
         member->ability = mon->ability;

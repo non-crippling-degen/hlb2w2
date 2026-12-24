@@ -137,10 +137,10 @@ static void DrawActions(PokeListWork *wk, const PcPartyView *view) {
             PcUi_Control((PcUiShape){ .rect = { 848, 447 + row * 34, 400, 32 } },
                          (PcUiAction){ PC_UI_ACTION_MENU, (int)(menuStart + row) });
             bool selected = menuStart + row == menu.cursor;
-            PcUi_RoleLabel(wk->font, selected ? ">" : "", 862, 450 + row * 34, 882, 481 + row * 34, PC_UI_CYAN,
+            PcUi_RoleLabel(wk->font, selected ? ">" : "", 862, 450 + row * 34, 882, 481 + row * 34, PC_UI_WARNING,
                            PC_UI_TEXT_BODY);
             PcUi_RoleText(wk->font, menu.labels[menuStart + row], 894, 450 + row * 34, 1230, 481 + row * 34,
-                          selected ? PC_UI_CYAN : PC_UI_WHITE, PC_UI_TEXT_BODY);
+                          PC_UI_WHITE, PC_UI_TEXT_BODY);
         }
         return;
     }

@@ -26,6 +26,7 @@
 #include "battle_ui.h"
 #include "constants/flags.h"
 #include "constants/items.h"
+#include "constants/pokemon.h"
 #include "constants/species.h"
 #include "demo/evolution_demo.h"
 #include "demo/intro.h"
@@ -90,12 +91,8 @@
 static GameProcManager *manager;
 static char *paths[308];
 static SystemUI input;
-static bool mouseHeld, touchPressed;
-static const PcViewport xtransceiverLower = { 216, 40, 160, 120 };
-// The C-Gear has no place of its own on one screen: C opens its screen over the right of the field and closes it again.
-static const PcViewport cgearView = { 216, 30, 160, 120 };
-static bool cgearOpen;
-static bool CGearShown(void);
+static bool mouseHeld, touchPressed, tapped;
+static u32 tapX, tapY;
 static bool completed;
 u32 PcOsIrqCheck;
 u32 PcOsVBlankCount;
@@ -238,6 +235,41 @@ static void TestFullMenu(void) {
         PokeDex_RegistPkm(GameData_GetPokedex(data), pkm);
         GFL_HeapFree(pkm);
     }
+    // POKEBW2_TEST_PARTY=N fills the party to N with Pokémon in different states (the second poisoned, the third
+    // fainted, the fourth holding a berry, the fifth paralysed and nearly out of HP) and has the Pokédex see or catch
+    // them and a few more.
+    const char *partyValue = SDL_getenv("POKEBW2_TEST_PARTY");
+    if (partyValue) {
+        static const u16 species[] = { SPECIES_SNIVY,    SPECIES_TEPIG,     SPECIES_OSHAWOTT, SPECIES_PATRAT,
+                                       SPECIES_PIDOVE,   SPECIES_VOLCARONA, SPECIES_PURRLOIN, SPECIES_LILLIPUP,
+                                       SPECIES_AUDINO,   SPECIES_RIOLU,     SPECIES_MAREEP,   SPECIES_ZORUA };
+        static const u8 levels[] = { 5, 12, 20, 3, 36, 100 };
+        u32 wanted = SDL_min((u32)SDL_atoi(partyValue), 6u), have = PokeParty_GetPkmCount(party);
+        for (u32 i = have; i < SDL_arraysize(species); i++) {
+            PartyPkm *pkm = GFL_HeapAllocate(HEAPID_USER, PokeParty_GetPkmRawSize(), TRUE, __FILE__, __LINE__);
+            PokeParty_CreateTempPkm(pkm, species[i], i < 6 ? levels[i] : 10, 0);
+            PokeParty_SetDefaultMoves(pkm);
+            u32 maxHp = PokeParty_GetParam(pkm, PKM_PARAM_MAX_HP, NULL);
+            if (i == 1) {
+                PokeParty_SetParam(pkm, PKM_PARAM_STATUS, CONDITION_POISON);
+                PokeParty_SetParam(pkm, PKM_PARAM_HP, maxHp / 2);
+            } else if (i == 2) {
+                PokeParty_SetParam(pkm, PKM_PARAM_HP, 0);
+            } else if (i == 3) {
+                PokeParty_SetParam(pkm, PKM_PARAM_ITEM, ITEM_ORAN_BERRY);
+            } else if (i == 4) {
+                PokeParty_SetParam(pkm, PKM_PARAM_STATUS, CONDITION_PARALYSIS);
+                PokeParty_SetParam(pkm, PKM_PARAM_HP, 1);
+            }
+            if (i < wanted)
+                PokeParty_AddPkm(party, pkm);
+            if (i & 1)
+                PokeDex_RegistPkm(GameData_GetPokedex(data), pkm);
+            else
+                addPkmToDex(GameData_GetPokedex(data), pkm);
+            GFL_HeapFree(pkm);
+        }
+    }
     static const u16 items[] = {
         ITEM_POTION, ITEM_POKE_BALL, ITEM_ORAN_BERRY, ITEM_TM01, ITEM_GREET_MAIL, ITEM_TOWN_MAP
     };
@@ -253,6 +285,64 @@ static void TestFullMenu(void) {
     EventWork_FlagSet(GameData_GetEventWork(data), EVENT_FLAG_0x0962);
     done = true;
 }
+// Test aid: POKEBW2_TEST_EVENTS=FILE posts keyboard and mouse events as game ticks pass. Each line is "TICK k KEY" (a
+// key by its SDL name, pressed and released), "TICK m X Y" (a left click, in window coordinates) or "TICK t TEXT"
+// (typed).
+static void TestEvents(void) {
+    static char *data;
+    static const char *cursor;
+    static char typed[64];
+    static bool loaded;
+    if (!loaded) {
+        const char *path = SDL_getenv("POKEBW2_TEST_EVENTS");
+        cursor = data = path ? SDL_LoadFile(path, NULL) : NULL;
+        loaded = true;
+    }
+    while (cursor && *cursor) {
+        unsigned long long at;
+        char kind;
+        int consumed = 0;
+        if (SDL_sscanf(cursor, "%llu %c%n", &at, &kind, &consumed) != 2)
+            GFL_DebugAssertFailEx(__FILE__, __LINE__, "Invalid test event entry");
+        if (at > ticks)
+            return;
+        const char *rest = cursor + consumed;
+        while (*rest == ' ')
+            rest++;
+        const char *end = SDL_strchr(rest, '\n');
+        size_t length = end ? (size_t)(end - rest) : SDL_strlen(rest);
+        char text[64];
+        SDL_strlcpy(text, rest, SDL_min(length + 1, sizeof(text)));
+        SDL_Event event = { 0 };
+        if (kind == 'k') {
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.scancode = SDL_GetScancodeFromName(text);
+            event.key.key = SDL_GetKeyFromScancode(event.key.scancode, SDL_KMOD_NONE, false);
+            event.key.down = true;
+            SDL_PushEvent(&event);
+            event.type = SDL_EVENT_KEY_UP;
+            event.key.down = false;
+            SDL_PushEvent(&event);
+        } else if (kind == 'm') {
+            event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            event.button.button = SDL_BUTTON_LEFT;
+            event.button.down = true;
+            SDL_sscanf(text, "%f %f", &event.button.x, &event.button.y);
+            SDL_PushEvent(&event);
+            event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            event.button.down = false;
+            SDL_PushEvent(&event);
+        } else {
+            SDL_strlcpy(typed, text, sizeof(typed));
+            event.type = SDL_EVENT_TEXT_INPUT;
+            event.text.text = typed;
+            SDL_PushEvent(&event);
+        }
+        SDL_Log("Test aid: event %c %s at tick %llu", kind, text, (unsigned long long)ticks);
+        cursor = end ? end + 1 : NULL;
+    }
+}
+
 // Test aid: POKEBW2_TEST_STARTER=TICK opens the first Pokémon's choice from the field once that game tick has passed.
 static void TestStarter(void) {
     static bool done;
@@ -299,21 +389,22 @@ static void TestGameClear(void) {
 void PcBoot_Update(void) {
     const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
     TestWildBattle();
+    TestEvents();
     TestFullMenu();
     TestStarter();
     TestGameClear();
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene;
-    // A battle fills the canvas, drawn a little smaller and raised so that both Pokémon stand above the panels.
-    // With more Pokémon a side the player's stand lower, so the scene is drawn smaller still and raised further.
-    bool multi = battleScene && PcBattleUi_Multi();
-    PcGx.projection_scale_y = multi ? 0.78f : battleScene ? 0.85f : 1;
-    PcGx.projection_shift_y = multi ? 0.4f : battleScene ? 0.294f : 0;
+    PcGx.projection_scale_y = 1;
+    PcGx.projection_shift_y = 0;
+    if (battleScene)
+        PcBattleUi_Projection(&PcGx.projection_scale_y, &PcGx.projection_shift_y);
     PcGx.projection_scale_x = 0.75f * PcGx.projection_scale_y;
     bool mouseDown = !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
                      (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0;
     touchPressed = mouseDown && !mouseHeld;
     mouseHeld = mouseDown;
+    tapped = false;
     GCTX_HIDUpdateKeypad();
     input.frameCount++;
     ticks++;
@@ -368,6 +459,8 @@ void PcBoot_Draw(void) {
     if (naming)
         scene = (PcViewport){ 128, 12, 256, 192 };
     BOOL calling = PcXtransceiverUi_IsActive();
+    if (calling)
+        scene.x = 0; // Leave the right edge free for contacts and topics without scaling the video.
     GFL_G3DSysCheckSwapBuffers();
     // The field process briefly yields during building entry while its captured BG2 remains on screen.
     BOOL fieldScene =
@@ -419,11 +512,13 @@ void PcBoot_Draw(void) {
     PcGx.composite_scene = true;
     PcGx.scene_viewport = PcGx.wide_scene ? (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT } : scene;
     BOOL battleScene = PcBattleUi_IsActive();
+    // BG1 carries the lower edge of the original pull-down menu.
+    unsigned fieldLayers = fieldScene && FieldMenu_IsOpenNative() ? 15 & ~(1u << 1) : 15;
     if (battleScene) {
         PcBattleBackdrop_Compose();
         // BG0 is the arena. Messages and gauges are composed from their original live state below.
     } else if (wideCapture) {
-        PcGx_DrawBackgroundLayers(0, scene, 256, 192, 15 & ~(1u << 2));
+        PcGx_DrawBackgroundLayers(0, scene, 256, 192, fieldLayers & ~(1u << 2));
         u32 first = PcGx.vertex_count;
         PcGx_DrawBackgroundLayers(0, (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT }, PC_CANVAS_WIDTH,
                                   PC_CANVAS_HEIGHT, 1u << 2);
@@ -438,10 +533,13 @@ void PcBoot_Draw(void) {
             PcGx.vertices[i].polygon |= PC_GX_POLYGON_WIDE_CAPTURE;
         }
     } else if (fieldScene && Fld3DCi_IsNativeSceneActive()) {
-        PcGx_DrawBackgroundLayers(0, (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT }, 256, 192, 15);
+        PcGx_DrawBackgroundLayers(0, (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT }, 256, 192, fieldLayers);
     } else if (fieldScene)
-        PcGx_DrawBackgroundLayers(0, scene, 256, 192, 15);
-    else
+        PcGx_DrawBackgroundLayers(0, scene, 256, 192, fieldLayers);
+    else if (PcOverlayUi_HasStarterPrompt()) {
+        // BG1 and BG2 contain the starter window, text and answers drawn by the overlay.
+        PcGx_DrawBackgroundLayers(0, scene, 256, 192, (1u << 0) | (1u << 3));
+    } else
         PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
     bool seasonBanner = EventSeasonBanner_IsNativeActive();
     bool placeBanner = fieldReady && FieldPlaceName_IsNativeActive(Field_GetPlaceName(GSYS_GetField(g_GameSystem)));
@@ -467,18 +565,11 @@ void PcBoot_Draw(void) {
         PcGx_DrawBackgroundsInViewport(1, menu, 256, 192);
         PcGx_DrawObjects(1, menu);
     }
-    if (CGearShown()) {
-        u32 first = PcGx.vertex_count;
-        PcGx_DrawBackgroundsInViewport(1, cgearView, 256, 192);
-        PcGx_DrawObjects(1, cgearView);
-        for (u32 i = first; i < PcGx.vertex_count; i++)
-            PcGx.vertices[i].clip[2] -= 0.4f;
-    }
     if (calling && LocalTvtPokeSelect_IsNativeActive()) {
-        // The party list of a call has no overlay of its own yet: its lower screen goes over the call, in front.
+        // The game exposes only the picker visibility. Keep the live rows inside the call frame.
         u32 first = PcGx.vertex_count;
-        PcGx_DrawBackgroundsInViewport(1, xtransceiverLower, 256, 192);
-        PcGx_DrawObjects(1, xtransceiverLower);
+        PcGx_DrawBackgroundsInViewport(1, PcXtransceiverUi_PartyView, 256, 192);
+        PcGx_DrawObjects(1, PcXtransceiverUi_PartyView);
         for (u32 i = first; i < PcGx.vertex_count; i++)
             PcGx.vertices[i].clip[2] -= 0.4f;
     }
@@ -533,30 +624,7 @@ static u16 MapNativeUiKeys(u16 keys) {
         PcBattleUi_FilterKeys(PcMenuUi_FilterKeys(PcPartyUi_FilterKeys(PcDexUi_FilterKeys(keys))))));
 }
 
-// Whether the field's lower screen is the C-Gear, which it is only once the player has one switched on.
-static bool CGearRunning(void) {
-    if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || FieldMenu_IsOpenNative())
-        return false;
-    Field *field = GSYS_GetField(g_GameSystem);
-    if (!field || !Field_CheckMapLoadFinished(field) || !Field_GetSubscreen(field))
-        return false;
-    u32 screen = FieldSubscreen_GetScreenID(Field_GetSubscreen(field));
-    return screen == FLD_SUBSCREEN_ID_DEFAULT || screen == FLD_SUBSCREEN_ID_CGEAR_WELCOME;
-}
-static bool CGearShown(void) {
-    if (!CGearRunning())
-        cgearOpen = false;
-    // Test aid: POKEBW2_TEST_CGEAR=1 keeps it open.
-    return CGearRunning() && (cgearOpen || SDL_getenv("POKEBW2_TEST_CGEAR"));
-}
-
 bool PcBoot_HandleEvent(const SDL_Event *event) {
-    if (event->type == SDL_EVENT_KEY_DOWN && event->key.scancode == SDL_SCANCODE_C &&
-        !PcSettings_Key(SDL_SCANCODE_C) && CGearRunning()) {
-        if (!event->key.repeat)
-            cgearOpen = !cgearOpen;
-        return true;
-    }
     if (event->type == SDL_EVENT_KEY_DOWN && event->key.scancode == SDL_SCANCODE_ESCAPE) {
         if (!event->key.repeat)
             pendingBackKeys |= PAD_BUTTON_B;
@@ -709,9 +777,19 @@ BOOL GFL_HIDGetTouchPressedPoint(u32 *x, u32 *y) {
         return FALSE;
     return GFL_HIDGetTouchHeldPoint(x, y);
 }
+void PcBoot_Tap(unsigned x, unsigned y) {
+    tapX = x;
+    tapY = y;
+    tapped = touchPressed = mouseHeld = true;
+}
 BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
     if (!mouseHeld)
         return FALSE;
+    if (tapped) {
+        *x = tapX;
+        *y = tapY;
+        return TRUE;
+    }
     SDL_Window *window = SDL_GetMouseFocus();
     int width, height;
     float mouseX, mouseY, canvasX, canvasY;
@@ -731,14 +809,13 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
         *y = (u32)(canvasY - 12);
         return TRUE;
     }
-    if (CGearRunning() || PcOverlayUi_IsActive()) {
-        // Every panel of the C-Gear opens a wireless feature the host lacks, so its screen is shown but not touched;
-        // the field's menu and the first Pokémon's choice have overlays in place of their touch screens.
+    if (PcOverlayUi_CGearRunning() || PcOverlayUi_IsActive()) {
+        // The port handles these overlays directly.
         return FALSE;
     }
     if (PcXtransceiverUi_IsActive()) {
         // Its lower screen shows only for the party list; everything else is the overlay's own rows.
-        PcViewport lower = xtransceiverLower;
+        PcViewport lower = PcXtransceiverUi_PartyView;
         if (!LocalTvtPokeSelect_IsNativeActive() || canvasX < lower.x || canvasX >= lower.x + lower.width ||
             canvasY < lower.y || canvasY >= lower.y + lower.height)
             return FALSE;

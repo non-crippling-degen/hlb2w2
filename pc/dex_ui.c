@@ -1242,9 +1242,9 @@ void PcDexUi_Draw(void) {
                      : activeTab == PC_DEX_AREA ? "A: Location   H: Completion   Backspace: List page"
                                                 : "Tab: Page   /: Search   S: Filters",
                      filtersOpen ? "Apply" : "Cry", true, true);
-    static const PcUiShape tabs[] = { { { 795, 103, 160, 39 }, 0, 39, 0, 0 },
-                                      { { 928, 103, 177, 39 }, 0, 39, 0, 39 },
-                                      { { 1078, 103, 179, 39 }, 0, 39, 0, 39 } };
+    static const PcUiShape tabs[] = { { { 796, 103, 138, 39 }, 0, 0, 8, 0 },
+                                      { { 944, 103, 145, 39 }, 0, 0, 8, 0 },
+                                      { { 1099, 103, 137, 39 }, 0, 0, 8, 0 } };
     static const char *const tabLabels[] = { "ENTRY", "AREA", "FORMS" };
     for (u32 i = 0; i < SDL_arraysize(tabs); i++) {
         PcUi_TabLabel(state.font, tabLabels[i], tabs[i], activeTab == i);
@@ -1303,7 +1303,7 @@ void PcDexUi_Draw(void) {
         u16 item = results[start + row];
         float y = 90 + row * 61;
         if (!filtersOpen)
-            PcUi_Control((PcUiShape){ .rect = { 0, y + 3, 360, 56 }, .topRight = 20 },
+            PcUi_Control((PcUiShape){ .rect = { 0, y + 3, 360, 56 }, .bottomRight = 8 },
                          (PcUiAction){ PC_UI_ACTION_ROW, (int)(start + row) });
         bool seen = PokeDex_IsSeen(state.pokedex, item);
         SDL_snprintf(number, sizeof(number), "%03u", dexNumbers[item]);

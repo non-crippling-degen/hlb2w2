@@ -1,4 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="179" height="168" viewBox="0 0 179 168">
- <path d="M1 1h177v74l-8 8H1z" fill="#1e2132" stroke="#3c4050" stroke-width="1.5"/>
- <path d="M1 85h177v74l-8 8H1z" fill="#28304c" stroke="#f4f4f4" stroke-width="2.5"/>
+<defs>
+ <linearGradient id="plate" x2="0" y2="1"><stop stop-color="#303746"/><stop offset="1" stop-color="#191e29"/></linearGradient>
+ <linearGradient id="hot" x2="0" y2="1"><stop stop-color="#b93b37"/><stop offset="1" stop-color="#7f1928"/></linearGradient>
+ <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#f1f6ff"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
+</defs>
+ <g transform="translate(0 0)">
+  <path d="M1 9L9 1H178V75L170 83H1Z" fill="url(#plate)" stroke="url(#rim)" stroke-width="2"/>
+  <path d="M3 10L10 3H176V28H3Z" fill="white" opacity=".055"/>
+  <path d="M3 80H169L176 73" fill="none" stroke="#080c18" stroke-width="2" opacity=".45"/>
+ </g>
+ <g transform="translate(0 84)">
+  <path d="M1 9L9 1H178V75L170 83H1Z" fill="url(#hot)" stroke="#ffe777" stroke-width="2"/>
+  <path d="M3 10L10 3H176V28H3Z" fill="white" opacity=".055"/>
+  <path d="M3 80H169L176 73" fill="none" stroke="#080c18" stroke-width="2" opacity=".45"/>
+  <path d="M4 11L9 6V78H4Z" fill="#fff6af"/>
+  <path d="M174 71L166 79H171L174 76Z" fill="#ffe777"/>
+ </g>
 </svg>
