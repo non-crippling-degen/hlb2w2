@@ -35,56 +35,82 @@ static void PadShape(char shape, float x, float y) {
         PcUi_Fill(x, y + size - line, size, line, -0.62f, color, 1);
 }
 
-float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float right, float centerY, float keyWidth,
-                        u16 button) {
-    const PcUiTextStyle *style = PcUi_Style(PC_UI_TEXT_KEY_HINT);
+// How wide a hint is: its key, or the pad's round mark for the button when the controller is in use, and its label
+static float HintWidth(Font *font, const char *label, float keyWidth, u16 button) {
+    if (PcSettings_UsingController() && PcSettings_ControllerMark(button))
+        keyWidth = PC_UI_KEY_HEIGHT;
+    return keyWidth + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
+}
+// The label of a hint, its capitals centred on the middle of its key
+static void HintLabel(Font *font, const char *label, float x, float centerY) {
+    float scale = PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale;
+    float top = PcUi_RoleLineTop(font, PC_UI_TEXT_KEY_HINT, scale, centerY);
+    PcUi_RoleLabel(font, label, x, top, x + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT) + 2,
+                   top + 16 * scale + 1, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
+}
+
+float PcUiFrame_KeyHintAt(Font *font, const char *key, const char *label, float left, float centerY, float keyWidth,
+                          u16 button) {
     // With the controller in use the key gives way to the pad's own button, in a round mark
     const char *mark = PcSettings_UsingController() ? PcSettings_ControllerMark(button) : NULL;
     if (mark) {
         key = mark;
         keyWidth = PC_UI_KEY_HEIGHT;
     }
-    float width = PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
-    float x = right - width - PC_UI_KEY_GAP - keyWidth;
+    float right = left + HintWidth(font, label, keyWidth, button);
     float top = centerY - PC_UI_KEY_HEIGHT / 2;
-    float textTop = centerY - PC_UI_FONT_CELL / 2 * style->scale;
-    PcMenuSkin_Add(PC_BATTLE_KEY, x, top, keyWidth, PC_UI_KEY_HEIGHT, mark ? 5 : 0);
+    PcMenuSkin_Add(PC_BATTLE_KEY, left, top, keyWidth, PC_UI_KEY_HEIGHT, mark ? 5 : 0);
     if (mark && mark[0] >= 1 && mark[0] <= 4)
-        PadShape(mark[0], x, top);
+        PadShape(mark[0], left, top);
     else
-        PcUi_RoleCenteredLabel(font, key, x + PC_UI_SPACE_XS, textTop, x + keyWidth - PC_UI_SPACE_XS,
-                               top + PC_UI_KEY_HEIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
-    PcUi_RoleLabel(font, label, x + keyWidth + PC_UI_KEY_GAP, textTop, right + 2, top + PC_UI_KEY_HEIGHT,
-                   PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
-    PcUi_Control((PcUiShape){ .rect = { x, top, right - x, PC_UI_KEY_HEIGHT } },
+        PcUi_BoxLabel(font, key, (PcUiRect){ left, top, keyWidth, PC_UI_KEY_HEIGHT }, PC_UI_SPACE_XS,
+                      PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
+    HintLabel(font, label, left + keyWidth + PC_UI_KEY_GAP, centerY);
+    PcUi_Control((PcUiShape){ .rect = { left, top, right - left, PC_UI_KEY_HEIGHT } },
                  (PcUiAction){ PC_UI_ACTION_KEY, button });
-    return x;
+    return right;
 }
 
+float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float right, float centerY, float keyWidth,
+                        u16 button) {
+    float left = right - HintWidth(font, label, keyWidth, button);
+    PcUiFrame_KeyHintAt(font, key, label, left, centerY, keyWidth, button);
+    return left;
+}
+
+static float ButtonKeyWidth(Font *font, const char *key) {
+    float width = PcUi_RoleLabelWidth(font, key, PC_UI_TEXT_KEY_HINT) + 2 * PC_UI_SPACE_SM;
+    return SDL_max(width, (float)PC_UI_KEY_HEIGHT);
+}
+float PcUiFrame_ButtonHintAt(Font *font, u16 button, const char *label, float left, float centerY) {
+    const char *key = PcSettings_KeyLabel(button);
+    return PcUiFrame_KeyHintAt(font, key, label, left, centerY, ButtonKeyWidth(font, key), button);
+}
 float PcUiFrame_ButtonHint(Font *font, u16 button, const char *label, float right, float centerY) {
     const char *key = PcSettings_KeyLabel(button);
-    float width = PcUi_RoleLabelWidth(font, key, PC_UI_TEXT_KEY_HINT) + 2 * PC_UI_SPACE_SM;
-    return PcUiFrame_KeyHint(font, key, label, right, centerY, SDL_max(width, (float)PC_UI_KEY_HEIGHT), button);
+    return PcUiFrame_KeyHint(font, key, label, right, centerY, ButtonKeyWidth(font, key), button);
 }
 
-float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float centerY) {
+float PcUiFrame_DirectionHintAt(Font *font, const char *label, float left, float centerY) {
     static const u16 buttons[] = { PAD_KEY_UP, PAD_KEY_DOWN, PAD_KEY_LEFT, PAD_KEY_RIGHT };
     // With the controller in use the four arrow keys give way to one picture of its D-pad
     bool pad = PcSettings_UsingController();
     float groupWidth = pad ? PC_UI_KEY_HEIGHT : 3 * PC_UI_KEY_STEP + PC_UI_KEY_WIDTH;
-    float width = PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
-    float x = right - width - PC_UI_KEY_GAP - groupWidth;
     float top = centerY - PC_UI_KEY_HEIGHT / 2;
     if (pad)
-        PcMenuSkin_Add(PC_BATTLE_KEY, x, top, PC_UI_KEY_HEIGHT, PC_UI_KEY_HEIGHT, 6);
+        PcMenuSkin_Add(PC_BATTLE_KEY, left, top, PC_UI_KEY_HEIGHT, PC_UI_KEY_HEIGHT, 6);
     for (u32 i = 0; i < SDL_arraysize(buttons) && !pad; i++) {
-        PcUi_SkinControl(PC_BATTLE_KEY, (PcUiRect){ x + i * PC_UI_KEY_STEP, top, PC_UI_KEY_WIDTH, PC_UI_KEY_HEIGHT },
+        PcUi_SkinControl(PC_BATTLE_KEY, (PcUiRect){ left + i * PC_UI_KEY_STEP, top, PC_UI_KEY_WIDTH, PC_UI_KEY_HEIGHT },
                          i + 1, (PcUiAction){ PC_UI_ACTION_KEY, buttons[i] });
     }
-    PcUi_RoleLabel(font, label, x + groupWidth + PC_UI_KEY_GAP,
-                   centerY - PC_UI_FONT_CELL / 2 * PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale, right + 2,
-                   top + PC_UI_KEY_HEIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
-    return x;
+    HintLabel(font, label, left + groupWidth + PC_UI_KEY_GAP, centerY);
+    return left + groupWidth + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
+}
+float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float centerY) {
+    float groupWidth = PcSettings_UsingController() ? PC_UI_KEY_HEIGHT : 3 * PC_UI_KEY_STEP + PC_UI_KEY_WIDTH;
+    float left = right - groupWidth - PC_UI_KEY_GAP - PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
+    PcUiFrame_DirectionHintAt(font, label, left, centerY);
+    return left;
 }
 
 void PcUiFrame_Header(Font *font, const char *title, const char *section) {
@@ -99,35 +125,19 @@ void PcUiFrame_Header(Font *font, const char *title, const char *section) {
 }
 
 void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool browse, bool enabled) {
-    u32 color = enabled ? PC_UI_WHITE : PC_UI_DISABLED;
-    PcUi_RoleLabel(font, hint, 26, 682, browse ? 810 : 1000, 714, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
+    // The keys stand at the left, as on every screen; what the screen says about itself is at the right
+    float x = PC_UI_FOOTER_HINT_LEFT;
+    const float center = PC_UI_FOOTER_HINT_CENTER;
     if (browse)
-        PcUi_RoleLabel(font, "Browse", 914, 680, 1005, 712, color, PC_UI_TEXT_FOOTER);
-    // The roster and Pokédex use their own footer with browse keys.
-    const char *confirm = PcSettings_UsingController() ? PcSettings_ControllerMark(PAD_BUTTON_A) : NULL;
-    const char *back = PcSettings_UsingController() ? PcSettings_ControllerMark(PAD_BUTTON_B) : NULL;
-    if (!browse) {
-        PcMenuSkin_Add(PC_BATTLE_KEY, 1025, 674, confirm ? 28 : 27, 28, confirm ? 5 : 0);
-        PcMenuSkin_Add(PC_BATTLE_KEY, 1162, 674, back ? 28 : 27, 28, back ? 5 : 0);
-    }
-    if (confirm && confirm[0] >= 1 && confirm[0] <= 4)
-        PadShape(confirm[0], 1025, 674);
-    else
-        PcUi_RoleCenteredLabel(font, confirm ? confirm : "Z", 1025, 677, 1052, 712, color, PC_UI_TEXT_FOOTER);
-    if (back && back[0] >= 1 && back[0] <= 4)
-        PadShape(back[0], 1162, 674);
-    else
-        PcUi_RoleCenteredLabel(font, back ? back : "X", 1162, 677, 1189, 712, color, PC_UI_TEXT_FOOTER);
-    PcUi_RoleLabel(font, action, 1060, 680, 1150, 712, color, PC_UI_TEXT_FOOTER);
-    PcUi_RoleLabel(font, "Back", 1200, 680, 1270, 712, color, PC_UI_TEXT_FOOTER);
+        x = PcUiFrame_DirectionHintAt(font, "Browse", x, center) + PC_UI_KEY_GROUP_GAP;
     if (enabled) {
-        PcUi_Control((PcUiShape){ .rect = { 1020, 674, 132, 40 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
-        PcUi_Control((PcUiShape){ .rect = { 1158, 674, 116, 40 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
-        if (browse) {
-            PcUi_Control((PcUiShape){ .rect = { 835, 674, 35, 40 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_UP });
-            PcUi_Control((PcUiShape){ .rect = { 873, 674, 30, 40 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
-        }
+        x = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, action, x, center) + PC_UI_KEY_GROUP_GAP;
+        x = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", x, center) + PC_UI_KEY_GROUP_GAP;
     }
+    float scale = PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale;
+    float top = PcUi_RoleLineTop(font, PC_UI_TEXT_KEY_HINT, scale, center);
+    PcUi_RightLabel(font, hint, x, top, PC_UI_WIDTH - PC_UI_FOOTER_HINT_LEFT, top + 16 * scale + 1, PC_UI_MUTED,
+                    PC_UI_TEXT_KEY_HINT);
 }
 
 void PcUiFrame_Draw(Font *font, PcMenuSkinAsset body, const char *title, const char *section, const char *hint) {

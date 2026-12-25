@@ -328,16 +328,14 @@ void PcBattleUi_Projection(float *scale, float *shift) {
 
 static void Footer(Font *font, bool choosing) {
     const float center = 701;
-    float right = 1252;
+    float left = PC_UI_FOOTER_HINT_LEFT;
     if (!choosing) {
-        PcUiFrame_KeyHint(font, "Enter", "Continue", right, center, 54, PAD_BUTTON_A);
+        PcUiFrame_KeyHintAt(font, "Enter", "Continue", left, center, 54, PAD_BUTTON_A);
         return;
     }
-    right =
-        PcUiFrame_KeyHint(font, "Esc", "Back", right, center, 42, PAD_BUTTON_B) - PC_UI_KEY_GROUP_GAP;
-    right = PcUiFrame_KeyHint(font, "Enter", "Confirm", right, center, 54, PAD_BUTTON_A) -
-            PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_DirectionHint(font, "Select", right, center);
+    left = PcUiFrame_DirectionHintAt(font, "Select", left, center) + PC_UI_KEY_GROUP_GAP;
+    left = PcUiFrame_KeyHintAt(font, "Enter", "Confirm", left, center, 54, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_KeyHintAt(font, "Esc", "Back", left, center, 42, PAD_BUTTON_B);
 }
 
 static void Message(const BtlvNativeState *state, bool decision) {
@@ -561,10 +559,11 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         PcUi_RoleCenteredLabel(font, label, rect.x + 8, rect.y + 4, rect.x + rect.width - 8, rect.y + rect.height,
                                cursor == choice ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_LABEL);
     }
-    float right = 230;
+    float left = PcUiFrame_KeyHintAt(font, "Enter", input->screen == 1 ? "Select" : "Use", PC_UI_FOOTER_HINT_LEFT, 701,
+                                     54, PAD_BUTTON_A) +
+                 PC_UI_KEY_GROUP_GAP;
     if (input->screen != 1 || input->later)
-        right = PcUiFrame_KeyHint(font, "Esc", "Back", right, 701, 42, PAD_BUTTON_B) - PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_KeyHint(font, "Enter", input->screen == 1 ? "Select" : "Use", right, 701, 54, PAD_BUTTON_A);
+        PcUiFrame_KeyHintAt(font, "Esc", "Back", left, 701, 42, PAD_BUTTON_B);
 }
 
 bool PcBattleUi_Draw(void) {

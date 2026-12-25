@@ -15,6 +15,11 @@ void PcUi_RoleCenteredLabel(Font *font, const char *text, float left, float y, f
                             PcUiTextRole role);
 void PcUi_RoleCenteredText(Font *font, const u16 *text, float left, float y, float right, float bottom, u32 color,
                            PcUiTextRole role);
+// Where a line of a role's text starts for its capitals to be centred on a height, and a line centred both ways in
+// a box, made smaller if the box is too narrow for it
+float PcUi_RoleLineTop(Font *font, PcUiTextRole role, float scale, float centerY);
+void PcUi_BoxText(Font *font, const u16 *text, PcUiRect rect, float padding, u32 color, PcUiTextRole role);
+void PcUi_BoxLabel(Font *font, const char *text, PcUiRect rect, float padding, u32 color, PcUiTextRole role);
 void PcUi_RightLabel(Font *font, const char *text, float left, float y, float right, float bottom, u32 color,
                      PcUiTextRole role);
 void PcUi_RoleParagraph(Font *font, const u16 *text, float x, float y, float right, float bottom, u32 color,

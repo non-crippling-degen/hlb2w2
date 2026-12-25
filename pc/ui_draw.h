@@ -56,6 +56,9 @@ void PcUi_StyledLabel(Font *font, const char *text, float x, float y, float righ
                       PcUiFont style);
 void PcUi_Label(Font *font, const char *text, float x, float y, float right, float bottom, u32 color, float scale);
 // Single-line metrics flatten explicit line breaks exactly as the fitted widgets do.
+// The row of a font's cell that runs through the middle of its capitals, from their top to the line they stand on.
+// A line of text is centred on this row, so that words with and without tails sit at one height.
+float PcUi_CapitalMiddle(Font *font, PcUiFont style);
 float PcUi_SingleLineTextWidth(Font *font, const u16 *text, PcUiFont style, float scale);
 float PcUi_SingleLineLabelWidth(Font *font, const char *text, PcUiFont style, float scale);
 float PcUi_LabelWidth(Font *font, const char *text, PcUiFont style, float scale);

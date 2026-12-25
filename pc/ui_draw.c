@@ -13,6 +13,8 @@ static FT_Face fontFaces[PC_UI_FONT_COUNT];
 static struct {
     u16 code;
     u8 advance, left, right;
+    // The rows of its cell that hold ink: the first, and one past the last
+    u8 top, bottom;
     u32 used;
     bool loaded;
     // The game font the glyph was drawn from; NULL for the bundled fallback faces.
@@ -56,17 +58,21 @@ void PcUi_Shutdown(void) {
 }
 
 static void GlyphBounds(u32 style, u32 slot, const u16 *bitmap, u32 pitch) {
-    u8 left = 16, right = 0;
+    u8 left = 16, right = 0, top = 16, bottom = 0;
     for (u32 y = 0; y < 16; y++) {
         for (u32 x = 0; x < 16; x++) {
             if (bitmap[y * pitch + x]) {
                 left = SDL_min(left, x);
                 right = SDL_max(right, x + 1);
+                top = SDL_min(top, y);
+                bottom = y + 1;
             }
         }
     }
     glyphs[style][slot].left = right ? left : 0;
     glyphs[style][slot].right = right;
+    glyphs[style][slot].top = right ? top : 0;
+    glyphs[style][slot].bottom = bottom;
 }
 
 bool PcUi_LoadFonts(const char *basePath) {
@@ -484,6 +490,15 @@ static void FittedText(Font *font, const u16 *text, float left, float y, float r
         DrawGlyph(glyph, style, x, y, right, bottom, color, scale);
         x += glyphs[style][glyph].advance * scale * horizontal;
     }
+}
+
+float PcUi_CapitalMiddle(Font *font, PcUiFont style) {
+    if (!fontReady || style >= PC_UI_FONT_COUNT)
+        return 8;
+    u32 glyph = Glyph(font, 'H', style);
+    if (!glyphs[style][glyph].bottom)
+        return 8;
+    return (glyphs[style][glyph].top + glyphs[style][glyph].bottom) / 2.0f;
 }
 
 void PcUi_AlignedText(Font *font, const u16 *text, float left, float y, float right, float bottom, u32 color,

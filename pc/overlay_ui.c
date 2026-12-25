@@ -380,9 +380,9 @@ static void DrawFieldMenu(void) {
                       PC_UI_TEXT_CARD_TITLE);
         y += 98;
     }
-    float right = PcUiFrame_DirectionHint(menu.font, "Move", 440, 699) - PC_UI_KEY_GROUP_GAP;
-    right = PcUiFrame_ButtonHint(menu.font, PAD_BUTTON_A, "Open", right, 699) - PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHint(menu.font, PAD_BUTTON_B, "Close", right, 699);
+    float hints = PcUiFrame_DirectionHintAt(menu.font, "Move", PC_UI_FOOTER_HINT_LEFT, 699) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_A, "Open", hints, 699) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, 699);
     // Leaving for the title screen, or leaving altogether, is asked about first
     float leave = PcUiFrame_KeyHint(menu.font, "F10", "Title screen / Quit", 1252, 699, 44, 0);
     PcUi_Control((PcUiShape){ .rect = { leave, 685, 1252 - leave, PC_UI_KEY_HEIGHT } },
@@ -465,10 +465,11 @@ static void DrawShop(void) {
                                    shop.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
-    float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_B, "Back", 1252, 701) - PC_UI_KEY_GROUP_GAP;
-    right = PcUiFrame_ButtonHint(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", right, 701) -
+    float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PC_UI_FOOTER_HINT_LEFT, 701) +
+                  PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", hints, 701) +
             PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_DirectionHint(font, shop.choosing ? "Amount" : "Browse", right, 701);
+    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, 701);
 }
 
 // A slim bar along the top of the field: where the player is, the time, and the keys of the two things the lower

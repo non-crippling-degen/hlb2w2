@@ -27,13 +27,15 @@ enum {
     PC_UI_BODY_HEIGHT = PC_UI_FOOTER_TOP - PC_UI_HEADER_HEIGHT,
     PC_UI_FONT_CELL = 16,
     PC_UI_FONT_BASELINE = 12,
-    PC_UI_CONTROL_TEXT_TOP = 5,
     PC_UI_KEY_HEIGHT = 28,
     PC_UI_KEY_WIDTH = 26,
-    PC_UI_KEY_STEP = 31,
-    PC_UI_KEY_GROUP_GAP = 26,
+    PC_UI_KEY_STEP = 28,
+    PC_UI_KEY_GROUP_GAP = 22,
     PC_UI_FOOTER_KEY_CENTER = 685,
-    PC_UI_KEY_GAP = PC_UI_SPACE_MD
+    // Where a footer's hints start, and the middle of its strip
+    PC_UI_FOOTER_HINT_LEFT = 14,
+    PC_UI_FOOTER_HINT_CENTER = 690,
+    PC_UI_KEY_GAP = PC_UI_SPACE_SM
 };
 #define PC_UI_DEFAULT_COLOR 0xffffffffu
 // Each version has its accent: electric blue and cyan for Black 2, warm orange and red for White 2. The port's own

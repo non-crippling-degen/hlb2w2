@@ -80,6 +80,10 @@
 #include "save/high_link.h"
 #include "save/pokedex_savedata.h"
 #include "settings.h"
+#include "side_fill.h"
+#include "demo/hall_of_fame_demo.h"
+#include "demo/staff_roll.h"
+#include "demo/the_end.h"
 #include "system/boot_proc.h"
 #include "system/brightness.h"
 #include "system/game_beacon.h"
@@ -663,8 +667,15 @@ static void DrawScene(void) {
             PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
             PcGx.vertices[i].clip[2] = -0.45f;
         }
-    } else
+    } else {
         PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
+        // The films and the 2D sequences keep the console's shape; the port fills the sides it leaves
+        const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
+        if (current == &BOOT_SCREENS_PROC_FUNCTIONS || current == &CDEMO_PROC_FUNCTIONS ||
+            current == &INTRO_PROC_FUNCTIONS || current == &STAFF_ROLL_PROC_FUNCTIONS ||
+            current == &THE_END_PROC_FUNCTIONS || current == &HALL_OF_FAME_DEMO_PROC_FUNCTIONS)
+            PcSideFill_Draw(ticks);
+    }
     bool seasonBanner = EventSeasonBanner_IsNativeActive();
     bool placeBanner = fieldReady && FieldPlaceName_IsNativeActive(Field_GetPlaceName(GSYS_GetField(g_GameSystem)));
     if (seasonBanner || placeBanner) {

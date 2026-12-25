@@ -830,6 +830,6 @@ bool PcSettingsUi_Draw(void) {
                                  !ui.sidebar && ui.row == RowCount() + i, true, (PcUiAction){ PC_UI_ACTION_CUSTOM, i });
     PcUiFrame_KeyHint(font, "Esc", "Back", 1250, 686, 44, PAD_BUTTON_B);
     PcUiFrame_KeyHint(font, "Enter", "Select", 1114, 686, 64, PAD_BUTTON_A);
-    PcUi_LineLabel(font, "Tab: Categories", 28, 679, 264, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+    PcUiFrame_KeyHintAt(font, "Tab", "Categories", PC_UI_FOOTER_HINT_LEFT, 686, 42, 0);
     return true;
 }

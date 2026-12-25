@@ -54,14 +54,14 @@ void PcUi_Tab(Font *font, const char *label, PcUiRect rect, bool selected, PcUiA
 
 void PcUi_Button(Font *font, const u16 *label, PcUiRect rect, bool selected, PcUiAction action) {
     PcUi_SkinControl(PC_MENU_BUTTON, rect, selected, action);
-    PcUi_RoleText(font, label, rect.x + PC_UI_SPACE_LG, rect.y + PC_UI_CONTROL_TEXT_TOP,
+    PcUi_RoleText(font, label, rect.x + PC_UI_SPACE_LG, PcUi_RoleLineTop(font, PC_UI_TEXT_BUTTON, PcUi_Style(PC_UI_TEXT_BUTTON)->scale, rect.y + rect.height / 2),
                   rect.x + rect.width - PC_UI_SPACE_LG - PC_UI_SPACE_XS / 2, rect.y + rect.height,
                   selected ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_BUTTON);
 }
 
 void PcUi_ButtonLabel(Font *font, const char *label, PcUiRect rect, bool selected, PcUiAction action) {
     PcUi_SkinControl(PC_MENU_BUTTON, rect, selected, action);
-    PcUi_RoleLabel(font, label, rect.x + PC_UI_SPACE_LG, rect.y + PC_UI_CONTROL_TEXT_TOP,
+    PcUi_RoleLabel(font, label, rect.x + PC_UI_SPACE_LG, PcUi_RoleLineTop(font, PC_UI_TEXT_BUTTON, PcUi_Style(PC_UI_TEXT_BUTTON)->scale, rect.y + rect.height / 2),
                    rect.x + rect.width - PC_UI_SPACE_LG - PC_UI_SPACE_XS / 2, rect.y + rect.height,
                    selected ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_BUTTON);
 }
@@ -70,7 +70,7 @@ void PcUi_CenteredButtonLabel(Font *font, const char *label, PcUiRect rect, bool
                               PcUiAction action) {
     PcUi_SkinControl(PC_MENU_BUTTON, rect, selected && enabled,
                      enabled ? action : (PcUiAction){ PC_UI_ACTION_NONE, 0 });
-    PcUi_RoleCenteredLabel(font, label, rect.x + PC_UI_SPACE_XS, rect.y + PC_UI_CONTROL_TEXT_TOP,
+    PcUi_RoleCenteredLabel(font, label, rect.x + PC_UI_SPACE_XS, PcUi_RoleLineTop(font, PC_UI_TEXT_BUTTON, PcUi_Style(PC_UI_TEXT_BUTTON)->scale, rect.y + rect.height / 2),
                            rect.x + rect.width - PC_UI_SPACE_MD, rect.y + rect.height,
                            !enabled   ? PC_UI_MUTED
                            : selected ? PC_UI_INK

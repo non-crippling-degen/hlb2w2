@@ -3,6 +3,4 @@
  <path fill="#191d25" d="M0 14H1280V74H0Z"/>
  <path fill="#616c7e" d="M0 14H1280V16H0Z"/>
  <path fill="#ee4941" d="M0 14H226L222 18H0Z"/>
- <g fill="none" stroke="#b6c0c7" stroke-width="1.5"><rect x="845" y="28" width="26" height="28" rx="3"/><rect x="876" y="28" width="26" height="28" rx="3"/><rect x="1025" y="28" width="27" height="28" rx="3"/><rect x="1162" y="28" width="27" height="28" rx="3"/></g>
- <g fill="none" stroke="#d8dfe3" stroke-width="2"><path d="M858 48V35m-5 5 5-5 5 5M889 35v13m-5-5 5 5 5-5"/></g>
 </svg>
