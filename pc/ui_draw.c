@@ -512,6 +512,17 @@ float PcUi_CapitalMiddle(Font *font, PcUiFont style) {
     return (glyphs[style][glyph].top + glyphs[style][glyph].bottom) / 2.0f;
 }
 
+// How tall a capital of a face is drawn, in the font's own pixels: the visible height of a role is this times its
+// scale (pc/UI_DESIGN.md, section 4)
+float PcUi_CapitalHeight(Font *font, PcUiFont style) {
+    if (!fontReady || style >= PC_UI_FONT_COUNT)
+        return 8;
+    u32 glyph = Glyph(font, 'H', style);
+    if (!glyphs[style][glyph].bottom)
+        return 8;
+    return glyphs[style][glyph].bottom - glyphs[style][glyph].top;
+}
+
 void PcUi_AlignedText(Font *font, const u16 *text, float left, float y, float right, float bottom, u32 color,
                       float scale, PcUiFont style, float alignment) {
     FittedText(font, text, left, y, right, bottom, color, scale, style, SDL_clamp(alignment, 0, 1));

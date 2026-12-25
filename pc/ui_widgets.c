@@ -52,6 +52,17 @@ void PcUi_BoxText(Font *font, const u16 *text, PcUiRect rect, float padding, u32
                      TextColor(style, color), scale, style->font, 0.5f);
 }
 void PcUi_BoxLabel(Font *font, const char *text, PcUiRect rect, float padding, u32 color, PcUiTextRole role) {
+    // The layout view says once how tall each role's capitals are with the font in use, for the type table
+    static bool measured;
+    if (PcUi_DebugLayout() && !measured) {
+        measured = true;
+        for (int each = 0; each < PC_UI_TEXT_ROLE_COUNT; each++) {
+            const PcUiTextStyle *measure = PcUi_Style((PcUiTextRole)each);
+            SDL_Log("Layout check: text role %d: scale %.2f, capitals %.1f logical pixels high, line %.1f", each,
+                    measure->scale, PcUi_CapitalHeight(font, measure->font) * measure->scale,
+                    measure->lineHeight * measure->scale);
+        }
+    }
     // The layout view: the box the text is centred in, and its middle line
     if (PcUi_DebugLayout())
         PcUi_DebugRect(rect.x, rect.y, rect.width, rect.height, 0x40e0ff, true);
