@@ -17,6 +17,7 @@ u8 PcGxLcdc[0xa4000];
 u32 PcGxCapturedBanks;
 u32 PcGxWideCapture[PC_CANVAS_WIDTH * PC_CANVAS_HEIGHT];
 BOOL PcGxWideCaptureValid;
+u32 PcGxTextureVersion = 1, PcGxPaletteVersion = 1, PcGxWideCaptureVersion = 1;
 static PcGxCaptureCallback captureCallback;
 static GXVRamClearImage clearImageBanks;
 static void Fail(const char *reason, u32 value);
@@ -607,6 +608,7 @@ void GX_LoadTex(const void *src, u32 offset, u32 size) {
         return;
     }
     memcpy(PcGx.textures + offset, src, size);
+    PcGxTextureVersion++;
 }
 void GX_LoadTexPltt(const void *src, u32 offset, u32 size) {
     if (offset > sizeof(PcGx.palettes) || size > sizeof(PcGx.palettes) - offset) {
@@ -614,6 +616,7 @@ void GX_LoadTexPltt(const void *src, u32 offset, u32 size) {
         return;
     }
     memcpy(PcGx.palettes + offset, src, size);
+    PcGxPaletteVersion++;
 }
 void PcGx_ReadRearPlane(PcGxRearPixel pixels[256 * 192]) {
     bool image = (PcGxDisplay3D & REG_G3X_DISP3DCNT_PRI_MASK) != 0;

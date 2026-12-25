@@ -50,6 +50,8 @@ Uint16 PcSettings_Keyboard(void);
 const char *PcSettings_KeyLabel(Uint16 padButton);
 // What a key is called on a hint: "Enter", "Bksp", or the key's own name; "-" for none
 const char *PcSettings_CodeLabel(SDL_Scancode code);
+// The game button of a row of the Bindings page (0 to PC_SETTINGS_KEYS - 1)
+Uint16 PcSettings_SlotButton(unsigned slot);
 Uint16 PcSettings_Gamepad(void);
 Uint16 PcSettings_MenuGamepad(void);
 SDL_Gamepad *PcSettings_Controller(void);

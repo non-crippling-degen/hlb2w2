@@ -425,6 +425,9 @@ Uint16 PcSettings_Key(SDL_Scancode code) {
             return buttons[i];
     return 0;
 }
+Uint16 PcSettings_SlotButton(unsigned slot) {
+    return slot < PC_SETTINGS_KEYS ? buttons[slot] : 0;
+}
 const char *PcSettings_CodeLabel(SDL_Scancode code) {
     static const struct {
         SDL_Scancode code;

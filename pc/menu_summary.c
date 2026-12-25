@@ -213,7 +213,7 @@ static void DrawRibbons(void) {
                        PC_UI_TEXT_BODY);
         return;
     }
-    u32 start = ribbonCursor > 3 ? ribbonCursor - 3 : 0;
+    u32 start = PcUi_ListStart(0, ribbonCursor, 4, count);
     for (u32 row = 0; row < 4 && start + row < count; row++) {
         u32 i = start + row;
         PStatus_GetNativeRibbon(i, name, 100, description, 256, &icon, &palette);
@@ -240,10 +240,8 @@ static void DrawSummary(PStatusNativeState *state) {
     const bool on[] = { state->page == PSTATUS_PAGE_INFO,
                         state->page == PSTATUS_PAGE_SKILL || state->page == PSTATUS_PAGE_FORGET,
                         state->page == PSTATUS_PAGE_RIBBON };
-    const float tabWidth = (frame.content.width - 2 * PC_UI_SPACE_SM) / 3;
     for (u32 i = 0; i < 3; i++)
-        PcUi_Tab(font, tabs[i], (PcUiRect){ frame.content.x + i * (tabWidth + PC_UI_SPACE_SM), frame.content.y, tabWidth, TAB_HEIGHT },
-                 on[i], (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
+        PcUi_Tab(font, tabs[i], PcUi_TabRect(frame.content, 3, i), on[i], (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
     const float top = frame.content.y + TAB_HEIGHT + PC_UI_SPACE_MD, height = frame.content.y + frame.content.height - top;
     upper = (PcUiRect){ frame.left.x, top, frame.left.width, 262 };
     lower = (PcUiRect){ frame.left.x, top + upper.height + PC_UI_SPACE_SM, frame.left.width, height - upper.height - PC_UI_SPACE_SM };

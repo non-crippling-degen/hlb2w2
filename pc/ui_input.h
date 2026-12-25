@@ -8,8 +8,15 @@ typedef struct {
     const void *owner;
     unsigned phase;
     Uint16 pendingKeys, previousKeys;
+    // Keys that were already down when this owner took over: they are not its keys until they have been let go
+    Uint16 carried;
     PcUiAction action;
 } PcUiInput;
+// For a screen that keeps its own previous keys: what to set them to when it opens, so that a key held from the
+// screen before is not a press in this one (every key counts as already down until it is seen up), and how long
+// a direction counts as held (not due again until the repeat delay)
+enum { PC_UI_KEYS_CARRIED = 0xffff, PC_UI_HELD_CARRIED = 1 };
+// A new owner starts with every key carried (see above); a new phase of the same owner keeps what is held.
 void PcUiInput_Sync(PcUiInput *input, const void *owner, unsigned phase);
 bool PcUiInput_Event(PcUiInput *input, PcVideo *video, const SDL_Event *event);
 Uint16 PcUiInput_Read(PcUiInput *input, Uint16 keys, Uint16 *pressed, PcUiAction *action);
@@ -37,6 +44,10 @@ Uint16 PcUi_EventKey(const SDL_Event *event);
 // nothing (pc/ui_input.c says which). PcUi_MenuKeyLabel names the key that gives a button by the same rule, for hints.
 Uint16 PcUi_MenuEventKey(const SDL_Event *event);
 const char *PcUi_MenuKeyLabel(Uint16 button);
+// Why a key cannot be bound to a button, or NULL if it can: the host's own keys (Escape, F2, F3, F10, F12) can be
+// bound to nothing, Enter only to A or START, an arrow only to its own direction. The Settings screen asks before
+// it takes a key.
+const char *PcUi_BindingRefusal(SDL_Scancode code, Uint16 button);
 // A screen's own key (Tab, V, ...): true for a fresh press of it while the player has bound the key to nothing and
 // no menu rule takes it. A screen never tests a scancode any other way.
 bool PcUi_KeyFree(SDL_Scancode code);

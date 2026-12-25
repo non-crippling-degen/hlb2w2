@@ -587,6 +587,14 @@ bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             }
             if (ui.category == CATEGORY_CONTROLLER)
                 return true;
+            // A key the host keeps for itself is refused, with the reason, and the row goes on waiting
+            const char *refusal = key > SDL_SCANCODE_UNKNOWN && key < SDL_SCANCODE_COUNT
+                                      ? PcUi_BindingRefusal(key, PcSettings_SlotButton((unsigned)ui.binding % PC_SETTINGS_KEYS))
+                                      : NULL;
+            if (refusal) {
+                SDL_strlcpy(ui.message, refusal, sizeof(ui.message));
+                return true;
+            }
             if (key > SDL_SCANCODE_UNKNOWN && key < SDL_SCANCODE_COUNT) {
                 ui.candidate = key;
                 ui.conflict = -1;
@@ -725,16 +733,12 @@ bool PcSettingsUi_Draw(void) {
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "SETTINGS", "OPTIONS", ui.message[0] ? ui.message : Dirty() ? "Unsaved changes" : "All changes applied",
                                           PC_UI_CATEGORY_VERSION, NULL);
     enum { TAB_HEIGHT = 36 };
-    u32 space = (u32)frame.content.width - (CATEGORY_COUNT - 1) * PC_UI_SPACE_SM, tabWidth = space / CATEGORY_COUNT;
-    float tabX = frame.content.x;
     for (unsigned i = 0; i < CATEGORY_COUNT; i++) {
-        float width = (float)(tabWidth + (i < space % CATEGORY_COUNT ? 1 : 0));
-        PcUi_Tab(font, categories[i], (PcUiRect){ tabX, frame.content.y, width, TAB_HEIGHT }, i == ui.category,
-                 (PcUiAction){ PC_UI_ACTION_TAB, i });
+        const PcUiRect tab = PcUi_TabRect(frame.content, CATEGORY_COUNT, i);
+        PcUi_Tab(font, categories[i], tab, i == ui.category, (PcUiAction){ PC_UI_ACTION_TAB, i });
         // While the keys move among the kinds, the one in view is underlined
         if (i == ui.category && ui.sidebar)
-            PcUi_Fill(tabX + 8, frame.content.y + TAB_HEIGHT + 2, width - 16, 2, -0.42f, PcUi_Category()->pale, 1);
-        tabX += width + PC_UI_SPACE_SM;
+            PcUi_Fill(tab.x + 8, tab.y + TAB_HEIGHT + 2, tab.width - 16, 2, -0.42f, PcUi_Category()->pale, 1);
     }
     const float columnsTop = frame.content.y + TAB_HEIGHT + PC_UI_SPACE_MD;
     const PcUiRect leftPanel = { frame.left.x, columnsTop, frame.left.width, frame.content.y + frame.content.height - columnsTop };

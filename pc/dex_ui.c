@@ -252,7 +252,8 @@ static bool CurrentState(PokedexNativeListState *state) {
         search[0] = 0;
         activeTab = PC_DEX_ENTRY;
         selected = resultCount = 0;
-        previousKeys = pendingKeys = heldFrames = 0;
+        pendingKeys = heldFrames = 0;
+        previousKeys = PC_UI_KEYS_CARRIED;
         season = areaPage = 0;
         PokedexCommon_InitCriteria(state->pokedex, &criteria);
         filtersOpen = false;
@@ -610,21 +611,27 @@ static void DrawFilters(Font *font, PokeDexSave *pokedex) {
     PcUi_RoleLabel(font, "FILTERS", 850, 171, 1245, 220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_PANEL_TITLE);
     PcUi_RoleLabel(font, "Refine the recorded Pokémon", 850, 219, 1245, 247, PC_UI_INK, PC_UI_TEXT_LABEL);
     for (u32 row = 0; row < SDL_arraysize(rows); row++) {
-        for (u32 direction = 0; direction < 2; direction++)
-            PcUi_Control((PcUiShape){ .rect = { direction ? 1030 : 848, rows[row] - 3, direction ? 218 : 182, 32 } },
-                         (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2 + direction) });
+        // One line: its left part (the name and "<") steps the value back, its right part (the value and ">") on.
+        // The words stand in the rectangles the clicks are taken in.
+        const PcUiRect line = { 848, rows[row] - 3, 400, 32 };
+        const PcUiRect less = { line.x, line.y, 182, line.height }, more = { line.x + less.width, line.y, line.width - less.width, line.height };
+        PcUi_Control((PcUiShape){ .rect = less }, (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2) });
+        PcUi_Control((PcUiShape){ .rect = more }, (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2 + 1) });
         u32 color = row < 4 ? PC_UI_INK : PC_UI_WHITE;
         if (row == filterRow)
-            color = row < 4 ? PcUi_Category()->second : PcUi_Category()->second;
-        PcUi_RoleLabel(font, labels[row], 862, rows[row], 1000, rows[row] + 32, color, PC_UI_TEXT_STAT_VALUE);
-        PcUi_RoleLabel(font, "<", 1008, rows[row], 1028, rows[row] + 32, color, PC_UI_TEXT_STAT_VALUE);
-        PcUi_RoleLabel(font, values[row], 1034, rows[row], 1218, rows[row] + 32, color, PC_UI_TEXT_STAT_VALUE);
-        PcUi_RoleLabel(font, ">", 1224, rows[row], 1244, rows[row] + 32, color, PC_UI_TEXT_STAT_VALUE);
+            color = PcUi_Category()->second;
+        const float top = line.y + 3, bottom = top + line.height;
+        PcUi_RoleLabel(font, labels[row], less.x + 14, top, less.x + 152, bottom, color, PC_UI_TEXT_STAT_VALUE);
+        PcUi_RoleLabel(font, "<", less.x + 160, top, less.x + 180, bottom, color, PC_UI_TEXT_STAT_VALUE);
+        PcUi_RoleLabel(font, values[row], more.x + 4, top, more.x + 188, bottom, color, PC_UI_TEXT_STAT_VALUE);
+        PcUi_RoleLabel(font, ">", more.x + 194, top, more.x + 214, bottom, color, PC_UI_TEXT_STAT_VALUE);
     }
-    PcUi_Control((PcUiShape){ .rect = { 850, 590, 180, 35 } }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_RESET_FILTERS });
-    PcUi_Control((PcUiShape){ .rect = { 1105, 590, 135, 35 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
-    PcUi_RoleLabel(font, "R: Reset", 850, 593, 1030, 625, PC_UI_MUTED, PC_UI_TEXT_BODY);
-    PcUi_RoleLabel(font, PcUi_Hint("{A}: Apply"), 1105, 593, 1240, 625, PcUi_Category()->second, PC_UI_TEXT_BODY);
+    const PcUiRect reset = { 850, 590, 180, 35 }, apply = { 1105, 590, 135, 35 };
+    PcUi_Control((PcUiShape){ .rect = reset }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_RESET_FILTERS });
+    PcUi_Control((PcUiShape){ .rect = apply }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+    PcUi_RoleLabel(font, "R: Reset", reset.x, reset.y + 3, reset.x + reset.width, reset.y + reset.height, PC_UI_MUTED, PC_UI_TEXT_BODY);
+    PcUi_RoleLabel(font, PcUi_Hint("{A}: Apply"), apply.x, apply.y + 3, apply.x + apply.width, apply.y + apply.height, PcUi_Category()->second,
+                   PC_UI_TEXT_BODY);
     if (!PokeDex_IsNationalObtained(pokedex))
         PcUi_RoleLabel(font, "National Dex locked", 463, 578, 773, 610, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
 }
@@ -932,56 +939,52 @@ static void DrawExtraPanel(const PokedexNativeListState *state, u16 species) {
         }
         SDL_snprintf(text, sizeof(text), "APPEARANCE %u / %u", variantIndex + 1, variantCount);
         PcUi_RoleLabel(font, text, 850, 257, 1248, 294, PC_UI_INK, PC_UI_TEXT_BODY);
-        for (u32 i = 0; i < 3; i++)
-            PcUi_Control((PcUiShape){ .rect = { 850, 295 + i * 38, 398, 38 } },
-                         (PcUiAction){ i != 2 || variantCount > 1 ? PC_UI_ACTION_CUSTOM : PC_UI_ACTION_NONE,
-                                       DEX_ANIMATION + (int)i });
-        PcUi_RoleLabel(font, "Space", 862, 300, 930, 331, PC_UI_INK, PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(font, "Animation", 946, 300, 1115, 331, PC_UI_INK, PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(font, animationPlaying ? "Playing" : "Paused", 1130, 300, 1240, 331, PcUi_Category()->second,
-                       PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(font, "V", 884, 338, 930, 369, PC_UI_INK, PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(font, "View", 946, 338, 1115, 369, PC_UI_INK, PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(font, backView ? "Back" : "Front", 1130, 338, 1240, 369, PcUi_Category()->second, PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(font, "C", 884, 376, 930, 407, PC_UI_INK, PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(font, "Compare", 946, 376, 1115, 407, PC_UI_INK, PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(font,
-                       variantCount < 2 ? "N/A"
-                       : compareForms   ? "On"
-                                        : "Off",
-                       1130, 376, 1240, 407, variantCount > 1 ? PcUi_Category()->second : PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
+        // Three options, a row each: the key, what it does and how it stands, in the row that takes the click
+        const char *const optionKeys[3] = { "Space", "V", "C" }, *const optionNames[3] = { "Animation", "View", "Compare" };
+        const char *const optionValues[3] = { animationPlaying ? "Playing" : "Paused", backView ? "Back" : "Front",
+                                              variantCount < 2 ? "N/A" : compareForms ? "On" : "Off" };
+        for (u32 i = 0; i < 3; i++) {
+            const PcUiRect option = PcUi_RowRect((PcUiRect){ 850, 295, 398, 38 }, 38, i);
+            const bool usable = i != 2 || variantCount > 1;
+            PcUi_Control((PcUiShape){ .rect = option }, (PcUiAction){ usable ? PC_UI_ACTION_CUSTOM : PC_UI_ACTION_NONE, DEX_ANIMATION + (int)i });
+            const float top = option.y + 5, bottom = top + 31;
+            PcUi_RoleLabel(font, optionKeys[i], option.x + (i ? 34 : 12), top, option.x + 80, bottom, PC_UI_INK, PC_UI_TEXT_LABEL);
+            PcUi_RoleLabel(font, optionNames[i], option.x + 96, top, option.x + 265, bottom, PC_UI_INK, PC_UI_TEXT_LABEL);
+            PcUi_RoleLabel(font, optionValues[i], option.x + 280, top, option.x + 390, bottom, usable ? PcUi_Category()->second : PC_UI_INK_MUTED,
+                           PC_UI_TEXT_LABEL);
+        }
         PcUi_RoleLabel(font, "Left / Right: appearance", 850, 594, 1218, 624, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
         u32 first = variantIndex / 5 * 5;
         for (u32 row = 0; row < 5 && first + row < variantCount; row++) {
             u32 i = first + row;
-            PcUi_Control((PcUiShape){ .rect = { 850, 449 + row * 26, 398, 26 } },
-                         (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
+            const PcUiRect variant = PcUi_RowRect((PcUiRect){ 850, 449, 398, 26 }, 26, row);
+            PcUi_Control((PcUiShape){ .rect = variant }, (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
             const char *sex = variants[i].sex == 0 ? "Male" : variants[i].sex == 1 ? "Female" : "Genderless";
             if (getNumberOfForms(species) > 1) {
                 u16 message = species;
                 for (u32 f = 0; f < variants[i].form && message; f++)
                     message = formNameTable[message];
                 u16 name[64];
-                PcUi_RoleLabel(font, i == variantIndex ? ">" : "", 850, 449 + row * 26, 872, 483 + row * 26, PcUi_Category()->second,
+                PcUi_RoleLabel(font, i == variantIndex ? ">" : "", 850, variant.y, 872, variant.y + 34, PcUi_Category()->second,
                                PC_UI_TEXT_LABEL);
                 // The original messages call every Unown letter "One form"; identify the visible glyph too.
                 if (species == 201) {
                     SDL_snprintf(text, sizeof(text), "Form %c", "ABCDEFGHIJKLMNOPQRSTUVWXYZ!?"[variants[i].form]);
-                    PcUi_RoleLabel(font, text, 874, 449 + row * 26, 1162, 483 + row * 26,
+                    PcUi_RoleLabel(font, text, 874, variant.y, 1162, variant.y + 34,
                                    i == variantIndex ? PcUi_Category()->second : PC_UI_WHITE, PC_UI_TEXT_LABEL);
                 } else {
                     GFL_MsgDataLoadRawStr(formNames, message, name, SDL_arraysize(name));
-                    PcUi_RoleText(font, name, 874, 449 + row * 26, 1162, 483 + row * 26,
+                    PcUi_RoleText(font, name, 874, variant.y, 1162, variant.y + 34,
                                   i == variantIndex ? PcUi_Category()->second : PC_UI_WHITE, PC_UI_TEXT_LABEL);
                 }
                 if (variants[i].rare)
-                    PcUi_RoleLabel(font, "Shiny", 1168, 449 + row * 26, 1240, 483 + row * 26, PC_UI_WARNING,
+                    PcUi_RoleLabel(font, "Shiny", 1168, variant.y, 1240, variant.y + 34, PC_UI_WARNING,
                                    PC_UI_TEXT_CAPTION);
                 continue;
             } else
                 SDL_snprintf(text, sizeof(text), "%s%s  %s", i == variantIndex ? "> " : "  ", sex,
                              variants[i].rare ? "Shiny" : "Normal");
-            PcUi_RoleLabel(font, text, 850, 449 + row * 26, 1238, 483 + row * 26,
+            PcUi_RoleLabel(font, text, 850, variant.y, 1238, variant.y + 34,
                            i == variantIndex ? PcUi_Category()->second : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
@@ -1231,9 +1234,8 @@ static void DrawScreen(void) {
     PcUi_BoxLabel(font, "FILTERS", filterButton, PC_UI_SPACE_SM, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
     // Over the right column: the three pages
     static const char *const tabLabels[] = { "ENTRY", "AREA", "FORMS" };
-    const float tabWidth = (frame.right.width - 2 * PC_UI_SPACE_SM) / 3;
     for (u32 i = 0; i < 3; i++) {
-        const PcUiRect tab = { frame.right.x + i * (tabWidth + PC_UI_SPACE_SM), frame.content.y, tabWidth, 36 };
+        const PcUiRect tab = PcUi_TabRect((PcUiRect){ frame.right.x, frame.content.y, frame.right.width, 0 }, 3, i);
         PcUi_PlateControl(PC_MENU_TAB, tab, activeTab == i, filtersOpen ? (PcUiAction){ 0 } : (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
         PcUi_BoxLabel(font, tabLabels[i], tab, PC_UI_SPACE_SM, activeTab == i ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_TAB);
     }
@@ -1291,9 +1293,7 @@ static void DrawScreen(void) {
     u16 data[256];
     char number[40];
     // The list: nine rows of 51 with gutters of 8. Picture, number, name.
-    u32 start = selected > 4 ? selected - 4 : 0;
-    if (start + DEX_LIST_ROWS > resultCount)
-        start = resultCount > DEX_LIST_ROWS ? resultCount - DEX_LIST_ROWS : 0;
+    const u32 start = PcUi_ListCentered(selected, DEX_LIST_ROWS, resultCount);
     listStart = start;
     for (u32 row = 0; row < DEX_LIST_ROWS && start + row < resultCount; row++) {
         u16 item = results[start + row];
@@ -1345,10 +1345,13 @@ static void DrawScreen(void) {
             DrawExtraPanel(&state, species);
             return;
         }
-        PcUi_Control((PcUiShape){ .rect = { 1134, 165, 106, 33 } }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_LANGUAGE });
+        const PcUiRect languageBox = { 1134, 165, 106, 33 };
+        PcUi_Control((PcUiShape){ .rect = languageBox }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_LANGUAGE });
         static const char *const languages[] = { "JA", "FR", "DE", "IT", "ES", "KO", "EN" };
-        PcUi_RoleLabel(state.font, languages[language], 1170, 169, 1220, 198, PcUi_Category()->second, PC_UI_TEXT_LABEL);
-        PcUi_RoleLabel(state.font, "L:", 1134, 169, 1170, 198, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
+        PcUi_RoleLabel(state.font, languages[language], languageBox.x + 36, languageBox.y + 4, languageBox.x + 86, languageBox.y + languageBox.height,
+                       PcUi_Category()->second, PC_UI_TEXT_LABEL);
+        PcUi_RoleLabel(state.font, "L:", languageBox.x, languageBox.y + 4, languageBox.x + 36, languageBox.y + languageBox.height, PC_UI_INK_MUTED,
+                       PC_UI_TEXT_LABEL);
         GFL_MsgDataLoadRawStr(categories, PokeDex_IsCaught(state.pokedex, species) ? species : 0, data,
                               SDL_arraysize(data));
         PcUi_RoleText(state.font, data, 850, 252, 1248, 294, PC_UI_INK, PC_UI_TEXT_VALUE);

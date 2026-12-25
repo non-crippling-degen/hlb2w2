@@ -56,9 +56,17 @@ PcUiModal PcUi_ModalLayout(float width, unsigned lines, unsigned buttons);
 // The two answers that stand at the right of the message bar along the bottom (battle, shop, start menu): the
 // first, and the second under it. What is drawn there and what is clicked there both come from this.
 PcUiRect PcUi_AnswerRect(unsigned index);
+// A strip of tabs (section 13): count tabs PC_UI_TAB_HEIGHT high and PC_UI_TAB_GAP apart share the strip's width in
+// whole pixels, the pixels left over going to the first tabs one each. strip is where the strip starts and how
+// wide it is; its height is not read. Every tab strip of the port.
+enum { PC_UI_TAB_HEIGHT = 36, PC_UI_TAB_GAP = 8 };
+PcUiRect PcUi_TabRect(PcUiRect strip, unsigned count, unsigned index);
 // The first row a list shows so that its cursor is among the shown rows: first is where it showed from before, and
 // moves only as far as it must; a list is never shown past its end. Every list that scrolls with its cursor.
 unsigned PcUi_ListStart(unsigned first, unsigned cursor, unsigned shown, unsigned count);
+// The first row of a list that keeps its cursor in the middle row while there are rows to either side (the
+// Pokédex): never before the first row, never past the end.
+unsigned PcUi_ListCentered(unsigned cursor, unsigned shown, unsigned count);
 
 // What is wrong with a screen's controls as they were laid out (pc/UI_DESIGN.md, section 19): two that overlap by
 // more than a pixel each way without one lying inside the other, one that reaches outside what is on the screen,

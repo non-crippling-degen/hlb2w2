@@ -26,6 +26,7 @@ include/save/trainer_game_info.h
 include/system/bmp_menulist.h
 include/system/printsys.h
 lib/nitro/include/nitro/hw.h
+src/gfl/arc_util.c
 src/gfl/clact.c
 src/ov012/event_battle.c
 src/ov012/event_battle_lose.c
@@ -53,6 +54,7 @@ src/ov255/box2_bmp.c
 src/ov255/box2_main.c
 src/ov255/box2_obj.c
 src/ov255/box2_seq.c
+src/ov255/box_search.c
 src/ov259/local_tvt_callselect.c
 src/ov259/local_tvt_message.c
 src/ov259/local_tvt_person_mother.c
@@ -66,6 +68,7 @@ src/ov316/psel.c
 src/ov323/pkwd_selectscreen.c
 src/ov332/cygnus_flow.c
 src/ov332/key_system_util.c
+src/system/app_taskmenu.c
 src/system/bmp_menulist.c
 src/system/bmp_winframe.c
 src/system/game_event.c

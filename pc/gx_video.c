@@ -24,6 +24,8 @@ static struct {
     // A battle's map: its triangles, sent once for each battle, and the textures and palettes of its encounter
     SDL_GPUBuffer *backdropTextures, *backdropPalettes, *worldVertices;
     Uint32 worldCapacity, worldGeneration;
+    // What of the game's memory was last sent (0: nothing yet)
+    u32 textureVersion, paletteVersion, captureVersion;
     // The port's own pictures, and the copy of them the GPU holds: they are sent again only when they change
     SDL_GPUBuffer *uiTextures;
     bool uiSent;
@@ -435,6 +437,30 @@ static void EdgeExtend(SDL_GPUCommandBuffer *commands, PcViewport fitted, PcView
 
 PcGxVideoStats PcGxVideoCounters;
 
+// Test aid: POKEBW2_TEST_TEXTURE_VERSIONS=1 keeps a copy of what was last sent and stops the game if the game's
+// texture memory, its palettes or the wide capture differ from it while their number has not moved: a writer that
+// does not count.
+static void CheckVersions(bool texturesChanged, bool palettesChanged, bool captureChanged) {
+    static int enabled = -1;
+    static u8 *sent;
+    if (enabled < 0)
+        enabled = SDL_getenv("POKEBW2_TEST_TEXTURE_VERSIONS") != NULL;
+    if (!enabled || (!sent && !(sent = SDL_calloc(1, sizeof(PcGx.textures) + sizeof(PcGx.palettes) + sizeof(PcGxWideCapture)))))
+        return;
+    u8 *textures = sent, *palettes = sent + sizeof(PcGx.textures), *capture = palettes + sizeof(PcGx.palettes);
+    const char *stale = !texturesChanged && SDL_memcmp(textures, PcGx.textures, sizeof(PcGx.textures))   ? "texture memory"
+                        : !palettesChanged && SDL_memcmp(palettes, PcGx.palettes, sizeof(PcGx.palettes)) ? "texture palettes"
+                        : !captureChanged && SDL_memcmp(capture, PcGxWideCapture, sizeof(PcGxWideCapture)) ? "wide capture"
+                                                                                                           : NULL;
+    if (stale && !PcGx.failed) {
+        PcGx.failed = true;
+        SDL_snprintf(PcGx.error, sizeof(PcGx.error), "The game's %s changed without its version counted", stale);
+    }
+    SDL_memcpy(textures, PcGx.textures, sizeof(PcGx.textures));
+    SDL_memcpy(palettes, PcGx.palettes, sizeof(PcGx.palettes));
+    SDL_memcpy(capture, PcGxWideCapture, sizeof(PcGxWideCapture));
+}
+
 bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     *presented = false;
     const Uint64 began = SDL_GetTicksNS();
@@ -470,8 +496,15 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     }
     SDL_memcpy(mapped, PcGx.vertices, vertex_bytes - sizeof(rearVertices));
     SDL_memcpy(mapped + vertex_bytes - sizeof(rearVertices), rearVertices, sizeof(rearVertices));
-    SDL_memcpy(mapped + vertex_bytes, PcGx.textures, sizeof(PcGx.textures));
-    SDL_memcpy(mapped + vertex_bytes + sizeof(PcGx.textures), PcGx.palettes, sizeof(PcGx.palettes));
+    // The game's textures, their palettes and the wide capture go only when they have changed (their writers count:
+    // gx_backend.h). Their places in the transfer stay where they were.
+    const bool texturesChanged = renderer.textureVersion != PcGxTextureVersion, palettesChanged = renderer.paletteVersion != PcGxPaletteVersion;
+    const bool captureChanged = renderer.captureVersion != PcGxWideCaptureVersion;
+    CheckVersions(texturesChanged, palettesChanged, captureChanged);
+    if (texturesChanged)
+        SDL_memcpy(mapped + vertex_bytes, PcGx.textures, sizeof(PcGx.textures));
+    if (palettesChanged)
+        SDL_memcpy(mapped + vertex_bytes + sizeof(PcGx.textures), PcGx.palettes, sizeof(PcGx.palettes));
     PcGxBackgroundState *backgrounds = (void *)(mapped + vertex_bytes + sizeof(PcGx.textures) + sizeof(PcGx.palettes));
     for (unsigned i = 0; i < 2; i++) {
         SDL_memcpy(backgrounds[i].vram, PcGxBackground[i], sizeof(backgrounds[i].vram));
@@ -488,7 +521,8 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     }
     PcGxRearPixel *rearPlane = (void *)(backgrounds + 2);
     PcGx_ReadRearPlane(rearPlane);
-    SDL_memcpy(rearPlane + 256 * 192, PcGxWideCapture, sizeof(PcGxWideCapture));
+    if (captureChanged)
+        SDL_memcpy(rearPlane + 256 * 192, PcGxWideCapture, sizeof(PcGxWideCapture));
     Uint8 *backdrop = (Uint8 *)(rearPlane + 256 * 192) + sizeof(PcGxWideCapture);
     // A battle's map is sent when the battle changes, not every frame
     const PcBwFrame *world = PcBattleWorld_Frame();
@@ -534,11 +568,13 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     source.offset = vertex_bytes;
     dest.buffer = renderer.textures;
     dest.size = sizeof(PcGx.textures);
-    SDL_UploadToGPUBuffer(copy, &source, &dest, true);
+    if (texturesChanged)
+        SDL_UploadToGPUBuffer(copy, &source, &dest, true);
     source.offset += dest.size;
     dest.buffer = renderer.palettes;
     dest.size = sizeof(PcGx.palettes);
-    SDL_UploadToGPUBuffer(copy, &source, &dest, true);
+    if (palettesChanged)
+        SDL_UploadToGPUBuffer(copy, &source, &dest, true);
     source.offset += dest.size;
     dest.buffer = renderer.backgrounds;
     dest.size = 2 * sizeof(PcGxBackgroundState);
@@ -550,7 +586,11 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     source.offset += dest.size;
     dest.buffer = renderer.wideCapture;
     dest.size = sizeof(PcGxWideCapture);
-    SDL_UploadToGPUBuffer(copy, &source, &dest, true);
+    if (captureChanged)
+        SDL_UploadToGPUBuffer(copy, &source, &dest, true);
+    renderer.textureVersion = PcGxTextureVersion;
+    renderer.paletteVersion = PcGxPaletteVersion;
+    renderer.captureVersion = PcGxWideCaptureVersion;
     if (worldChanged) {
         source.offset += dest.size;
         dest.buffer = renderer.backdropTextures;
@@ -572,8 +612,9 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         dest.size = PC_UI_TEX_BYTES;
         SDL_UploadToGPUBuffer(copy, &source, &dest, true);
     }
-    PcGxVideoCounters.uploadBytes += vertex_bytes + sizeof(PcGx.textures) + sizeof(PcGx.palettes) + 2 * sizeof(PcGxBackgroundState) +
-                                     256 * 192 * sizeof(PcGxRearPixel) + sizeof(PcGxWideCapture) + (worldChanged ? PC_GX_TEX_BYTES + PC_GX_PLTT_BYTES : 0) +
+    PcGxVideoCounters.uploadBytes += vertex_bytes + (texturesChanged ? sizeof(PcGx.textures) : 0) + (palettesChanged ? sizeof(PcGx.palettes) : 0) +
+                                     2 * sizeof(PcGxBackgroundState) + 256 * 192 * sizeof(PcGxRearPixel) +
+                                     (captureChanged ? sizeof(PcGxWideCapture) : 0) + (worldChanged ? PC_GX_TEX_BYTES + PC_GX_PLTT_BYTES : 0) +
                                      (uiChanged ? PC_UI_TEX_BYTES : 0);
     PcGxVideoCounters.uiUploads += uiChanged;
     PcGxVideoCounters.vertices += PcGx.vertex_count;
@@ -915,6 +956,7 @@ static void CaptureScreen(u32 control) {
                         (u32)widePixels[i * 4] | ((u32)widePixels[i * 4 + 1] << 8) | ((u32)widePixels[i * 4 + 2] << 16);
                 SDL_UnmapGPUTransferBuffer(video->device, renderer.captureWideDownload);
                 PcGxWideCaptureValid = TRUE;
+                PcGxWideCaptureVersion++;
             }
         }
     }

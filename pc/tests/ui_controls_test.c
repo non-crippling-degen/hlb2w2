@@ -125,5 +125,22 @@ int main(void) {
     CHECK(PcUi_ListStart(0, 0, 6, 20) == 0 && PcUi_ListStart(0, 5, 6, 20) == 0 && PcUi_ListStart(0, 6, 6, 20) == 1);
     CHECK(PcUi_ListStart(7, 3, 6, 20) == 3 && PcUi_ListStart(7, 9, 6, 20) == 7 && PcUi_ListStart(7, 19, 6, 20) == 14);
     CHECK(PcUi_ListStart(18, 19, 6, 20) == 14 && PcUi_ListStart(4, 2, 6, 5) == 0 && PcUi_ListStart(3, 0, 0, 9) == 0);
+    // A strip of tabs: whole pixels, the gap between every pair, the last tab ending where the strip ends
+    for (unsigned count = 1; count <= 7; count++)
+        for (unsigned width = 300; width <= 1152; width += 71) {
+            const PcUiRect strip = { 64, 102, (float)width, 0 };
+            float end = strip.x;
+            for (unsigned i = 0; i < count; i++) {
+                PcUiRect tab = PcUi_TabRect(strip, count, i);
+                CHECK(tab.x == end && tab.y == 102 && tab.height == PC_UI_TAB_HEIGHT && tab.width == (float)(unsigned)tab.width);
+                CHECK(i == 0 || tab.width <= PcUi_TabRect(strip, count, i - 1).width);
+                end = tab.x + tab.width + PC_UI_TAB_GAP;
+            }
+            CHECK(end - PC_UI_TAB_GAP == strip.x + width);
+        }
+    CHECK(PcUi_TabRect((PcUiRect){ 0, 0, 100, 0 }, 0, 0).width == 0 && PcUi_TabRect((PcUiRect){ 0, 0, 100, 0 }, 2, 5).width == 0);
+    // The centred list: the cursor in the middle row (the fifth of nine) wherever rows remain on both sides
+    CHECK(PcUi_ListCentered(0, 9, 100) == 0 && PcUi_ListCentered(4, 9, 100) == 0 && PcUi_ListCentered(5, 9, 100) == 1);
+    CHECK(PcUi_ListCentered(50, 9, 100) == 46 && PcUi_ListCentered(99, 9, 100) == 91 && PcUi_ListCentered(3, 9, 5) == 0);
     return 0;
 }

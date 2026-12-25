@@ -1,0 +1,43 @@
+334a
+#endif
+.
+327a
+#if defined(BUGFIX) || defined(POKEBW2_PC)
+    // BUG: the transfer is queued for the next V-blank with a pointer into the menu, which may be freed before then
+    // (a menu closed the tick its colour was last stepped): the queue then reads freed memory. The colour is queued
+    // from storage that outlives the menu, one place for each transfer a V-blank can hold of these.
+    {
+        GXRgb *queued = &sQueuedColors[sQueuedColorNext++ % NELEMS(sQueuedColors)];
+
+        *queued = *color;
+        NNS_GfdRegisterNewVramTransferTask(bg <= MAIN_BG_LAST ? NNS_GFD_DST_2D_BG_PLTT_MAIN : NNS_GFD_DST_2D_BG_PLTT_SUB,
+                                           palette * 0x20 + PULSE_COLOR_OFFSET, queued, sizeof(GXRgb));
+    }
+#else
+.
+301a
+#endif
+.
+294a
+#if defined(BUGFIX) || defined(POKEBW2_PC)
+    // BUG: the transfer is queued for the next V-blank with a pointer into the menu, which may be freed before then
+    // (a menu closed the tick its colour was last stepped): the queue then reads freed memory. The colour is queued
+    // from storage that outlives the menu, one place for each transfer a V-blank can hold of these.
+    {
+        GXRgb *queued = &sQueuedColors[sQueuedColorNext++ % NELEMS(sQueuedColors)];
+
+        *queued = *color;
+        NNS_GfdRegisterNewVramTransferTask(bg <= MAIN_BG_LAST ? NNS_GFD_DST_2D_BG_PLTT_MAIN : NNS_GFD_DST_2D_BG_PLTT_SUB,
+                                           palette * 0x20 + PULSE_COLOR_OFFSET, queued, sizeof(GXRgb));
+    }
+#else
+.
+119a
+
+#if defined(BUGFIX) || defined(POKEBW2_PC)
+static GXRgb sQueuedColors[16];
+static u32 sQueuedColorNext;
+#endif
+.
+w
+q

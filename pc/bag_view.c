@@ -20,15 +20,9 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     SDL_snprintf(counter, sizeof(counter), "%s", view->heading ? view->heading : "");
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "BAG", view->section, counter, PC_UI_CATEGORY_BAG, view->hint);
     // Tabs: compact, 36 high and 8 apart, sharing the content's width in whole pixels
-    u32 space = (u32)frame.content.width - (view->pocketCount - 1) * PC_UI_SPACE_SM, tabWidth = space / view->pocketCount;
-    u32 extra = space % view->pocketCount;
-    float tabX = frame.content.x;
-    for (u32 i = 0; i < view->pocketCount; i++) {
-        float width = (float)(tabWidth + (i < extra ? 1 : 0));
-        PcUi_Tab(font, view->pockets[i], (PcUiRect){ tabX, frame.content.y, width, PC_BAG_TAB_HEIGHT }, i == view->selectedPocket,
+    for (u32 i = 0; i < view->pocketCount; i++)
+        PcUi_Tab(font, view->pockets[i], PcUi_TabRect(frame.content, view->pocketCount, i), i == view->selectedPocket,
                  (PcUiAction){ view->tabsEnabled ? PC_UI_ACTION_TAB : PC_UI_ACTION_NONE, i });
-        tabX += width + PC_UI_SPACE_SM;
-    }
     const float top = frame.content.y + PC_BAG_TAB_HEIGHT + PC_UI_SPACE_MD;
     const PcUiRect left = { frame.left.x, top, frame.left.width, frame.content.y + frame.content.height - top };
     const PcUiRect detail = { frame.right.x, top, frame.right.width, PC_BAG_DETAIL_HEIGHT };

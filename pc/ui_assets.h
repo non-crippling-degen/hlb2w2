@@ -4,6 +4,10 @@
 #include "types.h"
 #include "struct_decls.h"
 
+// A picture of the game's 4-bit tiles, 32 across (four tiles a row) and rows high, in the sixteen colours given, as
+// the port's 16-bit pixels: colour 0 is nothing. out is stride wide. The one decoder of icons (items, ribbons,
+// Pokémon in menus, the party and the Box).
+void PcUi_DecodeIconTiles(const u8 *tiles, const u16 *colors, u32 rows, u16 *out, u32 stride);
 void PcUi_ItemIcon(u32 item, u32 slot, float x, float y, float size);
 void PcUi_RibbonIcon(u32 chars, u32 palette, u32 slot, float x, float y, float size);
 void PcUi_PokemonIcon(PartyPkm *pkm, u32 slot, float x, float y, float size);

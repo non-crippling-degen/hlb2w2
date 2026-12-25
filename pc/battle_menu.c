@@ -58,7 +58,8 @@ static void Reset(BBagWork *bag, BPlistWork *party) {
         PcDexMedia_Free();
     bagOwner = bag;
     partyOwner = party;
-    pendingKeys = previousKeys = 0;
+    pendingKeys = 0;
+    previousKeys = PC_UI_KEYS_CARRIED;
     pendingChoice = pendingPocket = pendingTab = -1;
     heldFrames = shownParty = 0;
     backView = placed = false;
@@ -97,7 +98,9 @@ Uint16 PcBattleMenu_FilterKeys(Uint16 keys) {
     if (keys & PAD_BUTTON_START)
         keys = (keys & ~PAD_BUTTON_START) | PAD_BUTTON_A;
     Uint16 directions = keys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
-    if (directions != (previousKeys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT)))
+    if (previousKeys == PC_UI_KEYS_CARRIED)
+        heldFrames = PC_UI_HELD_CARRIED;
+    else if (directions != (previousKeys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT)))
         heldFrames = 0;
     bool step = directions && PcUi_RepeatDue(heldFrames);
     u16 pressed = keys & ~previousKeys;

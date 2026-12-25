@@ -504,10 +504,8 @@ bool PcTrainerUi_Draw(void) {
                                           page == PAGE_SIGNATURE ? "{L}/{R}: Tabs   E: Pen/Eraser   Mouse: Sign"
                                                                  : "{L}/{R}: Tabs   Arrows: Browse   {A}: Select");
     enum { TAB_HEIGHT = 36 };
-    const float tabWidth = (frame.content.width - (PAGE_COUNT - 1) * PC_UI_SPACE_SM) / PAGE_COUNT;
     for (u32 i = 0; i < PAGE_COUNT; i++)
-        PcUi_Tab(font, tabs[i], (PcUiRect){ frame.content.x + i * (tabWidth + PC_UI_SPACE_SM), frame.content.y, tabWidth, TAB_HEIGHT },
-                 page == i, (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
+        PcUi_Tab(font, tabs[i], PcUi_TabRect(frame.content, PAGE_COUNT, i), page == i, (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
     Columns(frame, frame.content.y + TAB_HEIGHT + PC_UI_SPACE_MD);
     PcUiFrame_SubPanel(upper);
     PcUiFrame_SubPanel(lower);
@@ -532,7 +530,8 @@ static void ProfileAction(void) {
 
 Uint16 PcTrainerUi_FilterKeys(Uint16 keys) {
     if (!PcTrainerUi_IsActive()) {
-        pendingKeys = previousKeys = 0;
+        pendingKeys = 0;
+        previousKeys = PC_UI_KEYS_CARRIED;
         pendingPage = pendingRow = pendingMenu = -1;
         owner = NULL;
         return keys;

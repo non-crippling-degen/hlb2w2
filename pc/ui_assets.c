@@ -149,6 +149,15 @@ void PcUi_BattleGender(u32 sex, float x, float y, float height) {
               160 + signs[sex].top, signs[sex].width, signs[sex].height);
 }
 
+void PcUi_DecodeIconTiles(const u8 *tiles, const u16 *colors, u32 rows, u16 *out, u32 stride) {
+    for (u32 py = 0; py < rows; py++)
+        for (u32 px = 0; px < 32; px++) {
+            u32 offset = ((py / 8) * 4 + px / 8) * 32 + (py & 7) * 4 + (px & 7) / 2;
+            u32 index = (tiles[offset] >> ((px & 1) * 4)) & 15;
+            out[py * stride + px] = index ? colors[index] | 0x8000 : 0;
+        }
+}
+
 static void ArchiveIcon(u32 arc, u32 charId, u32 paletteId, u32 paletteIndex, u32 slot, float x, float y, float size) {
     static struct {
         u32 arc, charId, paletteId, paletteIndex;
@@ -172,13 +181,7 @@ static void ArchiveIcon(u32 arc, u32 charId, u32 paletteId, u32 paletteIndex, u3
         if (charFile && paletteFile && chars->szByte >= 512 && palette->szByte >= (paletteIndex + 1) * 32) {
             const u8 *tiles = chars->pRawData;
             const u16 *colors = (const u16 *)palette->pRawData + paletteIndex * 16;
-            for (u32 py = 0; py < 32; py++) {
-                for (u32 px = 0; px < 32; px++) {
-                    u32 offset = ((py / 8) * 4 + px / 8) * 32 + (py & 7) * 4 + (px & 7) / 2;
-                    u32 index = (tiles[offset] >> ((px & 1) * 4)) & 15;
-                    icons[slot].pixels[py * 32 + px] = index ? colors[index] | 0x8000 : 0;
-                }
-            }
+            PcUi_DecodeIconTiles(tiles, colors, 32, icons[slot].pixels, 32);
         }
         if (charFile)
             GFL_HeapFree(charFile);

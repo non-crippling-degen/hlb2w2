@@ -304,6 +304,11 @@ bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         return true;
     }
     if (leaving) {
+        // The question's keys by the one resolver, whether they come as events or are found held
+        if (event->type == SDL_EVENT_KEY_DOWN) {
+            pendingKeys |= PcUi_MenuEventKey(event);
+            return true;
+        }
         if (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN || event->button.button != SDL_BUTTON_LEFT)
             return event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_WHEEL;
         PcUiAction answer = PcUi_PointerAction(video, event, &pendingRow, LAYER_LEAVE);
@@ -980,9 +985,14 @@ bool PcOverlayUi_Draw(void) {
     u8 bg;
     int row[4];
     int stride;
-    choiceShown = BmpMenuList_GetNativeCursor(&bg, row) && bg < 4 &&
-                  BmpMenuList_GetNativeRows(&choiceCursor, &choiceCount, &stride);
     shopOpen = ScrcmdShop_GetNativeState(&shop);
+    const bool listUp = BmpMenuList_GetNativeCursor(&bg, row) && bg < 4;
+    choiceShown = listUp && BmpMenuList_GetNativeRows(&choiceCursor, &choiceCount, &stride);
+    // A list the port is about to draw (the field's and the introduction's, the shop's apart) is kept off the game's
+    // screen from its first frame, while it is still opening: the game's own box never shows for a frame
+    const GameProcFunctions *process = GCTX_ProcMgrCurrentFunctions();
+    if (listUp && !choiceShown && !shopOpen && (process == &FIELDMAP_PROC_FUNCS || process == &INTRO_PROC_FUNCTIONS))
+        BmpMenuList_HideNative();
     Overlay overlay = Current();
     bool speech = (overlay == LAYER_NONE || overlay == LAYER_BAR || overlay == LAYER_CHOICE) && SpeechShown();
     if ((overlay == LAYER_NONE && !speech) || !PcUi_Begin())

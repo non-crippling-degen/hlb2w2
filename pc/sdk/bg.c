@@ -14,6 +14,8 @@ void PcGx_InitVRAM(u32 preservedBanks) {
     memset(PcGx2D, 0, sizeof(PcGx2D));
     memset(PcGx.textures, 0, sizeof(PcGx.textures));
     memset(PcGx.palettes, 0, sizeof(PcGx.palettes));
+    PcGxTextureVersion++;
+    PcGxPaletteVersion++;
     for (unsigned engine = 0; engine < 2; engine++)
         MIi_CpuClear32(0xc0, PcGx2D[engine].oam, sizeof(PcGx2D[engine].oam));
 }

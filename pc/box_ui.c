@@ -143,11 +143,7 @@ static void Icons(void) {
         u32 tx = spare ? 32 + (shown - 64) * 32 : (shown % 8) * 32, ty = spare ? 160 : (shown / 8) * 32;
         u16 *target = spare ? atlas : picture;
         u32 stride = spare ? PC_UI_ATLAS_WIDTH : 256;
-        for (u32 py = 0; py < 32; py++)
-            for (u32 px = 0; px < 32; px++) {
-                u32 index = (actor.chars[((py / 8) * 4 + px / 8) * 32 + (py & 7) * 4 + (px & 7) / 2] >> ((px & 1) * 4)) & 15;
-                target[(ty + py) * stride + tx + px] = index ? colors[index] | 0x8000 : 0;
-            }
+        PcUi_DecodeIconTiles(actor.chars, colors, 32, target + ty * stride + tx, stride);
         // The game's icon stands 4 of its pixels above its place's middle
         PcUi_Quad(BoxX(actor.x) - 32, BoxY(actor.y + 4) - 36, 64, 64, -0.45f, 1, 1, 1, spare ? PcUi_FontTexture() : PcUi_PictureTexture(),
                   tx, ty, 32, 32);

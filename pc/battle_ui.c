@@ -161,8 +161,10 @@ static void Reset(const BtlvNativeState *state) {
     owner = state->core;
     cursor = 0;
     pendingChoice = -1;
-    previousKeys = pendingKeys = 0;
-    previousScreen = heldFrames = 0;
+    pendingKeys = 0;
+    previousKeys = PC_UI_KEYS_CARRIED;
+    previousScreen = 0;
+    heldFrames = PC_UI_HELD_CARRIED;
 }
 
 // Presses a button of the command screens. The rotation screen reads its buttons only from the touch panel, so there
@@ -218,7 +220,8 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     if (!Current(&state)) {
         owner = NULL;
         pendingChoice = -1;
-        previousKeys = pendingKeys = 0;
+        pendingKeys = 0;
+        previousKeys = PC_UI_KEYS_CARRIED;
         return keys;
     }
     Reset(&state);

@@ -1,0 +1,22 @@
+1710a
+#endif
+.
+1709a
+#if defined(BUGFIX) || defined(POKEBW2_PC)
+    // BUG: the cursor was deleted when this button was chosen, so asking it whether it shows reads freed memory.
+    // It shows when the button was chosen with the keys, which is what the game last noted of its input.
+    if (GCTX_HIDIsUsingTouch() == FALSE) {
+#else
+.
+1700a
+#endif
+.
+1699a
+#if defined(BUGFIX) || defined(POKEBW2_PC)
+    // BUG: the cursor was deleted when this button was chosen, so asking it whether it shows reads freed memory.
+    // It shows when the button was chosen with the keys, which is what the game last noted of its input.
+    if (GCTX_HIDIsUsingTouch() == FALSE) {
+#else
+.
+w
+q

@@ -49,6 +49,11 @@ typedef struct {
     char error[128];
 } PcGxFrame;
 extern PcGxFrame PcGx;
+// Counted up by whoever writes the game's texture memory, its texture palettes and the wide capture (pc/sdk/gx.c,
+// bg.c, display.c; the capture's read-back in pc/gx_video.c): the renderer sends each to the GPU only when its
+// number has moved. A new writer must count, or its change is not seen; POKEBW2_TEST_TEXTURE_VERSIONS=1 compares the
+// memory with what was last sent every frame and stops the game with an error if one changed uncounted.
+extern u32 PcGxTextureVersion, PcGxPaletteVersion, PcGxWideCaptureVersion;
 extern u32 PcGxWideCapture[PC_CANVAS_WIDTH * PC_CANVAS_HEIGHT];
 bool PcGx_WideCaptureActive(void);
 // Decoded rear-plane pixels are shared by the display and capture passes.

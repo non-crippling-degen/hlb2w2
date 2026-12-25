@@ -126,3 +126,19 @@ unsigned PcUi_ListStart(unsigned first, unsigned cursor, unsigned shown, unsigne
         first = cursor - shown + 1;
     return first + shown > count ? count - shown : first;
 }
+
+PcUiRect PcUi_TabRect(PcUiRect strip, unsigned count, unsigned index) {
+    if (!count || index >= count)
+        return (PcUiRect){ strip.x, strip.y, 0, PC_UI_TAB_HEIGHT };
+    const unsigned space = (unsigned)strip.width - (count - 1) * PC_UI_TAB_GAP, width = space / count, extra = space % count;
+    // The tabs before this one: each its width, the first extra of them one more, and a gap after each
+    const float x = strip.x + index * (float)(width + PC_UI_TAB_GAP) + (index < extra ? index : extra);
+    return (PcUiRect){ x, strip.y, (float)(width + (index < extra ? 1 : 0)), PC_UI_TAB_HEIGHT };
+}
+
+unsigned PcUi_ListCentered(unsigned cursor, unsigned shown, unsigned count) {
+    if (!shown || count <= shown)
+        return 0;
+    const unsigned first = cursor > shown / 2 ? cursor - shown / 2 : 0;
+    return first + shown > count ? count - shown : first;
+}

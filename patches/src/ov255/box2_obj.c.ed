@@ -1,3 +1,12 @@
+1814a
+#endif
+.
+1813a
+#if defined(BUGFIX) || defined(POKEBW2_PC)
+        // BUG: before a range has any size its outline has no length to go round
+        pos = length != 0 ? (rs->anmCnt + i * 24) * length / rs->anmMax % length : 0;
+#else
+.
 1458a
 #ifdef POKEBW2_PC
     if (id >= BOX2_ACTOR_TRAY_ICON && id < BOX2_ACTOR_TRAY_ICON + 6) {

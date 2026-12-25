@@ -47,6 +47,32 @@ bool PcUi_HostShortcut(const SDL_Event *event, SDL_Scancode code) {
     return event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && event->key.scancode == code && PcUi_KeyFree(code);
 }
 
+const char *PcUi_BindingRefusal(SDL_Scancode code, Uint16 button) {
+    // The host's own keys keep their work in every menu, so a binding that would never act there, or that would take
+    // a key the host needs, is not accepted
+    switch (code) {
+    case SDL_SCANCODE_ESCAPE:
+        return "Escape always goes back. Choose another key.";
+    case SDL_SCANCODE_F2:
+    case SDL_SCANCODE_F3:
+    case SDL_SCANCODE_F10:
+    case SDL_SCANCODE_F12:
+        return "F2, F3, F10 and F12 are the host's own keys. Choose another key.";
+    case SDL_SCANCODE_RETURN:
+        return button == PAD_BUTTON_START || button == PAD_BUTTON_A ? NULL : "Enter confirms in every menu: only A or START can have it.";
+    case SDL_SCANCODE_UP:
+        return button == PAD_KEY_UP ? NULL : "The arrows move in every menu: Up can only be Up.";
+    case SDL_SCANCODE_DOWN:
+        return button == PAD_KEY_DOWN ? NULL : "The arrows move in every menu: Down can only be Down.";
+    case SDL_SCANCODE_LEFT:
+        return button == PAD_KEY_LEFT ? NULL : "The arrows move in every menu: Left can only be Left.";
+    case SDL_SCANCODE_RIGHT:
+        return button == PAD_KEY_RIGHT ? NULL : "The arrows move in every menu: Right can only be Right.";
+    default:
+        return NULL;
+    }
+}
+
 const char *PcUi_MenuKeyLabel(Uint16 button) {
     // A key bound to the button that a menu does not keep for itself
     const PcSettings *settings = PcSettings_Get();
@@ -129,7 +155,7 @@ Uint16 PcUi_EventKey(const SDL_Event *event) {
 
 void PcUiInput_Sync(PcUiInput *input, const void *owner, unsigned phase) {
     if (input->owner != owner)
-        *input = (PcUiInput){ .owner = owner, .phase = phase };
+        *input = (PcUiInput){ .owner = owner, .phase = phase, .carried = PC_UI_KEYS_CARRIED };
     else if (input->phase != phase) {
         input->phase = phase;
         input->pendingKeys = 0;
@@ -155,7 +181,10 @@ bool PcUiInput_Event(PcUiInput *input, PcVideo *video, const SDL_Event *event) {
 }
 
 Uint16 PcUiInput_Read(PcUiInput *input, Uint16 keys, Uint16 *pressed, PcUiAction *action) {
-    keys |= input->pendingKeys;
+    // What was down when the owner took over stays out until it is let go; what an event brought since is the
+    // owner's own
+    input->carried &= keys;
+    keys = (keys & ~input->carried) | input->pendingKeys;
     input->pendingKeys = 0;
     *pressed = keys & ~input->previousKeys;
     input->previousKeys = keys;

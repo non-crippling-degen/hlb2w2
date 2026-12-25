@@ -64,13 +64,7 @@ static void DrawIcon(PartyPkm *pkm, u32 slot, float x, float y, bool selected) {
         if (charFile && paletteFile && chars->szByte >= 1024 && palette->szByte >= (paletteIndex + 1) * 32) {
             const u8 *tiles = chars->pRawData;
             const u16 *colors = (const u16 *)palette->pRawData + paletteIndex * 16;
-            for (u32 py = 0; py < 64; py++) {
-                for (u32 px = 0; px < 32; px++) {
-                    u32 offset = ((py / 8) * 4 + px / 8) * 32 + (py & 7) * 4 + (px & 7) / 2;
-                    u32 index = (tiles[offset] >> ((px & 1) * 4)) & 15;
-                    icons[slot].pixels[py * 32 + px] = index ? colors[index] | 0x8000 : 0;
-                }
-            }
+            PcUi_DecodeIconTiles(tiles, colors, 64, icons[slot].pixels, 32);
             icons[slot].loaded = true;
         }
         if (charFile)
@@ -404,9 +398,8 @@ bool PcPartyView_Draw(const PcPartyView *view) {
     SDL_assert(frame.right.x == PC_PARTY_RIGHT_X && frame.right.width == PC_PARTY_RIGHT_WIDTH &&
                frame.content.y + 36 + PC_UI_SPACE_MD == PC_PARTY_INFO_TOP);
     static const char *const tabNames[] = { "PARTY", "OVERVIEW" };
-    const float tabWidth = (frame.right.width - PC_UI_SPACE_SM) / 2;
     for (u32 i = 0; i < 2; i++) {
-        const PcUiRect tab = { frame.right.x + i * (tabWidth + PC_UI_SPACE_SM), frame.right.y, tabWidth, 36 };
+        const PcUiRect tab = PcUi_TabRect(frame.right, 2, i);
         bool on = (i == 1) == view->overview;
         PcUi_PlateControl(PC_MENU_TAB, tab, on, view->interactiveTabs ? (PcUiAction){ PC_UI_ACTION_TAB, (int)i } : (PcUiAction){ 0 });
         PcUi_BoxLabel(view->font, tabNames[i], tab, PC_UI_SPACE_SM, on ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_TAB);

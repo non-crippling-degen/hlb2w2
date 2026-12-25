@@ -1,0 +1,111 @@
+280a
+#ifdef BUGFIX
+    if (padded != NULL) {
+        GFL_HeapFree(padded);
+    }
+#endif
+.
+253a
+#ifdef BUGFIX
+        // BUG: more colours asked for than the palette holds after srcOffset: see PadResource.
+        {
+            u32 have = palette->szByte > srcOffset ? palette->szByte - srcOffset : 0;
+
+            padded = PadResource(palette->pRawData, have, size);
+            if (padded != NULL) {
+                palette->pRawData = padded;
+            }
+        }
+#endif
+.
+236a
+#ifdef BUGFIX
+    void *padded = NULL;
+#endif
+.
+205a
+#ifdef BUGFIX
+    if (padded != NULL) {
+        GFL_HeapFree(padded);
+    }
+#endif
+.
+203c
+            GFL_BGSysLoadScrCore(bg, raw, size, offset);
+.
+196c
+            GFL_BGSysBufferScr(bg, raw, size, offset);
+.
+188c
+                u8 *entries = (u8 *)raw;
+.
+181c
+                u16 *entries = (u16 *)raw;
+.
+177a
+#ifdef BUGFIX
+        // BUG: with more asked for than the screen holds, the palette offsets below are added to, and the load reads,
+        // what follows the resource in the heap: see PadResource.
+        padded = PadResource(screen->rawData, screen->szByte, size);
+        raw = padded != NULL ? padded : (void *)screen->rawData;
+#else
+        raw = screen->rawData;
+#endif
+.
+172a
+    void *raw;
+#ifdef BUGFIX
+    void *padded = NULL;
+#endif
+.
+129a
+#endif
+.
+127a
+#ifdef BUGFIX
+        {
+            void *padded = PadResource(character->pRawData, character->szByte, size);
+
+            obj_char_lut[engine](padded != NULL ? padded : character->pRawData, offset, size);
+            if (padded != NULL) {
+                GFL_HeapFree(padded);
+            }
+        }
+#else
+.
+102a
+#endif
+.
+101a
+        // BUG: the touch bar asks for 64 tiles of a picture of 4 (app_menu_common file 0x1c): see PadResource.
+#ifdef BUGFIX
+        {
+            void *padded = PadResource(character->pRawData, character->szByte, size);
+
+            pos = GFL_BGSysLoadCharDynamic(bg, padded != NULL ? padded : character->pRawData, size);
+            if (padded != NULL) {
+                GFL_HeapFree(padded);
+            }
+        }
+#else
+.
+43a
+#ifdef BUGFIX
+// BUG: callers ask for a fixed amount (a whole VRAM region, a round number of tiles) of resources that hold less: the
+// original copies whatever follows the resource in the heap. A copy of the resource as long as was asked for, with
+// nothing after what it holds, or NULL when the resource is long enough as it is.
+static void *PadResource(const void *raw, u32 have, u32 want) {
+    void *padded;
+
+    if (want <= have) {
+        return NULL;
+    }
+    padded = GFL_HeapAllocate(HEAPID_SYSTEM, want, TRUE, __FILE__, __LINE__);
+    MI_CpuCopy8(raw, padded, have);
+    return padded;
+}
+#endif
+
+.
+w
+q

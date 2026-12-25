@@ -38,21 +38,50 @@ int main(void) {
     PcUiInput_Sync(&input, &owner, 1);
     Uint16 pressed;
     PcUiAction action;
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == (PAD_BUTTON_A | PAD_BUTTON_R));
+    // R was already down when this owner took over: it is not its key. A came by an event since: it is.
+    CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_A);
     CHECK(action.kind == PC_UI_ACTION_ROW && action.value == 3);
-    CHECK(pressed == (PAD_BUTTON_A | PAD_BUTTON_R));
+    CHECK(pressed == PAD_BUTTON_A);
+    // Still held: still not its key, however long
+    for (int tick = 0; tick < 100; tick++) {
+        CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == 0);
+        CHECK(!pressed && action.kind == PC_UI_ACTION_NONE);
+    }
+    // Let go and pressed again: a press like any other; another key pressed meanwhile was never carried
+    CHECK(PcUiInput_Read(&input, PAD_BUTTON_B, &pressed, &action) == PAD_BUTTON_B && pressed == PAD_BUTTON_B);
+    CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_R && pressed == PAD_BUTTON_R);
     CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_R);
     CHECK(!pressed && action.kind == PC_UI_ACTION_NONE);
+    // A new phase of the same owner: what is held stays held and is no new press; what was pending is dropped
     input.pendingKeys = PAD_BUTTON_A;
     input.action = (PcUiAction){ PC_UI_ACTION_ROW, 5 };
     PcUiInput_Sync(&input, &owner, 2);
     CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_R);
     CHECK(!pressed && action.kind == PC_UI_ACTION_NONE);
+    // Another owner: nothing pending or held from the one before reaches it, the confirming key least of all
     input.pendingKeys = PAD_BUTTON_A;
     input.action = (PcUiAction){ PC_UI_ACTION_TAB, 1 };
     PcUiInput_Sync(&input, &nextOwner, 2);
-    CHECK(PcUiInput_Read(&input, 0, &pressed, &action) == 0);
+    CHECK(PcUiInput_Read(&input, PAD_BUTTON_A | PAD_BUTTON_R, &pressed, &action) == 0);
     CHECK(!pressed && action.kind == PC_UI_ACTION_NONE);
+    CHECK(PcUiInput_Read(&input, PAD_BUTTON_A, &pressed, &action) == 0 && !pressed);
+    CHECK(PcUiInput_Read(&input, 0, &pressed, &action) == 0 && !pressed);
+    CHECK(PcUiInput_Read(&input, PAD_BUTTON_A, &pressed, &action) == PAD_BUTTON_A && pressed == PAD_BUTTON_A);
+    CHECK(PcUiInput_Read(&input, 0, &pressed, &action) == 0);
+
+    // What Settings may not bind: the host's own keys to anything, Enter to anything but A or START, an arrow to
+    // anything but its own direction; everything else to anything
+    CHECK(PcUi_BindingRefusal(SDL_SCANCODE_ESCAPE, PAD_BUTTON_B) && PcUi_BindingRefusal(SDL_SCANCODE_F10, PAD_BUTTON_X));
+    CHECK(PcUi_BindingRefusal(SDL_SCANCODE_F2, PAD_BUTTON_A) && PcUi_BindingRefusal(SDL_SCANCODE_F12, PAD_BUTTON_START));
+    CHECK(!PcUi_BindingRefusal(SDL_SCANCODE_RETURN, PAD_BUTTON_START) && !PcUi_BindingRefusal(SDL_SCANCODE_RETURN, PAD_BUTTON_A));
+    CHECK(PcUi_BindingRefusal(SDL_SCANCODE_RETURN, PAD_BUTTON_B) && PcUi_BindingRefusal(SDL_SCANCODE_RETURN, PAD_BUTTON_SELECT));
+    CHECK(!PcUi_BindingRefusal(SDL_SCANCODE_UP, PAD_KEY_UP) && PcUi_BindingRefusal(SDL_SCANCODE_UP, PAD_KEY_DOWN));
+    CHECK(PcUi_BindingRefusal(SDL_SCANCODE_LEFT, PAD_BUTTON_L) && !PcUi_BindingRefusal(SDL_SCANCODE_RIGHT, PAD_KEY_RIGHT));
+    CHECK(!PcUi_BindingRefusal(SDL_SCANCODE_A, PAD_BUTTON_Y) && !PcUi_BindingRefusal(SDL_SCANCODE_BACKSPACE, PAD_BUTTON_SELECT));
+    CHECK(!PcUi_BindingRefusal(SDL_SCANCODE_TAB, PAD_BUTTON_R) && !PcUi_BindingRefusal(SDL_SCANCODE_SPACE, PAD_BUTTON_A));
+    // The defaults themselves are all allowed
+    for (unsigned slot = 0; slot < PC_SETTINGS_KEYS; slot++)
+        CHECK(!PcUi_BindingRefusal((SDL_Scancode)PcSettings_Get()->keys[slot], PcSettings_SlotButton(slot)) || slot == 8 || slot == 6);
 
     SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN } };
     const struct {

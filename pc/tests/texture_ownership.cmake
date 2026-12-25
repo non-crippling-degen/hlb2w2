@@ -7,7 +7,7 @@ set(allowed
     gx_video.c                              # sends both to the GPU
     battle_world/capture.c                  # copies them, to keep a field map's textures through a battle
     dex_media.c                             # reads a model's texels to trace its outline
-    boot.c)                                 # POKEBW2_TEST_TEXTURE_GUARD compares them before and after drawing
+    boot_scene.c)                           # POKEBW2_TEST_TEXTURE_GUARD compares them before and after drawing
 file(GLOB_RECURSE sources RELATIVE ${PC_DIR} ${PC_DIR}/*.c ${PC_DIR}/*.h)
 set(offenders "")
 foreach(source ${sources})
