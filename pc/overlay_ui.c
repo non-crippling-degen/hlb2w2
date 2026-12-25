@@ -856,11 +856,11 @@ static u32 SpeechInk(u8 colour, bool system) {
     case 0:
         return system ? PC_UI_WHITE : PC_UI_SPEECH_INK;
     case 1:
-        return system ? 0xff7a70 : 0xc8322c;
+        return system ? PC_UI_SYSTEM_RED : PC_UI_SPEECH_RED;
     case 2:
-        return system ? 0x78b4ff : 0x2a5fd0;
+        return system ? PC_UI_SYSTEM_BLUE : PC_UI_SPEECH_BLUE;
     case 3:
-        return system ? 0x7ee08a : 0x23803a;
+        return system ? PC_UI_SYSTEM_GREEN : PC_UI_SPEECH_GREEN;
     }
     return PC_UI_ACCENT;
 }

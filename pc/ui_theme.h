@@ -126,6 +126,13 @@ enum { PC_UI_CYAN = PC_UI_ACCENT, PC_UI_LINK = PC_UI_ACCENT };
 // Overworld speech (pc/UI_DESIGN.md, section 14): a light window
 enum {
     PC_UI_SPEECH_PAPER = 0xfafafa,
+    // Words a message colours (red, blue, green), on the light window and on the dark system panel
+    PC_UI_SPEECH_RED = 0xc8322c,
+    PC_UI_SPEECH_BLUE = 0x2a5fd0,
+    PC_UI_SPEECH_GREEN = 0x23803a,
+    PC_UI_SYSTEM_RED = 0xff7a70,
+    PC_UI_SYSTEM_BLUE = 0x78b4ff,
+    PC_UI_SYSTEM_GREEN = 0x7ee08a,
     PC_UI_SPEECH_INK = 0x454650,
     PC_UI_SPEECH_SHADOW = 0xb4b5be,
     PC_UI_SPEECH_BORDER = 0x101116,
