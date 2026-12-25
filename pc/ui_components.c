@@ -65,9 +65,9 @@ void PcUi_EndFrame(void) {
         const PcMenuSkinLayer *layer = &PcGx.menu_layers[i];
         // The pictures that are controls wherever they are drawn; a state past a control's own marks a picture
         // used as a frame (the name's field, a prompt), which takes no click
-        bool control = layer->asset == PC_MENU_BUTTON || layer->asset == PC_MENU_TAB || layer->asset == PC_BATTLE_COMMAND ||
-                       layer->asset == PC_BATTLE_MOVE || layer->asset == PC_MENU_FIELD_COMMAND;
-        if (!control)
+        bool control = layer->asset == PC_BATTLE_COMMAND || layer->asset == PC_BATTLE_MOVE || layer->asset == PC_BATTLE_ACTION ||
+                       layer->asset == PC_MENU_FIELD_COMMAND;
+        if (!control || (layer->state & PC_MENU_SKIN_FRAME))
             continue;
         float x, y, pixelX, pixelY;
         PcUiSpace_ToPixels(space, (PcUiAnchor)layer->anchor, layer->x + layer->width / 2, layer->y + layer->height / 2,
@@ -140,6 +140,8 @@ PcUiAction PcUi_PointerAction(PcVideo *video, const SDL_Event *event, const void
 }
 
 PcUiShape PcUi_SkinShape(PcMenuSkinAsset asset, PcUiRect rect) {
+    if (asset == PC_MENU_BUTTON || asset == PC_MENU_TAB || asset == PC_MENU_ROW || asset == PC_MENU_LIGHT_ROW)
+        return PcUi_CutShape(rect, asset == PC_MENU_TAB || asset == PC_MENU_LIGHT_ROW ? 4 : 6);
     PcUiShape shape = { .rect = rect };
     PcMenuSkinGeometry geometry = PcMenuSkin_GetGeometry(asset);
     if (geometry.height > 0) {
@@ -152,8 +154,32 @@ PcUiShape PcUi_SkinShape(PcMenuSkinAsset asset, PcUiRect rect) {
     return shape;
 }
 
+// The shared buttons, tabs and rows are drawn here and not from pictures (section 6): a panel cut at two corners,
+// the button's fill with the inner border's line, or for the chosen one the accent's dark fill, its pale edge of 2
+// and a leading stripe. Being drawn in the same pass as a menu's panel, they lie over it. Their hit shape is the
+// same outline.
+static float NativeCut(PcMenuSkinAsset asset) {
+    return asset == PC_MENU_TAB || asset == PC_MENU_LIGHT_ROW ? 4 : 6;
+}
+static bool NativeControl(PcMenuSkinAsset asset) {
+    return asset == PC_MENU_BUTTON || asset == PC_MENU_TAB || asset == PC_MENU_ROW || asset == PC_MENU_LIGHT_ROW;
+}
+
 void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUiAction action) {
-    PcMenuSkin_Add(asset, rect.x, rect.y, rect.width, rect.height, state);
+    if (NativeControl(asset)) {
+        bool selected = (state & 1) != 0, disabled = action.kind == PC_UI_ACTION_NONE && !selected;
+        float cut = NativeCut(asset);
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, cut,
+                      selected ? PC_UI_ACCENT_DEEP : disabled ? PC_UI_PANEL : PC_UI_BUTTON, 1,
+                      selected ? PC_UI_ACCENT_PALE : disabled ? PC_UI_DIVIDER : PC_UI_PANEL_LINE, selected ? 2 : 1, -0.40f);
+        if (selected)
+            PcUi_Fill(rect.x + 2, rect.y + cut + 2, 4, rect.height - cut - 4, -0.41f, PC_UI_ACCENT, 1);
+        PcUi_Control(PcUi_CutShape(rect, cut), action);
+        return;
+    }
+    // A control with nothing to do (a heading, or one that cannot be used now) is drawn as a frame: no hit area
+    PcMenuSkin_Add(asset, rect.x, rect.y, rect.width, rect.height,
+                   action.kind == PC_UI_ACTION_NONE ? state | PC_MENU_SKIN_FRAME : state);
     PcUi_Control(PcUi_SkinShape(asset, rect), action);
 }
 
@@ -167,7 +193,16 @@ void PcUi_TabLabel(Font *font, const char *label, PcUiShape shape, bool selected
 
 void PcUi_Tab(Font *font, const char *label, PcUiRect rect, bool selected, PcUiAction action) {
     PcUi_SkinControl(PC_MENU_TAB, rect, selected, action);
-    PcUi_TabLabel(font, label, PcUi_SkinShape(PC_MENU_TAB, rect), selected);
+    PcUiShape shape = PcUi_SkinShape(PC_MENU_TAB, rect);
+    // A tab that cannot be chosen now, and is not the one in view, is drawn disabled
+    if (action.kind == PC_UI_ACTION_NONE && !selected) {
+        float left = shape.rect.x + (shape.topLeft + shape.bottomLeft) / 2;
+        float right = shape.rect.x + shape.rect.width - (shape.topRight + shape.bottomRight) / 2;
+        PcUi_BoxLabel(font, label, (PcUiRect){ left, shape.rect.y, right - left, shape.rect.height }, PC_UI_SPACE_XS,
+                      PC_UI_DISABLED, PC_UI_TEXT_TAB);
+        return;
+    }
+    PcUi_TabLabel(font, label, shape, selected);
 }
 
 void PcUi_Button(Font *font, const u16 *label, PcUiRect rect, bool selected, PcUiAction action) {
@@ -188,10 +223,7 @@ void PcUi_CenteredButtonLabel(Font *font, const char *label, PcUiRect rect, bool
                               PcUiAction action) {
     PcUi_SkinControl(PC_MENU_BUTTON, rect, selected && enabled,
                      enabled ? action : (PcUiAction){ PC_UI_ACTION_NONE, 0 });
-    PcUi_RoleCenteredLabel(font, label, rect.x + PC_UI_SPACE_XS, PcUi_RoleLineTop(font, PC_UI_TEXT_BUTTON, PcUi_Style(PC_UI_TEXT_BUTTON)->scale, rect.y + rect.height / 2),
-                           rect.x + rect.width - PC_UI_SPACE_MD, rect.y + rect.height,
-                           !enabled   ? PC_UI_MUTED
-                           : selected ? PC_UI_INK
-                                      : PC_UI_WHITE,
-                           PC_UI_TEXT_BUTTON);
+    // Disabled: the disabled text colour, the boundary still drawn, no click (section 6)
+    PcUi_BoxLabel(font, label, rect, PC_UI_SPACE_MD, !enabled ? PC_UI_DISABLED : selected ? PC_UI_INK : PC_UI_WHITE,
+                  PC_UI_TEXT_BUTTON);
 }

@@ -857,14 +857,14 @@ bool PcSettingsUi_Draw(void) {
                                  : "All changes applied",
                    306, 621, 1238, PC_UI_INK, PC_UI_TEXT_CAPTION);
     const char *buttons[] = { "Apply", "Revert", "Restore defaults" };
-    // Compact buttons (36 high, 8 apart) in the band between the body and the footer's strip; the hints on the
-    // strip's own line, the screen's key at the left and its two answers held to the right
-    float buttonLeft = 284;
+    // The screen's own actions: compact buttons, 36 high and 8 apart, at y = 650 between the panel (to 648) and the
+    // footer's strip (688), the group centred on the screen. The hints stay on the strip.
+    static const float buttonWidths[3] = { 170, 170, 208 };
+    float buttonLeft = (PC_UI_WIDTH - (buttonWidths[0] + buttonWidths[1] + buttonWidths[2] + 2 * PC_UI_SPACE_SM)) / 2;
     for (unsigned i = 0; i < 3; i++) {
-        float width = i == 2 ? 208 : 170;
-        PcUi_CenteredButtonLabel(font, buttons[i], (PcUiRect){ buttonLeft, PC_UI_BODY_BOTTOM + 2, width, 36 },
+        PcUi_CenteredButtonLabel(font, buttons[i], (PcUiRect){ buttonLeft, 650, buttonWidths[i], 36 },
                                  !ui.sidebar && ui.row == RowCount() + i, true, (PcUiAction){ PC_UI_ACTION_CUSTOM, i });
-        buttonLeft += width + PC_UI_SPACE_SM;
+        buttonLeft += buttonWidths[i] + PC_UI_SPACE_SM;
     }
     float hintRight = PcUiFrame_KeyHint(font, "Esc", "Back", PC_UI_WIDTH - PC_UI_EDGE_MARGIN, PC_UI_FOOTER_HINT_CENTER, 44, PAD_BUTTON_B) - PC_UI_KEY_GROUP_GAP;
     PcUiFrame_KeyHint(font, "Enter", "Select", hintRight, PC_UI_FOOTER_HINT_CENTER, 64, PAD_BUTTON_A);

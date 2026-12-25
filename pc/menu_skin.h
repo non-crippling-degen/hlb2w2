@@ -47,9 +47,12 @@ typedef enum {
     PC_MENU_SKIN_COUNT
 } PcMenuSkinAsset;
 
+enum { PC_MENU_SKIN_STATE = 0xff, PC_MENU_SKIN_FRAME = 0x100 };
 typedef struct {
     PcMenuSkinAsset asset;
     float x, y, width, height;
+    // The picture's state in its low byte; PC_MENU_SKIN_FRAME marks one drawn as a heading or as a control that
+    // cannot be used now, which takes no click
     Uint32 state;
     // The group it was added in (PcUiAnchor)
     Uint8 anchor;

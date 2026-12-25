@@ -427,6 +427,22 @@ static GameEventReturnCode TestStarterEvent(GameEvent *event, u32 *state, void *
     (*state)++;
     return GAMEEVENT_CONTINUE;
 }
+// Test aid: POKEBW2_TEST_NICKNAME=TICK opens the game's own name entry for the first Pokémon of the party from the
+// field once that game tick has passed, as the game does when a nickname is asked for. The name typed is not kept.
+static void TestNickname(void) {
+    static bool done;
+    const char *value = SDL_getenv("POKEBW2_TEST_NICKNAME");
+    if (done || !value || ticks < SDL_strtoull(value, NULL, 10) ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    PokeParty *party = GameData_GetParty(GSYS_GetGameData(g_GameSystem));
+    if (!party || !PokeParty_GetPkmCount(party))
+        return;
+    NameEntryParam *param = setupPokemonNameEntry(HEAPID_USER, PokeParty_GetPkm(party, 0), 10, NULL, NULL);
+    GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessTransition_Create(g_GameSystem, GSYS_GetField(g_GameSystem),
+                                                                         OVERLAY_ID(280), &NAME_ENTRY_PROC_FUNCTIONS, param));
+    done = true;
+}
 // Test aid: POKEBW2_TEST_YESNO=TICK asks a yes/no question in the field once that game tick has passed.
 static GameEventReturnCode TestYesNoEvent(GameEvent *event, u32 *state, void *work) {
     static ListMenuUI *menu;
@@ -593,6 +609,7 @@ void PcBoot_Update(void) {
     TestEvents();
     TestFullMenu();
     TestStarter();
+    TestNickname();
     TestYesNo();
     TestShop();
     TestGameClear();

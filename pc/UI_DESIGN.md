@@ -174,6 +174,10 @@ Strip `(0, 688, 1280, 32)` (`PC_UI_FOOTER_BAR_TOP`, `PC_UI_FOOTER_BAR_HEIGHT`), 
 - Secondary actions may be right-aligned to `1280 - 12`. The two groups never overlap.
 - Hints name the keys the player bound, or the pad's own marks while a controller is in use.
 
+A screen's own actions may stand between its main panel and the footer as compact buttons: panel bottom 648,
+buttons at y = 650, 36 high and 8 apart, the whole group centred across the screen, footer top 688. Navigation
+hints stay in the footer.
+
 ## 8. Field HUD
 
 Bar `(0, 0, 1280, 36)`, translucent dark with a thin accent edge. Left: location mark and name from 12. Centre:
@@ -284,6 +288,14 @@ A B C D E F G H I J ,
 
 Every character the game offers is kept. No detached punctuation, no empty row before the digits, no blank columns.
 A short last row is fine. Rows share a left edge.
+
+A page of more than 44 characters has five rows in the same 296: keys 52 high, gutters still 8, and the 4 left over
+shared equally, 2 above the grid and 2 below (`keyY = 226 + row × 60`).
+
+Naming a Pokémon, its picture has a place inside the panel: a square `(116, 128, 80, 80)` with the picture, at its
+own size and shape, on the square's middle `(156, 168)`. The question and the input field start 12 after it, at
+x = 208, so the field is `(208, 168, 956, 40)`. The grid and the bottom actions do not move. Naming the player or
+the rival keeps the full width.
 
 Bottom actions at y = 536, height 56, gap 8: DELETE `(116, 312 wide)`, SPACE `(436, 408 wide)`, OK
 `(852, 312 wide)`; one top, bottom and baseline. The qwerty page may keep its own rows inside the same bounds.
@@ -398,12 +410,12 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 | 3 Centring | Every centred label goes through `PcUi_BoxText` / `PcUi_BoxLabel` (which `PcUi_RoleCentered*` and `PcUi_LineCenteredLabel` now are): across on measured ink, down on the capitals' middle in its own box. Labels inside controls are given the control's rectangle | `ui_text_test.c`; the layout view |
 | 4 Type | Calibrated to the game font as read at run time (capitals 10 of its pixels): title 24, section 20, button and body 18, name 22, stat numbers 17, labels 16, captions and key hints 14, dialogue 23, keyboard character 34; lines body 26, dialogue 32, labels and captions 20 | the layout view logs each role |
 | 5 Colour | `ui_theme.h` holds the table; the pictures name tokens in braces, put in as they load, so both follow the version built. No screen file holds a colour of its own | `tests/theme_colours.cmake` |
-| 6 Selection | Shared buttons, tabs and rows: accent edge, dark accent fill, geometry unchanged | by eye |
+| 6 Buttons, selection, disabled | Shared buttons, tabs and rows are drawn by the port, not from pictures: cut corners (6, or 4 for tabs and light rows), the button's fill and the inner border's line; chosen, the accent's dark fill, its pale edge of 2 and a leading stripe, geometry unchanged; unusable, the disabled colours and no hit area | the layout view's check; by eye |
 | 7 Footer | One strip `(0, 688, 1280, 32)` on every menu, the starter choice, the keyboard and the battle; hints from x = 12, keys at y = 692, gaps 8 / 20 / 3 | `ui_text_test.c`; measured |
 | 8 Field bar | 36 high across the scene; place from 12, clock on the scene's middle, hints to 12 from the right | measured |
 | 9 Field menu | Commands `(904, 84 + 88 n, 360, 80)`, recentred for fewer, icons 44 at 20, labels at 84; party preview from `(16, 16)`, 360 wide, header 40, rows of 60 with gaps of 6. Selection moves nothing | measured with the layout view |
 | 10 Battle | Foe panel `(12, 12, 352, 56)`, player panel `(908, 608, 360, 68)`, dialogue `(12, 592, 884, 84)` with padding 16 and 10, command grid `(908, 488, 360, 112)` of 176 by 52 with gutters of 8; the move grid in its place | by the code's rectangles and a scaled picture |
-| 11 Keyboard | Panel, header, tabs, field, grid of 88 by 68 with gaps of 8, and the three wide keys, all from constants in `ui_theme.h` that the screen, its pictures and the test share | `ui_controls_test.c`; measured: lit edge within 1 of the key's rectangle, gaps 8 |
+| 11 Keyboard | Panel, header, tabs, field, grid of 88 by 68 with gaps of 8 (five rows of 52 for a long page), the picture's square when a Pokémon is named, and the three wide keys, all from constants in `ui_theme.h` that the screen, its pictures and the test share | `ui_controls_test.c`; measured: lit edge within 1 of the key's rectangle, gaps 8; a real nickname entry seen |
 | 16 Modals | The three questions (leave, exit, restore a save) use `PcUi_ModalLayout` | `ui_controls_test.c` |
 | 17 Motion | Timings in `ui_theme.h`; `PcUi_Ease` and `PcUi_Blink` by the clock, still under Reduced Motion | used by the title fade, caret, field menu, level-up panel |
 | 19 Checks | Overlapping, off-screen and too-small controls; text made much smaller to fit; a control's picture with no hit area; conversions at every size and scale; the keyboard's and the modal's numbers; no colour outside the theme. `POKEBW2_UI_DEBUG_LAYOUT=1` or `2` draws hit areas, text boxes and middle lines, margins, the strip and a grid | `ui_controls_test.c`, `ui_space_test.c`, run-time `Layout check:` lines |
@@ -412,9 +424,9 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 
 | Area | Deviation | Why it stands today |
 | --- | --- | --- |
-| 13 Full-screen menus | Pokédex, Bag, Party, Summary, Settings, Trainer Card, Save, Mail and the PC Box are drawn to an older frame: a header band of 81 across the screen and a body from 81 to 646 at the screen's edges, not a panel `(48, 40, 1184, 608)` with a header of 48 and columns of 624 + 16 + 512 | Each is a whole picture with its inner frames drawn in, and its text is placed against them. Meeting section 13 means a new picture and a new layout for each of nine screens |
+| 13 Full-screen menus | The Bag (in the field and in battle) is drawn to section 13 by `PcUiFrame_Panel`: panel `(48, 40, 1184, 608)`, header 48 with a divider of 2 in the category's colour, content from 102, columns of 624 and 512. Pokédex, Party, Summary, Settings, Trainer Card, Save, Mail and the PC Box are still drawn to the older frame: a header band of 81 across the screen and a body from 81 to 646 at the screen's edges | Each of the eight is a whole picture with its inner frames drawn in, and its text is placed against them; each needs the Bag's treatment |
 | 13 / 1 Window shapes | Those menus stay in the 16:9 frame: bands above and below on 16:10 and 4:3 | Follows from the row above |
-| 12 Main menu | Not measured against `(80, 224, 552, 400)` and `(656, 224)` | Not reached in this pass |
+| 12 Main menu | Card and column are to the numbers (measured). The trainer's portrait at the card's right is not drawn | The portrait needs the trainer card's picture outside the card: approved as a hook, not yet written |
 | 14 Dialogue and choices | Field speech and choice lists are the game's own windows with the port's frame tiles, not the measures of section 14 | They are the game's layers; a native window needs its text and state from the game |
 | 10 Battle, wider formats | The stacked panels of double and rotation battles are 304 wide, so they share only the right edge with the grid; a triple level-up was not seen | Compact panels were kept so three fit in a row |
 | 10 Level-up | Panel within a few pixels of the far-right foe in a rotation battle (not covering it) | Seen once, on the original arena |
@@ -422,17 +434,5 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 | 16 Exit question | Opens with Exit lit, not the safe answer | The answer is taken by key, not by a cursor; needs a cursor of its own |
 | 5 / 6 Pictures | Category pictures (headers, bodies, icons) keep their drawn colours where no token is within reach; only neutrals, the cyan family and the shared controls were moved to tokens. White 2 has never been built or seen | Needs a look at each picture in both versions |
 | 17 Motion | Selection (80), press (60), modal (120) and closing (110) motion are not on the screens | Timings exist; the screens do not use them yet |
-| 19 Checks | Found by the new check and not yet settled: tab pictures at `(26, 101)` and a button at `(462, 579)` drawn with no hit area on some menu pages. Not checked: selection moving geometry at run time, ink bounds and baselines in the layout view | New findings |
+| 19 Checks | Not checked: selection moving geometry at run time, ink bounds and baselines in the layout view | Not written yet |
 | 20 Review | Sizes other than 1280 × 720 were looked at for the field, the field menu and battles only | The full-screen menus are in the frame at every size |
-
-### Where the standard and the game disagree
-
-- **Section 11, more than four rows.** The Others page has more characters than 44. The standard's grid is four rows
-  of 68; the page keeps the grid's 296 height and makes its keys 52 high in five rows. Proposed: say so in section
-  11 ("a page with more characters keeps the grid's bounds and lowers its keys").
-- **Section 11, the Pokémon being named.** The standard gives the field the panel's whole width, which leaves no
-  place inside the panel for the Pokémon's picture when a nickname is asked for. It is drawn over the panel's top
-  left corner. Proposed: name that place in section 11.
-- **Section 7 and section 13 together.** A menu's panel ends at 648 and the strip starts at 688: Settings' Apply,
-  Revert and Restore defaults are compact buttons in that band, since the strip is for hints. Proposed: allow a
-  screen's own actions in the band between its panel and the strip.

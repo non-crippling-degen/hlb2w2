@@ -429,6 +429,7 @@ void PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float 
 void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space) {
     for (u32 i = 0; i < PcGx.menu_layer_count; i++) {
         const PcMenuSkinLayer *layer = &PcGx.menu_layers[i];
+        const u32 layerState = layer->state & PC_MENU_SKIN_STATE;
         u32 piece = SKIN_MENU_BASE + layer->asset;
         blitAnchor = (PcUiAnchor)layer->anchor;
         bool clear = i == 0 && !PcGx.battle_ui && !PcGx.party_ui && !PcGx.dex_ui;
@@ -438,7 +439,7 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, con
         }
         if (layer->asset == PC_BATTLE_KEY) {
             u32 size = skin[piece].height;
-            if (layer->state == 0) {
+            if (layerState == 0) {
                 // Keep keycap corners round when a longer key name widens the middle.
                 float edge = 6 * layer->height / size;
                 BlitRegion(commands, target, space, piece, 0, 0, 6, size, layer->x, layer->y, edge, layer->height,
@@ -448,14 +449,14 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, con
                 BlitRegion(commands, target, space, piece, size - 6, 0, 6, size, layer->x + layer->width - edge,
                            layer->y, edge, layer->height, false);
             } else {
-                BlitRegion(commands, target, space, piece, SDL_min(layer->state, 6u) * size, 0, size, size, layer->x,
+                BlitRegion(commands, target, space, piece, SDL_min(layerState, 6u) * size, 0, size, size, layer->x,
                            layer->y, layer->width, layer->height, false);
             }
             continue;
         }
         if (layer->asset == PC_BATTLE_ICON) {
             u32 size = skin[piece].height;
-            BlitRegion(commands, target, space, piece, (layer->state % 22) * size, 0, size, size, layer->x, layer->y,
+            BlitRegion(commands, target, space, piece, (layerState % 22) * size, 0, size, size, layer->x, layer->y,
                        layer->width, layer->height, false);
             continue;
         }
@@ -474,7 +475,7 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, con
                 left *= fit;
                 right *= fit;
             }
-            u32 sourceY = (layer->state % states) * height;
+            u32 sourceY = (layerState % states) * height;
             u32 width = skin[piece].width;
             BlitRegion(commands, target, space, piece, 0, sourceY, leftSource, height, layer->x, layer->y, left,
                        layer->height, false);
@@ -484,7 +485,7 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, con
                        layer->x + layer->width - right, layer->y, right, layer->height, false);
             continue;
         }
-        BlitRegion(commands, target, space, piece, 0, (layer->state % states) * height, skin[piece].width, height,
+        BlitRegion(commands, target, space, piece, 0, (layerState % states) * height, skin[piece].width, height,
                    layer->x, layer->y, layer->width, layer->height, clear);
     }
     blitAnchor = PC_UI_ANCHOR_FRAME;

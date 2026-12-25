@@ -457,84 +457,118 @@ static void Marker(float x, float y) {
         PcUi_Fill(x + i * 4, y + i * 4, 4, 32 - i * 8, -0.44f, PC_UI_PURE_WHITE, 1);
 }
 
-// One of the column's commands. Selection is the accent, a brighter border, a marker and a step to the left, so it
-// does not rest on colour alone.
-static float commandHeight = 58;
-static void Command(Font *font, const u16 *text, const char *label, float y, bool selected, PcUiAction action) {
+// Section 12: content from 80 to 1200. The saved game's card and the column of commands share a top and a bottom,
+// 24 apart; the commands share the column's height with gaps of 8.
+enum {
+    MENU_TOP = 224,
+    MENU_HEIGHT = 400,
+    CARD_LEFT = 80,
+    CARD_WIDTH = 552,
+    CARD_HEADER = 44,
+    CARD_PADDING = 16,
+    COLUMN_LEFT = 656,
+    COLUMN_WIDTH = 544,
+    COLUMN_GAP = 8
+};
+
+// The n-th of count commands: equal heights, the pixels left over given one each to the first of them, the same
+// way every time
+static PcUiRect CommandRect(u32 index, u32 count) {
+    u32 space = MENU_HEIGHT - (count - 1) * COLUMN_GAP, height = space / count, extra = space % count;
+    float y = MENU_TOP + index * (float)(height + COLUMN_GAP) + SDL_min(index, extra);
+    return (PcUiRect){ COLUMN_LEFT, y, COLUMN_WIDTH, (float)(height + (index < extra ? 1 : 0)) };
+}
+
+// One of the column's commands. Selection is the accent's fill, a brighter border and a marker: it does not rest on
+// colour alone, and it moves nothing.
+static void Command(Font *font, const u16 *text, const char *label, PcUiRect rect, bool selected, PcUiAction action) {
     bool contrast = PcSettings_Get()->highContrast != 0;
-    PcUiRect rect = { selected ? 688 : 708, y, selected ? 508 : 488, commandHeight };
-    PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
+    PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, selected ? PC_UI_ACCENT_DEEP : PC_UI_BUTTON,
                   selected ? 1 : 0.92f, selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE) : PC_UI_PANEL_LINE,
                   selected && contrast ? 4 : 2, -0.40f);
-    PcUi_Fill(rect.x + 14, rect.y + 12, 6, rect.height - 24, -0.43f, selected ? PC_UI_PURE_WHITE : PC_UI_PANEL_LINE, 1);
-    PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), action);
-    float left = rect.x + 38, top = rect.y + (rect.height - 32) / 2;
+    PcUi_Fill(rect.x + 2, rect.y + 6, 4, rect.height - 12, -0.43f, selected ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 1);
+    PcUi_Control(PcUi_CutShape(rect, 6), action);
+    // The label starts 16 in, after the marker's place whether the marker is shown or not, on the button's middle
+    PcUiTextRole role = rect.height >= 40 ? PC_UI_TEXT_CARD_TITLE : PC_UI_TEXT_BODY;
+    float scale = PcUi_Style(role)->scale, top = PcUi_RoleLineTop(font, role, scale, rect.y + rect.height / 2);
+    float left = rect.x + PC_UI_SPACE_LG + 28;
     if (selected)
-        Marker(left, top);
-    left += selected ? 28 : 0;
+        Marker(rect.x + PC_UI_SPACE_LG, rect.y + (rect.height - 32) / 2);
     if (text)
-        PcUi_RoleText(font, text, left, top, rect.x + rect.width - 20, rect.y + rect.height, PC_UI_WHITE,
-                      PC_UI_TEXT_CARD_TITLE);
+        PcUi_RoleText(font, text, left, top, rect.x + rect.width - PC_UI_SPACE_LG, top + 16 * scale + 1, PC_UI_WHITE, role);
     else
-        PcUi_RoleLabel(font, label, left, top, rect.x + rect.width - 20, rect.y + rect.height, PC_UI_WHITE,
-                       PC_UI_TEXT_CARD_TITLE);
+        PcUi_RoleLabel(font, label, left, top, rect.x + rect.width - PC_UI_SPACE_LG, top + 16 * scale + 1, PC_UI_WHITE, role);
 }
 
 // The saved game: who, where, how long, how far, and the party
 static void Card(const StartMenuNativeState *menu, bool selected) {
     Font *font = menu->font;
     bool contrast = PcSettings_Get()->highContrast != 0;
-    const PcUiRect card = { 76, 168, 560, 400 };
-    PcUi_CutPanel(card.x, card.y, card.width, card.height, PC_UI_CUT + 4, selected ? PC_UI_ACCENT_DARK : PC_UI_PANEL, 0.96f,
-                  selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT) : PC_UI_PANEL_LINE, selected ? 4 : 2, -0.40f);
-    // The heading band, in the accent while the card is the cursor's
-    PcUi_CutPanel(card.x + 4, card.y + 4, card.width - 8, 50, PC_UI_CUT, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
-                  1, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED, 0, -0.42f);
+    const PcUiRect card = { CARD_LEFT, MENU_TOP, CARD_WIDTH, MENU_HEIGHT };
+    const float left = card.x + CARD_PADDING, right = card.x + card.width - CARD_PADDING;
+    PcUi_CutPanel(card.x, card.y, card.width, card.height, 10, selected ? PC_UI_ACCENT_DARK : PC_UI_PANEL, 0.96f,
+                  selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT) : PC_UI_PANEL_LINE, 2, -0.40f);
+    // The header, 44 high, in the accent while the card is the cursor's
+    PcUi_Fill(card.x + 2, card.y + 2, card.width - 4, CARD_HEADER - 2, -0.42f, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED, 1);
+    PcUi_Fill(card.x + 2, card.y + CARD_HEADER - 2, card.width - 4, 2, -0.43f, selected ? PC_UI_ACCENT : PC_UI_DIVIDER, 1);
+    float titleScale = PcUi_Style(PC_UI_TEXT_SECTION)->scale;
+    float titleTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SECTION, titleScale, card.y + CARD_HEADER / 2.0f);
     if (HasContinue(menu)) {
-        PcUi_Control(PcUi_CutShape(card, PC_UI_CUT + 4), (PcUiAction){ PC_UI_ACTION_ROW, 0 });
+        PcUi_Control(PcUi_CutShape(card, 10), (PcUiAction){ PC_UI_ACTION_ROW, 0 });
         u16 name[64];
         GFL_MsgDataLoadRawStr(menu->msgData, menu->names[0], name, SDL_arraysize(name));
         if (selected)
-            Marker(card.x + 24, card.y + 13);
-        PcUi_RoleText(font, name, card.x + (selected ? 52 : 24), card.y + 12, card.x + 400, card.y + 52, PC_UI_WHITE,
-                      PC_UI_TEXT_CARD_TITLE);
+            Marker(left, card.y + (CARD_HEADER - 32) / 2.0f);
+        PcUi_RoleText(font, name, left + 28, titleTop, card.x + 400, titleTop + 16 * titleScale + 1, PC_UI_WHITE,
+                      PC_UI_TEXT_SECTION);
     } else {
-        Message(menu, StartmenuFieldmapCtrlHybrid_Text_SavedGame, card.x + 24, card.y + 14, card.x + 400, card.y + 52,
-                PC_UI_MUTED, PC_UI_TEXT_VALUE);
+        Message(menu, StartmenuFieldmapCtrlHybrid_Text_SavedGame, left, titleTop, card.x + 400, titleTop + 16 * titleScale + 1,
+                PC_UI_MUTED, PC_UI_TEXT_SECTION);
+    }
+    // Which of the saves this is, where there are several
+    if (PcSave_HasProfiles()) {
+        char profile[16];
+        SDL_snprintf(profile, sizeof(profile), "SAVE %u", PcSettings_Get()->profile + 1);
+        PcUi_RightLabel(font, profile, card.x + 400, titleTop, right, titleTop + 16 * titleScale + 1, PC_UI_MUTED,
+                        PC_UI_TEXT_SECTION);
     }
     if (!menu->saved) {
-        PcUi_RoleCenteredLabel(font, "NO SAVED GAME", card.x, card.y + 180, card.x + card.width, card.y + 220,
-                               PC_UI_MUTED, PC_UI_TEXT_CARD_TITLE);
-        PcUi_RoleCenteredLabel(font, "Start a new adventure from the menu.", card.x, card.y + 226,
-                               card.x + card.width, card.y + 256, PC_UI_DISABLED, PC_UI_TEXT_LABEL);
+        PcUi_RoleCenteredLabel(font, "NO SAVED GAME", left, card.y + 170, right, card.y + 210, PC_UI_MUTED,
+                               PC_UI_TEXT_CARD_TITLE);
+        PcUi_RoleCenteredLabel(font, "Start a new adventure from the menu.", left, card.y + 218, right, card.y + 248,
+                               PC_UI_DISABLED, PC_UI_TEXT_LABEL);
         return;
     }
     // The game words these lines itself: the name, the place, then the time, the Pokédex and the Badges
     static const char *const labels[START_MENU_NATIVE_INFO] = { "PLAYER", "LOCATION", NULL, NULL, NULL };
-    float y = card.y + 72;
+    float y = card.y + CARD_HEADER + PC_UI_SPACE_MD;
     for (u32 i = 0; i < START_MENU_NATIVE_INFO; i++) {
         const u16 *line = menu->info[i];
         if (line[0] == 0 || line[0] == 0xffff)
             continue;
         if (labels[i]) {
-            PcUi_LineLabel(font, labels[i], card.x + 28, y, card.x + 260, PC_UI_ACCENT, PC_UI_TEXT_CAPTION);
-            PcUi_LineText(font, line, card.x + 28, y + 20, card.x + card.width - 28, PC_UI_WHITE,
-                          i ? PC_UI_TEXT_VALUE : PC_UI_TEXT_CARD_TITLE);
-            y += 66;
+            PcUi_LineLabel(font, labels[i], left, y, card.x + 260, PC_UI_ACCENT, PC_UI_TEXT_CAPTION);
+            PcUi_LineText(font, line, left, y + 20, right, PC_UI_WHITE, i ? PC_UI_TEXT_VALUE : PC_UI_TEXT_CARD_TITLE);
+            y += 62;
         } else {
-            PcUi_LineText(font, line, card.x + 28, y, card.x + card.width - 28, PC_UI_WHITE, PC_UI_TEXT_BODY);
-            y += 34;
+            PcUi_LineText(font, line, left, y, right, PC_UI_WHITE, PC_UI_TEXT_BODY);
+            y += 30;
         }
     }
-    // Six places for the party, each a cut cell, filled from the save
+    // Six equal places for the party along the bottom, on one line, each a cut cell; an empty place is marked
     PokeParty *party = SaveControl_GetPokePartySave(SaveControl_GetInstance());
     u32 count = party ? SDL_min((u32)PokeParty_GetPkmCount(party), 6u) : 0;
-    PcUi_Fill(card.x + 24, card.y + 314, card.width - 48, 2, -0.42f, selected ? PC_UI_ACCENT : PC_UI_PANEL_LINE, 1);
+    const float cellWidth = (card.width - 2 * CARD_PADDING - 5 * PC_UI_SPACE_SM) / 6.0f, cellHeight = 60;
+    const float cellTop = card.y + card.height - CARD_PADDING - cellHeight;
+    PcUi_Fill(left, cellTop - PC_UI_SPACE_SM - 2, right - left, 2, -0.42f, selected ? PC_UI_ACCENT : PC_UI_DIVIDER, 1);
     for (u32 i = 0; i < 6; i++) {
-        float x = card.x + 30 + i * 85.0f, top = card.y + 326;
-        PcUi_CutPanel(x, top, 76, 60, 8, PC_UI_PANEL_RAISED, 0.9f, i < count ? PC_UI_PANEL_LINE : PC_UI_SURFACE, 2, -0.42f);
+        float x = left + i * (cellWidth + PC_UI_SPACE_SM);
+        PcUi_CutPanel(x, cellTop, cellWidth, cellHeight, 6, PC_UI_PANEL_RAISED, 0.9f, i < count ? PC_UI_PANEL_LINE : PC_UI_SURFACE,
+                      2, -0.42f);
         if (i < count)
-            PcUi_PokemonIcon(PokeParty_GetPkm(party, i), i, x + 6, top - 4, 64);
+            PcUi_PokemonIcon(PokeParty_GetPkm(party, i), i, x + (cellWidth - 64) / 2, cellTop - 4, 64);
+        else
+            PcUi_BoxLabel(font, "—", (PcUiRect){ x, cellTop, cellWidth, cellHeight }, 0, PC_UI_DISABLED, PC_UI_TEXT_BODY);
     }
 }
 
@@ -560,13 +594,21 @@ bool PcStartUi_Draw(void) {
         PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
         return true;
     }
-    PcUi_Fill(76, 96, 8, 40, -0.40f, PC_UI_ACCENT, 1);
+    // The version's heading, in the space above the card
+    PcUi_Fill(CARD_LEFT, 152, 8, 40, -0.40f, PC_UI_ACCENT, 1);
+    float headingScale = PcUi_Style(PC_UI_TEXT_SCREEN_TITLE)->scale;
+    float headingTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SCREEN_TITLE, headingScale, 172);
 #ifdef WHITE2
-    PcUi_RoleLabel(font, "WHITE VERSION 2", 100, 92, 700, 140, PC_UI_WHITE, PC_UI_TEXT_SCREEN_TITLE);
+    PcUi_RoleLabel(font, "WHITE VERSION 2", CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
+                   PC_UI_TEXT_SCREEN_TITLE);
 #else
-    PcUi_RoleLabel(font, "BLACK VERSION 2", 100, 92, 700, 140, PC_UI_WHITE, PC_UI_TEXT_SCREEN_TITLE);
+    PcUi_RoleLabel(font, "BLACK VERSION 2", CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
+                   PC_UI_TEXT_SCREEN_TITLE);
 #endif
-    PcUi_RoleLabel(font, "MAIN MENU", 708, 104, 1196, 136, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    float sectionScale = PcUi_Style(PC_UI_TEXT_LABEL)->scale;
+    float sectionTop = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, sectionScale, 196);
+    PcUi_RoleLabel(font, "MAIN MENU", COLUMN_LEFT, sectionTop, COLUMN_LEFT + COLUMN_WIDTH, sectionTop + 16 * sectionScale + 1,
+                   PC_UI_ACCENT, PC_UI_TEXT_LABEL);
 
     bool covered = Covered(&menu);
     bool card = HasContinue(&menu);
@@ -574,19 +616,16 @@ bool PcStartUi_Draw(void) {
     bool alone = menu.notice || confirmExit;
     if (!alone)
         Card(&menu, card && hostFocus < 0 && menu.cursor == 0 && !covered);
-    // The column fits whatever the game offers: its entries close up when there are many
-    u32 entries = menu.count - (card ? 1 : 0) + HOST_ITEMS;
-    float stride = SDL_min(66.0f, (PC_UI_BODY_BOTTOM + 30 - 168 - 10) / entries);
-    commandHeight = stride - 8;
-    float y = 168;
-    for (u32 i = card ? 1 : 0; i < menu.count && !alone; i++, y += stride) {
+    // The column fits whatever the game offers: N commands share its 400 with gaps of 8
+    u32 entries = menu.count - (card ? 1 : 0) + HOST_ITEMS, at = 0;
+    for (u32 i = card ? 1 : 0; i < menu.count && !alone; i++, at++) {
         u16 name[64];
         GFL_MsgDataLoadRawStr(menu.msgData, menu.names[i], name, SDL_arraysize(name));
-        Command(font, name, NULL, y, hostFocus < 0 && i == menu.cursor && !covered,
+        Command(font, name, NULL, CommandRect(at, entries), hostFocus < 0 && i == menu.cursor && !covered,
                 (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
     }
-    for (int i = 0; i < HOST_ITEMS && !alone; i++, y += stride)
-        Command(font, NULL, hostNames[i], y + 10, hostFocus == i && !covered,
+    for (int i = 0; i < HOST_ITEMS && !alone; i++, at++)
+        Command(font, NULL, hostNames[i], CommandRect(at, entries), hostFocus == i && !covered,
                 (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_CUSTOM, i });
 
     if (menu.notice == START_MENU_NOTICE_NEW_GAME || menu.notice == START_MENU_NOTICE_CGEAR) {

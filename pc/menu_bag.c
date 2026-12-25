@@ -34,7 +34,7 @@ bool PcMenuBag_Draw(void) {
     u32 phase = ItemMenu_GetNativePhase(wk);
     PcUi_BeginControls(input.owner, input.phase);
     if (phase == ITEMMENU_NATIVE_MESSAGE)
-        PcUi_Control((PcUiShape){ .rect = { 26, 145, 1228, 500 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        PcUi_Control((PcUiShape){ .rect = { 64, 102, 1152, 530 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     u32 count = ItemMenu_GetItemCount(wk);
     u32 cursor = count ? (u32)ItemMenu_GetCursorIndex(wk) : 0;
     if (cursor < listStart)
@@ -72,30 +72,30 @@ bool PcMenuBag_Draw(void) {
     }
     PcBagView_Draw(&view, &cache);
     if (phase == ITEMMENU_NATIVE_MENU) {
-        PcUi_RoleParagraph(font, wk->nativeMessage, 735, 434, 1224, 485, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
-        PcMenu_Actions(font, wk->taskMenu, &actionStart, (PcUiRect){ 734, 492, 490, 36 }, 4);
+        PcUi_RoleParagraph(font, wk->nativeMessage, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_TOP + 42, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+        PcMenu_Actions(font, wk->taskMenu, &actionStart, (PcUiRect){ PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 46, PC_BAG_ACTION_RIGHT - PC_BAG_ACTION_LEFT, 36 }, 4);
     } else if (phase == ITEMMENU_NATIVE_QUANTITY) {
-        PcUi_Control((PcUiShape){ .rect = { 735, 495, 242, 59 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
-        PcUi_Control((PcUiShape){ .rect = { 978, 495, 242, 59 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_UP });
-        PcUi_LineLabel(font, "QUANTITY", 735, 448, 1220, PC_UI_MUTED, PC_UI_TEXT_BODY);
+        PcUi_Control((PcUiShape){ .rect = { PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 44, 240, 60 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
+        PcUi_Control((PcUiShape){ .rect = { PC_BAG_ACTION_LEFT + 240, PC_BAG_ACTION_TOP + 44, 240, 60 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_UP });
+        PcUi_LineLabel(font, "QUANTITY", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_MUTED, PC_UI_TEXT_BODY);
         SDL_snprintf(text, sizeof(text), "−        %03d        +", wk->quantity);
-        PcUi_RoleCenteredLabel(font, text, 735, 495, 1220, 554, PC_UI_CYAN, PC_UI_TEXT_HERO_VALUE);
-        PcUi_LineLabel(font, "Arrows: Adjust   Z: Confirm   X: Cancel", 735, 576, 1220, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        PcUi_RoleCenteredLabel(font, text, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 44, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_TOP + 104, PC_UI_CYAN, PC_UI_TEXT_HERO_VALUE);
+        PcUi_LineLabel(font, "Arrows: Adjust   Z: Confirm   X: Cancel", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 124, PC_BAG_ACTION_RIGHT, PC_UI_WHITE, PC_UI_TEXT_LABEL);
     } else if (phase == ITEMMENU_NATIVE_MESSAGE) {
-        PcUi_RoleParagraph(font, wk->nativeMessage, 735, 451, 1220, 601, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Z: Continue", 735, 602, 1220, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUi_RoleParagraph(font, wk->nativeMessage, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_BOTTOM - 30, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "Z: Continue", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
     } else {
         PcUi_LineLabel(font,
                        wk->movingItem  ? "MOVE ITEM"
                        : wk->mode == 2 ? "GIVE TO POKÉMON"
                                        : "CHOOSE AN ITEM",
-                       735, 451, 1220, PC_UI_CYAN, PC_UI_TEXT_SECTION);
+                       PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_SECTION);
         PcUi_LineLabel(font,
                        wk->movingItem  ? "Move the item, then press Z to finish."
                        : wk->mode == 2 ? "Select an item for the chosen Pokémon."
                                        : "Select an item to see its available actions.",
-                       735, 493, 1220, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
-        PcUi_LineLabel(font, "Mouse wheel or arrows to browse.", 735, 571, 1220, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
+                       PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 44, PC_BAG_ACTION_RIGHT, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+        PcUi_LineLabel(font, "Mouse wheel or arrows to browse.", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
     }
     return true;
 }

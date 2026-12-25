@@ -292,34 +292,34 @@ static void DrawBag(BBagWork *work) {
     }
     PcBagView_Draw(&view, &bagCache);
     if (work->page == 0) {
-        PcUi_LineLabel(font, "CHOOSE A POCKET", 730, 186, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
-        PcUi_LineLabel(font, "Items available in this battle", 730, 242, 1220, PC_UI_INK, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "LAST USED", 735, 451, 1220, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
+        PcUi_LineLabel(font, "CHOOSE A POCKET", PC_BAG_ACTION_LEFT, PC_BAG_DETAIL_TOP, PC_BAG_ACTION_RIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
+        PcUi_LineLabel(font, "Items available in this battle", PC_BAG_ACTION_LEFT, PC_BAG_DETAIL_TOP + 46, PC_BAG_ACTION_RIGHT, PC_UI_INK, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "LAST USED", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
         if (work->lastItem) {
-            PcUi_ItemIcon(work->lastItem, 6, 734, 500, 64);
-            Name(itemNames, work->lastItem, 818, 512, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+            PcUi_ItemIcon(work->lastItem, 6, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 40, 64);
+            Name(itemNames, work->lastItem, PC_BAG_ACTION_LEFT + 76, PC_BAG_ACTION_TOP + 56, PC_BAG_ACTION_RIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
         } else
-            PcUi_LineLabel(font, "No item used yet.", 735, 500, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, "No item used yet.", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 46, PC_BAG_ACTION_RIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
     } else {
         if (phase == BBAG_NATIVE_MESSAGE) {
-            PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(work->strBuf), 735, 451, 1220, 600, PC_UI_DEFAULT_COLOR,
+            PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(work->strBuf), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_BOTTOM - 30, PC_UI_DEFAULT_COLOR,
                                PC_UI_TEXT_BODY);
-            PcUi_LineLabel(font, "Z: Continue", 735, 605, 1220, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+            PcUi_LineLabel(font, "Z: Continue", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
         } else if (work->page == 2) {
-            PcUi_LineLabel(font, "USE THIS ITEM?", 735, 451, 1220, PC_UI_CYAN, PC_UI_TEXT_VALUE);
+            PcUi_LineLabel(font, "USE THIS ITEM?", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_VALUE);
             for (u32 i = 0; i < 2; i++)
-                PcUi_ButtonLabel(font, i ? "Back" : "Use", (PcUiRect){ 734, 500 + i * 48, 490, 44 }, cursor == i,
+                PcUi_ButtonLabel(font, i ? "Back" : "Use", (PcUiRect){ PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 46 + i * 48, PC_BAG_ACTION_RIGHT - PC_BAG_ACTION_LEFT, 44 }, cursor == i,
                                  (PcUiAction){ phase == BBAG_NATIVE_USE ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, i });
         } else {
-            PcUi_LineLabel(font, "CHOOSE AN ITEM", 735, 451, 1220, PC_UI_CYAN, PC_UI_TEXT_SECTION);
-            PcUi_LineLabel(font, "Select an item to use in battle.", 735, 500, 1220, PC_UI_DEFAULT_COLOR,
+            PcUi_LineLabel(font, "CHOOSE AN ITEM", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_SECTION);
+            PcUi_LineLabel(font, "Select an item to use in battle.", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 46, PC_BAG_ACTION_RIGHT, PC_UI_DEFAULT_COLOR,
                            PC_UI_TEXT_BODY);
-            PcUi_ButtonLabel(font, "Back to pockets", (PcUiRect){ 734, 598, 490, 36 }, cursor == 6,
+            PcUi_ButtonLabel(font, "Back to pockets", (PcUiRect){ PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 36, PC_BAG_ACTION_RIGHT - PC_BAG_ACTION_LEFT, 36 }, cursor == 6,
                              (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 6 });
         }
-        PcUi_ButtonLabel(font, "< Previous", (PcUiRect){ 42, 600, 190, 36 }, false,
+        PcUi_ButtonLabel(font, "< Previous", (PcUiRect){ PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 80, 236, 36 }, false,
                          (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 7 });
-        PcUi_ButtonLabel(font, "Next >", (PcUiRect){ 460, 600, 190, 36 }, false,
+        PcUi_ButtonLabel(font, "Next >", (PcUiRect){ PC_BAG_ACTION_LEFT + 244, PC_BAG_ACTION_BOTTOM - 80, 236, 36 }, false,
                          (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 8 });
     }
 }

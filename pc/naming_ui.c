@@ -240,7 +240,10 @@ bool PcNamingUi_Draw(void) {
     // Section 11's numbers, from pc/ui_theme.h: everything stands between the same two edges
     enum { LEFT = PC_UI_KEYBOARD_LEFT, RIGHT = PC_UI_KEYBOARD_RIGHT, GAP = PC_UI_KEYBOARD_GAP };
     const PcUiRect header = { PC_UI_KEYBOARD_LEFT, PC_UI_KEYBOARD_PANEL_TOP, RIGHT - LEFT, PC_UI_KEYBOARD_HEADER };
-    const PcUiRect field = { LEFT, PC_UI_KEYBOARD_FIELD_TOP, RIGHT - LEFT, PC_UI_KEYBOARD_FIELD_HEIGHT };
+    // Naming a Pokémon, its picture has a square of 80 inside the panel and the question and the field start 12
+    // after it (208); naming a person, they have the whole width
+    const float contentLeft = state.param->pkm ? PC_UI_KEYBOARD_PORTRAIT_FIELD_LEFT : LEFT;
+    const PcUiRect field = { contentLeft, PC_UI_KEYBOARD_FIELD_TOP, RIGHT - contentLeft, PC_UI_KEYBOARD_FIELD_HEIGHT };
     const float tabMiddle = PC_UI_KEYBOARD_TAB_TOP + PC_UI_KEYBOARD_TAB_HEIGHT / 2.0f;
     u32 mode = state.param->mode;
     // The header: what is being named 16 in from the panel's edge, how much of it is filled 16 from the other
@@ -253,16 +256,19 @@ bool PcNamingUi_Draw(void) {
     PcUi_RightLabel(font, filled, 900, headerTop, RIGHT, headerTop + 16 * headerScale + 1,
                     state.length == state.maxLength ? PC_UI_ACCENT : PC_UI_WHITE, PC_UI_TEXT_SECTION);
 
-    // The Pokémon being named stands over the panel's corner, clear of everything in it
-    if (state.param->pkm)
-        PcPartyView_DrawIcon(state.param->pkm, LEFT, 8);
+    if (state.param->pkm) {
+        // (116, 128, 80, 80), the picture at its own size and shape on the square's middle, (156, 168)
+        const PcUiRect portrait = { LEFT, PC_UI_KEYBOARD_TAB_TOP, PC_UI_KEYBOARD_PORTRAIT, PC_UI_KEYBOARD_PORTRAIT };
+        PcMenuSkin_Add(PC_MENU_NAMING_KEY, portrait.x, portrait.y, portrait.width, portrait.height, 2 | PC_MENU_SKIN_FRAME);
+        PcPartyView_DrawIcon(state.param->pkm, portrait.x + (portrait.width - 64) / 2, portrait.y + (portrait.height - 64) / 2);
+    }
     // The question shares the tabs' line, at the left
     const u16 *prompt;
     Font *promptFont;
     if (NameEntry_GetNativePrompt(&prompt, &promptFont) && prompt[0] != 0xffff) {
         float scale = PcUi_Style(PC_UI_TEXT_BODY)->scale;
         float top = PcUi_RoleLineTop(font, PC_UI_TEXT_BODY, scale, tabMiddle);
-        PcUi_RoleText(font, prompt, LEFT, top, RIGHT - 5 * (PC_UI_KEYBOARD_TAB_WIDTH + GAP), top + 16 * scale + 1,
+        PcUi_RoleText(font, prompt, contentLeft, top, RIGHT - 5 * (PC_UI_KEYBOARD_TAB_WIDTH + GAP), top + 16 * scale + 1,
                       PC_UI_WHITE, PC_UI_TEXT_BODY);
     }
 
@@ -271,7 +277,7 @@ bool PcNamingUi_Draw(void) {
     u32 length = SDL_min(state.length, SDL_arraysize(name) - 1);
     SDL_memcpy(name, state.text, length * sizeof(u16));
     name[length] = 0xffff;
-    PcMenuSkin_Add(PC_MENU_NAMING_KEY, field.x, field.y, field.width, field.height, 3);
+    PcMenuSkin_Add(PC_MENU_NAMING_KEY, field.x, field.y, field.width, field.height, 3 | PC_MENU_SKIN_FRAME);
     float nameScale = PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale;
     float nameTop = PcUi_RoleLineTop(font, PC_UI_TEXT_CARD_TITLE, nameScale, field.y + field.height / 2);
     float x = field.x + PC_UI_SPACE_MD + PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE);
@@ -354,16 +360,19 @@ bool PcNamingUi_Draw(void) {
         float width = columns <= PC_UI_KEYBOARD_COLUMNS
                           ? PC_UI_KEYBOARD_KEY_WIDTH
                           : SDL_floorf((RIGHT - LEFT - (columns - 1) * GAP) / (float)columns);
-        float height = rows <= PC_UI_KEYBOARD_ROWS
-                           ? PC_UI_KEYBOARD_KEY_HEIGHT
-                           : SDL_floorf((PC_UI_KEYBOARD_GRID_HEIGHT - (rows - 1) * GAP) / (float)rows);
+        // Four rows of 68; five of 52 for a page of more than 44 characters, with the 4 left over shared above and
+        // below; more rows than that share the height in whole pixels
+        float height = rows <= PC_UI_KEYBOARD_ROWS        ? PC_UI_KEYBOARD_KEY_HEIGHT
+                       : rows == PC_UI_KEYBOARD_TALL_ROWS ? PC_UI_KEYBOARD_TALL_KEY_HEIGHT
+                                                          : SDL_floorf((PC_UI_KEYBOARD_GRID_HEIGHT - (rows - 1) * GAP) / (float)rows);
+        float gridTop = PC_UI_KEYBOARD_GRID_TOP + (rows == PC_UI_KEYBOARD_TALL_ROWS ? PC_UI_KEYBOARD_TALL_INSET : 0);
         unsigned at = 0;
         for (unsigned i = 0; i < count; i++) {
             if (i && found[i].row != found[i - 1].row)
                 at = 0;
             u16 text[2] = { found[i].c, 0xffff };
             Key(font, NULL, text,
-                (PcUiRect){ LEFT + at * (width + GAP), PC_UI_KEYBOARD_GRID_TOP + found[i].row * (height + GAP), width, height },
+                (PcUiRect){ LEFT + at * (width + GAP), gridTop + found[i].row * (height + GAP), width, height },
                 0, found[i].y * 32 + found[i].x, PC_UI_TEXT_KEY, row + found[i].row);
             at++;
         }

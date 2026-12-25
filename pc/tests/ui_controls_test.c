@@ -35,6 +35,13 @@ int main(void) {
     CHECK(PC_UI_KEYBOARD_LEFT + PC_UI_KEYBOARD_DELETE_WIDTH + 8 == 436 && 436 + PC_UI_KEYBOARD_SPACE_WIDTH + 8 == 852 &&
           852 + PC_UI_KEYBOARD_OK_WIDTH == PC_UI_KEYBOARD_RIGHT);
     CHECK(PC_UI_KEYBOARD_ACTION_TOP + PC_UI_KEYBOARD_ACTION_HEIGHT + 16 == PC_UI_KEYBOARD_PANEL_TOP + PC_UI_KEYBOARD_PANEL_HEIGHT);
+    // Five rows of 52 with gaps of 8 in the same 296: 4 left over, 2 above and 2 below
+    CHECK(PC_UI_KEYBOARD_TALL_ROWS * PC_UI_KEYBOARD_TALL_KEY_HEIGHT + (PC_UI_KEYBOARD_TALL_ROWS - 1) * PC_UI_KEYBOARD_GAP +
+              2 * PC_UI_KEYBOARD_TALL_INSET == PC_UI_KEYBOARD_GRID_HEIGHT && PC_UI_KEYBOARD_TALL_INSET == 2);
+    // Naming a Pokémon: a square of 80 at (116, 128), its middle at (156, 168), the field (208, 168, 956, 40)
+    CHECK(PC_UI_KEYBOARD_LEFT + PC_UI_KEYBOARD_PORTRAIT / 2 == 156 && PC_UI_KEYBOARD_TAB_TOP + PC_UI_KEYBOARD_PORTRAIT / 2 == 168);
+    CHECK(PC_UI_KEYBOARD_PORTRAIT_FIELD_LEFT == 208 && PC_UI_KEYBOARD_RIGHT - PC_UI_KEYBOARD_PORTRAIT_FIELD_LEFT == 956);
+    CHECK(PC_UI_KEYBOARD_TAB_TOP + PC_UI_KEYBOARD_PORTRAIT == PC_UI_KEYBOARD_FIELD_TOP + PC_UI_KEYBOARD_FIELD_HEIGHT);
     // A panel cut at two corners takes a click on its face and none in the corners cut away
     PcUiShape cut = PcUi_CutShape((PcUiRect){ 100, 100, 200, 60 }, 12);
     CHECK(PcUi_Contains(cut, 200, 130) && PcUi_Contains(cut, 113, 101) && PcUi_Contains(cut, 101, 113));

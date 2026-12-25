@@ -572,7 +572,7 @@ int PcUi_DebugLayout(void) {
     static int level = -1;
     if (level < 0) {
         const char *value = SDL_getenv("POKEBW2_UI_DEBUG_LAYOUT");
-        level = value ? SDL_max(SDL_atoi(value), 1) : 0;
+        level = value ? SDL_max(SDL_atoi(value), 0) : 0;
     }
     return level;
 }
