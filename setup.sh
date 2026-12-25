@@ -14,6 +14,9 @@ git -C "$DEST" fetch origin
 git -C "$DEST" checkout --detach "$COMMIT"
 
 # The host layer replaces the one of that commit; the game sources get line edits, applied to clean copies.
+# (whole: files that commit had and the port no longer does are not left behind)
+rm -rf "$DEST/pc"
+mkdir "$DEST/pc"
 cp -R "$HERE/pc/." "$DEST/pc/"
 while read -r file; do
     git -C "$DEST" checkout -- "$file"
@@ -21,4 +24,6 @@ while read -r file; do
 done < "$HERE/patches/FILES"
 
 echo "Port laid over $DEST. Build the decompilation there first (its README says how), then:"
-echo "  cmake -S $DEST/pc -B $DEST/build/pc -G Ninja && cmake --build $DEST/build/pc"
+echo "  cmake -S $DEST/pc -B $DEST/build/pc -G Ninja -DCMAKE_BUILD_TYPE=Release \\"
+echo "    -DCMAKE_C_FLAGS='-Wno-error=sometimes-uninitialized -Wno-error=tautological-constant-out-of-range-compare' \\"
+echo "    && cmake --build $DEST/build/pc"
