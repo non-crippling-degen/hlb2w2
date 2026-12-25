@@ -19,6 +19,7 @@ void PcUi_Control(PcUiShape shape, PcUiAction action);
 PcUiAction PcUi_PointerAction(PcVideo *video, const SDL_Event *event, const void *owner, unsigned phase);
 PcUiShape PcUi_SkinShape(PcMenuSkinAsset asset, PcUiRect rect);
 void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUiAction action);
+void PcUi_Plate(PcMenuSkinAsset asset, float x, float y, float width, float height, unsigned state);
 void PcUi_TabLabel(Font *font, const char *label, PcUiShape shape, bool selected);
 void PcUi_Tab(Font *font, const char *label, PcUiRect rect, bool selected, PcUiAction action);
 void PcUi_Button(Font *font, const u16 *label, PcUiRect rect, bool selected, PcUiAction action);

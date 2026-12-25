@@ -178,6 +178,29 @@ typedef struct {
 } PcUiTextStyle;
 
 const PcUiTextStyle *PcUi_Style(PcUiTextRole role);
+
+// Each kind of screen has a colour of its own (section 13): the Pokédex crimson, the party deep blue, a summary
+// blue with cyan, the Bag amber, the Trainer Card emerald, mail a warm orange, the PC Box teal with cyan; Save,
+// Settings and everything else take the version's accent. From the accent come the dark fill of what is chosen,
+// the darker ground of a header, and the pale edge of a selection.
+typedef enum {
+    PC_UI_CATEGORY_VERSION,
+    PC_UI_CATEGORY_DEX,
+    PC_UI_CATEGORY_PARTY,
+    PC_UI_CATEGORY_SUMMARY,
+    PC_UI_CATEGORY_BAG,
+    PC_UI_CATEGORY_TRAINER,
+    PC_UI_CATEGORY_MAIL,
+    PC_UI_CATEGORY_BOX,
+    PC_UI_CATEGORY_COUNT
+} PcUiCategory;
+typedef struct {
+    u32 accent, second, deep, dark, pale;
+} PcUiCategoryColors;
+const PcUiCategoryColors *PcUi_CategoryColors(PcUiCategory category);
+// The category of the screen being drawn, which its controls take their selection's colours from
+void PcUi_SetCategory(PcUiCategory category);
+const PcUiCategoryColors *PcUi_Category(void);
 extern const PcUiRect PcUi_HeaderTitleBounds;
 extern const PcUiRect PcUi_HeaderSectionBounds;
 

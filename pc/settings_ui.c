@@ -17,7 +17,7 @@ enum {
     CATEGORY_COUNT
 };
 static const char *const categories[] = {
-    "Game", "Graphics", "Audio", "Keyboard & Mouse", "Controller", "Accessibility"
+    "Game", "Graphics", "Audio", "Keys & Mouse", "Controller", "Accessibility"
 };
 static const char *const gameLabels[] = { "Text speed",    "Battle animations",  "Battle style",       "Save before IR",
                                           "Fast-forward",  "Location bar",       "Ask before quitting" };
@@ -525,15 +525,16 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
     unsigned count = RowCount();
     if (pressed & (PAD_KEY_UP | PAD_KEY_DOWN)) {
         int step = (pressed & PAD_KEY_UP) ? -1 : 1;
+        // The kinds are a row of tabs over the settings: up and down leave it for the settings
         if (ui.sidebar) {
-            ui.category = (ui.category + CATEGORY_COUNT + step) % CATEGORY_COUNT;
-            ui.row = 0;
+            ui.sidebar = false;
+            ui.row = step > 0 ? 0 : count + 2;
         } else
             ui.row = (ui.row + count + 3 + step) % (count + 3);
     }
     if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT)) {
         if (ui.sidebar) {
-            ui.sidebar = false;
+            ui.category = (ui.category + CATEGORY_COUNT + ((pressed & PAD_KEY_LEFT) ? -1 : 1)) % CATEGORY_COUNT;
             ui.row = 0;
         } else if (ui.category == CATEGORY_KEYBOARD && !ui.mousePage && ui.row < count)
             ui.column = (pressed & PAD_KEY_RIGHT) ? 1 : 0;
@@ -718,20 +719,33 @@ bool PcSettingsUi_Draw(void) {
         return false;
     Font *font = state.font;
     PcUi_BeginControls(font, Phase());
-    PcMenuSkin_Add(PC_MENU_HEADER, 0, 0, 1280, 81, 0);
-    PcMenuSkin_Add(PC_MENU_SETTINGS, 0, 81, 1280, 565, 0);
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
-    PcUiFrame_Header(font, "SETTINGS", "OPTIONS");
+    // Section 13: the six kinds of setting are tabs across the content; under them the left column holds the
+    // settings themselves and the right what the one in hand does. The blocks keep their own measures and are
+    // stood inside the columns by the drawing origin. Settings take the version's colour.
+    PcUiMenuFrame frame = PcUiFrame_Panel(font, "SETTINGS", "OPTIONS", ui.message[0] ? ui.message : Dirty() ? "Unsaved changes" : "All changes applied",
+                                          PC_UI_CATEGORY_VERSION, NULL);
+    enum { TAB_HEIGHT = 36 };
+    u32 space = (u32)frame.content.width - (CATEGORY_COUNT - 1) * PC_UI_SPACE_SM, tabWidth = space / CATEGORY_COUNT;
+    float tabX = frame.content.x;
     for (unsigned i = 0; i < CATEGORY_COUNT; i++) {
-        PcUiRect rect = { 24, 112 + i * 70, 248, 60 };
-        if (i == ui.category)
-            PcMenuSkin_Add(PC_MENU_SETTINGS_SELECTION, rect.x, rect.y, rect.width, rect.height, 0);
-        PcUi_Control((PcUiShape){ .rect = rect, .topLeft = 8, .bottomRight = 8 },
-                     (PcUiAction){ PC_UI_ACTION_TAB, i });
-        PcUi_LineLabel(font, categories[i], 86, rect.y + 18, 260, i == ui.category ? PC_UI_WARNING : PC_UI_WHITE,
-                       PC_UI_TEXT_BUTTON);
+        float width = (float)(tabWidth + (i < space % CATEGORY_COUNT ? 1 : 0));
+        PcUi_Tab(font, categories[i], (PcUiRect){ tabX, frame.content.y, width, TAB_HEIGHT }, i == ui.category,
+                 (PcUiAction){ PC_UI_ACTION_TAB, i });
+        // While the keys move among the kinds, the one in view is underlined
+        if (i == ui.category && ui.sidebar)
+            PcUi_Fill(tabX + 8, frame.content.y + TAB_HEIGHT + 2, width - 16, 2, -0.42f, PcUi_Category()->pale, 1);
+        tabX += width + PC_UI_SPACE_SM;
     }
-    PcUi_LineLabel(font, categories[ui.category], 320, 111, 820, PC_UI_INK, PC_UI_TEXT_PANEL_TITLE);
+    const float columnsTop = frame.content.y + TAB_HEIGHT + PC_UI_SPACE_MD;
+    const PcUiRect leftPanel = { frame.left.x, columnsTop, frame.left.width, frame.content.y + frame.content.height - columnsTop };
+    const PcUiRect rightPanel = { frame.right.x, columnsTop, frame.right.width, leftPanel.height };
+    PcUiFrame_SubPanel(leftPanel);
+    PcUiFrame_SubPanel(rightPanel);
+    // The settings' block was laid out from x = 312 and y = 160; it starts 16 inside the left panel
+    const float mainX = leftPanel.x + (leftPanel.width - 510) / 2 - 312, mainY = leftPanel.y + PC_UI_SPACE_SM - 160;
+    // What stands beside it was laid out from x = 876; it is centred in the right panel
+    const float sideX = rightPanel.x + (rightPanel.width - 369) / 2 - 876, sideY = mainY;
+    PcUi_Origin(mainX, mainY);
     if (ui.category != CATEGORY_KEYBOARD && ui.category != CATEGORY_CONTROLLER)
         PcUi_LineLabel(font, ui.category == CATEGORY_GRAPHICS ? "DISPLAY" : "PREFERENCES", 325, 176, 800, PC_UI_WHITE,
                        PC_UI_TEXT_BUTTON);
@@ -761,7 +775,7 @@ bool PcSettingsUi_Draw(void) {
     for (unsigned i = 0; i < RowCount(); i++) {
         if (bindings) {
             PcUiRect rect = { 312, 245 + i * 51, 510, 46 };
-            PcMenuSkin_Add(PC_MENU_LIGHT_ROW, rect.x, rect.y, rect.width, rect.height, !ui.sidebar && ui.row == i);
+            PcUi_Plate(PC_MENU_LIGHT_ROW, rect.x, rect.y, rect.width, rect.height, !ui.sidebar && ui.row == i);
             PcUi_LineLabel(font, Label(i), 328, rect.y + 12, 528, PC_UI_INK, PC_UI_TEXT_LABEL);
             for (unsigned column = 0; column < (controller ? 1 : 2); column++) {
                 unsigned slot = i + ui.page * 6 + column * PC_SETTINGS_KEYS;
@@ -776,29 +790,29 @@ bool PcSettingsUi_Draw(void) {
         bool graphics = ui.category == CATEGORY_GRAPHICS;
         if (graphics && i == 4) {
             // The band of the panel's first heading, drawn behind the text as that one is.
-            PcUi_Quad(298, 376, 528, 30, -0.59f, 0x24 / 255.0f, 0x43 / 255.0f, 0x4b / 255.0f, PcUi_FontTexture(), 255,
-                      255, 1, 1);
-            PcUi_LineLabel(font, "IMAGE QUALITY", 325, 383, 800, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
+            PcUi_Fill(312, 363, 510, 30, -0.38f, PcUi_Category()->dark, 1);
+            PcUi_LineLabel(font, "IMAGE QUALITY", 325, 370, 800, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
         }
         // Seven rows fill the panel at the closer spacing
         bool close = graphics || RowCount() > 6;
         // Nine rows of graphics: four of the display, then five of the picture, closer still
-        PcUiRect rect = { 312, graphics ? 211 + i * 40 + (i >= 4 ? 40 : 0) : 211 + i * (close ? 57 : 59), 510,
-                          graphics ? 36 : close ? 44 : 50 };
+        PcUiRect rect = { 312, graphics ? 211 + i * 38 + (i >= 4 ? 38 : 0) : 211 + i * (close ? 57 : 59), 510,
+                          graphics ? 34 : close ? 44 : 50 };
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, rect, !ui.sidebar && ui.row == i, (PcUiAction){ PC_UI_ACTION_ROW, i });
         bool unavailable = host.open && GameRow(i);
-        float inset = graphics ? 4 : 0;
-        PcUi_LineLabel(font, Label(i), rect.x + 16, rect.y + 14 - inset, 592, unavailable ? PC_UI_DISABLED : PC_UI_INK,
+        PcUi_RoleLabel(font, Label(i), rect.x + 16, rect.y + SDL_floorf((rect.height - 22) / 2), 592, rect.y + rect.height, unavailable ? PC_UI_DISABLED : PC_UI_INK,
                        PC_UI_TEXT_LABEL);
-        PcMenuSkin_Add(PC_MENU_BUTTON, 610, rect.y + 7 - inset, 204, graphics ? 30 : 36, 0);
+        const PcUiRect plate = { 610, rect.y + (rect.height - (graphics ? 28 : 36)) / 2, 204, graphics ? 28 : 36 };
+        PcUi_Plate(PC_MENU_BUTTON, plate.x, plate.y, plate.width, plate.height, 0);
         char value[64];
         Value(i, value, sizeof(value));
-        PcUi_LineCenteredLabel(font, unavailable ? "In game" : value, 618, rect.y + 15 - 1.75f * inset, 800,
-                               unavailable ? PC_UI_DISABLED : PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        PcUi_BoxLabel(font, unavailable ? "In game" : value, plate, PC_UI_SPACE_SM, unavailable ? PC_UI_DISABLED : PC_UI_WHITE,
+                      PC_UI_TEXT_LABEL);
     }
     if (bindings)
         PcUi_CenteredButtonLabel(font, ui.page ? "Previous bindings" : "More bindings", (PcUiRect){ 550, 576, 272, 40 },
                                  false, true, (PcUiAction){ PC_UI_ACTION_CUSTOM, 3 });
+    PcUi_Origin(sideX, sideY);
     if (bindings) {
         unsigned slot = SDL_min(ui.row, 5) + ui.page * 6 + ui.column * PC_SETTINGS_KEYS;
         if (controller)
@@ -806,13 +820,13 @@ bool PcSettingsUi_Draw(void) {
         const char *label = ui.conflict >= 0
                                 ? (controller ? PcSettings_ButtonName(ui.candidate) : SDL_GetScancodeName(ui.candidate))
                                 : BindingName(slot);
-        PcMenuSkin_Add(PC_MENU_BUTTON, 938, 190, 248, 100, ui.binding >= 0);
+        PcUi_Plate(PC_MENU_BUTTON, 938, 190, 248, 100, ui.binding >= 0);
         PcUi_LineCenteredLabel(font, label, 950, 220, 1170, ui.binding >= 0 ? PC_UI_INK : PC_UI_WHITE,
                                PC_UI_TEXT_HERO_VALUE);
     }
     if (controller && !bindings) {
         SDL_Gamepad *pad = PcSettings_Controller();
-        PcMenuSkin_Add(PC_MENU_BUTTON, 876, 163, 369, 140, 0);
+        PcUi_Plate(PC_MENU_BUTTON, 876, 163, 369, 140, 0);
         PcUi_LineCenteredLabel(font, pad ? SDL_GetGamepadName(pad) : "NO CONTROLLER CONNECTED", 890, 177, 1235,
                                PC_UI_WHITE, PC_UI_TEXT_LABEL);
         char axes[80];
@@ -851,11 +865,7 @@ bool PcSettingsUi_Draw(void) {
             PcUi_CenteredButtonLabel(font, "Cancel", (PcUiRect){ 1065, 585, 170, 32 }, false, true,
                                      (PcUiAction){ PC_UI_ACTION_CUSTOM, 7 });
     }
-    PcUi_LineLabel(font,
-                   ui.message[0] ? ui.message
-                   : Dirty()     ? "Unsaved changes"
-                                 : "All changes applied",
-                   306, 621, 1238, PC_UI_INK, PC_UI_TEXT_CAPTION);
+    PcUi_Origin(0, 0);
     const char *buttons[] = { "Apply", "Revert", "Restore defaults" };
     // The screen's own actions: compact buttons, 36 high and 8 apart, at y = 650 between the panel (to 648) and the
     // footer's strip (688), the group centred on the screen. The hints stay on the strip.

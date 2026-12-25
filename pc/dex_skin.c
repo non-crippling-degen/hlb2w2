@@ -1,3 +1,4 @@
+#include "ui_draw.h"
 #include "ui_theme.h"
 #include "ui_space.h"
 #include "dex_skin.h"
@@ -422,8 +423,8 @@ void PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float 
     if ((unsigned)asset >= PC_MENU_SKIN_COUNT || width <= 0 || height <= 0 ||
         PcGx.menu_layer_count >= SDL_arraysize(PcGx.menu_layers))
         return;
-    PcGx.menu_layers[PcGx.menu_layer_count++] =
-        (PcMenuSkinLayer){ asset, x, y, width, height, state, (Uint8)PcUiSpace_Current() };
+    PcGx.menu_layers[PcGx.menu_layer_count++] = (PcMenuSkinLayer){ asset, x + PcUi_OriginX(), y + PcUi_OriginY(), width,
+                                                                   height, state, (Uint8)PcUiSpace_Current() };
 }
 
 void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space) {

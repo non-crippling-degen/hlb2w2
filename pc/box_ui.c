@@ -17,12 +17,15 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
+#include "ui_space.h"
 #include "ui_theme.h"
 #include "ui_widgets.h"
 
 // The PC Box keeps the game's own tray, party and menus, which the keys drive as they did the lower screen. The port
 // frames them and draws what the upper screen showed, the Pokémon under the cursor, beside them.
-const PcViewport PcBoxUi_Scene = { 8, 25, 224, 168 };
+// It stands in the left column of the standard's panel (pc/UI_DESIGN.md, section 13), under the bar that names the
+// box: on the 384 by 216 canvas, which is the panel's (66.7, 146.7, 620, 466.7).
+const PcViewport PcBoxUi_Scene = { 20, 44, 186, 140 };
 
 static MsgData *itemNames, *abilityNames, *natureNames, *moveNames;
 static StrBuf *boxName;
@@ -85,10 +88,10 @@ static void TrayFrame(void) {
     BoxFill(0, NAME_TOP, LEFT, TRAY_BOTTOM, depth, PC_UI_PANEL, 1);
     BoxFill(RIGHT, NAME_TOP, 256, TRAY_BOTTOM, depth, PC_UI_PANEL, 1);
     // A line of the accent round the tray, and a quieter one round the name
-    BoxFill(LEFT, TRAY_TOP, RIGHT, TRAY_TOP + 1, -0.41f, PC_UI_ACCENT, 1);
-    BoxFill(LEFT, TRAY_BOTTOM - 1, RIGHT, TRAY_BOTTOM, -0.41f, PC_UI_ACCENT, 1);
-    BoxFill(LEFT, TRAY_TOP, LEFT + 1, TRAY_BOTTOM, -0.41f, PC_UI_ACCENT, 1);
-    BoxFill(RIGHT - 1, TRAY_TOP, RIGHT, TRAY_BOTTOM, -0.41f, PC_UI_ACCENT, 1);
+    BoxFill(LEFT, TRAY_TOP, RIGHT, TRAY_TOP + 1, -0.41f, PcUi_Category()->accent, 1);
+    BoxFill(LEFT, TRAY_BOTTOM - 1, RIGHT, TRAY_BOTTOM, -0.41f, PcUi_Category()->accent, 1);
+    BoxFill(LEFT, TRAY_TOP, LEFT + 1, TRAY_BOTTOM, -0.41f, PcUi_Category()->accent, 1);
+    BoxFill(RIGHT - 1, TRAY_TOP, RIGHT, TRAY_BOTTOM, -0.41f, PcUi_Category()->accent, 1);
     BoxFill(LEFT, NAME_TOP, RIGHT, NAME_TOP + 1, -0.41f, PC_UI_PANEL_LINE, 1);
     BoxFill(LEFT, NAME_BOTTOM - 1, RIGHT, NAME_BOTTOM, -0.41f, PC_UI_PANEL_LINE, 1);
     // Each place is where the game puts its Pokémon and takes its touch: 24 pixels square from (12, 40)
@@ -129,7 +132,7 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
     float x = state->partyX * 8.0f, y = state->partyY * 8.0f;
     // The game keeps the frame between columns 2 and 21: at column 0 it has not been put anywhere yet
     if (state->partyX >= 2 && y < 192 && x < 256) {
-        BoxPanel(x, y, x + 88, y + 120, PC_UI_PANEL, PC_UI_ACCENT, -0.46f);
+        BoxPanel(x, y, x + 88, y + 120, PC_UI_PANEL, PcUi_Category()->accent, -0.46f);
         for (unsigned i = 0; i < 6; i++) {
             float left = x + places[i][0] - 16, top = y + places[i][1] - 13;
             if (top + 26 <= 192 && left + 32 <= 256)
@@ -139,7 +142,7 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
     for (unsigned i = 0; i < state->menuCount && state->menuX < 32; i++) {
         float top = (2 + 3 * (6 - state->menuCount + i)) * 8.0f;
         x = state->menuX * 8.0f;
-        BoxPanel(x, top + 1, x + 88, top + 23, PC_UI_PANEL_RAISED, state->menuArrow[i] ? PC_UI_PANEL_LINE : PC_UI_ACCENT,
+        BoxPanel(x, top + 1, x + 88, top + 23, PC_UI_PANEL_RAISED, state->menuArrow[i] ? PC_UI_PANEL_LINE : PcUi_Category()->accent,
                  -0.46f);
         BoxText(font, state->msgData, state->menuMsg[i], x, top, x + 88, top + 24);
     }
@@ -147,7 +150,7 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
         u32 id = state->buttons & BOX2_NATIVE_BUTTON_BOX_LIST ? BtlPokeparamBoxMainSaveInit_Text_BoxList
                : state->mode == BOX2_MODE_BATTLE_BOX          ? BtlPokeparamBoxMainSaveInit_Text_BattleBox
                                                               : BtlPokeparamBoxMainSaveInit_Text_Party;
-        BoxPanel(0, 169, 96, 191, PC_UI_PANEL_RAISED, PC_UI_ACCENT, -0.46f);
+        BoxPanel(0, 169, 96, 191, PC_UI_PANEL_RAISED, PcUi_Category()->accent, -0.46f);
         BoxText(font, state->msgData, id, 0, 168, 96, 192);
     }
     if (state->message) {
@@ -163,8 +166,8 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
         for (u32 i = 0; i < answers.count; i++) {
             float top = (18 - 3 * (answers.count - i)) * 8.0f;
             bool chosen = i == answers.cursor;
-            BoxPanel(192, top + 1, 256, top + 23, chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
-                     chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, -0.48f);
+            BoxPanel(192, top + 1, 256, top + 23, chosen ? PcUi_Category()->deep : PC_UI_PANEL_RAISED,
+                     chosen ? PcUi_Category()->pale : PC_UI_PANEL_LINE, -0.48f);
             PcUi_BoxText(font, answers.labels[i],
                          (PcUiRect){ BoxX(192), BoxY(top), BoxX(256) - BoxX(192), BoxY(top + 24) - BoxY(top) }, 0, PC_UI_WHITE,
                          PC_UI_TEXT_BUTTON);
@@ -174,35 +177,38 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
 
 // Which box, of how many, what it is called and how full it is, with arrows to the boxes beside it
 static void BoxBar(Font *font, const Box2NativeState *state) {
-    static const char *const modes[] = { "DEPOSIT", "WITHDRAW", "MOVE POKéMON", "MOVE ITEMS", "BATTLE BOX", "DREAM WORLD" };
     char text[48];
     if (!boxName)
         boxName = GFL_StrBufCreate(24, HEAPID_SYSTEM);
     loadBoxNameToStrbuf(state->boxes, state->tray, boxName);
-    const float y = 656;
+    // The bar over the tray: the left column's width, 36 high
+    const PcUiRect bar = { PC_UI_MENU_PANEL_LEFT + PC_UI_MENU_PADDING, PC_UI_MENU_PANEL_TOP + PC_UI_MENU_HEADER + 2 + PC_UI_SPACE_MD,
+                           PC_UI_MENU_LEFT_WIDTH, 36 };
+    const float y = bar.y;
     for (int side = 0; side < 2; side++) {
-        PcUiRect rect = { side ? 500.0f : 28.0f, y, 44, 40 };
-        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 8, PC_UI_PANEL_RAISED, 1, PC_UI_ACCENT, 2, -0.40f);
-        PcUi_Control(PcUi_CutShape(rect, 8), (PcUiAction){ PC_UI_ACTION_CUSTOM, side });
+        PcUiRect rect = { side ? bar.x + bar.width - 44 : bar.x, y, 44, bar.height };
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PC_UI_PANEL_RAISED, 1, PcUi_Category()->accent, 2, -0.40f);
+        PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_CUSTOM, side });
         // A pointer cut in steps, to the left or to the right
         for (unsigned i = 0; i < 4; i++) {
             float x = side ? rect.x + 15 + i * 4 : rect.x + 27 - i * 4;
-            PcUi_Fill(x, rect.y + 8 + i * 3, 4, 24 - i * 6, -0.43f, PC_UI_WHITE, 1);
+            PcUi_Fill(x, rect.y + 6 + i * 3, 4, 24 - i * 6, -0.43f, PC_UI_WHITE, 1);
         }
     }
-    PcUi_CutPanel(80, y, 412, 40, 8, PC_UI_PANEL, 1, PC_UI_PANEL_LINE, 2, -0.40f);
+    const float left = bar.x + 44 + PC_UI_SPACE_SM, right = bar.x + bar.width - 44 - PC_UI_SPACE_SM;
+    PcUi_CutPanel(left, y, right - left, bar.height, 6, PC_UI_PANEL_RAISED, 1, PC_UI_PANEL_LINE, 1, -0.40f);
     SDL_snprintf(text, sizeof(text), "%u / %u", state->tray + 1, state->trayMax);
-    PcUi_LineLabel(font, text, 96, y + 11, 180, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-    PcUi_LineText(font, GFL_StrBufGetStringPtr(boxName), 184, y + 8, 400, PC_UI_WHITE, PC_UI_TEXT_BODY);
+    PcUi_LineLabel(font, text, left + 16, y + 9, left + 100, PcUi_Category()->accent, PC_UI_TEXT_LABEL);
+    PcUi_LineText(font, GFL_StrBufGetStringPtr(boxName), left + 104, y + 6, right - 90, PC_UI_WHITE, PC_UI_TEXT_BODY);
     SDL_snprintf(text, sizeof(text), "%u/30", (unsigned)howManyPokesInGeneralAreInBox(state->boxes, state->tray));
-    PcUi_RightLabel(font, text, 400, y + 11, 480, y + 40, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    if (state->mode < SDL_arraysize(modes))
-        PcUi_LineLabel(font, modes[state->mode], 560, y + 11, 780, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+    PcUi_RightLabel(font, text, right - 90, y + 9, right - 12, y + bar.height, PC_UI_MUTED, PC_UI_TEXT_LABEL);
 }
 
 bool PcBoxUi_IsActive(void) {
     return GCTX_ProcMgrCurrentFunctions() == &BOX2_PROC_FUNCTIONS;
 }
+
+static const char *const modes[] = { "DEPOSIT", "WITHDRAW", "MOVE POKÉMON", "MOVE ITEMS", "BATTLE BOX", "DREAM WORLD" };
 
 static void Name(Font *font, MsgData *names, u32 index, const char *label, float y) {
     u16 text[64];
@@ -230,13 +236,19 @@ bool PcBoxUi_Draw(void) {
         natureNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_NATURES, HEAPID_SYSTEM);
         moveNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_MOVE_NAMES, HEAPID_SYSTEM);
     }
-    PcMenuSkin_Add(PC_MENU_HEADER, 0, 0, PC_UI_WIDTH, PC_UI_HEADER_HEIGHT, 0);
-    PcUiFrame_Header(font, "PC BOX", "STORAGE");
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
-    PcUi_BeginControls(&owner, OWNER_BOX);
-    TrayFrame();
+    // Section 13: the tray, with the bar that names its box, is the left column; the Pokémon under the cursor is
+    // the right. The PC Box is teal.
     Box2NativeState state;
-    if (Box2Main_GetNativeState(&state)) {
+    bool known = Box2Main_GetNativeState(&state);
+    PcUiMenuFrame frame = PcUiFrame_Panel(font, "PC BOX", known && state.mode < SDL_arraysize(modes) ? modes[state.mode] : "STORAGE",
+                                          NULL, PC_UI_CATEGORY_BOX, NULL);
+    PcUi_BeginControls(&owner, OWNER_BOX);
+    // The game keeps a few of its marks above its screen; nothing of them is to show over the canvas there
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    PcUi_Fill(bounds[0], bounds[1], bounds[2] - bounds[0], frame.panel.y - bounds[1], -0.48f, PC_UI_CANVAS, 1);
+    TrayFrame();
+    if (known) {
         BoxWindows(font, &state);
         BoxBar(font, &state);
     }
@@ -245,12 +257,12 @@ bool PcBoxUi_Draw(void) {
     hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
     PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
 
-    // Behind the text and the Pokémon, which a solid would cover
-    PcUi_Quad(790, 89, 466, 549, -0.40f, 0.29f, 0.33f, 0.38f, PcUi_FontTexture(), 255, 255, 1, 1);
-    PcUi_Quad(793, 92, 460, 543, -0.41f, 0.08f, 0.10f, 0.13f, PcUi_FontTexture(), 255, 255, 1, 1);
-    PcUi_Quad(793, 92, 460, 4, -0.42f, 0.21f, 0.78f, 0.93f, PcUi_FontTexture(), 255, 255, 1, 1);
+    PcUiFrame_SubPanel(frame.right);
+    // The block was laid out in (790, 89, 466, 549); it stands in the middle of the right column
+    PcUi_Origin(frame.right.x + (frame.right.width - 466) / 2 - 790, frame.right.y - 89 + 4);
     if (!has) {
         PcUi_RoleCenteredLabel(font, "No Pokémon selected", 800, 340, 1246, 380, PC_UI_MUTED, PC_UI_TEXT_BODY);
+        PcUi_Origin(0, 0);
         return true;
     }
     const Box2PokeInfo *info = &shown.info;
@@ -264,8 +276,10 @@ bool PcBoxUi_Draw(void) {
     }
     // The upper screen's large picture is not drawn here, so the Pokémon's icon stands in for it
     PcUi_PokemonIcon((PartyPkm *)info->pkm, 0, 927, 168, 192);
-    if (info->egg)
+    if (info->egg) {
+        PcUi_Origin(0, 0);
         return true;
+    }
     bool two = info->type2 != info->type1;
     PcUi_TypeBadge(info->type1, 0, 6, two ? 925 : 975, 384, 96, 26);
     if (two)
@@ -284,5 +298,6 @@ bool PcBoxUi_Draw(void) {
         PcUi_LineText(font, move, 814 + (i & 1) * 216, 542 + (i >> 1) * 38, 1016 + (i & 1) * 216, PC_UI_WHITE,
                       PC_UI_TEXT_BODY);
     }
+    PcUi_Origin(0, 0);
     return true;
 }

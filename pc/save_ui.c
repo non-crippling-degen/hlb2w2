@@ -65,66 +65,76 @@ static void LoadDetails(ReportNativeState *state) {
     seenCount = hasDex ? countSeenDexPokes(GameData_GetPokedex(game), HEAPID_USER) : 0;
 }
 
-static void Sidebar(GameData *game) {
+// The right column: whose adventure it is, when, where, and the party
+static void Sidebar(GameData *game, PcUiRect r) {
     char text[64];
     RTCDate date;
     RTCTime time;
     RTC_GetCachedDateTime(&date, &time);
-    PcUi_RoleCenteredText(font, GetPlayerName(GetGameDataPlayerInfo(game)), 54, 150, 368, 194, PC_UI_DEFAULT_COLOR,
-                          PC_UI_TEXT_HERO_VALUE);
-    PcUi_LineCenteredLabel(font, "YOUR ADVENTURE", 54, 195, 368, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
+    const float left = r.x + PC_UI_SPACE_LG, right = r.x + r.width - PC_UI_SPACE_LG;
+    PcUiFrame_SubPanel(r);
+    PcUi_BoxText(font, GetPlayerName(GetGameDataPlayerInfo(game)), (PcUiRect){ r.x, r.y + 14, r.width, 46 }, PC_UI_SPACE_LG,
+                 PC_UI_DEFAULT_COLOR, PC_UI_TEXT_HERO_VALUE);
+    PcUi_LineCenteredLabel(font, "YOUR ADVENTURE", left, r.y + 64, right, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
     SDL_snprintf(text, sizeof(text), "%04u-%02u-%02u  %02u:%02u", date.year + 2000, date.month, date.day, time.hour,
                  time.minute);
-    PcUi_LineCenteredLabel(font, text, 54, 234, 368, PC_UI_WHITE, PC_UI_TEXT_STAT_LABEL);
-    PcUi_LineLabel(font, "CURRENT LOCATION", 58, 280, 367, PC_UI_CYAN, PC_UI_TEXT_STAT_LABEL);
-    PcUi_RoleParagraph(font, location, 58, 312, 367, 375, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-    PcUi_LineLabel(font, "POKÉMON PARTY", 58, 393, 367, PC_UI_CYAN, PC_UI_TEXT_STAT_LABEL);
+    PcUi_LineCenteredLabel(font, text, left, r.y + 96, right, PC_UI_WHITE, PC_UI_TEXT_STAT_LABEL);
+    PcUi_Fill(left, r.y + 130, right - left, 2, -0.38f, PC_UI_DIVIDER, 1);
+    PcUi_LineLabel(font, "CURRENT LOCATION", left, r.y + 142, right, PcUi_Category()->accent, PC_UI_TEXT_STAT_LABEL);
+    PcUi_RoleParagraph(font, location, left, r.y + 170, right, r.y + 226, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+    PcUi_LineLabel(font, "POKÉMON PARTY", left, r.y + 236, right, PcUi_Category()->accent, PC_UI_TEXT_STAT_LABEL);
+    // Six equal places, three to a row, with gutters of 8
     PokeParty *party = GameData_GetParty(game);
+    const float cellWidth = SDL_floorf((right - left - 2 * PC_UI_SPACE_SM) / 3), cellHeight = 120;
     for (int i = 0; i < PARTY_SIZE; i++) {
-        float x = 58 + (i % 3) * 104, y = 421 + (i / 3) * 100;
-        if (i < PokeParty_GetPkmCount(party)) {
+        PcUiRect cell = { left + (i % 3) * (cellWidth + PC_UI_SPACE_SM), r.y + 266 + (i / 3) * (cellHeight + PC_UI_SPACE_SM),
+                          cellWidth, cellHeight };
+        bool filled = i < PokeParty_GetPkmCount(party);
+        PcUi_CutPanel(cell.x, cell.y, cell.width, cell.height, 6, PC_UI_PANEL, 1, filled ? PC_UI_PANEL_LINE : PC_UI_DIVIDER, 1,
+                      -0.37f);
+        if (filled) {
             PartyPkm *pkm = PokeParty_GetPkm(party, i);
-            PcUi_PokemonIcon(pkm, i, x + 13, y, 64);
+            PcUi_PokemonIcon(pkm, i, cell.x + (cell.width - 64) / 2, cell.y + 10, 64);
             if (PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL))
                 SDL_strlcpy(text, "Egg", sizeof(text));
             else
                 SDL_snprintf(text, sizeof(text), "Lv. %u", PokeParty_GetParam(pkm, PKM_PARAM_LEVEL, NULL));
-            PcUi_LineCenteredLabel(font, text, x, y + 66, x + 90, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
+            PcUi_BoxLabel(font, text, (PcUiRect){ cell.x, cell.y + 82, cell.width, 28 }, 4, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
         } else {
-            PcUi_LineCenteredLabel(font, "—", x, y + 28, x + 90, PC_UI_DISABLED, PC_UI_TEXT_STAT_VALUE);
+            PcUi_BoxLabel(font, "—", cell, 0, PC_UI_DISABLED, PC_UI_TEXT_STAT_VALUE);
         }
     }
 }
 
-static void Summary(GameData *game, bool saved) {
+// The left column's upper panel: how far the adventure has come
+static void Summary(GameData *game, bool saved, PcUiRect r) {
     char text[64];
-    PcUi_LineLabel(font, "PROGRESS SUMMARY", 453, 177, 1200, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
+    const float left = r.x + PC_UI_SPACE_LG, half = SDL_floorf((r.width - 2 * PC_UI_SPACE_LG - PC_UI_SPACE_LG) / 2);
+    const float second = left + half + PC_UI_SPACE_LG, right = r.x + r.width - PC_UI_SPACE_LG;
+    PcUiFrame_SubPanel(r);
+    PcUi_LineLabel(font, "PROGRESS SUMMARY", left, r.y + 14, right, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
     PlayTime *time = GameData_GetPlayTime(game);
     SDL_snprintf(text, sizeof(text), "%u:%02u", PlayTime_GetHours(time), PlayTime_GetMinutes(time));
-    PcUi_StatCard(font, "PLAY TIME", text, (PcUiRect){ 464, 222, 338, 68 });
+    PcUi_StatCard(font, "PLAY TIME", text, (PcUiRect){ left, r.y + 62, half, 68 });
     SDL_snprintf(text, sizeof(text), "%u / 8", getBadgeCount(getTrainerCardDataBlkAddress(game)));
-    PcUi_StatCard(font, "GYM BADGES", text, (PcUiRect){ 858, 222, 362, 68 });
+    PcUi_StatCard(font, "GYM BADGES", text, (PcUiRect){ second, r.y + 62, half, 68 });
     if (hasDex)
         SDL_snprintf(text, sizeof(text), "%u", seenCount);
     else
         SDL_strlcpy(text, "—", sizeof(text));
-    PcUi_StatCard(font, "POKÉDEX SEEN", text, (PcUiRect){ 464, 314, 338, 68 });
-    PcUi_LineLabel(font, "LAST SAVED", 858, 314, 1220, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
+    PcUi_StatCard(font, "POKÉDEX SEEN", text, (PcUiRect){ left, r.y + 150, half, 68 });
+    PcUi_LineLabel(font, "LAST SAVED", second, r.y + 150, right, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
     PlayTime *stamp = saved ? SaveControl_GetPlayTime(GameData_GetSaveControl(game)) : &lastSaved;
     if (hasLastSave || saved) {
         SDL_snprintf(text, sizeof(text), "%04u-%02u-%02u", PlayTime_GetLastSavedYear(stamp) + 2000,
                      PlayTime_GetLastSavedMonth(stamp), PlayTime_GetLastSavedDay(stamp));
-        PcUi_LineLabel(font, text, 858, 341, 1220, PC_UI_INK, PC_UI_TEXT_VALUE);
+        PcUi_LineLabel(font, text, second, r.y + 176, right, PC_UI_INK, PC_UI_TEXT_VALUE);
         SDL_snprintf(text, sizeof(text), "%02u:%02u", PlayTime_GetLastSavedHour(stamp),
                      PlayTime_GetLastSavedMinute(stamp));
-        PcUi_LineLabel(font, text, 858, 374, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_STAT_LABEL);
+        PcUi_LineLabel(font, text, second, r.y + 208, right, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_STAT_LABEL);
     } else {
-        PcUi_LineLabel(font, "Not saved yet", 858, 345, 1220, PC_UI_INK, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "Not saved yet", second, r.y + 180, right, PC_UI_INK, PC_UI_TEXT_BODY);
     }
-}
-
-static void Button(const char *text, float x, float width, bool selected, bool enabled, PcUiAction action) {
-    PcUi_CenteredButtonLabel(font, text, (PcUiRect){ x, 579, width, 36 }, selected, enabled, action);
 }
 
 bool PcSaveUi_Draw(void) {
@@ -146,48 +156,60 @@ bool PcSaveUi_Draw(void) {
         SDL_strlcpy(PcGx.error, "Unable to load the bundled save-screen font", sizeof(PcGx.error));
         return true;
     }
-    PcMenuSkin_Add(PC_MENU_HEADER, 0, 0, PC_UI_WIDTH, PC_UI_HEADER_HEIGHT, 0);
-    PcMenuSkin_Add(PC_MENU_SAVE, 0, PC_UI_HEADER_HEIGHT, PC_UI_WIDTH, PC_UI_BODY_HEIGHT, 0);
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
-    PcUiFrame_Header(font, "SAVE", "ADVENTURE");
-    PcUi_LineLabel(font, "SAVE YOUR PROGRESS", 443, 111, 1220, PC_UI_CYAN, PC_UI_TEXT_SECTION);
+    // Section 13: in the left column the adventure's progress and, under it, the question and its answers; in the
+    // right, whose adventure it is. Save takes the version's colour.
+    PcUiMenuFrame frame = PcUiFrame_Panel(font, "SAVE", "ADVENTURE", NULL, PC_UI_CATEGORY_VERSION, NULL);
     bool writing = state.phase == REPORT_NATIVE_WRITING;
     bool saved = state.phase == REPORT_NATIVE_SAVED;
     GameData *game = GSYS_GetGameData(state.gameSystem);
-    Sidebar(game);
-    Summary(game, saved);
+    const PcUiRect summary = { frame.left.x, frame.left.y, frame.left.width, 250 };
+    const PcUiRect action = { frame.left.x, summary.y + summary.height + PC_UI_SPACE_SM, frame.left.width,
+                              frame.left.height - summary.height - PC_UI_SPACE_SM };
+    Sidebar(game, frame.right);
+    Summary(game, saved, summary);
+    PcUiFrame_SubPanel(action);
+    const float left = action.x + PC_UI_SPACE_LG, right = action.x + action.width - PC_UI_SPACE_LG;
     const char *heading = state.phase == REPORT_NATIVE_OPENING   ? "GETTING READY"
                           : state.phase == REPORT_NATIVE_CONFIRM ? "READY TO SAVE"
                           : writing                              ? "SAVING YOUR ADVENTURE"
                           : saved                                ? "GAME SAVED"
                           : state.phase == REPORT_NATIVE_BLOCKED ? "SAVE UNAVAILABLE"
                                                                  : "COULDN'T SAVE";
-    u32 color = state.phase == REPORT_NATIVE_ERROR || state.phase == REPORT_NATIVE_BLOCKED ? PC_UI_DANGER : PC_UI_CYAN;
-    PcUi_LineLabel(font, heading, 465, 455, 1218, color, PC_UI_TEXT_BODY);
+    u32 color = state.phase == REPORT_NATIVE_ERROR || state.phase == REPORT_NATIVE_BLOCKED ? PC_UI_DANGER
+                                                                                             : PcUi_Category()->accent;
+    PcUi_LineLabel(font, heading, left, action.y + 14, right, color, PC_UI_TEXT_SECTION);
+    const float buttonTop = action.y + action.height - PC_UI_SPACE_LG - 36;
+    const float buttonWidth = SDL_floorf((right - left - PC_UI_SPACE_SM) / 2);
     if (writing) {
-        PcUi_LineLabel(font, "Please wait until saving is complete.", 465, 502, 1218, PC_UI_DEFAULT_COLOR,
+        PcUi_LineLabel(font, "Please wait until saving is complete.", left, action.y + 62, right, PC_UI_DEFAULT_COLOR,
                        PC_UI_TEXT_BODY);
+        // Ten marks of the writing's progress, the same size and gap, lit as it goes
         u32 progress = Report_GetNativeProgress();
+        const float markWidth = SDL_floorf((right - left - 9 * PC_UI_SPACE_SM) / 10);
         for (u32 i = 0; i < 10; i++)
-            PcMenuSkin_Add(PC_MENU_SAVE_PROGRESS, 465 + i * 75, 580, 64, 14, i < progress);
+            PcUi_CutPanel(left + i * (markWidth + PC_UI_SPACE_SM), buttonTop + 10, markWidth, 16, 4,
+                          i < progress ? PcUi_Category()->accent : PC_UI_PANEL, 1, i < progress ? PcUi_Category()->pale : PC_UI_DIVIDER,
+                          1, -0.40f);
     } else {
         if (state.phase == REPORT_NATIVE_BLOCKED) {
-            PcUi_LineLabel(font, "A saved adventure already exists.", 465, 497, 1218, PC_UI_DEFAULT_COLOR,
+            PcUi_LineLabel(font, "A saved adventure already exists.", left, action.y + 62, right, PC_UI_DEFAULT_COLOR,
                            PC_UI_TEXT_BODY);
-            PcUi_LineLabel(font, "This new game cannot overwrite it.", 465, 530, 1218, PC_UI_DEFAULT_COLOR,
+            PcUi_LineLabel(font, "This new game cannot overwrite it.", left, action.y + 94, right, PC_UI_DEFAULT_COLOR,
                            PC_UI_TEXT_BODY);
         } else {
-            PcUi_RoleParagraph(font, state.message, 465, 497, 1218, 560, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_RoleParagraph(font, state.message, left, action.y + 62, right, buttonTop - PC_UI_SPACE_MD, PC_UI_DEFAULT_COLOR,
+                               PC_UI_TEXT_BODY);
         }
         if (state.phase == REPORT_NATIVE_CONFIRM) {
             AppTaskMenuNativeState menu;
             bool available = AppTaskMenu_GetNativeState(state.menu, &menu);
-            Button("SAVE GAME", 462, 355, available && menu.cursor == 0, available && menu.ready,
-                   (PcUiAction){ PC_UI_ACTION_MENU, 0 });
-            Button("CANCEL", 850, 368, available && menu.cursor == 1, available && menu.ready,
-                   (PcUiAction){ PC_UI_ACTION_MENU, 1 });
+            PcUi_CenteredButtonLabel(font, "SAVE GAME", (PcUiRect){ left, buttonTop, buttonWidth, 36 },
+                                     available && menu.cursor == 0, available && menu.ready, (PcUiAction){ PC_UI_ACTION_MENU, 0 });
+            PcUi_CenteredButtonLabel(font, "CANCEL", (PcUiRect){ left + buttonWidth + PC_UI_SPACE_SM, buttonTop, buttonWidth, 36 },
+                                     available && menu.cursor == 1, available && menu.ready, (PcUiAction){ PC_UI_ACTION_MENU, 1 });
         } else if (saved || state.phase == REPORT_NATIVE_ERROR || state.phase == REPORT_NATIVE_BLOCKED) {
-            Button("CONTINUE", 850, 368, true, true, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+            PcUi_CenteredButtonLabel(font, "CONTINUE", (PcUiRect){ left + buttonWidth + PC_UI_SPACE_SM, buttonTop, buttonWidth, 36 },
+                                     true, true, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
         }
     }
     PcUiFrame_Footer(font, writing ? "Saving in progress" : "Arrows: Choose   Z: Confirm   X: Back", "Select", false,

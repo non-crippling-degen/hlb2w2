@@ -116,6 +116,9 @@ void PcUi_Control(PcUiShape shape, PcUiAction action) {
     // The layout view: the hit area, where it is drawn
     if (PcUi_DebugLayout())
         PcUi_DebugRect(shape.rect.x, shape.rect.y, shape.rect.width, shape.rect.height, PC_UI_DEBUG_HIT, false);
+    // The hit shape goes where the drawing origin put its picture
+    shape.rect.x += PcUi_OriginX();
+    shape.rect.y += PcUi_OriginY();
     if (anchor != PC_UI_ANCHOR_FRAME) {
         const PcUiSpace *space = PcUiSpace_Get();
         float pixelX, pixelY, grow = PcUiSpace_PixelsPerUnit(space, anchor) / PcUiSpace_PixelsPerUnit(space, PC_UI_ANCHOR_FRAME);
@@ -165,22 +168,55 @@ static bool NativeControl(PcMenuSkinAsset asset) {
     return asset == PC_MENU_BUTTON || asset == PC_MENU_TAB || asset == PC_MENU_ROW || asset == PC_MENU_LIGHT_ROW;
 }
 
+static void DrawNative(PcMenuSkinAsset asset, PcUiRect rect, bool selected, bool disabled);
+
+// A button's, tab's or row's face with nothing to press: the box a value stands in, a row that only holds others
+void PcUi_Plate(PcMenuSkinAsset asset, float x, float y, float width, float height, unsigned state) {
+    if (NativeControl(asset))
+        DrawNative(asset, (PcUiRect){ x, y, width, height }, (state & 1) != 0, false);
+    else
+        PcMenuSkin_Add(asset, x, y, width, height, state | PC_MENU_SKIN_FRAME);
+}
+
 void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUiAction action) {
     if (NativeControl(asset)) {
-        bool selected = (state & 1) != 0, disabled = action.kind == PC_UI_ACTION_NONE && !selected;
-        float cut = NativeCut(asset);
-        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, cut,
-                      selected ? PC_UI_ACCENT_DEEP : disabled ? PC_UI_PANEL : PC_UI_BUTTON, 1,
-                      selected ? PC_UI_ACCENT_PALE : disabled ? PC_UI_DIVIDER : PC_UI_PANEL_LINE, selected ? 2 : 1, -0.40f);
-        if (selected)
-            PcUi_Fill(rect.x + 2, rect.y + cut + 2, 4, rect.height - cut - 4, -0.41f, PC_UI_ACCENT, 1);
-        PcUi_Control(PcUi_CutShape(rect, cut), action);
+        DrawNative(asset, rect, (state & 1) != 0, action.kind == PC_UI_ACTION_NONE && !(state & 1));
+        PcUi_Control(PcUi_CutShape(rect, NativeCut(asset)), action);
         return;
     }
     // A control with nothing to do (a heading, or one that cannot be used now) is drawn as a frame: no hit area
     PcMenuSkin_Add(asset, rect.x, rect.y, rect.width, rect.height,
                    action.kind == PC_UI_ACTION_NONE ? state | PC_MENU_SKIN_FRAME : state);
     PcUi_Control(PcUi_SkinShape(asset, rect), action);
+}
+
+static void DrawNative(PcMenuSkinAsset asset, PcUiRect rect, bool selected, bool disabled) {
+    {
+        const PcUiCategoryColors *colors = PcUi_Category();
+        float cut = NativeCut(asset);
+        // Chosen: the category's colour darkened for the ground, its pale tone for an edge of 2, a slanted lighter
+        // band and a leading stripe. Plain: the button's fill in two tones with a light inside its upper edge and a
+        // small notch at the corner cut away. Neither changes the control's size or place.
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, cut,
+                      selected ? colors->deep : disabled ? PC_UI_PANEL : PC_UI_BUTTON, 1,
+                      selected ? colors->pale : disabled ? PC_UI_DIVIDER : PC_UI_PANEL_LINE, selected ? 2 : 1, -0.40f);
+        float edge = selected ? 2 : 1;
+        if (!disabled) {
+            PcUi_Fill(rect.x + edge + cut, rect.y + edge, rect.width - 2 * edge - cut, (rect.height - 2 * edge) * 0.48f, -0.412f,
+                      PC_UI_PURE_WHITE, selected ? 0.07f : 0.035f);
+            PcUi_Fill(rect.x + edge + cut, rect.y + edge, rect.width - 2 * edge - cut, 1, -0.413f, PC_UI_PURE_WHITE,
+                      selected ? 0.22f : 0.10f);
+        }
+        if (selected) {
+            PcUi_Slant(rect.x + rect.width * 0.18f, rect.y + 2, rect.width * 0.10f, rect.height - 4, rect.height * 0.45f, -0.414f,
+                       colors->second, 0.30f);
+            PcUi_Fill(rect.x + 2, rect.y + cut + 2, 4, rect.height - cut - 4, -0.42f, colors->accent, 1);
+        } else if (!disabled && rect.height >= 28) {
+            for (int i = 0; i < 3; i++)
+                PcUi_Fill(rect.x + rect.width - cut - 5 - i * 2.0f, rect.y + rect.height - 4 - i * 0.0f - 1, 2.0f * (i + 1), 1 + (i == 2),
+                          -0.414f, PC_UI_DISABLED, 0.55f);
+        }
+    }
 }
 
 void PcUi_TabLabel(Font *font, const char *label, PcUiShape shape, bool selected) {

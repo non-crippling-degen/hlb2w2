@@ -1,6 +1,7 @@
 #ifndef POKEBW2_PC_UI_FRAME_H
 #define POKEBW2_PC_UI_FRAME_H
 
+#include "ui_theme.h"
 #include "ui_layout.h"
 #include "menu_skin.h"
 #include "ui_draw.h"
@@ -42,8 +43,8 @@ enum {
     PC_UI_MENU_RIGHT_WIDTH = 512
 };
 PcUiMenuFrame PcUiFrame_MenuLayout(void);
-PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section, const char *counter, u32 accent,
-                              const char *hint);
+PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section, const char *counter,
+                              PcUiCategory category, const char *hint);
 // A panel inside a column: raised, corners cut by 6
 void PcUiFrame_SubPanel(PcUiRect rect);
 #endif

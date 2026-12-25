@@ -726,6 +726,7 @@ int main(int argc, char **argv) {
         for (unsigned update = 0; update < updates; update++) {
             PcGx_BeginFrame();
             PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
+            PcUi_Origin(0, 0);
             if (boot) {
                 PcBoot_Update();
                 PcBoot_Draw();

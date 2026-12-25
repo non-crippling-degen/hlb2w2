@@ -15,72 +15,79 @@ static PcUiInput input;
 static u32 wordStart;
 static void DrawPhrase(PMSInputNativeState *state) {
     font = state->font;
-    PcUiFrame_Draw(font, PC_MENU_MAIL, PMSSelect_IsNativeRunning() ? "TRAINER" : "MAIL", "PHRASES",
-                   "Arrows: Browse   A: Categories/search   Q/W: Word pages");
-    PcUi_Tab(font,
-             state->phase == PMS_NATIVE_EDIT         ? "EDIT PHRASE"
-             : state->phase == PMS_NATIVE_CATEGORIES ? "CATEGORIES"
-                                                     : "WORDS",
-             (PcUiRect){ 28, 101, 203, 43 }, true, (PcUiAction){ 0 });
-    PcUi_LineLabel(font, state->mode == PMSI_MODE_SENTENCE ? "MESSAGE PREVIEW" : "CHOOSE A WORD", 65, 177, 815,
+    bool trainer = PMSSelect_IsNativeRunning();
+    PcUiMenuFrame frame = PcUiFrame_Panel(font, trainer ? "TRAINER" : "MAIL", "PHRASES",
+                                          state->phase == PMS_NATIVE_EDIT         ? "EDIT PHRASE"
+                                          : state->phase == PMS_NATIVE_CATEGORIES ? "CATEGORIES"
+                                                                                  : "WORDS",
+                                          trainer ? PC_UI_CATEGORY_TRAINER : PC_UI_CATEGORY_MAIL,
+                                          "Arrows: Browse   A: Categories/search   Q/W: Word pages");
+    // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
+    // the columns' edges are taken from the frame.
+    PcUiFrame_SubPanel(frame.left);
+    PcUiFrame_SubPanel(frame.right);
+    const float lx = frame.left.x + PC_UI_SPACE_LG, lw = frame.left.width - 2 * PC_UI_SPACE_LG, lr = lx + lw;
+    const float rx = frame.right.x + PC_UI_SPACE_LG, rw = frame.right.width - 2 * PC_UI_SPACE_LG, rr = rx + rw;
+    PcUi_Origin(0, -58);
+    PcUi_LineLabel(font, state->mode == PMSI_MODE_SENTENCE ? "MESSAGE PREVIEW" : "CHOOSE A WORD", lx + 6, 177, lr,
                    PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
     if (state->mode == PMSI_MODE_SENTENCE)
-        PcUi_RoleParagraph(font, state->preview, 65, 220, 815, 304, PC_UI_INK, PC_UI_TEXT_BODY);
+        PcUi_RoleParagraph(font, state->preview, lx + 6, 220, lr, 304, PC_UI_INK, PC_UI_TEXT_BODY);
     else
-        PcUi_LineText(font, state->words[0], 65, 222, 815, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
+        PcUi_LineText(font, state->words[0], lx + 6, 222, lr, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
     StrBuf *label = GFL_StrBufCreate(256, HEAPID_USER);
     if (state->phase == PMS_NATIVE_EDIT) {
         for (u32 i = 0; i < state->editCount && i < 2; i++) {
             float y = 335 + i * 65;
-            PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ 59, y, 758, 50 },
+            PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx, y, lw, 50 },
                              !state->buttonFocused && state->editCursor == i, (PcUiAction){ PC_UI_ACTION_ROW, i });
             char title[32];
             SDL_snprintf(title, sizeof(title), "Word %u", i + 1);
-            PcUi_LineLabel(font, title, 77, y + 10, 240, PC_UI_INK, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, title, lx + 18, y + 10, lx + 180, PC_UI_INK, PC_UI_TEXT_BODY);
             if (state->words[i][0] == 0xffff)
-                PcUi_LineLabel(font, "Choose a word…", 264, y + 10, 790, PC_UI_INK, PC_UI_TEXT_BODY);
+                PcUi_LineLabel(font, "Choose a word…", lx + 205, y + 10, lr - 19, PC_UI_INK, PC_UI_TEXT_BODY);
             else
-                PcUi_LineText(font, state->words[i], 264, y + 10, 790, PC_UI_INK, PC_UI_TEXT_BODY);
+                PcUi_LineText(font, state->words[i], lx + 205, y + 10, lr - 19, PC_UI_INK, PC_UI_TEXT_BODY);
         }
         if (state->mode == PMSI_MODE_SENTENCE && !state->fixedSentence) {
-            PcUi_LineLabel(font, "Left / Right: Change the sentence", 77, 517, 810, PC_UI_INK, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, "Left / Right: Change the sentence", lx + 18, 517, lr, PC_UI_INK, PC_UI_TEXT_BODY);
         }
-        PcUi_LineLabel(font, state->complete ? "READY TO USE" : "FILL IN THE WORDS", 905, 182, 1220, PC_UI_CYAN,
+        PcUi_LineLabel(font, state->complete ? "READY TO USE" : "FILL IN THE WORDS", rx, 182, rr, PcUi_Category()->accent,
                        PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Choose a highlighted", 905, 237, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "word to edit it.", 905, 270, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "Choose a highlighted", rx, 237, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "word to edit it.", rx, 270, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         const char *buttons[] = { "Use this phrase", "Cancel" };
         for (u32 i = 0; i < 2; i++) {
             bool selected = state->buttonFocused && state->button == i;
-            PcUi_ButtonLabel(font, buttons[i], (PcUiRect){ 902, 492 + i * 48, 322, 36 }, selected,
+            PcUi_ButtonLabel(font, buttons[i], (PcUiRect){ rx, 492 + i * 48, rw, 36 }, selected,
                              (PcUiAction){ PC_UI_ACTION_CUSTOM, i });
         }
     } else if (state->phase == PMS_NATIVE_CATEGORIES) {
         u32 count = state->categoryMode ? PMSIInitial_GetCount() : 12;
         u32 columns = state->categoryMode ? 7 : 3;
-        float width = state->categoryMode ? 100 : 246;
+        float width = SDL_floorf((lw - (columns - 1) * 8) / columns);
         for (u32 i = 0; i < count; i++) {
-            float x = 59 + (i % columns) * (width + 8), y = 322 + (i / columns) * 55;
+            float x = lx + (i % columns) * (width + 8), y = 322 + (i / columns) * 55;
             bool enabled = PMSInput_GetNativeCategory(i, label);
             PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ x, y, width, 46 }, state->category == i,
                              (PcUiAction){ enabled ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
             PcUi_BoxText(font, GFL_StrBufGetStringPtr(label), (PcUiRect){ x, y, width, 46 }, 8,
                          enabled ? PC_UI_INK : PC_UI_DISABLED, PC_UI_TEXT_STAT_VALUE);
         }
-        PcUi_LineLabel(font, state->categoryMode ? "SEARCH WORDS" : "WORD CATEGORIES", 905, 182, 1220, PC_UI_CYAN,
+        PcUi_LineLabel(font, state->categoryMode ? "SEARCH WORDS" : "WORD CATEGORIES", rx, 182, rr, PcUi_Category()->accent,
                        PC_UI_TEXT_BODY);
         if (state->categoryMode) {
             PMSInput_GetSearchInputStr(PMSInput_GetNativeWork(), label);
-            PcUi_LineText(font, GFL_StrBufGetStringPtr(label), 905, 237, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+            PcUi_LineText(font, GFL_StrBufGetStringPtr(label), rx, 237, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
             const char *buttons[] = { "Search", "Erase letter", "Back" };
             for (u32 i = 0; i < 3; i++) {
                 bool selected = state->category == 0xfc + i;
-                PcUi_ButtonLabel(font, buttons[i], (PcUiRect){ 902, 420 + i * 48, 322, 36 }, selected,
+                PcUi_ButtonLabel(font, buttons[i], (PcUiRect){ rx, 420 + i * 48, rw, 36 }, selected,
                                  (PcUiAction){ PC_UI_ACTION_ROW, 0xfc + i });
             }
         } else {
-            PcUi_LineLabel(font, "A: Search by letter", 905, 237, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-            PcUi_LineLabel(font, "X: Return to phrase", 905, 285, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, "A: Search by letter", rx, 237, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, "X: Return to phrase", rx, 285, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         }
     } else {
         if (state->cursor < state->count) {
@@ -92,20 +99,21 @@ static void DrawPhrase(PMSInputNativeState *state) {
         wordStart &= ~1u;
         for (u32 row = 0; row < 12 && wordStart + row < state->count; row++) {
             u32 index = wordStart + row;
-            float x = 59 + (row % 2) * 383, y = 310 + (row / 2) * 48;
+            float wordWidth = SDL_floorf((lw - 8) / 2), x = lx + (row % 2) * (wordWidth + 8), y = 310 + (row / 2) * 48;
             PMSInput_GetCategoryWord(PMSInput_GetNativeWork(), index, label);
-            PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ x, y, 375, 44 }, state->cursor == index,
+            PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ x, y, wordWidth, 44 }, state->cursor == index,
                              (PcUiAction){ PC_UI_ACTION_ROW, index });
-            PcUi_LineText(font, GFL_StrBufGetStringPtr(label), x + 15, y + 9, x + 355, PC_UI_INK, PC_UI_TEXT_BODY);
+            PcUi_LineText(font, GFL_StrBufGetStringPtr(label), x + 15, y + 9, x + wordWidth - 15, PC_UI_INK, PC_UI_TEXT_BODY);
         }
         char count[64];
         SDL_snprintf(count, sizeof(count), "%u %s", state->count, state->count == 1 ? "WORD" : "WORDS");
-        PcUi_LineLabel(font, count, 905, 182, 1220, PC_UI_CYAN, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Z: Use selected word", 905, 246, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "X: Back to categories", 905, 286, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Q/W: Previous/next page", 905, 326, 1220, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
+        PcUi_LineLabel(font, count, rx, 182, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "Z: Use selected word", rx, 246, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "X: Back to categories", rx, 286, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "Q/W: Previous/next page", rx, 326, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
     }
     GFL_StrBufFree(label);
+    PcUi_Origin(0, 0);
 }
 
 static void Sync(const PMSInputNativeState *state) {

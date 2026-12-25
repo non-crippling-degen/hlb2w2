@@ -332,24 +332,15 @@ static void DrawPartyActions(BPlistWork *work, BPlistNativePhase phase, u32 curs
                                 : phase == BPLIST_NATIVE_SUMMARY ? summary
                                                                  : moves;
     if (phase == BPLIST_NATIVE_MESSAGE) {
-        PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(work->strBuf), 850, 449, 1238, 608, PC_UI_DEFAULT_COLOR,
+        PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(work->strBuf), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 159, PC_UI_DEFAULT_COLOR,
                            PC_UI_TEXT_BODY);
     } else if (phase == BPLIST_NATIVE_ACTIONS || phase == BPLIST_NATIVE_SUMMARY || phase == BPLIST_NATIVE_MOVES) {
         u32 start = phase == BPLIST_NATIVE_MOVES ? 4 : 0;
-        PcGx.party_menu_row = cursor >= start && cursor < start + 4 ? cursor - start : 0xff;
-        for (u32 i = 0; i < 4; i++) {
-            PcUi_Control((PcUiShape){ .rect = { 850, 447 + i * 34, 398, 34 } },
-                         (PcUiAction){ PC_UI_ACTION_MENU, start + i });
-            PcUi_LineLabel(font, labels[i], 872, 450 + i * 34, 1230, cursor == start + i ? PC_UI_WARNING : PC_UI_WHITE,
-                           PC_UI_TEXT_BODY);
-        }
+        for (u32 i = 0; i < 4; i++)
+            PcPartyView_Choice(font, labels[i], NULL, i, cursor == start + i, (PcUiAction){ PC_UI_ACTION_MENU, start + i });
     } else if (phase == BPLIST_NATIVE_CONFIRM) {
-        PcGx.party_menu_row = cursor < 2 ? cursor : 0xff;
-        for (u32 i = 0; i < 2; i++)
-            PcUi_Control((PcUiShape){ .rect = { 850, 447 + i * 34, 398, 34 } }, (PcUiAction){ PC_UI_ACTION_MENU, i });
-        PcUi_LineLabel(font, "Learn this move", 872, 450, 1230, cursor == 0 ? PC_UI_WARNING : PC_UI_WHITE,
-                       PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Cancel", 872, 484, 1230, cursor == 1 ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_BODY);
+        PcPartyView_Choice(font, "Learn this move", NULL, 0, cursor == 0, (PcUiAction){ PC_UI_ACTION_MENU, 0 });
+        PcPartyView_Choice(font, "Cancel", NULL, 1, cursor == 1, (PcUiAction){ PC_UI_ACTION_MENU, 1 });
     } else if (work->page >= 3 && work->page <= 7) {
         u32 slot = work->page == 4 || work->page == 7 ? work->param->slot : cursor;
         BPlistPokemon *mon = &work->pokemon[BPlistMain_GetPartySlot(work, shownParty)];
@@ -358,22 +349,22 @@ static void DrawPartyActions(BPlistWork *work, BPlistNativePhase phase, u32 curs
             char value[96];
             SDL_snprintf(value, sizeof(value), "Power %u     Accuracy %u", PML_MoveGetParam(move, MOVE_PARAM_POWER),
                          PML_MoveGetParam(move, MOVE_PARAM_ACCURACY));
-            PcUi_LineLabel(font, value, 850, 449, 1238, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
+            PcUi_LineLabel(font, value, PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
             u16 description[256];
             GFL_MsgDataLoadRawStr(moveDescriptions, move, description, SDL_arraysize(description));
-            PcUi_RoleParagraph(font, description, 850, 483, 1238, 581, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+            PcUi_RoleParagraph(font, description, PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 34, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 132, PC_UI_WHITE, PC_UI_TEXT_LABEL);
         }
-        PcUi_Control((PcUiShape){ .rect = { 850, 589, 398, 28 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
-        PcUi_LineLabel(font, "X: Back", 850, 589, 1238, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUi_Control((PcUiShape){ .rect = { PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 140, PC_PARTY_DETAIL_R - PC_PARTY_DETAIL_X, 28 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
+        PcUi_LineLabel(font, "X: Back", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 140, PC_PARTY_DETAIL_R, PC_UI_CYAN, PC_UI_TEXT_LABEL);
     } else {
-        PcUi_LineLabel(font, work->param->unk1F == 3 ? "CHOOSE A TARGET" : "CHOOSE A POKÉMON", 850, 449, 1238,
+        PcUi_LineLabel(font, work->param->unk1F == 3 ? "CHOOSE A TARGET" : "CHOOSE A POKÉMON", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R,
                        PC_UI_CYAN, PC_UI_TEXT_BODY);
         if (work->param->unk1F == 3) {
-            Name(itemNames, work->param->item, 850, 493, 1238, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-            PcUi_LineLabel(font, "Select the Pokémon to use it on.", 850, 541, 1238, PC_UI_MUTED,
+            Name(itemNames, work->param->item, PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 44, PC_PARTY_DETAIL_R, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, "Select the Pokémon to use it on.", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 92, PC_PARTY_DETAIL_R, PC_UI_MUTED,
                            PC_UI_TEXT_STAT_LABEL);
         } else
-            PcUi_LineLabel(font, "Z: Switch, summary or moves", 850, 500, 1238, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+            PcUi_LineLabel(font, "Z: Switch, summary or moves", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 51, PC_PARTY_DETAIL_R, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
     }
 }
 
@@ -437,23 +428,23 @@ static void DrawParty(BPlistWork *work) {
                        work->page == 5   ? "RESTORE PP"
                        : work->page >= 6 ? "LEARN A MOVE"
                                          : "MOVES",
-                       893, 166, 1238, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
+                       PC_PARTY_INFO_X, PC_PARTY_INFO_Y, PC_PARTY_INFO_R, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
         u32 rows = work->page == 6 ? 5 : 4;
         for (u32 i = 0; i < rows; i++) {
             u32 move = i == 4 ? work->param->move : mon->moves[i].move;
-            float y = 260 + i * (150 / rows);
+            float y = PC_PARTY_INFO_Y + 82 + i * (150 / rows);
             if (phase == BPLIST_NATIVE_MOVES || phase == BPLIST_NATIVE_MOVE_INFO || phase == BPLIST_NATIVE_PP ||
                 phase == BPLIST_NATIVE_FORGET)
-                PcUi_Control((PcUiShape){ .rect = { 850, y, 398, 150 / rows } }, (PcUiAction){ PC_UI_ACTION_MENU, i });
-            PcUi_LineLabel(font, cursor == i ? ">" : "", 850, y + 3, 875, PC_UI_LINK, PC_UI_TEXT_BODY);
+                PcUi_Control((PcUiShape){ .rect = { PC_PARTY_INFO_X, y, PC_PARTY_INFO_R - PC_PARTY_INFO_X, 150 / rows } }, (PcUiAction){ PC_UI_ACTION_MENU, i });
+            PcUi_LineLabel(font, cursor == i ? ">" : "", PC_PARTY_INFO_X, y + 3, PC_PARTY_INFO_X + 20, PC_UI_LINK, PC_UI_TEXT_BODY);
             if (move) {
-                Name(moveNames, move, 877, y, 1130, PC_UI_INK, PC_UI_TEXT_LABEL);
-                PcUi_TypeBadge(PML_MoveGetType(move), i, 6, 1142, y + 2, 94, 24);
+                Name(moveNames, move, PC_PARTY_INFO_X + 22, y, PC_PARTY_INFO_R - 100, PC_UI_INK, PC_UI_TEXT_LABEL);
+                PcUi_TypeBadge(PML_MoveGetType(move), i, 6, PC_PARTY_INFO_R - 94, y + 2, 94, 24);
                 SDL_snprintf(text, sizeof(text), i == 4 ? "New move" : "PP %u / %u", i == 4 ? 0 : mon->moves[i].pp,
                              i == 4 ? 0 : mon->moves[i].maxPp);
-                PcUi_LineLabel(font, text, 877, y + 17, 1128, PC_UI_INK_MUTED, PC_UI_TEXT_CAPTION);
+                PcUi_LineLabel(font, text, PC_PARTY_INFO_X + 22, y + 17, PC_PARTY_INFO_R - 100, PC_UI_INK_MUTED, PC_UI_TEXT_CAPTION);
             } else
-                PcUi_LineLabel(font, "—", 877, y, 1130, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
+                PcUi_LineLabel(font, "—", PC_PARTY_INFO_X + 22, y, PC_PARTY_INFO_R - 100, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
         }
 
     } else {
@@ -461,11 +452,11 @@ static void DrawParty(BPlistWork *work) {
     }
     if (phase == BPLIST_NATIVE_SUMMARY) {
         PcPartyView_DrawMoves(&view);
-        PcUi_Control((PcUiShape){ .rect = { 850, 447, 398, 170 } }, (PcUiAction){ PC_UI_ACTION_MENU, 2 });
+        PcUi_Control((PcUiShape){ .rect = { PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT } }, (PcUiAction){ PC_UI_ACTION_MENU, 2 });
     } else if (phase == BPLIST_NATIVE_PARTY && work->param->unk1F != 3) {
         PcPartyView_DrawHeldItem(&view);
-        PcUi_Control((PcUiShape){ .rect = { 850, 447, 398, 170 } }, (PcUiAction){ PC_UI_ACTION_MENU, shownParty });
-        PcUi_LineLabel(font, "Z: Switch, summary or moves", 850, 603, 1238, PC_UI_CYAN, PC_UI_TEXT_STAT_LABEL);
+        PcUi_Control((PcUiShape){ .rect = { PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT } }, (PcUiAction){ PC_UI_ACTION_MENU, shownParty });
+        PcUi_LineLabel(font, "Z: Switch, summary or moves", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 154, PC_PARTY_DETAIL_R, PC_UI_CYAN, PC_UI_TEXT_STAT_LABEL);
     } else {
         DrawPartyActions(work, phase, cursor);
     }

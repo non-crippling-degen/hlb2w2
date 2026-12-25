@@ -418,16 +418,17 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 | 11 Keyboard | Panel, header, tabs, field, grid of 88 by 68 with gaps of 8 (five rows of 52 for a long page), the picture's square when a Pokémon is named, and the three wide keys, all from constants in `ui_theme.h` that the screen, its pictures and the test share | `ui_controls_test.c`; measured: lit edge within 1 of the key's rectangle, gaps 8; a real nickname entry seen |
 | 16 Modals | The three questions (leave, exit, restore a save) use `PcUi_ModalLayout` | `ui_controls_test.c` |
 | 17 Motion | Timings in `ui_theme.h`; `PcUi_Ease` and `PcUi_Blink` by the clock, still under Reduced Motion | used by the title fade, caret, field menu, level-up panel |
+| 13 Leftovers | The old picture passes for the Party and the Pokédex (`PcPartySkin_Blit`, `PcDexSkin_Blit`, their SVGs and the `party_*`/`dex_*` fields) are no longer used but still in the tree | Removal is a change of its own |
 | 19 Checks | Overlapping, off-screen and too-small controls; text made much smaller to fit; a control's picture with no hit area; conversions at every size and scale; the keyboard's and the modal's numbers; no colour outside the theme. `POKEBW2_UI_DEBUG_LAYOUT=1` or `2` draws hit areas, text boxes and middle lines, margins, the strip and a grid | `ui_controls_test.c`, `ui_space_test.c`, run-time `Layout check:` lines |
 
 ### Not met
 
 | Area | Deviation | Why it stands today |
 | --- | --- | --- |
-| 13 Full-screen menus | The Bag (in the field and in battle) is drawn to section 13 by `PcUiFrame_Panel`: panel `(48, 40, 1184, 608)`, header 48 with a divider of 2 in the category's colour, content from 102, columns of 624 and 512. Pokédex, Party, Summary, Settings, Trainer Card, Save, Mail and the PC Box are still drawn to the older frame: a header band of 81 across the screen and a body from 81 to 646 at the screen's edges | Each of the eight is a whole picture with its inner frames drawn in, and its text is placed against them; each needs the Bag's treatment |
-| 13 / 1 Window shapes | Those menus stay in the 16:9 frame: bands above and below on 16:10 and 4:3 | Follows from the row above |
-| 12 Main menu | Card and column are to the numbers (measured). The trainer's portrait at the card's right is not drawn | The portrait needs the trainer card's picture outside the card: approved as a hook, not yet written |
-| 14 Dialogue and choices | Field speech and choice lists are the game's own windows with the port's frame tiles, not the measures of section 14 | They are the game's layers; a native window needs its text and state from the game |
+| 13 Full-screen menus | All nine are drawn to section 13 by `PcUiFrame_Panel`, each in its category's colour. Two keep something of the game's own: the PC Box's tray is the game's lower screen standing in the left column (its list, marking panel, tabs and arrows are not native yet), and the Pokédex divides its left column into list and stage | The Box's remaining pieces wait on its approved getter; the Pokédex needs both a list and a stage beside the pages |
+| 13 / 1 Window shapes | The menus stay in the 16:9 frame: bands of the canvas above and below on 16:10 and 4:3, at the sides on ultrawide (seen at 1024 × 768, 1280 × 800, 2560 × 1080) | The panel's numbers are for 1280 × 720 |
+| 13 Categories | Town Map takes the version's colour; phrases take Mail's or the Trainer Card's by where they were opened from | Not named in the list of categories: the owner may want others |
+| 14 Dialogue and choices | Field speech and choice lists are the game's own windows with the port's frame tiles, not the measures of section 14 | A native window needs the message's text, how much of it is printed, and the choices' words from the game: a new getter, **not yet approved** |
 | 10 Battle, wider formats | The stacked panels of double and rotation battles are 304 wide, so they share only the right edge with the grid; a triple level-up was not seen | Compact panels were kept so three fit in a row |
 | 10 Level-up | Panel within a few pixels of the far-right foe in a rotation battle (not covering it) | Seen once, on the original arena |
 | 15 Starter | The balls rest near 26 %, 50 % and 74 %: the game's camera, which is not altered | The game's own scene |
@@ -435,4 +436,4 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 | 5 / 6 Pictures | Category pictures (headers, bodies, icons) keep their drawn colours where no token is within reach; only neutrals, the cyan family and the shared controls were moved to tokens. White 2 has never been built or seen | Needs a look at each picture in both versions |
 | 17 Motion | Selection (80), press (60), modal (120) and closing (110) motion are not on the screens | Timings exist; the screens do not use them yet |
 | 19 Checks | Not checked: selection moving geometry at run time, ink bounds and baselines in the layout view | Not written yet |
-| 20 Review | Sizes other than 1280 × 720 were looked at for the field, the field menu and battles only | The full-screen menus are in the frame at every size |
+| 20 Review | Every menu, the battle Bag and battle party were seen at 1024 × 768, 1280 × 800 and 2560 × 1080; battles at 80 % and 125 %. Not seen at those sizes: the keyboard, Mail, Town Map, the PC Box | Not run |

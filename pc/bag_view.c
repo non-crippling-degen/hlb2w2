@@ -18,7 +18,7 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     Font *font = view->font;
     char counter[32];
     SDL_snprintf(counter, sizeof(counter), "%s", view->heading ? view->heading : "");
-    PcUiMenuFrame frame = PcUiFrame_Panel(font, "BAG", view->section, counter, PC_UI_BAG, view->hint);
+    PcUiMenuFrame frame = PcUiFrame_Panel(font, "BAG", view->section, counter, PC_UI_CATEGORY_BAG, view->hint);
     // Tabs: compact, 36 high and 8 apart, sharing the content's width in whole pixels
     u32 space = (u32)frame.content.width - (view->pocketCount - 1) * PC_UI_SPACE_SM, tabWidth = space / view->pocketCount;
     u32 extra = space % view->pocketCount;

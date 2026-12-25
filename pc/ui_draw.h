@@ -40,6 +40,15 @@ void PcUi_Solid(float x, float y, float width, float height, u32 color, float al
 // A colour part of the way from one to another, 0 to 1: a lit edge of a bar, a faded tone
 u32 PcUi_Mix(u32 from, u32 to, float amount);
 float PcUi_CapitalHeight(Font *font, PcUiFont style);
+// A band leaning to the right as it rises, drawn in steps of the canvas's pixels: the port's diagonal accent.
+// lean is how far its top stands to the right of its bottom.
+void PcUi_Slant(float x, float y, float width, float height, float lean, float depth, u32 color, float alpha);
+// Where what is drawn from here on is moved to: every quad, picture and hit shape is shifted by this many logical
+// pixels until it is set back to (0, 0). A screen uses it to stand a block laid out elsewhere inside one of its
+// columns. Returned to nothing at the start of each frame.
+void PcUi_Origin(float x, float y);
+float PcUi_OriginX(void);
+float PcUi_OriginY(void);
 int PcUi_DebugLayout(void);
 // A rectangle's outline, one logical pixel wide, in front of everything; with its middle line across if asked
 void PcUi_DebugRect(float x, float y, float width, float height, u32 color, bool middle);

@@ -1,3 +1,4 @@
+#include "ui_draw.h"
 #include "ui_space.h"
 #include "dex_media.h"
 #include "constants/arc.h"
@@ -195,7 +196,8 @@ bool PcDexMedia_DrawPokemon(unsigned slot, float center, float floor, float widt
         float y = -vertex->clip[1] / vertex->clip[3] * 96;
         x = center + (x - (pokemon[slot].left + pokemon[slot].right) / 2) * scale;
         y = floor + (y - pokemon[slot].bottom) * scale;
-        PcUiSpace_ToClip(PcUiSpace_Get(), PcUiSpace_Current(), x, y, &vertex->clip[0], &vertex->clip[1]);
+        PcUiSpace_ToClip(PcUiSpace_Get(), PcUiSpace_Current(), x + PcUi_OriginX(), y + PcUi_OriginY(), &vertex->clip[0],
+                         &vertex->clip[1]);
         // Preserve cell ordering with enough depth separation for desktop rasterization.
         float z = vertex->clip[2] / vertex->clip[3];
         vertex->clip[2] = far > near ? -0.42f + (z - near) / (far - near) * 0.02f : -0.41f;
@@ -203,7 +205,9 @@ bool PcDexMedia_DrawPokemon(unsigned slot, float center, float floor, float widt
         if (PcGx.vertex_count < PC_GX_MAX_VERTICES) {
             PcGxVertex reflected = *vertex;
             float depth = (floor - y) * 0.35f;
-            reflected.clip[1] = 1 - (floor + depth) * 2 / 720;
+            float unused;
+            PcUiSpace_ToClip(PcUiSpace_Get(), PcUiSpace_Current(), x + PcUi_OriginX(), floor + depth + PcUi_OriginY(), &unused,
+                             &reflected.clip[1]);
             reflected.clip[2] += 0.03f;
             reflected.color[0] *= 0.75f;
             reflected.color[1] *= 0.75f;

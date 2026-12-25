@@ -27,22 +27,31 @@ static void RefreshMapPlaces(const TownMapNativeState *state) {
 static void DrawMap(TownMapNativeState *state) {
     font = state->font;
     RefreshMapPlaces(state);
-    PcUiFrame_Draw(font, PC_MENU_MAIL, "UNOVA", state->mode == TOWNMAP_MODE_VIEW ? "TOWN MAP" : "FLY",
-                   "Click a destination   Up/Down: Browse   Z: Fly   X: Back");
-    PcUi_Tab(font, "DESTINATIONS", (PcUiRect){ 28, 101, 203, 43 }, true, (PcUiAction){ 0 });
-    PcUi_LineLabel(font, "UNOVA REGION", 65, 174, 800, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
+    PcUiMenuFrame frame = PcUiFrame_Panel(font, "UNOVA", state->mode == TOWNMAP_MODE_VIEW ? "TOWN MAP" : "FLY", NULL,
+                                          PC_UI_CATEGORY_VERSION,
+                                          "Click a destination   Up/Down: Browse   Z: Fly   X: Back");
+    // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
+    // the columns' edges are taken from the frame.
+    PcUiFrame_SubPanel(frame.left);
+    PcUiFrame_SubPanel(frame.right);
+    const float lx = frame.left.x + PC_UI_SPACE_LG, lw = frame.left.width - 2 * PC_UI_SPACE_LG, lr = lx + lw;
+    const float rx = frame.right.x + PC_UI_SPACE_LG, rw = frame.right.width - 2 * PC_UI_SPACE_LG, rr = rx + rw;
+    PcUi_Origin(0, -58);
+    // The map, 256 by 168 of the game's pixels, as large as the column holds it
+    const float mapScale = 2.3f, mapX = lx + SDL_floorf((lw - 256 * mapScale) / 2), mapY = 215;
+    PcUi_LineLabel(font, "UNOVA REGION", lx + 6, 174, lr, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
     const u16 *pixels = PcDexMedia_Map();
     if (pixels) {
         SDL_memcpy(PcUiTextures + PC_UI_PICTURE_BASE, pixels, 256 * 256 * sizeof(u16));
         u32 texture = PcUi_PictureTexture();
-        PcUi_Quad(128, 215, 614.4f, 403.2f, -0.4f, 1, 1, 1, texture, 0, 0, 256, 168);
+        PcUi_Quad(mapX, mapY, 256 * mapScale, 168 * mapScale, -0.4f, 1, 1, 1, texture, 0, 0, 256, 168);
     }
     for (u32 i = 0; i < state->count; i++) {
         TownMapNativePlace place;
         if (!TownMap_GetNativePlace(i, &place) || !place.visible)
             continue;
-        float x = 128 + place.x * 2.4f, y = 215 + place.y * 2.4f;
-        if (y > 623)
+        float x = mapX + place.x * mapScale, y = mapY + place.y * mapScale;
+        if (y > mapY + 168 * mapScale)
             continue;
         u32 color = place.canFly ? PC_UI_ACCENT : PC_UI_MUTED;
         PcUi_Solid(x - 3, y - 3, 6, 6, color, 1);
@@ -56,8 +65,8 @@ static void DrawMap(TownMapNativeState *state) {
             PcUi_Solid(x + 6, y - 6, 2, 12, PC_UI_PURE_WHITE, 1);
         }
     }
-    PcUi_LineLabel(font, state->mode == TOWNMAP_MODE_VIEW ? "LOCATIONS" : "AVAILABLE FLIGHTS", 905, 180, 1224,
-                   PC_UI_CYAN, PC_UI_TEXT_BODY);
+    PcUi_LineLabel(font, state->mode == TOWNMAP_MODE_VIEW ? "LOCATIONS" : "AVAILABLE FLIGHTS", rx, 180, rr,
+                   PcUi_Category()->accent, PC_UI_TEXT_BODY);
     if (mapCursor < mapStart)
         mapStart = mapCursor;
     if (mapCursor >= mapStart + 6)
@@ -66,16 +75,17 @@ static void DrawMap(TownMapNativeState *state) {
         TownMapNativePlace place;
         u32 index = mapStart + row;
         TownMap_GetNativePlace(mapPlaces[index], &place);
-        PcUi_Button(font, place.name, (PcUiRect){ 902, 224 + row * 42, 322, 36 }, index == mapCursor,
+        PcUi_Button(font, place.name, (PcUiRect){ rx, 224 + row * 44, rw, 36 }, index == mapCursor,
                     (PcUiAction){ state->ready ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, index });
     }
     if (state->selected < state->count) {
         TownMapNativePlace place;
         TownMap_GetNativePlace(state->selected, &place);
-        PcUi_RoleParagraph(font, place.description, 906, 493, 1220, 596, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
-        PcUi_LineLabel(font, place.canFly ? "Z: Fly here" : "Not available for Fly", 906, 603, 1220,
-                       place.canFly ? PC_UI_CYAN : PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
+        PcUi_RoleParagraph(font, place.description, rx, 503, rr, 596, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+        PcUi_LineLabel(font, place.canFly ? "Z: Fly here" : "Not available for Fly", rx, 603, rr,
+                       place.canFly ? PcUi_Category()->accent : PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
     }
+    PcUi_Origin(0, 0);
 }
 
 static void Sync(const TownMapNativeState *state) {

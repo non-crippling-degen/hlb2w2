@@ -24,9 +24,23 @@ static struct {
 } glyphs[PC_UI_FONT_COUNT][128];
 static u32 glyphFrame;
 
+static float originX, originY;
+void PcUi_Origin(float x, float y) {
+    originX = x;
+    originY = y;
+}
+float PcUi_OriginX(void) {
+    return originX;
+}
+float PcUi_OriginY(void) {
+    return originY;
+}
+
 void PcUi_Quad(float x, float y, float w, float h, float z, float r, float g, float b, u32 texture, float u, float v,
                float tw, float th) {
     static const u8 corners[6] = { 0, 1, 2, 0, 2, 3 };
+    x += originX;
+    y += originY;
     if (PcGx.vertex_count + 6 > PC_GX_MAX_VERTICES)
         return;
     // The one place the port's logical pixels become positions: through the frame's space and the group in force
@@ -566,6 +580,14 @@ u32 PcUi_Mix(u32 from, u32 to, float amount) {
         color |= (u32)(a + (b - a) * amount) << shift;
     }
     return color;
+}
+
+void PcUi_Slant(float x, float y, float width, float height, float lean, float depth, u32 color, float alpha) {
+    const float step = 2;
+    for (float row = 0; row < height; row += step) {
+        float rows = SDL_min(step, height - row);
+        PcUi_Fill(x + lean * (1 - (row + rows / 2) / height), y + row, width, rows, depth, color, alpha);
+    }
 }
 
 int PcUi_DebugLayout(void) {

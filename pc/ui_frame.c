@@ -169,32 +169,59 @@ PcUiMenuFrame PcUiFrame_MenuLayout(void) {
     return frame;
 }
 
-PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section, const char *counter, u32 accent,
-                              const char *hint) {
+// A surface in two tones with a thin light along its upper inside edge: the depth the port's panels have, made
+// here and not painted
+static void Shade(PcUiRect rect, float inset, float depth) {
+    PcUi_Fill(rect.x + inset, rect.y + inset, rect.width - 2 * inset, (rect.height - 2 * inset) * 0.46f, depth, PC_UI_PURE_WHITE, 0.028f);
+    PcUi_Fill(rect.x + inset + 8, rect.y + inset, rect.width - 2 * inset - 8, 1, depth - 0.001f, PC_UI_PURE_WHITE, 0.11f);
+    PcUi_Fill(rect.x + inset, rect.y + inset + 8, 1, rect.height - 2 * inset - 16, depth - 0.001f, PC_UI_PURE_WHITE, 0.05f);
+    PcUi_Fill(rect.x + inset, rect.y + rect.height - inset - 2, rect.width - 2 * inset - 8, 2, depth - 0.001f, PC_UI_PURE_BLACK, 0.22f);
+}
+
+PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section, const char *counter,
+                              PcUiCategory category, const char *hint) {
     PcUiMenuFrame frame = PcUiFrame_MenuLayout();
+    PcUi_SetCategory(category);
+    const PcUiCategoryColors *colors = PcUi_Category();
     // The footer's strip is the one picture: being the frame's first, it also clears the whole scene to the canvas,
     // whatever the window's shape, so nothing of the game shows round a menu
     float bounds[4];
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
     PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, 0);
-    // The panel: a stroke of 2, a highlight of 1 inside it, corners cut by 10
+    // Behind the panel, two restrained diagonals in the category's colour across the canvas
+    PcUi_Slant(bounds[2] - 520, 0, 150, PC_UI_FOOTER_BAR_TOP, 230, -0.30f, colors->accent, 0.045f);
+    PcUi_Slant(bounds[2] - 330, 0, 60, PC_UI_FOOTER_BAR_TOP, 230, -0.30f, colors->accent, 0.035f);
+    // The panel: a stroke of 2, a highlight of 1 inside it, corners cut by 10, shaded in two tones
     const PcUiRect p = frame.panel;
     PcUi_CutPanel(p.x, p.y, p.width, p.height, 10, PC_UI_PANEL, 1, PC_UI_BORDER, 2, -0.32f);
     PcUi_CutPanel(p.x + 2, p.y + 2, p.width - 4, p.height - 4, 9, PC_UI_PANEL, 1, PC_UI_PANEL_LINE, 1, -0.33f);
-    // The header, 48 high, and its divider of 2 in the category's colour
-    PcUi_CutPanel(p.x + 3, p.y + 3, p.width - 6, PC_UI_MENU_HEADER - 3, 8, PC_UI_PANEL_RAISED, 1, PC_UI_PANEL_RAISED, 0, -0.34f);
-    PcUi_Fill(p.x + 3, p.y + PC_UI_MENU_HEADER, p.width - 6, 2, -0.35f, accent, 1);
-    PcUi_Fill(p.x + PC_UI_MENU_PADDING, p.y + 12, 4, PC_UI_MENU_HEADER - 24, -0.36f, accent, 1);
+    Shade((PcUiRect){ p.x, p.y + PC_UI_MENU_HEADER, p.width, p.height - PC_UI_MENU_HEADER }, 3, -0.345f);
+    // The corner cut away at the bottom right is answered by a small diagonal in the category's colour
+    for (int i = 0; i < 5; i++)
+        PcUi_Fill(p.x + p.width - 14 - i * 4.0f, p.y + p.height - 7 - i * 0.0f, 4.0f * (i + 1), 2, -0.346f, colors->accent,
+                  0.30f - i * 0.04f);
+    // The header, 48 high: the category's dark ground with a lighter upper half, diagonals at its right end, and a
+    // divider of 2 in the category's colour
+    const PcUiRect h = { p.x + 3, p.y + 3, p.width - 6, PC_UI_MENU_HEADER - 3 };
+    PcUi_CutPanel(h.x, h.y, h.width, h.height, 8, colors->dark, 1, colors->dark, 0, -0.34f);
+    PcUi_Fill(h.x + 8, h.y, h.width - 8, h.height * 0.5f, -0.352f, PC_UI_PURE_WHITE, 0.035f);
+    PcUi_Fill(h.x + 8, h.y, h.width - 8, 1, -0.353f, PC_UI_PURE_WHITE, 0.14f);
+    PcUi_Slant(h.x + h.width - 250, h.y, 46, h.height, 30, -0.354f, colors->accent, 0.38f);
+    PcUi_Slant(h.x + h.width - 190, h.y, 18, h.height, 30, -0.354f, colors->second, 0.30f);
+    PcUi_Slant(h.x + h.width - 160, h.y, 8, h.height, 30, -0.354f, colors->second, 0.20f);
+    PcUi_Fill(p.x + 3, p.y + PC_UI_MENU_HEADER, p.width - 6, 2, -0.356f, colors->accent, 1);
+    // The heading's mark: the category's colour, cut on the slant
+    PcUi_Slant(p.x + PC_UI_MENU_PADDING, p.y + 12, 5, PC_UI_MENU_HEADER - 24, 5, -0.36f, colors->accent, 1);
     float middle = p.y + PC_UI_MENU_HEADER / 2.0f;
     float titleScale = PcUi_Style(PC_UI_TEXT_SCREEN_TITLE)->scale;
     float titleTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SCREEN_TITLE, titleScale, middle);
-    float titleLeft = p.x + PC_UI_MENU_PADDING + 4 + PC_UI_SPACE_MD;
+    float titleLeft = p.x + PC_UI_MENU_PADDING + 10 + PC_UI_SPACE_MD;
     PcUi_RoleLabel(font, title, titleLeft, titleTop, p.x + 520, titleTop + 16 * titleScale + 1, PC_UI_WHITE,
                    PC_UI_TEXT_SCREEN_TITLE);
     if (section) {
         float scale = PcUi_Style(PC_UI_TEXT_LABEL)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, scale, middle);
         float left = titleLeft + PcUi_RoleLabelWidth(font, title, PC_UI_TEXT_SCREEN_TITLE) + PC_UI_SPACE_LG;
-        PcUi_RoleLabel(font, section, left, top, p.x + 760, top + 16 * scale + 1, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+        PcUi_RoleLabel(font, section, left, top, p.x + 760, top + 16 * scale + 1, colors->pale, PC_UI_TEXT_LABEL);
     }
     if (counter) {
         float scale = PcUi_Style(PC_UI_TEXT_VALUE)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_VALUE, scale, middle);
@@ -207,5 +234,9 @@ PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section
 }
 
 void PcUiFrame_SubPanel(PcUiRect rect) {
+    // Raised, corners cut by 6, two tones and a light inside its upper edge; a short stroke of the category's colour
+    // at its top left
     PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PC_UI_PANEL_RAISED, 1, PC_UI_PANEL_LINE, 1, -0.36f);
+    Shade(rect, 1, -0.372f);
+    PcUi_Fill(rect.x + 6, rect.y, 44, 2, -0.374f, PcUi_Category()->accent, 0.85f);
 }

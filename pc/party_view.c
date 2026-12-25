@@ -173,46 +173,70 @@ void PcPartyView_DrawPreview(Font *font, PokeParty *party) {
     }
 }
 
-static void DrawRoster(const PcPartyView *view) {
+PcUiRect PcPartyView_ChoiceRect(u32 row) {
+    return (PcUiRect){ PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_TOP + 12 + row * 38, PC_PARTY_DETAIL_R - PC_PARTY_DETAIL_X, 34 };
+}
+void PcPartyView_Choice(Font *font, const char *label, const u16 *text, u32 row, bool selected, PcUiAction action) {
+    PcUiRect rect = PcPartyView_ChoiceRect(row);
+    PcUi_Plate(PC_MENU_ROW, rect.x, rect.y, rect.width, rect.height, selected);
+    PcUi_Control(PcUi_CutShape(rect, 6), action);
+    if (text)
+        PcUi_RoleText(font, text, rect.x + 20, rect.y + 4, rect.x + rect.width - 12, rect.y + rect.height, PC_UI_WHITE,
+                      PC_UI_TEXT_BODY);
+    else
+        PcUi_RoleLabel(font, label, rect.x + 20, rect.y + 4, rect.x + rect.width - 12, rect.y + rect.height, PC_UI_WHITE,
+                       PC_UI_TEXT_BODY);
+}
+
+// The six rows of the left column: 81 high with gutters of 8. Icon, name and level, the HP bar, HP and state.
+static void DrawRoster(const PcPartyView *view, PcUiRect column) {
     Font *font = view->font;
+    enum { ROW = 81, STEP = ROW + PC_UI_SPACE_SM };
     for (u32 slot = 0; slot < PARTY_SIZE; slot++) {
-        float y = 90 + slot * 89;
+        const PcUiRect row = { column.x, column.y + 2 + slot * STEP, column.width, ROW };
+        const float x = row.x, y = row.y, right = row.x + row.width - PC_UI_SPACE_LG;
+        const float nameLeft = x + 96, barWidth = 300;
         char number[32];
-        if (!view->members[slot].pkm) {
+        bool present = view->members[slot].pkm != NULL;
+        PcUi_Plate(PC_MENU_ROW, row.x, row.y, row.width, row.height, present && slot == view->selected);
+        if (!present) {
             SDL_snprintf(number, sizeof(number), "%02u", slot + 1);
-            PcUi_RoleLabel(font, number, 63, y + 29, 105, y + 62, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
-            PcUi_RoleLabel(font, "Empty", 124, y + 12, 340, y + 37, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
+            PcUi_BoxLabel(font, number, (PcUiRect){ x + 16, y, 64, ROW }, 0, PC_UI_DISABLED, PC_UI_TEXT_BODY);
+            PcUi_RoleLabel(font, "Empty", nameLeft, y + 27, right, y + 56, PC_UI_DISABLED, PC_UI_TEXT_LABEL);
             continue;
         }
         if (view->interactiveRows)
-            PcUi_Control((PcUiShape){ .rect = { 2, y + 4, 358, 82 }, .bottomRight = 10 },
-                         (PcUiAction){ view->rowAction, (int)slot });
+            PcUi_Control(PcUi_CutShape(row, 6), (PcUiAction){ view->rowAction, (int)slot });
+        // The one picked up to be moved keeps a mark at its right end
+        if (slot == view->marked)
+            PcUi_Fill(row.x + row.width - 8, row.y + 8, 4, row.height - 16, -0.42f, PC_UI_WARNING, 1);
         const PcPartyMember *member = &view->members[slot];
         PartyPkm *pkm = member->pkm;
         u16 name[32];
-        DrawIcon(pkm, slot, 48, y + 13, slot == view->selected);
+        DrawIcon(pkm, slot, x + 16, y + 8, slot == view->selected);
         bool egg = PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL);
         if (egg)
-            PcUi_RoleLabel(font, "Egg", 122, y + 8, 281, y + 35, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_RoleLabel(font, "Egg", nameLeft, y + 8, x + 400, y + 35, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         else {
             PokeParty_GetParam(pkm, PKM_PARAM_NICKNAME_RAW, name);
-            PcUi_RoleText(font, name, 122, y + 8, 281, y + 35, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_RoleText(font, name, nameLeft, y + 8, x + 400, y + 35, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         }
         if (!egg) {
-            PcGx.party_hp_rows |= 1u << slot;
             SDL_snprintf(number, sizeof(number), "Lv.%u", member->level);
-            float width = PcUi_RoleLabelWidth(font, number, PC_UI_TEXT_CAPTION);
-            PcUi_RoleLabel(font, number, 343 - width, y + 12, 345, y + 35, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
+            PcUi_RightLabel(font, number, x + 420, y + 10, right, y + 35, PC_UI_WHITE, PC_UI_TEXT_LABEL);
             u32 hp = member->hp;
             u32 maxHp = member->maxHp;
+            // The bar: 7 high in a border of 2
+            PcUi_Solid(nameLeft, y + 43, barWidth + 4, 11, PC_UI_BORDER, 1);
+            PcUi_Solid(nameLeft + 2, y + 45, barWidth, 7, PC_UI_DIVIDER, 1);
             if (maxHp && hp)
-                PcUi_Solid(124, y + 45, 216 * SDL_min(hp, maxHp) / (float)maxHp, 7, HpColor(hp, maxHp), 1);
+                PcUi_Solid(nameLeft + 2, y + 45, SDL_max(2.0f, barWidth * SDL_min(hp, maxHp) / (float)maxHp), 7,
+                           HpColor(hp, maxHp), 1);
             SDL_snprintf(number, sizeof(number), "%u / %u HP", hp, maxHp);
-            PcUi_RoleLabel(font, number, 122, y + 59, 260, y + 81, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
+            PcUi_RoleLabel(font, number, nameLeft, y + 57, x + 300, y + 79, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
         }
         const char *status = member->inBattle && member->hp ? "In battle" : Status(member);
-        float width = PcUi_RoleLabelWidth(font, status, PC_UI_TEXT_CAPTION);
-        PcUi_RoleLabel(font, status, 343 - width, y + 59, 345, y + 81, PC_UI_WARNING, PC_UI_TEXT_CAPTION);
+        PcUi_RightLabel(font, status, x + 420, y + 44, right, y + 68, PC_UI_WARNING, PC_UI_TEXT_CAPTION);
     }
 }
 
@@ -229,21 +253,22 @@ static void DrawOverviewStats(const PcPartyView *view, PartyPkm *pkm) {
         { "Defense", PKM_PARAM_DEFENSE }, { "Sp. Def", PKM_PARAM_SP_DEFENSE },
     };
     for (u32 i = 0; i < SDL_arraysize(stats); i++) {
-        float left = i % 2 ? 1060 : 864;
-        float right = i % 2 ? 1234 : 1034;
-        float y = 259 + (i / 2) * 41;
+        float left = PC_PARTY_INFO_X + (i % 2) * 148;
+        float y = PC_PARTY_INFO_Y + 91 + (i / 2) * 41;
         char text[32];
         u32 value = values[i];
         if (stats[i].field == PKM_PARAM_HP)
             SDL_snprintf(text, sizeof(text), "%u/%u", value, member->maxHp);
         else
             SDL_snprintf(text, sizeof(text), "%u", value);
-        PcUi_StatRow(view->font, stats[i].label, text, (PcUiRect){ left, y, right - left, 27 }, true);
+        PcUi_StatRow(view->font, stats[i].label, text, (PcUiRect){ left, y, 124, 27 }, true);
     }
     u16 nature[40];
     GFL_MsgDataLoadRawStr(natureNames, PokeParty_GetParam(pkm, PKM_PARAM_NATURE, NULL), nature, SDL_arraysize(nature));
-    PcUi_RoleLabel(view->font, "NATURE", 864, 381.6f, 964, 406, PC_UI_INK_MUTED, PC_UI_TEXT_CAPTION);
-    PcUi_RoleText(view->font, nature, 970, 378, 1234, 406, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_STAT_VALUE);
+    PcUi_RoleLabel(view->font, "NATURE", PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 213.6f, PC_PARTY_INFO_X + 100,
+                   PC_PARTY_INFO_Y + 238, PC_UI_INK_MUTED, PC_UI_TEXT_CAPTION);
+    PcUi_RoleText(view->font, nature, PC_PARTY_INFO_X + 106, PC_PARTY_INFO_Y + 210, PC_PARTY_INFO_R, PC_PARTY_INFO_Y + 238,
+                  PC_UI_DEFAULT_COLOR, PC_UI_TEXT_STAT_VALUE);
 }
 
 void PcPartyView_DrawMoves(const PcPartyView *view) {
@@ -252,43 +277,45 @@ void PcPartyView_DrawMoves(const PcPartyView *view) {
     const PcPartyMember *member = &view->members[view->selected];
     PartyPkm *pkm = member->pkm;
     bool egg = PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL);
-    PcUi_RoleLabel(view->font, "MOVES", 850, 449, 1150, 476, PC_UI_MUTED, PC_UI_TEXT_STAT_LABEL);
+    PcUi_RoleLabel(view->font, "MOVES", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R - 100, PC_PARTY_DETAIL_Y + 27, PC_UI_MUTED, PC_UI_TEXT_STAT_LABEL);
     if (egg) {
-        PcUi_RoleLabel(view->font, "Stats and moves are available", 850, 485, 1238, 514, PC_UI_WHITE,
+        PcUi_RoleLabel(view->font, "Stats and moves are available", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 36, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 65, PC_UI_WHITE,
                        PC_UI_TEXT_STAT_VALUE);
-        PcUi_RoleLabel(view->font, "after this Egg hatches.", 850, 516, 1238, 545, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+        PcUi_RoleLabel(view->font, "after this Egg hatches.", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 67, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 96, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
         return;
     }
-    PcUi_RoleCenteredLabel(view->font, "PP", 1150, 449, 1238, 476, PC_UI_MUTED, PC_UI_TEXT_STAT_LABEL);
+    PcUi_RoleCenteredLabel(view->font, "PP", PC_PARTY_DETAIL_R - 88, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 27, PC_UI_MUTED, PC_UI_TEXT_STAT_LABEL);
     for (u32 slot = 0; slot < 4; slot++) {
-        float y = 479 + slot * 34;
+        float y = PC_PARTY_DETAIL_Y + 30 + slot * 34;
         u32 move = member->moves[slot];
         if (!move) {
-            PcUi_RoleLabel(view->font, "—", 862, y, 1130, y + 30, PC_UI_DISABLED, PC_UI_TEXT_STAT_VALUE);
+            PcUi_RoleLabel(view->font, "—", PC_PARTY_DETAIL_X + 12, y, PC_PARTY_DETAIL_R - 108, y + 30, PC_UI_DISABLED, PC_UI_TEXT_STAT_VALUE);
             continue;
         }
         u16 name[40];
         char text[24];
         GFL_MsgDataLoadRawStr(moveNames, move, name, SDL_arraysize(name));
-        PcUi_RoleText(view->font, name, 862, y, 1130, y + 30, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+        PcUi_RoleText(view->font, name, PC_PARTY_DETAIL_X + 12, y, PC_PARTY_DETAIL_R - 108, y + 30, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
         u32 pp = member->pp[slot];
         u32 maximum = member->maxPp[slot];
         SDL_snprintf(text, sizeof(text), "%u/%u", pp, maximum);
-        PcUi_RoleCenteredLabel(view->font, text, 1150, y + 1.2f, 1238, y + 30, pp ? PC_UI_CYAN : PC_UI_DANGER,
+        PcUi_RoleCenteredLabel(view->font, text, PC_PARTY_DETAIL_R - 88, y + 1.2f, PC_PARTY_DETAIL_R, y + 30, pp ? PcUi_Category()->pale : PC_UI_DANGER,
                                PC_UI_TEXT_LABEL);
     }
     u32 level = PokeParty_GetParam(pkm, PKM_PARAM_LEVEL, NULL);
     u32 exp = PokeParty_GetParam(pkm, PKM_PARAM_EXP, NULL);
     char text[64];
-    SDL_snprintf(text, sizeof(text), "Level %u  /  %u EXP", level, exp);
-    PcUi_RoleCenteredLabel(view->font, text, 417, 551, 770, 580, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
+    SDL_snprintf(text, sizeof(text), "Lv. %u  /  %u EXP", level, exp);
+    PcUi_RoleCenteredLabel(view->font, text, PC_PARTY_NOTE_X, PC_PARTY_NOTE_Y, PC_PARTY_NOTE_R, PC_PARTY_NOTE_Y + 24, PC_UI_MUTED,
+                           PC_UI_TEXT_CAPTION);
     if (level < 100) {
         u32 next = PML_UtilGetPkmLvExp(PokeParty_GetParam(pkm, PKM_PARAM_SPECIES, NULL),
                                        PokeParty_GetParam(pkm, PKM_PARAM_FORM, NULL), level + 1);
-        SDL_snprintf(text, sizeof(text), "Next level: %u EXP", next > exp ? next - exp : 0);
+        SDL_snprintf(text, sizeof(text), "Next: %u EXP", next > exp ? next - exp : 0);
     } else
         SDL_strlcpy(text, "Maximum level", sizeof(text));
-    PcUi_RoleCenteredLabel(view->font, text, 417, 583, 770, 612, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+    PcUi_RoleCenteredLabel(view->font, text, PC_PARTY_NOTE_X, PC_PARTY_NOTE_Y + 24, PC_PARTY_NOTE_R, PC_PARTY_NOTE_Y + 48,
+                           PcUi_Category()->pale, PC_UI_TEXT_CAPTION);
 }
 
 void PcPartyView_DrawDetails(const PcPartyView *view) {
@@ -312,37 +339,37 @@ void PcPartyView_DrawDetails(const PcPartyView *view) {
         if (name[i] >= 'a' && name[i] <= 'z')
             name[i] -= 'a' - 'A';
     }
-    PcUi_RoleText(font, name, 893, 168, 1248, 209, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_PANEL_TITLE);
+    PcUi_RoleText(font, name, PC_PARTY_INFO_X, PC_PARTY_INFO_Y, PC_PARTY_INFO_R, PC_PARTY_INFO_Y + 41, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_PANEL_TITLE);
     if (!egg) {
         GFL_MsgDataLoadRawStr(g_PMLSpeciesNamesResident, species, name, SDL_arraysize(name));
-        PcUi_RoleText(font, name, 893, 217, 1248, 245, PC_UI_INK, PC_UI_TEXT_BODY);
+        PcUi_RoleText(font, name, PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 49, PC_PARTY_INFO_R, PC_PARTY_INFO_Y + 77, PC_UI_INK, PC_UI_TEXT_BODY);
         if (view->overview) {
             DrawOverviewStats(view, pkm);
             return;
         }
         SDL_snprintf(text, sizeof(text), "LEVEL %u", member->level);
-        PcUi_RoleLabel(font, text, 893, 257, 1170, 290, PC_UI_INK, PC_UI_TEXT_BODY);
-        PcGx.party_sex = PokeParty_GetParam(pkm, PKM_PARAM_SEX, NULL);
+        PcUi_RoleLabel(font, text, PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 89, PC_PARTY_INFO_X + 170, PC_PARTY_INFO_Y + 122, PC_UI_INK, PC_UI_TEXT_BODY);
+        PcUi_BattleGender(PokeParty_GetParam(pkm, PKM_PARAM_SEX, NULL), PC_PARTY_INFO_R - 24, PC_PARTY_INFO_Y + 93, 20);
         u32 type = member->type1;
         u32 type2 = member->type2;
-        PcUi_TypeBadge(type, 0, 6, 897, 297, 132, 40);
+        PcUi_TypeBadge(type, 0, 6, PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 129, 132, 40);
         if (type2 != type)
-            PcUi_TypeBadge(type2, 1, 6, 1041, 297, 132, 40);
+            PcUi_TypeBadge(type2, 1, 6, PC_PARTY_INFO_X + 140, PC_PARTY_INFO_Y + 129, 132, 40);
         u32 hp = member->hp;
         u32 maximum = member->maxHp;
-        PcUi_Solid(896, 354, 337, 13, PC_UI_DIVIDER, 1);
+        PcUi_Solid(PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 186, 272, 13, PC_UI_BORDER, 1);
+        PcUi_Solid(PC_PARTY_INFO_X + 2, PC_PARTY_INFO_Y + 188, 268, 9, PC_UI_DIVIDER, 1);
         if (maximum && hp)
-            PcUi_Solid(899, 357, 331 * SDL_min(hp, maximum) / (float)maximum, 7, HpColor(hp, maximum), 1);
+            PcUi_Solid(PC_PARTY_INFO_X + 3, PC_PARTY_INFO_Y + 189, 266 * SDL_min(hp, maximum) / (float)maximum, 7, HpColor(hp, maximum), 1);
         SDL_snprintf(text, sizeof(text), "%u / %u HP", hp, maximum);
-        PcUi_RoleLabel(font, text, 893, 377, 1110, 405, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_STAT_VALUE);
+        PcUi_RoleLabel(font, text, PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 209, PC_PARTY_INFO_X + 180, PC_PARTY_INFO_Y + 237, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_STAT_VALUE);
         const char *status = Status(member);
         if (!*status)
             status = "Healthy";
-        float width = PcUi_RoleLabelWidth(font, status, PC_UI_TEXT_STAT_LABEL);
-        PcUi_RoleLabel(font, status, 1234 - width, 379, 1240, 405, PC_UI_INK, PC_UI_TEXT_STAT_LABEL);
+        PcUi_RightLabel(font, status, PC_PARTY_INFO_X + 180, PC_PARTY_INFO_Y + 211, PC_PARTY_INFO_R, PC_PARTY_INFO_Y + 237, PC_UI_INK, PC_UI_TEXT_STAT_LABEL);
     } else {
-        PcUi_RoleLabel(font, "Not yet hatched", 893, 257, 1248, 290, PC_UI_INK, PC_UI_TEXT_BODY);
-        PcUi_RoleLabel(font, "Check Summary for its condition.", 850, 355, 1248, 400, PC_UI_INK, PC_UI_TEXT_LABEL);
+        PcUi_RoleLabel(font, "Not yet hatched", PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 89, PC_PARTY_INFO_R, PC_PARTY_INFO_Y + 122, PC_UI_INK, PC_UI_TEXT_BODY);
+        PcUi_RoleLabel(font, "Check Summary for its condition.", PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 187, PC_PARTY_INFO_R, PC_PARTY_INFO_Y + 232, PC_UI_INK, PC_UI_TEXT_LABEL);
     }
 }
 
@@ -351,18 +378,18 @@ void PcPartyView_DrawHeldItem(const PcPartyView *view) {
         return;
     const PcPartyMember *member = &view->members[view->selected];
     PartyPkm *pkm = member->pkm;
-    PcUi_RoleLabel(view->font, "HELD ITEM", 850, 449, 1238, 475, PC_UI_MUTED, PC_UI_TEXT_STAT_LABEL);
+    PcUi_RoleLabel(view->font, "HELD ITEM", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 26, PC_UI_MUTED, PC_UI_TEXT_STAT_LABEL);
     u32 item = member->item;
     u16 name[80];
     if (item) {
         GFL_MsgDataLoadRawStr(itemNames, item, name, SDL_arraysize(name));
-        PcUi_RoleText(view->font, name, 850, 480, 1238, 514, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+        PcUi_RoleText(view->font, name, PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 31, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 65, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
     } else
-        PcUi_RoleLabel(view->font, "None", 850, 480, 1238, 514, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+        PcUi_RoleLabel(view->font, "None", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 31, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 65, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
     if (!PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL)) {
-        PcUi_RoleLabel(view->font, "ABILITY", 850, 531, 1238, 557, PC_UI_MUTED, PC_UI_TEXT_STAT_LABEL);
+        PcUi_RoleLabel(view->font, "ABILITY", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 82, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 108, PC_UI_MUTED, PC_UI_TEXT_STAT_LABEL);
         GFL_MsgDataLoadRawStr(abilityNames, member->ability, name, SDL_arraysize(name));
-        PcUi_RoleText(view->font, name, 850, 560, 1238, 594, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+        PcUi_RoleText(view->font, name, PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 111, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 145, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
     }
 }
 
@@ -377,39 +404,33 @@ bool PcPartyView_Draw(const PcPartyView *view) {
     PcGx.menu_layer_count = 0;
     PcGx.composite_scene = false;
     PcGx.battle_ui = false;
-    PcGx.party_ui = true;
-    PcGx.party_menu_row = 0xff;
-    PcGx.party_sex = 2;
-    PcGx.party_hp_rows = 0;
-    PcGx.party_occupied = 0;
-    for (u32 i = 0; i < PARTY_SIZE; i++)
-        if (view->members[i].pkm)
-            PcGx.party_occupied |= 1u << i;
+    // The screen is drawn here, to the standard's panel; the party's own picture pass is not used
+    PcGx.party_ui = false;
     bool hasSelection = view->selected < PARTY_SIZE && view->members[view->selected].pkm;
-    PcGx.party_selected = view->selected;
-    PcGx.party_marked = view->marked;
-    PcGx.party_overview = view->overview;
-    PcGx.party_overview_data = view->overview && hasSelection &&
-                               !PokeParty_GetParam(view->members[view->selected].pkm, PKM_PARAM_IS_EGG, NULL);
     if (!PcUi_Begin()) {
         PcGx.failed = true;
         SDL_strlcpy(PcGx.error, "Unable to load the bundled menu font", sizeof(PcGx.error));
         return false;
     }
     animationFrame++;
-    PcUiFrame_Header(view->font, "POKÉMON", view->section);
     char text[48];
     SDL_snprintf(text, sizeof(text), "%u / 6 POKÉMON", view->count);
-    PcUi_RoleLabel(view->font, text, 779, 32, 1080, 65, PC_UI_MUTED, PC_UI_TEXT_VALUE);
-    const PcUiShape tabs[] = { { .rect = { 796, 102, 172, 40 }, .bottomRight = 8 },
-                               { .rect = { 978, 102, 266, 40 }, .bottomRight = 8 } };
-    PcUi_TabLabel(view->font, "PARTY", tabs[0], !view->overview);
-    PcUi_TabLabel(view->font, "OVERVIEW", tabs[1], view->overview);
-    if (view->interactiveTabs) {
-        for (u32 i = 0; i < SDL_arraysize(tabs); i++)
-            PcUi_Control(tabs[i], (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
+    PcUiMenuFrame frame = PcUiFrame_Panel(view->font, "POKÉMON", view->section, text, PC_UI_CATEGORY_PARTY, NULL);
+    SDL_assert(frame.right.x == PC_PARTY_RIGHT_X && frame.right.width == PC_PARTY_RIGHT_WIDTH &&
+               frame.content.y + 36 + PC_UI_SPACE_MD == PC_PARTY_INFO_TOP);
+    static const char *const tabNames[] = { "PARTY", "OVERVIEW" };
+    const float tabWidth = (frame.right.width - PC_UI_SPACE_SM) / 2;
+    for (u32 i = 0; i < 2; i++) {
+        const PcUiRect tab = { frame.right.x + i * (tabWidth + PC_UI_SPACE_SM), frame.right.y, tabWidth, 36 };
+        bool on = (i == 1) == view->overview;
+        PcUi_Plate(PC_MENU_TAB, tab.x, tab.y, tab.width, tab.height, on);
+        PcUi_BoxLabel(view->font, tabNames[i], tab, PC_UI_SPACE_SM, on ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_TAB);
+        if (view->interactiveTabs)
+            PcUi_Control(PcUi_CutShape(tab, 6), (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
     }
-    DrawRoster(view);
+    PcUiFrame_SubPanel((PcUiRect){ PC_PARTY_RIGHT_X, PC_PARTY_INFO_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_INFO_HEIGHT });
+    PcUiFrame_SubPanel((PcUiRect){ PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT });
+    DrawRoster(view, frame.left);
     if (hasSelection) {
         const PcPartyMember *member = &view->members[view->selected];
         PartyPkm *pkm = member->pkm;
@@ -420,7 +441,7 @@ bool PcPartyView_Draw(const PcPartyView *view) {
                               PokeParty_GetParam(pkm, PKM_PARAM_PID, NULL), egg, view->backView && !egg);
         PcDexMedia_Play(!egg && member->hp && !member->status);
         PcDexMedia_Update();
-        PcDexMedia_DrawPokemon(0, 585, 490, 190, 218);
+        PcDexMedia_DrawPokemon(0, PC_PARTY_RIGHT_X + 108, PC_PARTY_INFO_TOP + 192, 170, 180);
     }
     return true;
 }

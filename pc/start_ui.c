@@ -2,6 +2,8 @@
 #include "app/start_menu.h"
 #include "app/title.h"
 #include "constants/arc.h"
+#include "gfl/arc_util.h"
+#include "gfl/heap.h"
 #include "gfl/key.h"
 #include "gfl/msg.h"
 #include "gfl/proc.h"
@@ -11,7 +13,9 @@
 #include "save.h"
 #include "ui_assets.h"
 #include "pml/poke_party.h"
+#include "save/player_info.h"
 #include "save/save_control.h"
+#include "save/trainer_data_savedata.h"
 #include "settings.h"
 #include "settings_ui.h"
 #include "system/gf_font.h"
@@ -28,6 +32,8 @@
 
 // The port's two entries after the game's own
 enum { HOST_SAVES, HOST_SETTINGS, HOST_EXIT, HOST_ITEMS };
+// Whose picture the card holds (-1: none read yet); read again when the menu opens
+static int portraitSex;
 enum { OWNER_MENU = 1, OWNER_SAVES };
 static const char *const hostNames[HOST_ITEMS] = { "SAVE DATA", "SETTINGS", "EXIT GAME" };
 
@@ -368,6 +374,7 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
         confirmExit = false;
         walk.target = -1;
         menuOpened = 0;
+        portraitSex = -1;
         saves.open = false;
         return keys;
     }
@@ -501,6 +508,51 @@ static void Command(Font *font, const u16 *text, const char *label, PcUiRect rec
 }
 
 // The saved game: who, where, how long, how far, and the party
+// The saved trainer's picture, as the Trainer Card shows it: 80 by 88 of the card's own tiles, read from the same
+// files the card reads (its characters, the screen for a boy or a girl, a palette)
+enum { PORTRAIT_WIDTH = 80, PORTRAIT_HEIGHT = 88 };
+static u16 portrait[PORTRAIT_WIDTH * PORTRAIT_HEIGHT];
+static int portraitSex = -1;
+static void LoadPortrait(u32 sex) {
+    if (portraitSex == (int)sex)
+        return;
+    portraitSex = (int)sex;
+    SDL_zero(portrait);
+    NNSG2dCharacterData *chars;
+    NNSG2dScreenData *screen;
+    NNSG2dPaletteData *palette;
+    void *charFile = GFL_G2DIOReadBGNCGR(ARCID_TRAINER_CARD_GRA, 36, FALSE, &chars, HEAPID_SYSTEM);
+    void *screenFile = GFL_G2DIOReadNSCR(ARCID_TRAINER_CARD_GRA, sex ? 51 : 50, FALSE, &screen, HEAPID_SYSTEM);
+    void *paletteFile = GFL_G2DIOReadNCLR(ARCID_TRAINER_CARD_GRA, 8, &palette, HEAPID_SYSTEM);
+    if (charFile && screenFile && paletteFile) {
+        const u8 *tiles = chars->pRawData;
+        const u16 *entries = (const u16 *)screen->rawData;
+        const u16 *colors = palette->pRawData;
+        bool indexed256 = chars->pixelFmt == GX_TEXFMT_PLTT256;
+        for (u32 y = 0; y < PORTRAIT_HEIGHT; y++) {
+            for (u32 x = 0; x < PORTRAIT_WIDTH; x++) {
+                u32 sx = x + 168, sy = y + 16;
+                u16 entry = entries[(sy / 8) * (screen->screenWidth / 8) + sx / 8];
+                u32 tx = entry & 0x400 ? 7 - (sx & 7) : sx & 7;
+                u32 ty = entry & 0x800 ? 7 - (sy & 7) : sy & 7;
+                u32 offset = indexed256 ? (entry & 1023) * 64 + ty * 8 + tx : (entry & 1023) * 32 + ty * 4 + tx / 2;
+                if (offset >= chars->szByte)
+                    continue;
+                u32 index = indexed256 ? tiles[offset] : (tiles[offset] >> ((tx & 1) * 4)) & 15;
+                u32 color = (entry >> 12) * (indexed256 ? 256 : 16) + index;
+                if (index && color * 2 < palette->szByte)
+                    portrait[y * PORTRAIT_WIDTH + x] = colors[color] | 0x8000;
+            }
+        }
+    }
+    if (charFile)
+        GFL_HeapFree(charFile);
+    if (screenFile)
+        GFL_HeapFree(screenFile);
+    if (paletteFile)
+        GFL_HeapFree(paletteFile);
+}
+
 static void Card(const StartMenuNativeState *menu, bool selected) {
     Font *font = menu->font;
     bool contrast = PcSettings_Get()->highContrast != 0;
@@ -542,16 +594,25 @@ static void Card(const StartMenuNativeState *menu, bool selected) {
     // The game words these lines itself: the name, the place, then the time, the Pokédex and the Badges
     static const char *const labels[START_MENU_NATIVE_INFO] = { "PLAYER", "LOCATION", NULL, NULL, NULL };
     float y = card.y + CARD_HEADER + PC_UI_SPACE_MD;
+    // The trainer stands at the card's right, twice the picture's size, and the lines keep clear of it
+    LoadPortrait(getTrainerGender(SaveControl_GetPlayerInfo(SaveControl_GetInstance())));
+    u16 *picture = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
+    for (u32 row = 0; row < PORTRAIT_HEIGHT; row++)
+        SDL_memcpy(picture + row * 256, portrait + row * PORTRAIT_WIDTH, PORTRAIT_WIDTH * sizeof(u16));
+    const float portraitLeft = right - 2 * PORTRAIT_WIDTH;
+    PcUi_Quad(portraitLeft, y + PC_UI_SPACE_SM, 2 * PORTRAIT_WIDTH, 2 * PORTRAIT_HEIGHT, -0.45f, 1, 1, 1, PcUi_PictureTexture(), 0, 0,
+              PORTRAIT_WIDTH, PORTRAIT_HEIGHT);
+    const float textRight = portraitLeft - PC_UI_SPACE_MD;
     for (u32 i = 0; i < START_MENU_NATIVE_INFO; i++) {
         const u16 *line = menu->info[i];
         if (line[0] == 0 || line[0] == 0xffff)
             continue;
         if (labels[i]) {
             PcUi_LineLabel(font, labels[i], left, y, card.x + 260, PC_UI_ACCENT, PC_UI_TEXT_CAPTION);
-            PcUi_LineText(font, line, left, y + 20, right, PC_UI_WHITE, i ? PC_UI_TEXT_VALUE : PC_UI_TEXT_CARD_TITLE);
+            PcUi_LineText(font, line, left, y + 20, textRight, PC_UI_WHITE, i ? PC_UI_TEXT_VALUE : PC_UI_TEXT_CARD_TITLE);
             y += 62;
         } else {
-            PcUi_LineText(font, line, left, y, right, PC_UI_WHITE, PC_UI_TEXT_BODY);
+            PcUi_LineText(font, line, left, y, textRight, PC_UI_WHITE, PC_UI_TEXT_BODY);
             y += 30;
         }
     }
