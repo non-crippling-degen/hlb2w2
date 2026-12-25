@@ -22,9 +22,9 @@ dumped from a cartridge you own. The decompilation's README explains how it buil
 
 ```sh
 ./setup.sh                      # clones the decompilation into ./upstream and applies the port
+                                # (it stops, changing nothing, if a file it would replace is yours)
 cd upstream                     # then build the decompilation as its README describes
-cmake -S pc -B build/pc -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_FLAGS='-Wno-error=sometimes-uninitialized -Wno-error=tautological-constant-out-of-range-compare'
+cmake -S pc -B build/pc -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/pc
 ./build/pc/pokebw2-pc --boot --data-root build/b2_us/files
 ```

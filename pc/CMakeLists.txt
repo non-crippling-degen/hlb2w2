@@ -133,6 +133,16 @@ set_target_properties(bw2_g3d PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C
 if(MSVC)
     target_compile_options(bw2_g3d PRIVATE /W3 /WX)
 else()
+    # Eight of the decompilation's own files trip one warning each under -Werror with this compiler; the exception is
+    # theirs alone, so that nothing else is built with the warning off (a build needs no flags of its own)
+    set_source_files_properties(
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ov142/itemmenu.c ${CMAKE_CURRENT_SOURCE_DIR}/../src/ov142/itemmenu_disp.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ov143/monolith_mission_info.c ${CMAKE_CURRENT_SOURCE_DIR}/../src/ov185/pmsiv_wordwin.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ov255/box2.c ${CMAKE_CURRENT_SOURCE_DIR}/../src/ov266/staff_roll_main.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ov299/pokedex_list_obj.c
+        PROPERTIES COMPILE_OPTIONS "-Wno-error=sometimes-uninitialized")
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../src/ov104/field_gimmick_gate.c
+        PROPERTIES COMPILE_OPTIONS "-Wno-error=tautological-constant-out-of-range-compare")
     target_compile_options(bw2_g3d PRIVATE -Wall -Werror -ffunction-sections -fdata-sections)
 endif()
 
