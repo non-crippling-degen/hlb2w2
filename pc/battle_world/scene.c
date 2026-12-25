@@ -191,6 +191,7 @@ void PcBattleWorld_End(void) {
 
 void PcBattleWorld_Shutdown(void) {
     PcBattleWorld_End();
+    PcBwOverride_Free();
 }
 
 // Test aid. Places a battle from every encounter square of the loaded map (every few open squares where it has none)
@@ -428,6 +429,30 @@ void PcBattleWorld_Compose(void) {
     }
     const PcBwLight *light = &scene.snapshot->light;
     SDL_memcpy(frame->sky, light->sky, sizeof(frame->sky));
+    // Out of doors the field's clear colour was never meant to be seen (its camera looks down), and past the loaded
+    // map it would stand as a flat wall. The battle looks along the ground, so there it sees a sky of the hour and
+    // the weather over a horizon, with the far ground in haze under it.
+    u8 environment = scene.snapshot->encounter.environment;
+    if (environment == PC_BW_LAND || environment == PC_BW_SURF) {
+        static const float skies[5][3] = {
+            { 0.52f, 0.70f, 0.93f }, { 0.34f, 0.57f, 0.90f }, { 0.80f, 0.50f, 0.36f },
+            { 0.07f, 0.11f, 0.26f }, { 0.03f, 0.05f, 0.15f },
+        };
+        static const float overcast[3] = { 0.50f, 0.54f, 0.60f };
+        u8 hour = SDL_min(scene.snapshot->encounter.timeZone, 4);
+        bool clouded = scene.snapshot->encounter.weather >= 2;
+        for (int i = 0; i < 3; i++)
+            frame->sky[i] = clouded ? overcast[i] * (hour >= 3 ? 0.25f : 1) : skies[hour][i];
+        // Where level ground ahead of the camera meets the sky: a point infinitely far along the camera's heading
+        float ahead[3] = { -cameraMatrix[0][2], 0, -cameraMatrix[2][2] };
+        float length = SDL_sqrtf(ahead[0] * ahead[0] + ahead[2] * ahead[2]);
+        if (length > 0.001f) {
+            float y = (ahead[0] * frame->view[0][1] + ahead[2] * frame->view[2][1]) / length;
+            float w = (ahead[0] * frame->view[0][3] + ahead[2] * frame->view[2][3]) / length;
+            if (w > 0.0001f)
+                frame->horizon = SDL_clamp((1 - y / w) / 2, 0.001f, 4.0f);
+        }
+    }
     if (light->fog) {
         SDL_memcpy(frame->fog, light->fogColor, sizeof(light->fogColor));
         frame->fog[3] = 1;

@@ -647,6 +647,7 @@ int main(int argc, char **argv) {
                     continue;
             }
             // The question before leaving is over everything: no screen under it sees a key, a click or typed text
+            PcUi_PointerMoved(&video, &event);
             if (boot && PcOverlayUi_Leaving()) {
                 PcOverlayUi_HandleEvent(&video, &event);
                 continue;

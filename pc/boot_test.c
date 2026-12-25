@@ -195,11 +195,13 @@ static void TestWildBattle(void) {
     // A save that has a party already: its own first Pokémon is put one point short of its next level instead
     if (SDL_getenv("POKEBW2_TEST_LEVEL_UP") && levelUp == SDL_getenv("POKEBW2_TEST_LEVEL_UP") && PokeParty_GetPkmCount(party)) {
         PartyPkm *lead = PokeParty_GetPkm(party, 0);
-        u32 level = PokeParty_GetParam(lead, PKM_PARAM_LEVEL, NULL);
-        if (level < 100)
-            PokeParty_SetParam(lead, PKM_PARAM_EXP,
-                               PML_UtilGetPkmLvExp((u16)PokeParty_GetParam(lead, PKM_PARAM_SPECIES, NULL),
-                                                   (u16)PokeParty_GetParam(lead, PKM_PARAM_FORM, NULL), level + 1) - 1);
+        // ...at the level asked for, so that it can win against a trainer (for this run only: nothing is saved)
+        u32 level = SDL_clamp(SDL_atoi(levelUp), 1, 99);
+        PokeParty_SetParam(lead, PKM_PARAM_EXP,
+                           PML_UtilGetPkmLvExp((u16)PokeParty_GetParam(lead, PKM_PARAM_SPECIES, NULL),
+                                               (u16)PokeParty_GetParam(lead, PKM_PARAM_FORM, NULL), level + 1) - 1);
+        PokeParty_RecalcStats(lead);
+        PokeParty_SetParam(lead, PKM_PARAM_HP, PokeParty_GetParam(lead, PKM_PARAM_MAX_HP, NULL));
     }
     for (u32 i = PokeParty_GetPkmCount(party); i < (styleValue ? SDL_arraysize(lent) : 1u); i++) {
         PartyPkm *pkm = GFL_HeapAllocate(HEAPID_USER, PokeParty_GetPkmRawSize(), TRUE, __FILE__, __LINE__);
@@ -339,6 +341,11 @@ static void TestEvents(void) {
             testTouch = true;
         } else if (kind == 'u') {
             testTouch = false;
+        } else if (kind == 'h') {
+            // The pointer moved to a place of the window, with no button
+            event.type = SDL_EVENT_MOUSE_MOTION;
+            SDL_sscanf(text, "%f %f", &event.motion.x, &event.motion.y);
+            SDL_PushEvent(&event);
         } else if (kind == 'm') {
             event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
             event.button.button = SDL_BUTTON_LEFT;

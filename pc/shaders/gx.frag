@@ -224,6 +224,18 @@ void main() {
         // The sky is lighter toward the horizon
         float height = clamp((gl_FragCoord.y - sceneRect.y) / sceneRect.w, 0.0, 1.0);
         vec3 sky = mix(skyColor.rgb, mix(skyColor.rgb, vec3(1), 0.35), height * height);
+        if (skyColor.a > 0.0) {
+            // Out of doors: the sky pales down to the horizon (skyColor.a, as a share of the scene's height), and
+            // under it the ground past the map lies in haze, a little darker the nearer it is
+            vec3 pale = mix(skyColor.rgb, vec3(1), 0.45);
+            if (height < skyColor.a) {
+                float t = height / skyColor.a;
+                sky = mix(skyColor.rgb, pale, t * t * t);
+            } else {
+                float t = clamp((height - skyColor.a) / max(1.0 - skyColor.a, 0.001), 0.0, 1.0);
+                sky = mix(pale * 0.90, pale * 0.66, sqrt(t));
+            }
+        }
         outColor = vec4(applyBrightness(mix(sky, tintColor.rgb, tintColor.a), 0u, 0u), 1);
         return;
     }

@@ -109,6 +109,19 @@ void PcUi_BeginControls(const void *owner, unsigned phase) {
     PcUiControls_Begin(&controls, owner, phase);
 }
 
+// Where the pointer is, in the frame's coordinates, while the pointer is what the player is using: a key press puts
+// it out of mind until it moves again
+static float hoverX, hoverY;
+static bool hovering;
+
+void PcUi_PointerMoved(PcVideo *video, const SDL_Event *event) {
+    if (event->type == SDL_EVENT_MOUSE_MOTION)
+        hovering = PcVideo_PointerLogical(video, event->motion.x, event->motion.y, PC_UI_ANCHOR_FRAME, &hoverX, &hoverY);
+    else if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_WINDOW_MOUSE_LEAVE ||
+             event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+        hovering = false;
+}
+
 void PcUi_Control(PcUiShape shape, PcUiAction action) {
     // Hit shapes are kept in the frame's coordinates, whatever group they were drawn in: the same space puts them
     // where their pictures went, and the pointer is asked for once
@@ -116,6 +129,7 @@ void PcUi_Control(PcUiShape shape, PcUiAction action) {
     // The layout view: the hit area, where it is drawn
     if (PcUi_DebugLayout())
         PcUi_DebugRect(shape.rect.x, shape.rect.y, shape.rect.width, shape.rect.height, PC_UI_DEBUG_HIT, false);
+    const PcUiRect drawn = shape.rect;
     // The hit shape goes where the drawing origin put its picture
     shape.rect.x += PcUi_OriginX();
     shape.rect.y += PcUi_OriginY();
@@ -130,6 +144,14 @@ void PcUi_Control(PcUiShape shape, PcUiAction action) {
         shape.topRight *= grow;
         shape.bottomRight *= grow;
         shape.bottomLeft *= grow;
+    }
+    // The control under the pointer says so: a line round it, drawn where it was drawn
+    if (hovering && action.kind != PC_UI_ACTION_NONE && PcUi_Contains(shape, hoverX, hoverY)) {
+        const float line = 2, depth = -0.62f, alpha = 0.6f;
+        PcUi_Fill(drawn.x, drawn.y, drawn.width, line, depth, PC_UI_WHITE, alpha);
+        PcUi_Fill(drawn.x, drawn.y + drawn.height - line, drawn.width, line, depth, PC_UI_WHITE, alpha);
+        PcUi_Fill(drawn.x, drawn.y + line, line, drawn.height - 2 * line, depth, PC_UI_WHITE, alpha);
+        PcUi_Fill(drawn.x + drawn.width - line, drawn.y + line, line, drawn.height - 2 * line, depth, PC_UI_WHITE, alpha);
     }
     PcUiControls_Add(&controls, shape, action);
 }
@@ -273,6 +295,15 @@ void PcUi_CenteredButtonLabel(Font *font, const char *label, PcUiRect rect, bool
 
 void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
     const PcUiModal modal = PcUi_ModalLayout(spec->width > 0 ? spec->width : PC_UI_MODAL_WIDTH, spec->lineCount, spec->answerCount);
+    // Section 17: a modal comes up over 120 ms, rising the standard's travel into its place. One that was not drawn
+    // for a tenth of a second is a new one.
+    static Uint64 opened, drawn;
+    Uint64 now = SDL_GetTicks();
+    if (now - drawn > 100)
+        opened = now;
+    drawn = now;
+    const float originX = PcUi_OriginX(), originY = PcUi_OriginY();
+    PcUi_Origin(originX, originY + (1 - PcUi_Ease(opened, PC_UI_MOTION_MODAL)) * PC_UI_MOTION_TRAVEL);
     PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, spec->warning ? PC_UI_PANEL_RAISED : PC_UI_PANEL, 1,
                   spec->warning ? PC_UI_WARNING : PC_UI_ACCENT, 2, spec->depth);
     PcUi_BoxLabel(font, spec->title, modal.title, 0, spec->warning ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
@@ -286,4 +317,5 @@ void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
         PcUi_Control(PcUi_CutShape(rect, 6), spec->actions[i]);
         PcUi_BoxLabel(font, spec->answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
     }
+    PcUi_Origin(originX, originY);
 }

@@ -86,6 +86,7 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
     if (world) {
         state.worldMode = worldMode;
         SDL_memcpy(state.sky, world->sky, sizeof(world->sky));
+        state.sky[3] = world->horizon;
         SDL_memcpy(state.tint, world->tint, sizeof(state.tint));
         if (worldMode == 1) {
             SDL_memcpy(projection.world, world->view, sizeof(projection.world));

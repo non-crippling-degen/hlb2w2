@@ -12,9 +12,6 @@ void PcBwLight_Read(PcBwLight *light, float scale, float toTarget) {
     u32 clear = reg_G3X_CLEAR_COLOR;
     for (int i = 0; i < 3; i++)
         light->sky[i] = ((clear >> (i * 5)) & 31) / 31.0f;
-    // A light's direction is three signed tenths-of-a-word, the way the geometry engine takes it
-    for (int i = 0; i < 3; i++)
-        light->sun[i] = -(float)((s32)(NNS_G3dGlb.lightVec[0] << (22 - i * 10)) >> 22) / 512.0f;
     if (!(PcGxDisplay3D & 0x80))
         return;
     // The fog thickens over 32 steps of depth from its offset. A depth is a distance through the field's projection;

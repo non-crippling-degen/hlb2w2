@@ -64,8 +64,6 @@ typedef struct {
     float sky[3];
     bool fog;
     float fogColor[3], fogNear, fogFar;
-    // The direction the light comes from, in map space, for the shadows
-    float sun[3];
 } PcBwLight;
 
 // Everything a battle takes from the field, read on the game's thread and not changed afterwards.
@@ -203,6 +201,7 @@ void PcBwLight_Read(PcBwLight *light, float scale, float toTarget);
 
 // overrides.c
 PcBwOverride PcBwOverride_Find(const PcBwEncounter *encounter);
+void PcBwOverride_Free(void);
 
 // visibility.c: marks the objects that go. Returns how many.
 u32 PcBwVisibility_Decide(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
@@ -231,6 +230,9 @@ typedef struct {
     // Battle space to clip space, row vectors, with the wide view's scale and shift in it
     float view[4][4];
     float sky[3];
+    // Out of doors: how far down the scene the horizon lies (0 its top, 1 its bottom; it may be outside), below which
+    // the far ground lies in haze. 0 for none: a room's or a cave's nothing is one colour.
+    float horizon;
     // Up to eight shadows: where each falls (x, ground height, z) and its radius; then how soft and how dark
     float shadows[8][4];
     u32 shadowCount;

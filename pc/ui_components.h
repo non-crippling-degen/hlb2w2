@@ -16,6 +16,8 @@ bool PcUi_Blink(unsigned period);
 void PcUi_EndFrame(void);
 void PcUi_BeginControls(const void *owner, unsigned phase);
 void PcUi_Control(PcUiShape shape, PcUiAction action);
+// Told of every event: the control under the pointer is outlined while the pointer is in use
+void PcUi_PointerMoved(PcVideo *video, const SDL_Event *event);
 PcUiAction PcUi_PointerAction(PcVideo *video, const SDL_Event *event, const void *owner, unsigned phase);
 PcUiShape PcUi_SkinShape(PcMenuSkinAsset asset, PcUiRect rect);
 void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUiAction action);

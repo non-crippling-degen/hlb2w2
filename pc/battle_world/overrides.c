@@ -17,6 +17,13 @@ static Row *rows;
 static u32 rowCount;
 static bool loaded;
 
+void PcBwOverride_Free(void) {
+    SDL_free(rows);
+    rows = NULL;
+    rowCount = 0;
+    loaded = false;
+}
+
 static void Load(void) {
     loaded = true;
     char path[1024];
