@@ -3,6 +3,19 @@
 #include <stdio.h>
 
 int main(void) {
+    // Rectangles placed by one rule (pc/UI_DESIGN.md, section 3)
+    PcUiRect parent = { 100, 80, 1080, 528 }, child = PcUi_CenterRect(parent, 560, 180);
+    CHECK(child.x - parent.x == parent.x + parent.width - child.x - child.width);
+    CHECK(child.y - parent.y == parent.y + parent.height - child.y - child.height);
+    PcUiRect inner = PcUi_InsetRect(parent, 16);
+    CHECK(inner.x == 116 && inner.width == 1048 && inner.y == 96 && inner.height == 496);
+    // The naming keyboard's grid of the standard: eleven keys of 88 with gaps of 8 fill 1048 exactly
+    PcUiRect key = { 116, 224, 88, 68 }, last = PcUi_GridRect(key, 8, 10, 3);
+    CHECK(last.x + last.width == 1164 && last.y + last.height == 224 + 296);
+    for (unsigned column = 1; column < 11; column++) {
+        PcUiRect a = PcUi_GridRect(key, 8, column - 1, 0), b = PcUi_GridRect(key, 8, column, 0);
+        CHECK(b.x - (a.x + a.width) == 8 && a.width == b.width && a.y == b.y);
+    }
     // A panel cut at two corners takes a click on its face and none in the corners cut away
     PcUiShape cut = PcUi_CutShape((PcUiRect){ 100, 100, 200, 60 }, 12);
     CHECK(PcUi_Contains(cut, 200, 130) && PcUi_Contains(cut, 113, 101) && PcUi_Contains(cut, 101, 113));

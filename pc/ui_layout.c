@@ -39,3 +39,14 @@ PcUiAction PcUiControls_Hit(const PcUiControls *controls, const void *owner, uns
     }
     return (PcUiAction){ PC_UI_ACTION_NONE, 0 };
 }
+
+PcUiRect PcUi_InsetRect(PcUiRect rect, float inset) {
+    return (PcUiRect){ rect.x + inset, rect.y + inset, rect.width - 2 * inset, rect.height - 2 * inset };
+}
+PcUiRect PcUi_CenterRect(PcUiRect parent, float width, float height) {
+    return (PcUiRect){ parent.x + (parent.width - width) / 2, parent.y + (parent.height - height) / 2, width, height };
+}
+PcUiRect PcUi_GridRect(PcUiRect first, float gap, unsigned column, unsigned row) {
+    return (PcUiRect){ first.x + column * (first.width + gap), first.y + row * (first.height + gap), first.width,
+                       first.height };
+}

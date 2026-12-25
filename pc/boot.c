@@ -81,6 +81,7 @@
 #include "save/pokedex_savedata.h"
 #include "settings.h"
 #include "side_fill.h"
+#include "field/event_fly.h"
 #include "demo/hall_of_fame_demo.h"
 #include "demo/staff_roll.h"
 #include "demo/the_end.h"
@@ -485,8 +486,21 @@ static void TestGameClear(void) {
                                          : GameEvent_Create(g_GameSystem, NULL, TestBlackoutEvent, 0));
     done = true;
 }
+// Test aid: POKEBW2_TEST_FLY=TICK:ZONE flies the player to a zone from the field once that game tick has passed, to
+// stand outdoors without playing there.
+static void TestFly(void) {
+    static bool done;
+    const char *value = SDL_getenv("POKEBW2_TEST_FLY"), *zone = value ? SDL_strchr(value, ':') : NULL;
+    if (done || !zone || ticks < SDL_strtoull(value, NULL, 10) ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    GSYS_SetNowEvent(g_GameSystem, EventFly_CreateMapChangeEvent(g_GameSystem, GSYS_GetField(g_GameSystem),
+                                                                 (u32)SDL_atoi(zone + 1)));
+    done = true;
+}
 void PcBoot_Update(void) {
     const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
+    TestFly();
     TestWildBattle();
     TestEvents();
     TestFullMenu();
@@ -496,7 +510,7 @@ void PcBoot_Update(void) {
     TestGameClear();
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene ||
-                      current == &TITLE_PROC_FUNCTIONS;
+                      current == &TITLE_PROC_FUNCTIONS || current == &PselProcFunctions;
     PcGx.projection_scale_y = 1;
     PcGx.projection_shift_y = 0;
     PcBattleUi_Projection(&PcGx.projection_scale_y, &PcGx.projection_shift_y);
@@ -652,6 +666,8 @@ static void DrawScene(void) {
     else if (PcOverlayUi_HasStarterPrompt()) {
         // BG1 and BG2 contain the starter window, text and answers drawn by the overlay.
         PcGx_DrawBackgroundLayers(0, scene, 256, 192, (1u << 0) | (1u << 3));
+    } else if (GCTX_ProcMgrCurrentFunctions() == &PselProcFunctions) {
+        PcGx_DrawBackgroundLayers(0, scene, 256, 192, (1u << 0) | (1u << 3));
     } else if (PcBoxUi_IsActive()) {
         // The box's wallpaper, then its frames and windows, join the port's own pass, each at a depth of its own,
         // so that the port's panels can lie between them. Its fixed frame (BG2) is the port's to draw.
@@ -687,7 +703,8 @@ static void DrawScene(void) {
         PcGx_DrawBackgroundRegion(0, (PcViewport){ right, 0, PC_CANVAS_WIDTH - right, PC_CANVAS_HEIGHT },
                                   (SDL_FRect){ seasonBanner ? 255 : 0, 0, edgeWidth, 192 }, 1u << 3);
     }
-    if (!battleScene && !PcOverlayUi_ShopOpen()) {
+    // The starter's hand is a sprite, which the port's pointer stands in for
+    if (!battleScene && !PcOverlayUi_ShopOpen() && GCTX_ProcMgrCurrentFunctions() != &PselProcFunctions) {
         u32 first = PcGx.vertex_count;
         if (placeBanner && !seasonBanner)
             PcGx_DrawBannerObjects(0, scene);

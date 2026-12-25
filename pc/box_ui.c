@@ -241,9 +241,9 @@ bool PcBoxUi_Draw(void) {
         BoxBar(font, &state);
     }
     // The game reads these keys itself, so the hints name the ones the player bound
-    float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, 701) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, 701) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, 701);
+    float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
 
     // Behind the text and the Pokémon, which a solid would cover
     PcUi_Quad(790, 89, 466, 549, -0.40f, 0.29f, 0.33f, 0.38f, PcUi_FontTexture(), 255, 255, 1, 1);

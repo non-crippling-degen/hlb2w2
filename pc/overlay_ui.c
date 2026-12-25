@@ -1,5 +1,7 @@
 #include "overlay_ui.h"
 #include "app/psel.h"
+#include "constants/species.h"
+#include "constants/types.h"
 #include "field/field.h"
 #include "field/field_menu.h"
 #include "constants/arc.h"
@@ -331,19 +333,6 @@ bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     return true;
 }
 
-static void Button(Font *font, const u16 *text, PcUiRect rect, bool selected, PcUiAction action) {
-    PcUi_SkinControl(PC_MENU_BUTTON, rect, selected, action);
-    PcUi_RoleCenteredText(font, text, rect.x + 12, rect.y + (rect.height - 32) / 2, rect.x + rect.width - 12,
-                          rect.y + rect.height, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-}
-
-// A box of text, as tall as its lines need
-static void TextBox(Font *font, const u16 *text, PcUiRect rect) {
-    PcMenuSkin_Add(PC_BATTLE_ACTION, rect.x, rect.y, rect.width, rect.height, 0);
-    PcUi_RoleParagraph(font, text, rect.x + 20, rect.y + 12, rect.x + rect.width - 20, rect.y + rect.height - 8,
-                       PC_UI_WHITE, PC_UI_TEXT_VALUE);
-}
-
 static void DrawFieldMenu(void) {
     FieldMenuNativeState menu;
     if (!FieldMenu_GetNativeState(&menu))
@@ -380,11 +369,11 @@ static void DrawFieldMenu(void) {
                       PC_UI_TEXT_CARD_TITLE);
         y += 98;
     }
-    float hints = PcUiFrame_DirectionHintAt(menu.font, "Move", PC_UI_FOOTER_HINT_LEFT, 699) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_A, "Open", hints, 699) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, 699);
+    float hints = PcUiFrame_DirectionHintAt(menu.font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_A, "Open", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, PC_UI_FOOTER_HINT_CENTER);
     // Leaving for the title screen, or leaving altogether, is asked about first
-    float leave = PcUiFrame_KeyHint(menu.font, "F10", "Title screen / Quit", 1252, 699, 44, 0);
+    float leave = PcUiFrame_KeyHint(menu.font, "F10", "Title screen / Quit", 1252, PC_UI_FOOTER_HINT_CENTER, 44, 0);
     PcUi_Control((PcUiShape){ .rect = { leave, 685, 1252 - leave, PC_UI_KEY_HEIGHT } },
                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
 }
@@ -465,11 +454,11 @@ static void DrawShop(void) {
                                    shop.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
-    float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PC_UI_FOOTER_HINT_LEFT, 701) +
+    float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) +
                   PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", hints, 701) +
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", hints, PC_UI_FOOTER_HINT_CENTER) +
             PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, 701);
+    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
 }
 
 // A slim bar along the top of the field: where the player is, the time, and the keys of the two things the lower
@@ -555,20 +544,94 @@ bool PcOverlayUi_HasStarterPrompt(void) {
            (!yesNo || (AppTaskMenu_GetNativeState(yesNo, &answers) && answers.count));
 }
 
+// Which of the three the game's own line names, by the Pokémon's name as the game spells it: 0 to 2, or the one
+// named last while the line is a question about it. -1 before any was named.
+static int starterChoice = -1;
+static int StarterChoice(const u16 *text) {
+    static const u16 species[3] = { SPECIES_SNIVY, SPECIES_TEPIG, SPECIES_OSHAWOTT };
+    static MsgData *names;
+    if (!names)
+        names = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_SPECIES_NAMES, HEAPID_SYSTEM);
+    for (int i = 0; i < 3; i++) {
+        u16 name[16];
+        GFL_MsgDataLoadRawStr(names, species[i], name, SDL_arraysize(name));
+        for (u32 at = 0; text[at] != 0xffff && name[0] != 0xffff; at++) {
+            u32 length = 0;
+            while (name[length] != 0xffff && text[at + length] == name[length])
+                length++;
+            if (name[length] == 0xffff)
+                return starterChoice = i;
+        }
+    }
+    return starterChoice;
+}
+
+// The choice of the first Pokémon: the case fills the screen, and what the lower screen said stands in a panel
+// under the three balls, in the colour of the one the cursor is on.
 static void DrawStarter(void) {
+    static const u16 species[3] = { SPECIES_SNIVY, SPECIES_TEPIG, SPECIES_OSHAWOTT };
+    static const u8 types[3] = { TYPE_GRASS, TYPE_FIRE, TYPE_WATER };
+    static const u32 accents[3] = { 0x58d04a, 0xf0603a, 0x3aa0f0 };
+    // Where the three balls rest across the screen, in the middle part that the console showed
+    static const float ballX[3] = { 330, 640, 950 };
+    const PcUiRect panel = { 64, 552, 1152, 120 };
     const u16 *text;
     Font *font;
     AppTaskMenu *yesNo;
     AppTaskMenuNativeState answers;
-    if (!Psel_GetNativeState(&text, &font, &yesNo))
+    if (!Psel_GetNativeState(&text, &font, &yesNo)) {
+        starterChoice = -1;
         return;
+    }
+    bool asking = yesNo && AppTaskMenu_GetNativeState(yesNo, &answers) && answers.count;
+    if (text[0] == 0xffff && !asking)
+        return;
+    int choice = StarterChoice(text);
+    u32 accent = choice >= 0 ? accents[choice] : PC_UI_ACCENT;
+    PcUi_CutPanel(panel.x, panel.y, panel.width, panel.height, 10, PC_UI_PANEL, 0.94f, PC_UI_PANEL_LINE, 2, -0.40f);
+    PcUi_Fill(panel.x + 2, panel.y + 12, 6, panel.height - 14, -0.42f, accent, 1);
+    PcUi_Fill(panel.x + 12, panel.y + 2, panel.width - 24, 2, -0.42f, accent, 1);
+    float textLeft = panel.x + 28, textRight = asking ? panel.x + panel.width - 16 - 2 * 168 - 12 - 16
+                                                      : panel.x + panel.width - 16;
+    if (choice >= 0) {
+        static MsgData *names;
+        u16 name[16];
+        if (!names)
+            names = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_SPECIES_NAMES, HEAPID_SYSTEM);
+        GFL_MsgDataLoadRawStr(names, species[choice], name, SDL_arraysize(name));
+        float scale = PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale;
+        float top = PcUi_RoleLineTop(font, PC_UI_TEXT_CARD_TITLE, scale, panel.y + 36);
+        PcUi_RoleText(font, name, textLeft, top, textLeft + 300, top + 16 * scale + 1, PC_UI_WHITE,
+                      PC_UI_TEXT_CARD_TITLE);
+        float width = PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE);
+        PcUi_TypeBadge(types[choice], 0, 6, textLeft + width + 16, panel.y + 23, 96, 26);
+        // Over the ball it belongs to, in its colour: a pointer cut in steps, in place of the console's hand
+        if (!asking)
+            for (unsigned i = 0; i < 6; i++)
+                PcUi_Fill(ballX[choice] - 18 + i * 3, 168 + i * 4, 36 - i * 6, 4, -0.42f, i ? accent : PC_UI_WHITE, 1);
+    }
     if (text[0] != 0xffff)
-        TextBox(font, text, (PcUiRect){ 792, 414, 464, 108 });
-    if (!yesNo || !AppTaskMenu_GetNativeState(yesNo, &answers))
-        return;
-    for (u32 i = 0; i < answers.count; i++)
-        Button(font, answers.labels[i], (PcUiRect){ 792, 530 + i * 58, 464, 50 }, answers.cursor == i,
-               (PcUiAction){ answers.ready ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
+        PcUi_RoleParagraph(font, text, textLeft, panel.y + (choice >= 0 ? 62 : 40), textRight, panel.y + panel.height - 8,
+                           choice >= 0 ? PC_UI_MUTED : PC_UI_WHITE, PC_UI_TEXT_BODY);
+    for (u32 i = 0; asking && i < answers.count && i < 2; i++) {
+        PcUiRect rect = { panel.x + panel.width - 16 - (2 - i) * 168 - (1 - i) * 12 + 0.0f, panel.y + 34, 168, 52 };
+        bool chosen = answers.cursor == i;
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED, 1,
+                      chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, -0.43f);
+        PcUi_Control(PcUi_CutShape(rect, 6),
+                     (PcUiAction){ answers.ready ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
+        PcUi_BoxText(font, answers.labels[i], rect, 12, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    }
+    // The keys, as the player bound them
+    PcMenuSkin_Add(PC_MENU_FOOTER, 0, 680, PC_UI_WIDTH, 40, 0);
+    float hints = PC_UI_FOOTER_HINT_LEFT;
+    if (asking) {
+        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Cancel", hints, PC_UI_FOOTER_HINT_CENTER);
+    } else {
+        hints = PcUiFrame_SidewaysHintAt(font, "Choose", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER);
+    }
 }
 
 static void DrawCGear(void) {

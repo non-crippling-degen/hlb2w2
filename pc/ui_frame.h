@@ -19,5 +19,7 @@ float PcUiFrame_KeyHintAt(Font *font, const char *key, const char *label, float 
                           u16 button);
 float PcUiFrame_ButtonHintAt(Font *font, u16 button, const char *label, float left, float centerY);
 float PcUiFrame_DirectionHintAt(Font *font, const char *label, float left, float centerY);
+// Left and right alone, where a screen has one line of things to choose from
+float PcUiFrame_SidewaysHintAt(Font *font, const char *label, float left, float centerY);
 
 #endif

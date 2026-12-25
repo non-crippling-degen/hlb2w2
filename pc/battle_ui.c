@@ -327,7 +327,7 @@ void PcBattleUi_Projection(float *scale, float *shift) {
 }
 
 static void Footer(Font *font, bool choosing) {
-    const float center = 701;
+    const float center = PC_UI_FOOTER_HINT_CENTER;
     float left = PC_UI_FOOTER_HINT_LEFT;
     if (!choosing) {
         PcUiFrame_KeyHintAt(font, "Enter", "Continue", left, center, 54, PAD_BUTTON_A);
@@ -559,11 +559,11 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         PcUi_RoleCenteredLabel(font, label, rect.x + 8, rect.y + 4, rect.x + rect.width - 8, rect.y + rect.height,
                                cursor == choice ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_LABEL);
     }
-    float left = PcUiFrame_KeyHintAt(font, "Enter", input->screen == 1 ? "Select" : "Use", PC_UI_FOOTER_HINT_LEFT, 701,
+    float left = PcUiFrame_KeyHintAt(font, "Enter", input->screen == 1 ? "Select" : "Use", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER,
                                      54, PAD_BUTTON_A) +
                  PC_UI_KEY_GROUP_GAP;
     if (input->screen != 1 || input->later)
-        PcUiFrame_KeyHintAt(font, "Esc", "Back", left, 701, 42, PAD_BUTTON_B);
+        PcUiFrame_KeyHintAt(font, "Esc", "Back", left, PC_UI_FOOTER_HINT_CENTER, 42, PAD_BUTTON_B);
 }
 
 bool PcBattleUi_Draw(void) {

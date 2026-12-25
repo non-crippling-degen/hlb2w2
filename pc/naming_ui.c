@@ -372,10 +372,10 @@ bool PcNamingUi_Draw(void) {
 
     float hints = PC_UI_FOOTER_HINT_LEFT;
     if (PcSettings_UsingController())
-        hints = PcUiFrame_KeyHintAt(font, "A", "Type", hints, 701, 28, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_KeyHintAt(font, "Bksp", "Delete", hints, 701, 48, PAD_BUTTON_B) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_KeyHintAt(font, "Enter", "OK", hints, 701, 54, PAD_BUTTON_START) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_KeyHintAt(font, "Tab", "Page", hints, 701, 42, PAD_BUTTON_SELECT) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_DirectionHintAt(font, "Move", hints, 701);
+        hints = PcUiFrame_KeyHintAt(font, "A", "Type", hints, PC_UI_FOOTER_HINT_CENTER, 28, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_KeyHintAt(font, "Bksp", "Delete", hints, PC_UI_FOOTER_HINT_CENTER, 48, PAD_BUTTON_B) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_KeyHintAt(font, "Enter", "OK", hints, PC_UI_FOOTER_HINT_CENTER, 54, PAD_BUTTON_START) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_KeyHintAt(font, "Tab", "Page", hints, PC_UI_FOOTER_HINT_CENTER, 42, PAD_BUTTON_SELECT) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_DirectionHintAt(font, "Move", hints, PC_UI_FOOTER_HINT_CENTER);
     return true;
 }

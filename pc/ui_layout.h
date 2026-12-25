@@ -44,4 +44,10 @@ void PcUiControls_Begin(PcUiControls *controls, const void *owner, unsigned phas
 bool PcUiControls_Add(PcUiControls *controls, PcUiShape shape, PcUiAction action);
 PcUiAction PcUiControls_Hit(const PcUiControls *controls, const void *owner, unsigned phase, float x, float y);
 
+// Rectangles from rectangles (pc/UI_DESIGN.md, sections 3 and 18): one drawn inside another by a margin, one of a
+// size in the middle of another, and a cell of a grid of equal cells with one gap between them
+PcUiRect PcUi_InsetRect(PcUiRect rect, float inset);
+PcUiRect PcUi_CenterRect(PcUiRect parent, float width, float height);
+PcUiRect PcUi_GridRect(PcUiRect first, float gap, unsigned column, unsigned row);
+
 #endif

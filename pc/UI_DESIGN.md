@@ -1,0 +1,345 @@
+# UI design standard
+
+The standard for every screen the port draws itself. Numbers are logical pixels on a 1280 × 720 grid (16:9) unless
+said otherwise. Shared constants are in `ui_theme.h`, rectangle helpers in `ui_layout.h`, text helpers in
+`ui_widgets.h` and `ui_draw.h`, the footer in `ui_frame.h`. A screen that departs from this says why in
+[Conformance](#22-conformance) below.
+
+Project Eidos screenshots are the reference for composition, spacing and hierarchy only. The artwork, the angular
+geometry, the crystalline accents and the version colours are the port's own; nothing is copied from Eidos or from
+the game's art.
+
+## 1. Coordinates
+
+- One transform for drawing, text, pointer, hover, focus, scissor and animation end points:
+  `scale = min(windowWidth / 1280, windowHeight / 720)` at the default UI scale.
+- Render at the drawable's size. Window and drawable coordinates are separate on HiDPI displays.
+- Controls are never stretched out of proportion. Extra width on ultrawide displays is used only where a screen
+  says so.
+- Positions come from shared rectangles and constants. A control's text, picture and hit area come from one
+  rectangle.
+
+## 2. Spacing
+
+A grid of 4.
+
+| Constant | Value |
+| --- | --- |
+| `PC_UI_SPACE_XXS` | 2 |
+| `PC_UI_SPACE_XS` | 4 |
+| `PC_UI_SPACE_SM` | 8 |
+| `PC_UI_SPACE_MD` | 12 |
+| `PC_UI_SPACE_LG` | 16 |
+| `PC_UI_SPACE_XL` | 24 |
+| `PC_UI_SPACE_XXL` | 32 |
+| `PC_UI_SPACE_SECTION` | 40 |
+
+| Use | Value |
+| --- | --- |
+| Screen edge margin (`PC_UI_EDGE_MARGIN`) | 12 |
+| Large screen edge margin | 16 |
+| Panel padding, standard / compact | 16 / 12 |
+| Button gap, standard / compact | 8 / 4 |
+| Related controls | 8 |
+| Unrelated groups | 16 |
+| Major sections | 24 |
+| Icon to label | 12 |
+| Keycap to description (`PC_UI_KEY_GAP`) | 8 |
+| Footer action groups (`PC_UI_KEY_GROUP_GAP`) | 20 |
+
+Controls of one group have identical gaps. Adjacent rows share a height and adjacent columns a width. Matching
+edges line up across sections. No empty rows or columns, no invisible spacers. Margins are symmetrical unless the
+layout needs otherwise. Largest alignment error allowed: 1 pixel.
+
+## 3. Centring and alignment
+
+Every control is a `PcUiRect { x, y, width, height }`.
+
+- **A rectangle in a rectangle** (`PcUi_CenterRect`):
+  `child.x = parent.x + (parent.width - child.width) / 2`, the same for `y`. Round once, at the end.
+- **Text across** is centred on its measured ink, bearings included: `PcUi_AlignedText` with 0.5. Width is never
+  characters times a guessed width.
+- **Text down** is centred on the middle of the font's capitals, measured from the glyph (`PcUi_CapitalMiddle`,
+  `PcUi_RoleLineTop`). Every label of a role therefore shares one baseline, whatever its letters, and lower-case
+  letters, punctuation and tails keep their natural place on it.
+- **A label in a box**: `PcUi_BoxLabel` / `PcUi_BoxText`.
+- A lit control and a plain one use the same text coordinates. Selection never moves text. Shadows are not
+  measured. Cut corners do not shift text. No per-screen text offsets without a written reason.
+- **Left-aligned labels**: `button.x + 16`; with an icon, icon at `button.x + 16` and text 12 after it, each
+  centred down on its own.
+- **Right-aligned values**: right edge at `container.right - 16`; every value of a column shares it.
+
+Accepted when: a centred label's optical centre is within 1 pixel of its button's centre, and buttons of a row
+share a baseline within 1 pixel.
+
+## 4. Type
+
+The game's own font, read at run time. The bundled faces only for glyphs it lacks or where it is not loaded.
+
+Visible glyph heights at 1280 × 720:
+
+| Text | Height |
+| --- | --- |
+| Screen title | 22–24 |
+| Section title | 20 |
+| Primary button | 18–20 |
+| Secondary button | 16–18 |
+| Body | 18–20 |
+| Dialogue | 22–24 |
+| Character or Pokémon name | 20–22 |
+| HP and stat numbers | 16–18 |
+| Small metadata | 14–16 |
+| Footer description | 15–16 |
+| Footer keycap | 14–16 |
+| Keyboard character | 32–36 |
+
+Line heights: body 26, dialogue 32, compact metadata 20. Shadow: 1 across, 2 down, 55–70 % dark neutral. No heavy
+outlines or false bold. Nearest-neighbour scaling. Dynamic and translated text is always measured; important text
+is never cut short silently.
+
+## 5. Colour
+
+| Token | Value |
+| --- | --- |
+| Canvas dark | `#080A0E` |
+| Panel background | `#101216` |
+| Raised panel | `#191C22` |
+| Normal button | `#17191D` |
+| Secondary surface | `#24272D` |
+| Outer border | `#050608` |
+| Inner border | `#424750` |
+| Subtle divider | `#343943` |
+| Primary / secondary / muted / disabled text | `#F4F6F8` / `#C0C5CC` / `#9299A3` / `#686E78` |
+
+| Accent | Black 2 | White 2 |
+| --- | --- | --- |
+| Primary | `#00D8F0` | `#FF783E` |
+| Secondary | `#249BFF` | `#F44A35` |
+| Selected fill | `#006C91` | `#A84320` |
+| Selected dark | `#083B53` | `#532516` |
+| Selected edge | `#74EAFF` | `#FFC296` |
+
+Functional: Fight `#E82950`, Bag `#FFBD32`, Pokémon `#76D930`, Run `#35B9FF`, Pokédex `#E52C50`, Trainer Card
+`#35E3AD`, warning `#FFBC42`, error `#FF4055`, HP healthy `#58E86D`, medium `#F4D934`, critical `#F0443E`,
+experience `#25BEF5`. HP thresholds are the game's. Selection is never shown by colour alone.
+
+## 6. Panels and buttons
+
+Angular. No round rectangles, pills, large drop shadows or desktop widgets. Opposite corners cut, upper left and
+lower right (`PcUi_CutPanel`, `PcUi_CutShape`).
+
+| | Stroke | Highlight | Corner cut | Padding | Height |
+| --- | --- | --- | --- | --- | --- |
+| Standard panel | 2 | 1 | 10 | 16 | |
+| Compact panel | 2 | 1 | 6 | 12 | |
+| Standard button | | | 6 | 16 across, 8 down | 52 (minimum width 96) |
+| Large menu button | | | 10 | 16 across | 80 |
+| Compact button | | | 4 | 12 across | 36 |
+
+Selected: bright 2 px accent border, dark accent-tinted fill, white text, optionally a 4–6 px leading stripe or a
+small triangle; geometry unchanged. Disabled: lower fill contrast, disabled text colour, no bright treatment,
+boundary still visible, cannot be activated. Hit areas match the drawn shape, cut corners included.
+
+## 7. Footer
+
+Strip `(0, 688, 1280, 32)` (`PC_UI_FOOTER_BAR_TOP`, `PC_UI_FOOTER_BAR_HEIGHT`), divider of 1–2 on top, background
+`#101216` at about 95 %.
+
+- Primary hints are left-aligned. First keycap at x = 12 (`PC_UI_FOOTER_HINT_LEFT`). Never centred, indented or
+  right-aligned; no space kept for hints that are not shown.
+- Keycap: 24 high, at least 24 wide, 6 padding across, corner cut 3, border 1, at
+  `y = 688 + (32 - 24) / 2 = 692` (`PC_UI_FOOTER_HINT_CENTER` is its middle, 704). Its text is centred.
+- Description 8 after the keycap, groups 20 apart, arrow keys 3 apart. Each position follows from the measured
+  right edge of the one before (`PcUiFrame_KeyHintAt`, `PcUiFrame_ButtonHintAt`, `PcUiFrame_DirectionHintAt`,
+  `PcUiFrame_SidewaysHintAt`).
+- Secondary actions may be right-aligned to `1280 - 12`. The two groups never overlap.
+- Hints name the keys the player bound, or the pad's own marks while a controller is in use.
+
+## 8. Field HUD
+
+Bar `(0, 0, 1280, 36)`, translucent dark with a thin accent edge. Left: location mark and name from 12. Centre:
+the clock, centred on x = 640 whatever stands beside it. Right: real status only, to 12 from the edge. Nothing
+invented (no connectivity or battery). Hidden during cutscenes, dialogue and modal screens.
+
+## 9. Field menu
+
+World visible behind, dimmed 25–35 %. Command column at the right: margin 16, width 360, button 80, gap 8.
+
+For six commands: height `6 × 80 + 5 × 8 = 520`, top `(688 - 520) / 2 = 84`, left `1280 - 16 - 360 = 904`:
+Pokémon `(904, 84)`, Pokédex `(904, 172)`, Bag `(904, 260)`, Trainer `(904, 348)`, Save `(904, 436)`, Options
+`(904, 524)`, each 360 × 80. Fewer commands: recentre the stack.
+
+Icons 44 × 44 at 20 from the left; label at `button.x + 84`; all labels share that edge; a restrained diagonal
+accent behind the icon.
+
+Party preview at the left: `(16, 16)`, width 360, header 40, 8 to the rows, rows of 60 with gaps of 6, showing only
+what the game holds (count, slot, icon, nickname, gender, level, HP bar and numbers, status). No empty rows. The
+middle of the screen stays open.
+
+## 10. Battle
+
+Full-screen battlefield.
+
+| Element | Rectangle |
+| --- | --- |
+| Enemy HP panel | `(12, 12, 352, 56)` |
+| Player HP panel | `(908, 608, 360, 68)` |
+| Dialogue panel | `(12, 592, 884, 84)` |
+| Command grid | `(908, 488, 360, 112)` |
+| Fight / Bag | `(908, 488, 176, 52)` / `(1092, 488, 176, 52)` |
+| Pokémon / Run | `(908, 548, 176, 52)` / `(1092, 548, 176, 52)` |
+
+Grid and player panel share left and right edges; dialogue and player panel share a bottom edge; everything ends at
+least 12 above the footer. Dialogue padding 16 across, 10 down. HP panel padding 12 across, 6 down; name and level
+on one baseline, level right-aligned; HP bar 8 high with a 2 border, EXP bar 4.
+
+Move selection replaces the command grid in place, same outer size and gutters: name left, type bottom left, PP
+bottom right, selection in the type's colour, details 8 above the grid, long names measured.
+
+Doubles, triples and rotation: layouts follow the number of combatants; no panel hides a Pokémon; 12 clear of each
+projected Pokémon where possible; a compact arrangement or another camera framing before unreadable text.
+
+Battles on the map: world-space grounding, no floating grounded Pokémon, no scenery through combatants, no platform
+circles, no screen-space placement that ignores terrain, visible through every camera move. See `battle_backdrop.c`.
+
+## 11. Naming keyboard
+
+Panel `(100, 80, 1080, 528)`; content from 116 to 1164 (1048 wide). Header 40, title 16 in, counter 16 from the
+right.
+
+Tabs at y = 128, 96 × 32, gap 8, right-aligned to 1164: UPPER `(756)`, lower `(860)`, Others `(964)`, qwerty
+`(1068)`. One baseline, centred both ways, the same lit or not; visible centre on y = 144 within 1.
+
+Input field `(116, 168, 1048, 40)`, text 12 in, centred down.
+
+Grid from `(116, 224)`: 11 columns, 4 rows, keys 88 × 68, gaps 8 (`keyX = 116 + column × 96`,
+`keyY = 224 + row × 76`), 1048 × 296 in all. Letters, punctuation and gender symbols run on in one grid:
+
+```
+A B C D E F G H I J ,
+. K L M N O P Q R S T
+' - U V W X Y Z ♂ ♀ 0
+1 2 3 4 5 6 7 8 9
+```
+
+Every character the game offers is kept. No detached punctuation, no empty row before the digits, no blank columns.
+A short last row is fine. Rows share a left edge.
+
+Bottom actions at y = 536, height 56, gap 8: DELETE `(116, 312 wide)`, SPACE `(436, 408 wide)`, OK
+`(852, 312 wide)`; one top, bottom and baseline. The qwerty page may keep its own rows inside the same bounds.
+Navigation and hit areas change with the layout.
+
+## 12. Main menu
+
+Content from 80 to 1200. Continue card `(80, 224, 552, 400)`; command column `(656, 224)`, 544 wide; 24 between;
+both share top and bottom. For N commands: `buttonHeight = (400 - (N - 1) × 8) / N`, remainders shared out the same
+way every time; overflow handled for many commands; nothing overlaps.
+
+Card: header 44, padding 16. Left: player, location, play time, Pokédex, badges. Right: trainer portrait from the
+game's data, and the save profile where there are several. Bottom: six equal party cells on one baseline, with a
+mark for an empty place. No large empty areas. The space above the card is for the version heading.
+
+## 13. Full-screen menus
+
+Pokédex, Bag, Party, Summary, Settings and their like. Panel `(48, 40, 1184, 608)`, padding 16, header 48 with a
+2 divider, 12 to the content. Two columns in 1152: 624 + 16 + 512. Heading left, counters right. Rows of equal
+height with gutters of 8 and fixed icon, name and value columns. Category accents: Pokédex red, Trainer Card green,
+Party blue, Bag amber; version accents for general navigation.
+
+## 14. Dialogue and choices
+
+Light windows for overworld speech, dark panels for battle and system text.
+
+Overworld dialogue: x = 112, width 1056, 24 above the bottom, at least 120 high, padding 24 across and 16 down,
+background `#FAFAFA`, text `#454650`, shadow `#B4B5BE`, outer border `#101116` (3), inner edge `#9699A2` (2), corner
+cut 12, a speaker pointer where the game says who speaks. Wrapped by measured widths; as tall as its lines need.
+
+Choice list: 240 to 400 wide, rows of 48, padding 16 across and 8 down, 16 from the screen's edges, away from the
+dialogue and the scene's subjects. Selected row: pale cyan, dark text, cyan leading mark, clear border. Every
+visible answer takes a click.
+
+## 15. Starter choice
+
+The case fills the wide screen; the three balls stay clear. Resting centres near 25 %, 50 % and 75 % of the width.
+Perspective and animations are the game's.
+
+Information panel `(64, 552, 1152, 120)`, padding 16, 16 clear of the footer: name, type and description in clear
+order, never over a ball. Shared left-aligned footer.
+
+## 16. Modal windows
+
+Width 560 by default, 960 at most; at least 180 high; grows with its content.
+`x = (1280 - width) / 2`, `y = (688 - height) / 2`. Padding 24, title to body 16, body to buttons 24, buttons 48
+high and 12 apart; two equal buttons are `(innerWidth - 12) / 2` wide and share a baseline. The screen behind is
+dimmed 45–55 %. A destructive question starts on the safe answer.
+
+## 17. Motion
+
+Selection colour 80 ms, button press 60, menu opening 140, closing 110, modal opening 120, screen change 180. A
+menu moves 12 at most; selection moves nothing. Timed by the clock, not by frames. Reduced Motion is honoured.
+Motion never holds input back longer than it must.
+
+## 18. Implementation
+
+Geometry and text placement live in shared helpers; no second drawing system.
+
+| Need | Helper |
+| --- | --- |
+| Inset, centre, grid cell | `PcUi_InsetRect`, `PcUi_CenterRect`, `PcUi_GridRect`, `PcUi_RowRect` |
+| Measure text | `PcUi_RoleTextWidth`, `PcUi_RoleLabelWidth`, `PcUi_FitText` |
+| Centred text | `PcUi_BoxText`, `PcUi_BoxLabel`, `PcUi_RoleLineTop` |
+| Right-aligned text | `PcUi_RightLabel` |
+| Footer | `PcUiFrame_*HintAt`, `PcUiFrame_Footer` |
+| Panels and hit shapes | `PcUi_CutPanel`, `PcUi_CutShape`, `PcUi_Control` |
+
+To be removed wherever found: hand-set text offsets, guessed centring, arbitrary button widths, uneven margins,
+per-screen footer positions, hit areas computed apart from what is drawn.
+
+## 19. Checks
+
+Automated, in `tests/`:
+
+- `ui_text_test.c`: spacing tokens on the grid of 4; the footer's numbers (first key at 12, keys at y = 692, gaps
+  of 8, 20 and 3); a line's capitals within 1 pixel of the middle asked for, for every text role.
+- `ui_controls_test.c`: centring and insetting of rectangles; equal gaps, sizes and outer bounds of the keyboard's
+  grid; hit shapes against their cut corners.
+
+Still to be written: overlap of controls, text outside its control, a visible control without a hit area, a hit
+area outside its control, controls outside the viewport, movement of a selected control, and conversion at
+different DPI values. A layout view (`POKEBW2_UI_DEBUG_LAYOUT=1`: rectangles, ink bounds, baselines, centre lines,
+margins, hit areas, safe regions, a grid of 4) is specified here and not built yet.
+
+## 20. Review
+
+On Vulkan, at 1280 × 720, 1920 × 1080, 1280 × 800, 1920 × 1200, 2560 × 1080 and HiDPI drawables, before and after,
+with and without the layout view. For each screen: do matching left and right edges line up; are the outer margins
+right; are repeated gaps equal; are labels centred down and controls across where meant; do labels of a row share
+a baseline; is the footer left-aligned; are icons centred; is the text readable; is there needless empty space;
+does selection keep its geometry; does each hit area match its control; is the scene's subject clear. A failed
+answer is fixed and the screenshot taken again. A build that compiles is not evidence.
+
+## 21. Rules
+
+Both repositories carry this standard. New artwork is original. No game data, sprites, fonts, screenshots, music
+or proprietary source is distributed. Game logic is untouched. C99, `-Wall -Werror`. Screenshots and review notes
+stay outside the repositories.
+
+## 22. Conformance
+
+What meets the standard today, and what does not yet, with the reason.
+
+| Area | State |
+| --- | --- |
+| Spacing tokens, edge margin | In `ui_theme.h`. Older screens still carry literal numbers. |
+| Text centring | Key hints, shared buttons, the naming keys and the starter panel use the shared rule. About sixty other call sites still pass a top of their own. |
+| Footer hints | Every screen: from x = 12, keys 24 high at y = 692, gaps 8 / 20 / 3. Right-aligned on purpose: the field bar's Menu and Item (top right), F10 in the field menu, Esc and Enter in Settings, whose Apply and Revert buttons hold the middle. |
+| Footer strip | The full-screen menus still draw their 74-high footer picture from y = 646; only the hints sit on the 32-high strip's line. Their bodies were laid out against 646 and have not been moved. |
+| Naming keyboard | Continuous grid of eleven, shared edges, centred labels, its own cursor. Its edges are 110 and 1170 and its keys 89 wide, set by the panel picture `assets/menu/naming.svg`, not yet the 116 to 1164 and 88 × 68 of section 11. |
+| Starter choice | Wide scene, panel at `(64, 552, 1152, 120)`, footer. The balls rest near 26 %, 50 % and 74 %: the game's camera, which is not altered. |
+| Battle on the map | Staged on clear, level ground found in the map's drawing; the game's arena, with its platforms, where no such ground is near. Collision data is not read: the game has no named interface for it yet. |
+| Battle HUD, field menu, main menu, full-screen menus, dialogue, modals | Drawn before this standard and not yet measured against sections 8 to 16. |
+| Colour tokens | The theme's values predate section 5 and differ slightly from it. |
+| Type sizes | Roles are set by scale, not yet calibrated to the visible heights of section 4. |
+| UI scale, ultrawide | The canvas is fixed at 16:9; other shapes get bars. No UI scale setting. |
+| Motion timings | Only the title-to-menu fade and Reduced Motion exist. |
+| Layout view, remaining automated checks | Not built (section 19). |

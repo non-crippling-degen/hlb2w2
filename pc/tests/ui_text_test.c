@@ -51,6 +51,13 @@ static bool Within(float left, float top, float right, float bottom) {
 }
 
 int main(int argc, char **argv) {
+    // The design standard's numbers (pc/UI_DESIGN.md): spacing on a grid of four, the footer's keys 24 high from 12
+    // in on the middle line of a strip of 32, and rectangles placed by one rule
+    CHECK(PC_UI_SPACE_XS % 4 == 0 && PC_UI_SPACE_SM % 4 == 0 && PC_UI_SPACE_MD % 4 == 0 && PC_UI_SPACE_LG % 4 == 0);
+    CHECK(PC_UI_SPACE_XL % 4 == 0 && PC_UI_SPACE_XXL % 4 == 0 && PC_UI_SPACE_SECTION % 4 == 0);
+    CHECK(PC_UI_FOOTER_HINT_LEFT == 12 && PC_UI_FOOTER_HINT_CENTER - PC_UI_KEY_HEIGHT / 2 == 692);
+    CHECK(PC_UI_FOOTER_BAR_TOP + PC_UI_FOOTER_BAR_HEIGHT == PC_UI_HEIGHT && PC_UI_KEY_GAP == 8);
+    CHECK(PC_UI_KEY_GROUP_GAP == 20 && PC_UI_KEY_STEP - PC_UI_KEY_WIDTH == 3);
     CHECK(argc == 2 && SDL_Init(0));
     char temporary[512], directory[1024], source[1024], destination[1024];
     SDL_snprintf(temporary, sizeof(temporary), "ui-font-test-%llu/", (unsigned long long)SDL_GetPerformanceCounter());
@@ -70,6 +77,17 @@ int main(int argc, char **argv) {
     CHECK(SDL_RemovePath(directory));
     CHECK(SDL_RemovePath(temporary));
     CHECK(PcUi_LoadFonts(argv[1]) && PcUi_Begin());
+    // A line is centred on the middle of its capitals: within a pixel of a box's middle for every role, whatever the
+    // text, so that a lit button and a plain one hold their words at one height
+    for (int role = 0; role < PC_UI_TEXT_ROLE_COUNT; role++) {
+        float scale = PcUi_Style((PcUiTextRole)role)->scale;
+        float middle = PcUi_CapitalMiddle(NULL, PcUi_Style((PcUiTextRole)role)->font);
+        CHECK(middle > 2 && middle < 14);
+        for (float center = 100; center < 103; center += 0.5f) {
+            float top = PcUi_RoleLineTop(NULL, (PcUiTextRole)role, scale, center);
+            CHECK(top + middle * scale - center <= 1 && center - top - middle * scale <= 1);
+        }
+    }
     const u16 multiline[] = { 'W', '\n', 'W', 'W', 0xffff };
     const u16 commands[] = { 'W', 0xf000, 0xbeef, 2, 'Z', 'Z', 1, '\r', 'W', 0xffff };
     const u16 two[] = { 'W', 'W', 0xffff };

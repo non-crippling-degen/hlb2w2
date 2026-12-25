@@ -91,20 +91,27 @@ float PcUiFrame_ButtonHint(Font *font, u16 button, const char *label, float righ
     return PcUiFrame_KeyHint(font, key, label, right, centerY, ButtonKeyWidth(font, key), button);
 }
 
-float PcUiFrame_DirectionHintAt(Font *font, const char *label, float left, float centerY) {
+// The arrows a hint shows: all four, or the two of one line
+static float ArrowsHintAt(Font *font, const char *label, float left, float centerY, unsigned first, unsigned count) {
     static const u16 buttons[] = { PAD_KEY_UP, PAD_KEY_DOWN, PAD_KEY_LEFT, PAD_KEY_RIGHT };
-    // With the controller in use the four arrow keys give way to one picture of its D-pad
+    // With the controller in use the arrow keys give way to one picture of its D-pad
     bool pad = PcSettings_UsingController();
-    float groupWidth = pad ? PC_UI_KEY_HEIGHT : 3 * PC_UI_KEY_STEP + PC_UI_KEY_WIDTH;
+    float groupWidth = pad ? PC_UI_KEY_HEIGHT : (count - 1) * PC_UI_KEY_STEP + PC_UI_KEY_WIDTH;
     float top = centerY - PC_UI_KEY_HEIGHT / 2;
     if (pad)
         PcMenuSkin_Add(PC_BATTLE_KEY, left, top, PC_UI_KEY_HEIGHT, PC_UI_KEY_HEIGHT, 6);
-    for (u32 i = 0; i < SDL_arraysize(buttons) && !pad; i++) {
+    for (u32 i = 0; i < count && !pad; i++) {
         PcUi_SkinControl(PC_BATTLE_KEY, (PcUiRect){ left + i * PC_UI_KEY_STEP, top, PC_UI_KEY_WIDTH, PC_UI_KEY_HEIGHT },
-                         i + 1, (PcUiAction){ PC_UI_ACTION_KEY, buttons[i] });
+                         first + i + 1, (PcUiAction){ PC_UI_ACTION_KEY, buttons[first + i] });
     }
     HintLabel(font, label, left + groupWidth + PC_UI_KEY_GAP, centerY);
     return left + groupWidth + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
+}
+float PcUiFrame_DirectionHintAt(Font *font, const char *label, float left, float centerY) {
+    return ArrowsHintAt(font, label, left, centerY, 0, 4);
+}
+float PcUiFrame_SidewaysHintAt(Font *font, const char *label, float left, float centerY) {
+    return ArrowsHintAt(font, label, left, centerY, 2, 2);
 }
 float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float centerY) {
     float groupWidth = PcSettings_UsingController() ? PC_UI_KEY_HEIGHT : 3 * PC_UI_KEY_STEP + PC_UI_KEY_WIDTH;

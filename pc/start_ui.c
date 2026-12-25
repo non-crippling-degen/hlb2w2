@@ -559,9 +559,9 @@ bool PcStartUi_Draw(void) {
     PcMenuSkin_Add(PC_MENU_START, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
     if (saves.open) {
         DrawSaves(font);
-        float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, 701) + PC_UI_KEY_GROUP_GAP;
-        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, 701) + PC_UI_KEY_GROUP_GAP;
-        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, 701);
+        float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
         return true;
     }
     PcUi_Fill(76, 96, 8, 40, -0.40f, PC_UI_ACCENT, 1);
@@ -639,9 +639,9 @@ bool PcStartUi_Draw(void) {
         }
     }
     // The game reads these keys itself, so the hints name the ones the player bound
-    float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, 701) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, 701) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, 701);
+    float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
     // The title leaves through white, and the menu comes in from it
     Uint64 since = SDL_GetTicks() - menuOpened;
     if (!ReducedMotion() && since < 2 * PC_UI_TRANSITION_MS)
