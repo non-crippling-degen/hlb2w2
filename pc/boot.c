@@ -70,6 +70,7 @@
 #include "nitro/os.h"
 #include "nnsys/gfd.h"
 #include "party_ui.h"
+#include "pml/personal.h"
 #include "pml/poke_party.h"
 #include "pml/species_names.h"
 #include "save.h"
@@ -78,6 +79,7 @@
 #include "save/config.h"
 #include "save/event_work.h"
 #include "save/high_link.h"
+#include "save/player_info.h"
 #include "save/pokedex_savedata.h"
 #include "settings.h"
 #include "side_fill.h"
@@ -205,6 +207,38 @@ static void TestWildBattle(void) {
     const char *styleValue = SDL_getenv("POKEBW2_TEST_TRAINER_BATTLE");
     PokeParty *party = GameData_GetParty(GSYS_GetGameData(g_GameSystem));
     static const u16 lent[] = { SPECIES_SNIVY, SPECIES_TEPIG, SPECIES_OSHAWOTT };
+    // POKEBW2_TEST_LEVEL_UP=A[:B[:NAME]] lends a Snivy at level A, one point of experience short of the next, and
+    // with B a Tepig at level B behind it that holds an Exp. Share; NAME is the Snivy's nickname.
+    const char *levelUp = SDL_getenv("POKEBW2_TEST_LEVEL_UP");
+    for (u32 i = 0; levelUp && (u32)PokeParty_GetPkmCount(party) == i && i < 2; i++) {
+        u32 level = SDL_clamp(SDL_atoi(levelUp), 1, 100);
+        const char *next = SDL_strchr(levelUp, ':');
+        PartyPkm *pkm = GFL_HeapAllocate(HEAPID_USER, PokeParty_GetPkmRawSize(), TRUE, __FILE__, __LINE__);
+        PokeParty_CreateTempPkm(pkm, lent[i], level, 0);
+        PokeParty_SetDefaultMoves(pkm);
+        if (i == 0 && level < 100)
+            PokeParty_SetParam(pkm, PKM_PARAM_EXP, PML_UtilGetPkmLvExp(lent[i], 0, level + 1) - 1);
+        if (i == 1)
+            PokeParty_SetParam(pkm, PKM_PARAM_ITEM, ITEM_EXP_SHARE);
+        // The player's own, so that it obeys at any level
+        PlayerInfo *player = GetGameDataPlayerInfo(GSYS_GetGameData(g_GameSystem));
+        StrBuf *owner = copyTrainerNameToNewStrbuf(player->name, HEAPID_USER);
+        PokeParty_SetParam(pkm, PKM_PARAM_OT_NAME, (uintptr_t)owner);
+        PokeParty_SetParam(pkm, PKM_PARAM_OT_GENDER, getTrainerGender(player));
+        PokeParty_SetParam(pkm, PKM_PARAM_ID, getIDAsUInt(player));
+        GFL_StrBufFree(owner);
+        if (i == 0 && next && (next = SDL_strchr(next + 1, ':')) != NULL) {
+            u16 name[11];
+            u32 length = 0;
+            for (next++; *next && length < 10; next++)
+                name[length++] = (u8)*next;
+            name[length] = 0xffff;
+            PokeParty_SetParam(pkm, PKM_PARAM_NICKNAME_RAW, (uintptr_t)name);
+        }
+        PokeParty_AddPkm(party, pkm);
+        GFL_HeapFree(pkm);
+        levelUp = i == 0 && (levelUp = SDL_strchr(levelUp, ':')) != NULL ? levelUp + 1 : NULL;
+    }
     for (u32 i = PokeParty_GetPkmCount(party); i < (styleValue ? SDL_arraysize(lent) : 1u); i++) {
         PartyPkm *pkm = GFL_HeapAllocate(HEAPID_USER, PokeParty_GetPkmRawSize(), TRUE, __FILE__, __LINE__);
         PokeParty_CreateTempPkm(pkm, lent[i], styleValue ? 20 : 5, 0);

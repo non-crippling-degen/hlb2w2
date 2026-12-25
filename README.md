@@ -78,6 +78,9 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_OFFSCREEN=1` | Hidden window, no vsync pacing |
 | `POKEBW2_TEST_TURBO=N` | N game ticks per presented frame |
 | `POKEBW2_TEST_SHOTS=PREFIX:N` | A screenshot every N ticks |
+| `POKEBW2_TEST_SHOTS_LEVEL_UP=1` | Those screenshots only while a battle's level-up panel is up |
+| `POKEBW2_TEST_LEVEL_UP=A[:B[:NAME]]` | With a test battle: a Snivy at level A one point short of the next, a Tepig at level B holding an Exp. Share, and the Snivy's nickname |
+| `POKEBW2_TEST_LEVEL_UP_HOLD=MS` | Each stage of the level-up panel stays up that long, whatever is pressed |
 | `POKEBW2_TEST_FULL_MENU=1` | Party, Pokédex and a few items in a new game |
 | `POKEBW2_TEST_WILD_BATTLE=TICK` | A wild battle from the field |
 | `POKEBW2_TEST_TRAINER_BATTLE=0..3` | Makes that a single, double, triple or rotation trainer battle |

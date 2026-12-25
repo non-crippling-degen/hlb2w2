@@ -753,8 +753,10 @@ int main(int argc, char **argv) {
                 else
                     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Screenshot: %s", SDL_GetError());
             }
-            // Test aid: POKEBW2_TEST_SHOTS=PREFIX:N saves PREFIX<tick>.bmp every N game ticks.
-            if (test_shot_every && game_frames / test_shot_every > test_shot_last) {
+            // Test aid: POKEBW2_TEST_SHOTS=PREFIX:N saves PREFIX<tick>.bmp every N game ticks. With
+            // POKEBW2_TEST_SHOTS_LEVEL_UP set, only while a battle's level-up panel is up.
+            if (test_shot_every && game_frames / test_shot_every > test_shot_last &&
+                (!SDL_getenv("POKEBW2_TEST_SHOTS_LEVEL_UP") || PcBattleUi_LevelUpShown())) {
                 char shot[1024];
                 test_shot_last = game_frames / test_shot_every;
                 SDL_Log("Test aid: shot at tick %llu", (unsigned long long)game_frames);

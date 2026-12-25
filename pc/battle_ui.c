@@ -8,6 +8,7 @@
 #include "battle/btlv_input.h"
 #include "battle_camera.h"
 #include "battle_menu.h"
+#include "pml/poke_party.h"
 #include "boot.h"
 #include "constants/arc.h"
 #include "constants/battle.h"
@@ -18,7 +19,6 @@
 #include "gfl/proc.h"
 #include "gx_backend.h"
 #include "nnsys/g3d.h"
-#include "pml/poke_party.h"
 #include "pml/move.h"
 #include "settings.h"
 #include "ui_assets.h"
@@ -66,6 +66,38 @@ static BattleMon *Chooser(const BtlvNativeState *state, const BtlvInputNativeSta
 // The command page and the move page share four positions above the player's gauges, whose top this is: set as the
 // gauges are counted, since a double battle has one or two of them and a rotation battle three.
 static float gridTop = 462;
+
+// The message state of a battle on the 1280x720 canvas. The level-up panel and the player's HP panel share their left
+// and right edges, 8 apart, and the message box ends 12 short of them.
+enum {
+    PLAYER_PANEL_LEFT = 908,
+    PLAYER_PANEL_WIDTH = 360,
+    PLAYER_PANEL_HEIGHT = 68,
+    LEVEL_UP_TOP = 312,
+    LEVEL_UP_HEADER = 48,
+    LEVEL_UP_ROWS_TOP = 12,
+    LEVEL_UP_ROW = 36,
+    LEVEL_UP_HEIGHT = LEVEL_UP_HEADER + LEVEL_UP_ROWS_TOP + 6 * LEVEL_UP_ROW + 12,
+    LEVEL_UP_GAP = 8,
+    LEVEL_UP_PADDING = 16,
+    LEVEL_UP_TOTAL_RIGHT = 256,
+    LEVEL_UP_GAIN_RIGHT = 344,
+    LEVEL_UP_SLIDE = 12,
+    LEVEL_UP_SLIDE_MS = 140,
+    LEVEL_UP_STAGGER_MS = 40,
+    LEVEL_UP_FLASH_MS = 320,
+    LEVEL_UP_GAIN = 0x61e77b
+};
+static const PcUiRect messageBox = { 12, 592, 884, 84 };
+// The top of the highest of the player's HP panels this frame
+static float playerGaugeTop;
+// The stage of the level-up panel on screen: 0 for none, 1 for the gains, 2 with the totals beside them
+static u32 shown;
+// When that stage came up
+static Uint64 staged;
+bool PcBattleUi_LevelUpShown(void) {
+    return shown != 0;
+}
 
 static bool ChoiceExists(const BtlvNativeState *state, const BtlvInputNativeState *input, int choice) {
     BattleMon *mon = Chooser(state, input);
@@ -168,6 +200,11 @@ static bool StopCovers(const BtlvInputNativeState *input, u32 stop, int panel) {
 }
 
 Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
+    // Test aid: POKEBW2_TEST_LEVEL_UP_HOLD=MS keeps each stage of the level-up panel up for that long, whatever is
+    // pressed, for a scripted run to photograph it.
+    const char *hold = shown ? SDL_getenv("POKEBW2_TEST_LEVEL_UP_HOLD") : NULL;
+    if (hold && SDL_GetTicks() - staged < SDL_strtoull(hold, NULL, 10))
+        keys &= ~(PAD_BUTTON_A | PAD_BUTTON_B);
     keys = PcBattleMenu_FilterKeys(keys);
     if (PcBattleMenu_IsActive())
         return keys;
@@ -326,11 +363,91 @@ void PcBattleUi_Projection(float *scale, float *shift) {
     *shift = shiftY + (opening[1] - shiftY) * wide;
 }
 
+// A level-up's own panel, over the player's HP panel: the game's two stages in one table, the gains first and the
+// new totals beside them once the game shows those. Nothing here is worked out: both come from the game.
+static void LevelUp(const BtlvNativeState *state) {
+    static const char *const names[] = { "HP", "Attack", "Defense", "Sp. Atk", "Sp. Def", "Speed" };
+    static u16 gains[6];
+    static Uint64 opened;
+    if (!state->statsMode) {
+        shown = 0;
+        return;
+    }
+    const u16 values[] = { state->stats.hp,       state->stats.attack,    state->stats.defense,
+                           state->stats.spAttack, state->stats.spDefense, state->stats.speed };
+    Uint64 now = SDL_GetTicks();
+    if (shown != state->statsMode) {
+        if (!shown)
+            opened = now;
+        // The totals come without the gains, so the gains are kept from the stage before
+        if (state->statsMode == 1 || !shown)
+            SDL_memcpy(gains, values, sizeof(gains));
+        staged = now;
+        shown = state->statsMode;
+    }
+    bool still = PcSettings_Get()->reducedMotion != 0;
+    float in = still ? 1 : SDL_min((float)(now - opened) / LEVEL_UP_SLIDE_MS, 1);
+    float x = PLAYER_PANEL_LEFT;
+    // Above whatever panels the player's side has up, and no lower than its place in a single battle
+    float top = SDL_min(playerGaugeTop - LEVEL_UP_GAP - LEVEL_UP_HEIGHT, (float)LEVEL_UP_TOP);
+    float y = top + (1 - in) * LEVEL_UP_SLIDE;
+    Font *font = state->font;
+    u32 first = PcGx.vertex_count;
+    PcUi_CutPanel(x, y, PLAYER_PANEL_WIDTH, LEVEL_UP_HEIGHT, PC_UI_CUT, PC_UI_PANEL_RAISED, 0.96f, PC_UI_ACCENT, 2,
+                  -0.40f);
+    // The header: a rule in the version's colour that ends in three steps, down for Black 2 and up for White 2
+    float rule = y + LEVEL_UP_HEADER - 2, right = x + PLAYER_PANEL_WIDTH - LEVEL_UP_PADDING;
+    PcUi_Fill(x + LEVEL_UP_PADDING, rule, PLAYER_PANEL_WIDTH - 2 * LEVEL_UP_PADDING - 18, 2, -0.42f, PC_UI_ACCENT_DEEP,
+              1);
+    for (u32 step = 0; step < 3; step++) {
+#ifdef WHITE2
+        float stepY = rule - 2 * step;
+#else
+        float stepY = rule - 4 + 2 * step;
+#endif
+        PcUi_Fill(right - 18 + step * 6, stepY, 6, 2, -0.42f, PC_UI_ACCENT, 1);
+    }
+    float center = y + LEVEL_UP_HEADER / 2.0f - 1;
+    float line = PcUi_RoleLineTop(font, PC_UI_TEXT_VALUE, PcUi_Style(PC_UI_TEXT_VALUE)->scale, center);
+    PcUi_LineLabel(font, "LEVEL UP!", x + LEVEL_UP_PADDING, line, x + 190, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    // The level before and the one reached, the new one in the version's colour: a level-up is one level
+    char text[16];
+    SDL_snprintf(text, sizeof(text), "%u", state->stats.level);
+    float levelX = right - PcUi_RoleLabelWidth(font, text, PC_UI_TEXT_VALUE);
+    PcUi_LineLabel(font, text, levelX, line, right + 1, PC_UI_ACCENT, PC_UI_TEXT_VALUE);
+    SDL_snprintf(text, sizeof(text), "Lv.%u \xe2\x86\x92 ", state->stats.level - 1);
+    float beforeX = levelX - PcUi_RoleLabelWidth(font, text, PC_UI_TEXT_VALUE);
+    PcUi_LineLabel(font, text, beforeX, line, levelX + 1, PC_UI_MUTED, PC_UI_TEXT_VALUE);
+    for (u32 i = 0; i < SDL_arraysize(names); i++) {
+        float rowY = y + LEVEL_UP_HEADER + LEVEL_UP_ROWS_TOP + i * LEVEL_UP_ROW;
+        if (i & 1)
+            PcUi_Fill(x + 2, rowY, PLAYER_PANEL_WIDTH - 4, LEVEL_UP_ROW, -0.42f, 0xffffff, 0.04f);
+        // A gain lights its row for a moment, each row a little after the one above
+        float since = (float)(now - staged) - i * LEVEL_UP_STAGGER_MS;
+        if (!still && gains[i] && since >= 0 && since < LEVEL_UP_FLASH_MS)
+            PcUi_Fill(x + 2, rowY, PLAYER_PANEL_WIDTH - 4, LEVEL_UP_ROW, -0.43f, PC_UI_ACCENT,
+                      0.16f * (1 - since / LEVEL_UP_FLASH_MS));
+        float scale = PcUi_Style(PC_UI_TEXT_BODY)->scale, middle = rowY + LEVEL_UP_ROW / 2.0f;
+        float textY = PcUi_RoleLineTop(font, PC_UI_TEXT_BODY, scale, middle), bottom = textY + 16 * scale + 1;
+        PcUi_RoleLabel(font, names[i], x + LEVEL_UP_PADDING, textY, x + 170, bottom, PC_UI_MUTED, PC_UI_TEXT_BODY);
+        if (shown == 2) {
+            SDL_snprintf(text, sizeof(text), "%u", values[i]);
+            PcUi_RightLabel(font, text, x + 170, textY, x + LEVEL_UP_TOTAL_RIGHT, bottom, 0xffffff, PC_UI_TEXT_BODY);
+        }
+        SDL_snprintf(text, sizeof(text), "+%u", gains[i]);
+        PcUi_RightLabel(font, text, x + LEVEL_UP_TOTAL_RIGHT + 8, textY, x + LEVEL_UP_GAIN_RIGHT, bottom,
+                        gains[i] ? LEVEL_UP_GAIN : PC_UI_DISABLED, PC_UI_TEXT_BODY);
+    }
+    for (u32 i = first; i < PcGx.vertex_count; i++)
+        PcGx.vertices[i].color[3] *= in;
+}
+
 static void Footer(Font *font, bool choosing) {
     const float center = PC_UI_FOOTER_HINT_CENTER;
     float left = PC_UI_FOOTER_HINT_LEFT;
     if (!choosing) {
-        PcUiFrame_KeyHintAt(font, "Enter", "Continue", left, center, 54, PAD_BUTTON_A);
+        // The key the player has bound to confirming, whatever it is
+        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Continue", left, center);
         return;
     }
     left = PcUiFrame_DirectionHintAt(font, "Select", left, center) + PC_UI_KEY_GROUP_GAP;
@@ -353,11 +470,12 @@ static void Message(const BtlvNativeState *state, bool decision) {
         }
     }
     text[out] = 0xffff;
-    PcUi_RoleParagraph(state->font, text, 30, 592,
-                       state->statsMode ? 620
-                       : decision       ? 820
-                                        : 890,
-                       664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+    // An answer is asked for in the wide box, which stands a little higher than the message box
+    if (decision)
+        PcUi_RoleParagraph(state->font, text, 30, 592, 820, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+    else
+        PcUi_RoleParagraph(state->font, text, messageBox.x + 18, messageBox.y + 8, messageBox.x + messageBox.width - 18,
+                           messageBox.y + messageBox.height - 4, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
 }
 
 static void HealthBar(float x, float y, float width, float height, float fill) {
@@ -380,28 +498,32 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
     bool player = !(pos & 1);
     bool compact = count > 1 || triple;
     bool showExp = player && !compact;
-    float width = compact ? 304 : player ? 350 : 340;
-    float height = showExp ? 80 : 60;
+    float width = compact ? 304 : player ? PLAYER_PANEL_WIDTH : 340;
+    float height = showExp ? PLAYER_PANEL_HEIGHT : 60;
     float x = player ? 1268 - width : 12;
-    float y = player ? panelTop - height - 6 : 12;
+    float y = showExp ? panelTop - height - 2 : player ? panelTop - height - 6 : 12;
     if (triple && player)
         x -= (2 - (int)slot) * (width + 4);
     else
         y += slot * (player ? -64.0f : 64.0f);
     PcMenuSkin_Add(showExp ? PC_BATTLE_PLAYER_HP : PC_BATTLE_ENEMY_HP, x, y, width, height, 0);
+    if (player)
+        playerGaugeTop = SDL_min(playerGaugeTop, y);
+    // The panel with the experience bar holds three rows in the height the others give two
+    float row = showExp ? y - 5 : y;
 
     char text[48];
     SDL_snprintf(text, sizeof(text), "Lv.%u", gauge.level);
     float right = x + width - 18;
     float levelX = right - PcUi_RoleLabelWidth(state->font, text, PC_UI_TEXT_BODY);
-    PcUi_LineLabel(state->font, text, levelX, y + 5, right + 1, PC_UI_WHITE, PC_UI_TEXT_BODY);
+    PcUi_LineLabel(state->font, text, levelX, y + (showExp ? 3 : 5), right + 1, PC_UI_WHITE, PC_UI_TEXT_BODY);
     u16 name[32];
     PokeParty_GetParam(BattleMon_GetViewSrcData(mon), PKM_PARAM_NICKNAME_RAW, name);
     float nameRight = levelX - (gauge.sex < 2 ? 32 : 8);
     PcUiTextFit fit = PcUi_FitText(state->font, name, PC_UI_TEXT_VALUE, nameRight - x - 16);
-    PcUi_RoleText(state->font, name, x + 16, y + 4, nameRight, y + 36, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    PcUi_RoleText(state->font, name, x + 16, y + (showExp ? 2 : 4), nameRight, y + 36, PC_UI_WHITE, PC_UI_TEXT_VALUE);
     if (gauge.sex < 2)
-        PcUi_BattleGender(gauge.sex, x + 21 + fit.width, y + 10, 17);
+        PcUi_BattleGender(gauge.sex, x + 21 + fit.width, y + (showExp ? 8 : 10), 17);
 
     // The gauge keeps its status only as the icon it shows: BTLV_GAUGE_STATUS_*.
     static const char *const status[] = { NULL, "PAR", "FRZ", "SLP", "PSN", "BRN" };
@@ -410,27 +532,27 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
                                     icon < SDL_arraysize(status)
                                 ? status[icon]
                                 : NULL;
-    PcUi_LineLabel(state->font, condition ? condition : "HP", x + 18, y + 31, x + 60,
+    PcUi_LineLabel(state->font, condition ? condition : "HP", x + 18, row + 31, x + 60,
                    condition ? PC_UI_WARNING : 0xbce95b, PC_UI_TEXT_LABEL);
     float barRight = right;
     if (player) {
         SDL_snprintf(text, sizeof(text), "%d/%d", gauge.hp, gauge.maxHp);
         float labelX = right - PcUi_RoleLabelWidth(state->font, text, PC_UI_TEXT_LABEL);
-        PcUi_LineLabel(state->font, text, labelX, y + 31, right + 1, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        PcUi_LineLabel(state->font, text, labelX, row + 31, right + 1, PC_UI_WHITE, PC_UI_TEXT_LABEL);
         // Keep the track still when the current HP loses a digit.
         const char *sample = gauge.maxHp >= 100 ? "888/888" : "88/88";
         barRight = right - PcUi_RoleLabelWidth(state->font, sample, PC_UI_TEXT_LABEL) - 12;
     }
     float barWidth = barRight - x - 64;
     float fill = gauge.maxHp ? SDL_clamp((float)gauge.hp / gauge.maxHp, 0, 1) : 0;
-    PcUi_Solid(x + 61, y + 37, barWidth + 6, 13, 0x060809, 1);
-    PcUi_Solid(x + 64, y + 40, barWidth, 7, 0x384147, 1);
-    HealthBar(x + 64, y + 40, barWidth, 7, fill);
+    PcUi_Solid(x + 61, row + 37, barWidth + 6, 13, 0x060809, 1);
+    PcUi_Solid(x + 64, row + 40, barWidth, 7, 0x384147, 1);
+    HealthBar(x + 64, row + 40, barWidth, 7, fill);
     if (showExp) {
         float exp = gauge.expMax ? SDL_clamp((float)gauge.exp / gauge.expMax, 0, 1) : 0;
-        PcUi_LineLabel(state->font, "EXP", x + 18, y + 53, x + 60, 0x79d8ff, PC_UI_TEXT_CAPTION);
-        PcUi_Solid(x + 64, y + 61, width - 82, 4, 0x39434a, 1);
-        PcUi_Solid(x + 64, y + 61, (width - 82) * exp, 4, 0x61cbff, 1);
+        PcUi_LineLabel(state->font, "EXP", x + 18, y + 44, x + 60, 0x79d8ff, PC_UI_TEXT_CAPTION);
+        PcUi_Solid(x + 64, y + 53, width - 82, 4, 0x39434a, 1);
+        PcUi_Solid(x + 64, y + 53, (width - 82) * exp, 4, 0x61cbff, 1);
     }
 }
 
@@ -439,6 +561,7 @@ static void DrawGauges(const BtlvNativeState *state, float panelTop, bool triple
         return;
     u32 positions[2][4], counts[2] = { 0, 0 };
     BtlvGaugeNativeState gauge;
+    playerGaugeTop = panelTop;
     for (u32 pos = 0; pos < 8; pos++) {
         if (counts[pos & 1] < 4 && BtlvGauge_GetNativeState(BtlvEffect_GetGauge(), pos, &gauge) &&
             BtlvCore_GetMonAtViewPos(state->core, pos))
@@ -582,8 +705,8 @@ bool PcBattleUi_Draw(void) {
     bool choosing = Commands(input.screen), targeting = input.screen == 3;
     bool triple = input.rule == BTL_STYLE_TRIPLE;
     // A triple battle's three gauges stand in a row over the message box; the others go beside it
-    bool beside = !triple && !state.statsMode && input.screen != 4;
-    PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, 1280, 150, state.statsMode || input.screen == 4);
+    bool beside = !triple && input.screen != 4;
+    PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, 1280, 150, input.screen == 4);
     DrawGauges(&state, beside ? 678 : 570, triple);
     Message(&state, input.screen == 4);
     if (choosing) {
@@ -606,21 +729,8 @@ bool PcBattleUi_Draw(void) {
             Footer(state.font, true);
             return true;
         }
-        PcUi_Control((PcUiShape){ .rect = { 12, 580, state.statsMode ? 1256 : 901, 92 },
-                                  .topLeft = 12,
-                                  .bottomRight = 12 },
-                     (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
-        if (state.statsMode) {
-            const char *names[] = { "HP", "Attack", "Defense", "Sp. Atk", "Sp. Def", "Speed" };
-            const u16 values[] = { state.stats.hp,       state.stats.attack,    state.stats.defense,
-                                   state.stats.spAttack, state.stats.spDefense, state.stats.speed };
-            for (u32 i = 0; i < SDL_arraysize(values); i++) {
-                float x = 656 + (i / 3) * 280, y = 582 + (i % 3) * 31;
-                char value[16];
-                SDL_snprintf(value, sizeof(value), "%s%u", state.statsMode == 1 ? "+" : "", values[i]);
-                PcUi_StatRow(state.font, names[i], value, (PcUiRect){ x, y, 264, 30 }, false);
-            }
-        }
+        PcUi_Control(PcUi_CutShape(messageBox, PC_UI_CUT), (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        LevelUp(&state);
         Footer(state.font, false);
         return true;
     }

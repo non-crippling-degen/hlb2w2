@@ -199,6 +199,47 @@ bottom right, selection in the type's colour, details 8 above the grid, long nam
 Doubles, triples and rotation: layouts follow the number of combatants; no panel hides a Pokémon; 12 clear of each
 projected Pokémon where possible; a compact arrangement or another camera framing before unreadable text.
 
+### Level-up
+
+| Element | Rectangle |
+| --- | --- |
+| Level-up panel | `(908, 312, 360, 288)` |
+| Footer | `(0, 688, 1280, 32)` |
+
+The level-up panel and the player HP panel share their left and right edges and stand 8 apart; the dialogue panel
+and the HP panel stay where they are. The footer's Continue hint starts at x = 12, 8 from its label, and names the
+key or pad button bound to confirming.
+
+The panel (`LevelUp` in `pc/battle_ui.c`) is the port's cut panel: graphite fill, corners cut at the top left and
+bottom right, a 2 px border in the version's accent, and no glow. Its header is 48 tall with 16 of padding:
+`LEVEL UP!` on the left, the level before, an arrow and the new level on the right, the new level in the accent. A
+rule under the header ends in three small steps, falling for Black 2 and rising for White 2. Six rows of 36 follow,
+12 below the header and 12 above the bottom edge: HP, Attack, Defense, Sp. Atk, Sp. Def, Speed. Names start at
+X+16 in the secondary white, totals end at X+256 in white, gains end at X+344 in green, or in the disabled grey for
+`+0`. Odd rows are a shade lighter. Every label is centred on its row by its capitals, in the game's font.
+
+Every number is the game's: the panel reads `BtlvScu_GetNativeStats`, which gives the gains while the original
+stat window shows them and the new totals once it has moved on. The two stages stay two stages: the gains come up
+first, and the totals join them at the next press. The message box keeps only the game's own line
+(`Snivy grew to Lv. 8!`), at its usual width.
+
+The panel rises 12 px and fades in over 140 ms. A row with a gain is lit for a moment, each 40 ms after the one
+above, at both stages. None of it holds input back: the game reads the keys as it always did. With reduced motion
+on, the panel is simply there.
+
+In a double or rotation battle the player's HP panels stack, and in a triple they stand in a row over the message
+box. The level-up panel keeps its X and width and ends 8 above the highest of them. A Pokémon that levels up
+without being on the field (an Exp. Share holder, or one that was switched out) gets the same panel; the message
+names it.
+
+Test aids: `POKEBW2_TEST_LEVEL_UP=A[:B[:NAME]]` with `POKEBW2_TEST_WILD_BATTLE` lends a Snivy at level A one point
+short of the next level, with B a Tepig at level B holding an Exp. Share, and NAME as the Snivy's nickname;
+`POKEBW2_TEST_SHOTS_LEVEL_UP=1` limits `POKEBW2_TEST_SHOTS` to frames with the panel up;
+`POKEBW2_TEST_LEVEL_UP_HOLD=MS` keeps each stage up that long whatever is pressed.
+
+Not met: in a triple or rotation battle the panel's top left corner reaches the far-right opponent's shadow, and
+beside the narrower stacked HP panels only the right edges are shared.
+
 Battles on the map: world-space grounding, no floating grounded Pokémon, no scenery through combatants, no platform
 circles, no screen-space placement that ignores terrain, visible through every camera move. See `battle_backdrop.c`.
 
@@ -337,6 +378,7 @@ What meets the standard today, and what does not yet, with the reason.
 | Naming keyboard | Continuous grid of eleven, shared edges, centred labels, its own cursor. Its edges are 110 and 1170 and its keys 89 wide, set by the panel picture `assets/menu/naming.svg`, not yet the 116 to 1164 and 88 × 68 of section 11. |
 | Starter choice | Wide scene, panel at `(64, 552, 1152, 120)`, footer. The balls rest near 26 %, 50 % and 74 %: the game's camera, which is not altered. |
 | Battle on the map | Staged on clear, level ground found in the map's drawing; the game's arena, with its platforms, where no such ground is near. Collision data is not read: the game has no named interface for it yet. |
+| Battle message state, level-up | Player HP panel, dialogue panel, footer strip and level-up panel are at section 10's rectangles, measured on screenshots. The command grid has not been moved. |
 | Battle HUD, field menu, main menu, full-screen menus, dialogue, modals | Drawn before this standard and not yet measured against sections 8 to 16. |
 | Colour tokens | The theme's values predate section 5 and differ slightly from it. |
 | Type sizes | Roles are set by scale, not yet calibrated to the visible heights of section 4. |
