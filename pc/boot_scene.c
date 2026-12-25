@@ -321,7 +321,11 @@ static void DrawScene(void) {
         PcBattleWorld_Compose();
         // BG0 is the arena. Messages and gauges are composed from their original live state below.
     } else if (wideCapture) {
-        if (Fld3DCi_IsNativeSceneActive())
+        // While the place behind a door is made ready the game has its 3D layer off, and only the street it captured
+        // shows: the room must not appear before its fade begins
+        if (!(PcGxMainDisplay & (1u << 8)))
+            PcGx.vertex_count = 0;
+        else if (Fld3DCi_IsNativeSceneActive())
             WidenBand();
         PcGx_DrawBackgroundLayers(0, scene, 256, 192, fieldLayers & ~(1u << 2));
         u32 first = PcGx.vertex_count;
