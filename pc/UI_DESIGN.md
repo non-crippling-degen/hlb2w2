@@ -104,7 +104,8 @@ Visible glyph heights at 1280 × 720:
 | Primary button | 18–20 |
 | Secondary button | 16–18 |
 | Body | 18–20 |
-| Dialogue | 22–24 |
+| Dialogue (battle) | 22–24 |
+| Overworld dialogue | 37.5 (the game's glyph at 3.75; section 14) |
 | Character or Pokémon name | 20–22 |
 | HP and stat numbers | 16–18 |
 | Small metadata | 14–16 |
@@ -112,7 +113,7 @@ Visible glyph heights at 1280 × 720:
 | Footer keycap | 14–16 |
 | Keyboard character | 32–36 |
 
-Line heights: body 26, dialogue 32, compact metadata 20. Shadow: 1 across, 2 down, 55–70 % dark neutral. No heavy
+Line heights: body 26, battle dialogue 32, overworld dialogue 60, compact metadata 20. Shadow: 1 across, 2 down, 55–70 % dark neutral. No heavy
 outlines or false bold. Nearest-neighbour scaling. Dynamic and translated text is always measured; important text
 is never cut short silently.
 
@@ -322,13 +323,46 @@ Party blue, Bag amber; version accents for general navigation.
 
 Light windows for overworld speech, dark panels for battle and system text.
 
-Overworld dialogue: x = 112, width 1056, 24 above the bottom, at least 120 high, padding 24 across and 16 down,
-background `#FAFAFA`, text `#454650`, shadow `#B4B5BE`, outer border `#101116` (3), inner edge `#9699A2` (2), corner
-cut 12, a speaker pointer where the game says who speaks. Wrapped by measured widths; as tall as its lines need.
+Overworld dialogue (revised in T013; measured at 1280 by 720, interface scale 100 %). The reference is the game's own
+window as the port shows it, for example the bedroom PC's "Adventure Rule No. 1": where a number below differs from
+an earlier one, the reference decided.
 
-Choice list: 240 to 400 wide, rows of 48, padding 16 across and 8 down, 16 from the screen's edges, away from the
-dialogue and the scene's subjects. Selected row: pale cyan, dark text, cyan leading mark, clear border. Every
-visible answer takes a click.
+- Type: the overworld dialogue role, apart from every menu and battle role. The game's own glyph from the font it
+  has loaded, letter and shadow as the font's picture has them (the shadow one font pixel right and one down), each
+  font pixel 3.75 frame pixels. A capital stands 37.5 high (10 font pixels); lines are 60 apart (16 font pixels).
+  Letter `#5A5252`, shadow `#A5A5AD`. Never a bundled face while the game's font is loaded; nothing made bolder,
+  smoothed or stretched; the shadow drawn once, as part of the glyph.
+- Window: width 1056 at x = 112, 24 above the bottom, at least 156 high and as tall as its lines need (two lines:
+  168), padding 40 across and 24 down, background `#FAFAFA`, outer border `#101116` (3), inner edge `#9699A2` (2),
+  corners cut 16. System messages and signs keep the dark panel with the same type, light letters (`#F7F7F7`) over
+  one dark shadow (`#4A4A5A`).
+- Text block: left-aligned; the block of lines, from the first line's capitals to the last line's foot, is centred
+  in the window, counted as two lines at least so that a first line stays where it is while a second is printed.
+- Colours in a message: letter and shadow pairs (red, blue, green) for the pale window; light letters over the dark
+  shadow on the dark panel.
+- Speaker tail: the game's own shape. A triangle from a base on the window's top line, 16 font pixels wide (60) and
+  64 font pixels (240) in from the window's left end when the speaker stands in the window's left half, from its
+  right end otherwise, to a tip at the speaker. Border 3 and inner edge 2 measured across its slanted sides, of the
+  window's colours; drawn in rows of 4, a continuous stepped outline; where it leaves the window its paper and edge
+  replace the window's top line, so no line crosses its base.
+- Where the tail points: the tip is the speaking actor's own middle across, within one logical pixel while it is
+  not held at the edge of what can be seen, and 8 under where they stand, never lower than 16 over the window. The
+  place comes from the actor's position through the field's camera and projection as they are that frame, the
+  widening the port puts on the projection, the scene's rectangle of the drawable and the group's own scale: the
+  steps the actor is drawn with, in fractions, with no screen size, aspect or fixed offset in them. (The game
+  attaches its balloon to a point beside the speaker; the port does not use that point for the tip.) It follows the
+  speaker and the camera each frame.
+- No tail on system messages, signs or anything without a speaker.
+- `POKEBW2_UI_DEBUG_SPEAKER=1` draws the speaker's projected middle, the tip and the distance between them, and logs
+  them; `pc-speaker-point` tests the transformation.
+- At a smaller space (a narrow window, a larger interface scale) the window narrows and the text is wrapped again
+  before anything is made smaller; the type is never reduced.
+
+Choice list: the same frame, type and shadows. Rows of 60; words start 40 in, after the leading mark; as wide as the
+longest answer shown needs (240 at least, the speech window's span at most), 16 over the speech window and inside the
+field's bar. Selected row: pale cyan with a stronger cyan outline, dark text, a cyan leading mark. Marks at the top
+and bottom edges when rows lie beyond; an answer too long for the widest row ends in three dots. Every visible
+answer takes a click, on the rectangle that is drawn.
 
 ## 15. Starter choice
 

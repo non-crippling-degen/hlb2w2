@@ -9,6 +9,8 @@ typedef struct {
     u8 opening; // frames of the eight it opens over
     BOOL hasTarget;
     int targetX, targetY;
+    // The point of the field the balloon is attached to (beside its speaker, not on it), or NULL
+    const VecFx32 *target;
     PrintStream *stream;
 } TalkMsgWinNativeState;
 BOOL TalkMsgWin_GetNativeState(u32 index, TalkMsgWinNativeState *out);

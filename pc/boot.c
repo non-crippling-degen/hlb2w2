@@ -1,3 +1,4 @@
+#include "dialogue_text.h"
 #include "save/box.h"
 #include "app/local_tvt/local_tvt_common.h"
 #include "save/hollow_rival_savedata.h"
@@ -945,6 +946,7 @@ static void GuardGameTextures(bool after) {
 }
 void PcBoot_Draw(void) {
     PcUi_NewFrame();
+    PcDialogueText_NewFrame();
     PcBattleWorld_NewFrame();
     GuardGameTextures(false);
     DrawScene();

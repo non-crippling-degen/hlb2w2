@@ -72,6 +72,7 @@ BOOL TalkMsgWin_GetNativeState(u32 index, TalkMsgWinNativeState *out) {
     out->hasTarget = win->target != NULL && win->skipAnim == 0;
     out->targetX = sNativeTarget[index][0];
     out->targetY = sNativeTarget[index][1];
+    out->target = win->target;
     out->stream = win->stream;
     return TRUE;
 }

@@ -126,13 +126,24 @@ enum { PC_UI_CYAN = PC_UI_ACCENT, PC_UI_LINK = PC_UI_ACCENT };
 // Overworld speech (pc/UI_DESIGN.md, section 14): a light window
 enum {
     PC_UI_SPEECH_PAPER = 0xfafafa,
-    // Words a message colours (red, blue, green), on the light window and on the dark system panel
-    PC_UI_SPEECH_RED = 0xc8322c,
-    PC_UI_SPEECH_BLUE = 0x2a5fd0,
-    PC_UI_SPEECH_GREEN = 0x23803a,
-    PC_UI_SYSTEM_RED = 0xff7a70,
-    PC_UI_SYSTEM_BLUE = 0x78b4ff,
-    PC_UI_SYSTEM_GREEN = 0x7ee08a,
+    // Dialogue's letter and its shadow, as the game's own windows show them (measured on the bedroom PC's window),
+    // and the pairs for words a message colours; on the dark system panel the letters are light and one dark shadow
+    // serves them all
+    PC_UI_DIALOGUE_INK = 0x5a5252,
+    PC_UI_DIALOGUE_SHADOW = 0xa5a5ad,
+    PC_UI_DIALOGUE_MUTED = 0x9699a2,
+    PC_UI_DIALOGUE_MUTED_SHADOW = 0xd6d6de,
+    PC_UI_SPEECH_RED = 0xd63129,
+    PC_UI_SPEECH_RED_SHADOW = 0xf7b5ad,
+    PC_UI_SPEECH_BLUE = 0x2952d6,
+    PC_UI_SPEECH_BLUE_SHADOW = 0xadbdf7,
+    PC_UI_SPEECH_GREEN = 0x218439,
+    PC_UI_SPEECH_GREEN_SHADOW = 0xa5d6ad,
+    PC_UI_SYSTEM_INK = 0xf7f7f7,
+    PC_UI_SYSTEM_SHADOW = 0x4a4a5a,
+    PC_UI_SYSTEM_RED = 0xff7b73,
+    PC_UI_SYSTEM_BLUE = 0x7bb5ff,
+    PC_UI_SYSTEM_GREEN = 0x7bde8c,
     PC_UI_SPEECH_INK = 0x454650,
     PC_UI_SPEECH_SHADOW = 0xb4b5be,
     PC_UI_SPEECH_BORDER = 0x101116,
