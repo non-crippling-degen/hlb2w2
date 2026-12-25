@@ -76,7 +76,7 @@ Uint16 PcPartyUi_FilterKeys(Uint16 keys) {
     Uint16 directions = keys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
     if (directions != previousDirections)
         heldFrames = 0;
-    if (directions && (heldFrames == 0 || (heldFrames >= 20 && heldFrames % 4 == 0)) &&
+    if (directions && PcUi_RepeatDue(heldFrames) &&
         (phase == POKELIST_NATIVE_BROWSE || phase == POKELIST_NATIVE_TARGET)) {
         u32 count = PokeParty_GetPkmCount(wk->param->party);
         if (count) {
@@ -96,13 +96,11 @@ bool PcPartyUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (!wk)
         return false;
     if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_MOUSE_WHEEL) {
-        pendingKeys |= PcUi_EventKey(event);
-        if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
-            if (event->key.scancode == SDL_SCANCODE_V)
-                backView = !backView;
-            if (event->key.scancode == SDL_SCANCODE_TAB)
-                cycleTab = true;
-        }
+        pendingKeys |= PcUi_MenuEventKey(event);
+        if (PcUi_HostShortcut(event, SDL_SCANCODE_V))
+            backView = !backView;
+        if (PcUi_HostShortcut(event, SDL_SCANCODE_TAB))
+            cycleTab = true;
         return true;
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {

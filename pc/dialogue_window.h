@@ -26,6 +26,10 @@ typedef struct {
     PcDialogueStyle style;
     // What has been printed: from the page's start to the cursor. NULL for a window with no words yet.
     const u16 *from, *to;
+    // How wide the game's own window is for these words, in the font's pixels (0: not known). It tells a line break
+    // the writer meant (two short lines one after the other: a question's two halves, a list) from one that only
+    // fitted the console's narrow window: the first is kept, the second rewrapped (PcDialogue_Words).
+    float sourceWidth;
     // How many lines show at most, the last ones printed: 0 for PC_DIALOGUE_SHOWN. A window whose text the game
     // scrolls a line at a time shows as many lines as the game's own (two).
     u32 maxLines;
@@ -44,6 +48,8 @@ typedef struct {
     PcUiAction click;
 } PcDialogueSpec;
 
+// The tail: at most this tall, on a base this wide (logical pixels at the full interface scale)
+enum { PC_DIALOGUE_TAIL_HEIGHT = 32, PC_DIALOGUE_TAIL_BASE = 40 };
 // Where the tail stood, for the diagnostic view
 typedef struct {
     bool drawn;
@@ -79,7 +85,11 @@ typedef struct {
     u32 start, length;
 } PcDialogueLine;
 enum { PC_DIALOGUE_WORDS = 1024, PC_DIALOGUE_LINES = 8, PC_DIALOGUE_SHOWN = 3 };
-u32 PcDialogue_Words(const u16 *from, const u16 *to, u16 *out, u8 *tint, u32 max, bool keepLines);
+// A line break is kept when keepLines says so (a sign), or when the line it ends and the line it begins are both no
+// wider than PC_DIALOGUE_SHORT_LINE of sourceWidth (measured to the line's real end, printed yet or not, so that
+// the answer does not change while the words appear); otherwise it becomes a space.
+#define PC_DIALOGUE_SHORT_LINE 0.55f
+u32 PcDialogue_Words(Font *font, const u16 *from, const u16 *to, u16 *out, u8 *tint, u32 max, bool keepLines, float sourceWidth);
 // Lines no wider than width. When there are more than PC_DIALOGUE_LINES the last ones are kept: what was printed
 // last is what shows.
 u32 PcDialogue_Wrap(Font *font, const u16 *words, u32 length, float width, PcDialogueLine lines[PC_DIALOGUE_LINES]);

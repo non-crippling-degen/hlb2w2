@@ -15,6 +15,9 @@ typedef struct {
 BOOL MsgBGPrinter_GetNativeSign(SignMsgWinNativeState *out);
 // The streams and windows of the system windows that are up and printing, for a host that draws them
 u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 max);
+// The same for the framed message windows (a PC, a bookshelf, a notice) that are up and printing through a stream.
+// Read only.
+u32 MsgBGPrinter_GetNativePlainWins(PrintStream **streams, BmpWin **windows, u32 max);
 #endif
 
 .

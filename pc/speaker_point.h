@@ -16,11 +16,11 @@ bool PcSpeakerPoint_Clip(const float camera[12], const float projection[16], con
 // That place in drawable pixels: from the middle of the scene, by the scaled half of the scene's width or height
 float PcSpeakerPoint_Pixel(float clipX, PcViewport scene, float projectionScaleX);
 float PcSpeakerPoint_PixelY(float clipY, PcViewport scene, float projectionScaleY);
-// The tail of a dialogue window from left to left + width. Its tip is the speaker, held inside what can be seen.
-// Its base, baseWidth wide on the window's upper edge, leans from under the tip towards the window's middle by a
-// quarter of the way there and by no more than half the tail's rise, and stays inset from the window's ends (clear
-// of the cut corners). One rule the whole way across: the base moves evenly as the speaker does, with no jump at
-// the middle, and the tail is never long and thin. Gives the tip and the middle of the base.
+// The tail of a dialogue window from left to left + width: a short pointer, rise tall. Its base, baseWidth wide on
+// the window's upper edge, stands under the speaker, inset from the window's ends (clear of the cut corners). Its
+// tip is the speaker's own place across whenever the base can stand under it; when the speaker is past the window's
+// straight edge the tip leans towards them by no more than the rise, and stays inside what can be seen. One rule the
+// whole way across: nothing jumps as the speaker moves. Gives the tip and the middle of the base.
 void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float rise, float visibleLeft,
                          float visibleRight, float *tipX, float *baseX);
 // One row of the tail, a triangle from its base (baseX wide baseWidth at baseY) to its tip: where the row at y

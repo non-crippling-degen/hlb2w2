@@ -340,23 +340,25 @@ an earlier one, the reference decided.
   in the window, counted as two lines at least so that a first line stays where it is while a second is printed.
 - Colours in a message: letter and shadow pairs (red, blue, green) for the pale window; light letters over the dark
   shadow on the dark panel.
-- Speaker tail: the game's own shape. A triangle from a base on the window's top line, 16 font pixels wide (60), to
-  a tip at the speaker. The base stands under the tip, leaning towards the window's middle by a quarter of the way
-  there and by no more than half the tail's rise, and never nearer a window end than its cut corner and frame (26):
-  one rule across the whole window, so the base moves evenly with the speaker, does not jump at the middle and is
-  never long and thin (revised in T014; before, the base stood 240 in from the end on the speaker's side). Border 3
-  and inner edge 2 measured across its slanted sides, of the window's colours; drawn in rows of 4, a continuous
-  stepped outline; where it leaves the window its paper and edge replace the window's top line, so no line crosses
-  its base.
-- Who speaks: the actor nearest the point the game attaches its balloon to (another actor before the player), kept
-  for as long as that point stays with them, so that a passer-by does not take the tail mid-sentence.
-- Where the tail points: the tip is the speaking actor's own middle across, within one logical pixel while it is
-  not held at the edge of what can be seen, and 8 under where they stand, never lower than 16 over the window. The
-  place comes from the actor's position through the field's camera and projection as they are that frame, the
-  widening the port puts on the projection, the scene's rectangle of the drawable and the group's own scale: the
-  steps the actor is drawn with, in fractions, with no screen size, aspect or fixed offset in them. (The game
-  attaches its balloon to a point beside the speaker; the port does not use that point for the tip.) It follows the
-  speaker and the camera each frame.
+- Speaker tail (revised in T014.1): a short pointer on the window's upper edge, under the speaker. At most 32 tall
+  (16 at least), on a base 40 wide that stands under the speaker and never nearer a window end than its cut corner
+  and frame (26). Its tip is the speaker's own place across, within one logical pixel, wherever the base can stand
+  under them; past the window's straight edge it leans towards them by no more than its height. It is the window's
+  frame turned upwards: border 3 and inner edge 2 measured across its slanted sides, in rows of 4, and where it
+  leaves the window its paper and edge replace the window's top line, so no line crosses its base and none shows
+  beside it. It does not reach up to the speaker and covers none of the scene but its own 32 rows.
+- Who speaks: the game names the actor its script gave the balloon to (`ActorMsgWin_GetNativeSpeaker`), and the
+  tail is theirs. A balloon the game has no name for goes to the nearest actor (another before the player), kept
+  while the game's point stays with them.
+- Where the tail points: the speaker's place comes from the actor's position through the field's camera and
+  projection as they are that frame, the widening the port puts on the projection, the scene's rectangle of the
+  drawable and the group's own scale: the steps the actor is drawn with, in fractions, with no screen size, aspect
+  or fixed offset in them. It follows the speaker and the camera each frame.
+- Line breaks (T014.1): a break between two short lines (each no wider than 0.55 of the game's own window) is the
+  writer's and is kept: the two halves of a question, a list. Every other break only fitted the console's narrow
+  window and becomes a space, and the paragraph is wrapped to this window. The answer is taken from the whole
+  message, so no letter moves while it is printed. A sign keeps all its breaks.
+- Framed messages (a PC, a bookshelf, a notice): the same pale window and type, without a tail.
 - No tail on system messages, signs or anything without a speaker.
 - `POKEBW2_UI_DEBUG_SPEAKER=1` draws the speaker's projected middle, the tip, the distance between them and, as a
   second opinion, where the game's own projection puts the speaker, and logs them; `pc-speaker-point` tests the

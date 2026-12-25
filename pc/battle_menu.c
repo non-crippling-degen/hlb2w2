@@ -99,7 +99,7 @@ Uint16 PcBattleMenu_FilterKeys(Uint16 keys) {
     Uint16 directions = keys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
     if (directions != (previousKeys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT)))
         heldFrames = 0;
-    bool step = directions && (heldFrames == 0 || (heldFrames >= 20 && heldFrames % 5 == 0));
+    bool step = directions && PcUi_RepeatDue(heldFrames);
     u16 pressed = keys & ~previousKeys;
     previousKeys = keys;
     heldFrames++;
@@ -206,17 +206,15 @@ bool PcBattleMenu_HandleEvent(PcVideo *video, const SDL_Event *event) {
     Reset(bag, party);
     if (!bag && !party)
         return false;
-    Uint16 key = PcUi_EventKey(event);
+    Uint16 key = PcUi_MenuEventKey(event);
     if (key & PAD_BUTTON_B)
         pendingPocket = pendingTab = -1;
     pendingKeys |= key;
     if (event->type == SDL_EVENT_KEY_DOWN) {
-        if (!event->key.repeat) {
-            if (event->key.scancode == SDL_SCANCODE_TAB && party && party->param->unk1F != 3)
-                pendingTab = party->page == 2 ? 0 : 1;
-            if (event->key.scancode == SDL_SCANCODE_V && party)
-                backView = !backView;
-        }
+        if (PcUi_HostShortcut(event, SDL_SCANCODE_TAB) && party && party->param->unk1F != 3)
+            pendingTab = party->page == 2 ? 0 : 1;
+        if (PcUi_HostShortcut(event, SDL_SCANCODE_V) && party)
+            backView = !backView;
         return true;
     }
     if (event->type == SDL_EVENT_MOUSE_WHEEL)
@@ -265,7 +263,7 @@ static void DrawBag(BBagWork *work) {
                        .pocketList = work->page == 0,
                        .rowCount = 6 };
     if (phase == BBAG_NATIVE_MESSAGE)
-        PcUi_Control((PcUiShape){ .rect = { 26, 145, 1228, 500 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     if (work->page == 0) {
         SDL_strlcpy(heading, "BATTLE POCKETS", sizeof(heading));
         for (u32 i = 0; i < 6; i++)
@@ -484,7 +482,7 @@ bool PcBattleMenu_Draw(void) {
     PcGx.battle_ui = false;
     PcUi_BeginControls(bag ? (void *)bag : (void *)party, inputPhase);
     if (party && BPlistMain_GetNativePhase(party) == BPLIST_NATIVE_MESSAGE)
-        PcUi_Control((PcUiShape){ .rect = { 26, 145, 1228, 500 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     if (bag) {
         if (!PcUi_Begin())
             return false;

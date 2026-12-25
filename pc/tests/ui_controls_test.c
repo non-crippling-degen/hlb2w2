@@ -120,5 +120,10 @@ int main(void) {
         CHECK(wide.panel.width == 960 && wide.buttons[0].width == 960 - 48);
     }
     puts("UI controls: bevels, gaps, scope transitions and overlay precedence pass");
+    // A list that scrolls with its cursor: still while the cursor is among the rows shown, only as far as it must
+    // otherwise, never past the end, never for a list that fits
+    CHECK(PcUi_ListStart(0, 0, 6, 20) == 0 && PcUi_ListStart(0, 5, 6, 20) == 0 && PcUi_ListStart(0, 6, 6, 20) == 1);
+    CHECK(PcUi_ListStart(7, 3, 6, 20) == 3 && PcUi_ListStart(7, 9, 6, 20) == 7 && PcUi_ListStart(7, 19, 6, 20) == 14);
+    CHECK(PcUi_ListStart(18, 19, 6, 20) == 14 && PcUi_ListStart(4, 2, 6, 5) == 0 && PcUi_ListStart(3, 0, 0, 9) == 0);
     return 0;
 }

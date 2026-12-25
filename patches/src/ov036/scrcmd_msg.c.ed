@@ -1,0 +1,24 @@
+494a
+#ifdef POKEBW2_PC
+        sNativeSpeakerTarget = &actorWork->pos;
+        sNativeSpeakerId = actorId;
+#endif
+.
+465a
+#ifdef POKEBW2_PC
+// The balloon last made for an actor: the point it is attached to and whose it is
+static const VecFx32 *sNativeSpeakerTarget;
+static u16 sNativeSpeakerId;
+
+BOOL ActorMsgWin_GetNativeSpeaker(const VecFx32 *target, u16 *actorId) {
+    if (target == NULL || target != sNativeSpeakerTarget) {
+        return FALSE;
+    }
+    *actorId = sNativeSpeakerId;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

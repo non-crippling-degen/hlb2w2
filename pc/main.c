@@ -729,9 +729,14 @@ int main(int argc, char **argv) {
             PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
             PcUi_Origin(0, 0);
             if (boot) {
+                const Uint64 tickBegan = SDL_GetTicksNS();
                 PcBoot_Update();
+                const Uint64 drawBegan = SDL_GetTicksNS();
                 PcBoot_Draw();
                 PcUi_EndFrame();
+                PcGxVideoCounters.ticks++;
+                PcGxVideoCounters.tickNanoseconds += drawBegan - tickBegan;
+                PcGxVideoCounters.drawNanoseconds += SDL_GetTicksNS() - drawBegan;
             }
             if (model_path) {
                 if (animation_object && animation_frames)
@@ -836,6 +841,16 @@ int main(int argc, char **argv) {
     SDL_Log("Presented %lu frames; simulated %llu ticks", frames, (unsigned long long)game_frames);
     LogFrameTimes("time to make a frame", frameWork);
     LogFrameTimes("time between frames", frameGaps);
+    if (frame_times_env && PcGxVideoCounters.frames) {
+        const double n = (double)PcGxVideoCounters.frames;
+        SDL_Log("Test aid: renderer over %llu frames: %.2f ms to build a frame, %.1f passes, %.1f draws, %.0f vertices, %.2f MB handed over a frame; "
+                "%llu uploads of the port's textures; a tick %.2f ms of game and %.2f ms of the port's drawing",
+                (unsigned long long)PcGxVideoCounters.frames, PcGxVideoCounters.buildNanoseconds / n / 1e6, PcGxVideoCounters.passes / n,
+                PcGxVideoCounters.draws / n, PcGxVideoCounters.vertices / n, PcGxVideoCounters.uploadBytes / n / 1048576.0,
+                (unsigned long long)PcGxVideoCounters.uiUploads,
+                PcGxVideoCounters.ticks ? PcGxVideoCounters.tickNanoseconds / (double)PcGxVideoCounters.ticks / 1e6 : 0,
+                PcGxVideoCounters.ticks ? PcGxVideoCounters.drawNanoseconds / (double)PcGxVideoCounters.ticks / 1e6 : 0);
+    }
     if (boot || model_path || sprite_archive) {
         SDL_Log("Original geometry output: %u vertices", PcGx.vertex_count);
         if (screenshot_path && !PcGxVideo_Screenshot(&video, screenshot_path))

@@ -136,3 +136,15 @@ void PcUi_StatCard(Font *font, const char *label, const char *value, PcUiRect re
     PcUi_RoleLabel(font, value, rect.x, valueTop, rect.x + rect.width, rect.y + rect.height, PC_UI_INK,
                    PC_UI_TEXT_CARD_TITLE);
 }
+
+u32 PcUi_HpColor(u32 hp, u32 maximum) {
+    return hp * 5 <= maximum ? PC_UI_HP_CRITICAL : hp * 2 <= maximum ? PC_UI_HP_MEDIUM : PC_UI_HP_HEALTHY;
+}
+
+void PcUi_HpBar(float x, float y, float width, float height, u32 hp, u32 maximum, float border) {
+    if (border > 0)
+        PcUi_Solid(x - border, y - border, width + 2 * border, height + 2 * border, PC_UI_BORDER, 1);
+    PcUi_Solid(x, y, width, height, PC_UI_DIVIDER, 1);
+    if (hp && maximum)
+        PcUi_Solid(x, y, SDL_max(2.0f, width * SDL_min(hp, maximum) / (float)maximum), height, PcUi_HpColor(hp, maximum), 1);
+}

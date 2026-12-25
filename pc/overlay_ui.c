@@ -1,5 +1,6 @@
 #include "speaker_point.h"
 #include "field/field_camera.h"
+#include "field/scrcmd_msg.h"
 #include "field/field_actor.h"
 #include "dialogue_window.h"
 #include "demo/intro.h"
@@ -144,7 +145,7 @@ static Uint16 FieldKeys(Uint16 keys, bool active) {
     if (step != previousStep)
         held = 0;
     previousStep = step;
-    if (held == 0 || (held >= 20 && held % 5 == 0)) {
+    if (PcUi_RepeatDue(held)) {
         FieldMenuNativeState menu;
         if (FieldMenu_GetNativeState(&menu) && menu.cursor < 7) {
             // The seventh slot is the lower screen's own corner button, which has no place here: B closes the menu
@@ -453,13 +454,15 @@ static void DrawShop(void) {
         PcUi_RightLabel(font, text, rect.x + 330, rect.y + 14, rect.x + 440, rect.y + 52,
                         shop.prices[entry] > shop.balance ? PC_UI_DANGER : PC_UI_WHITE, PC_UI_TEXT_VALUE);
     }
+    // More above and below: each mark and its click are one rectangle
+    const PcUiRect more[2] = { { 796, 10, 460, 30 }, { 796, 484, 460, 30 } };
     if (shop.top) {
-        PcUi_RoleCenteredLabel(font, "▲", 796, 14, 1256, 40, PC_UI_CYAN, PC_UI_TEXT_LABEL);
-        PcUi_Control((PcUiShape){ .rect = { 796, 10, 460, 30 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_UP });
+        PcUi_BoxLabel(font, "▲", more[0], 0, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUi_Control((PcUiShape){ .rect = more[0] }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_UP });
     }
     if (shop.top + 7 < shop.count) {
-        PcUi_RoleCenteredLabel(font, "▼", 796, 486, 1256, 512, PC_UI_CYAN, PC_UI_TEXT_LABEL);
-        PcUi_Control((PcUiShape){ .rect = { 796, 484, 460, 30 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
+        PcUi_BoxLabel(font, "▼", more[1], 0, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUi_Control((PcUiShape){ .rect = more[1] }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
     }
 
     PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 1);
@@ -573,20 +576,15 @@ void PcOverlayUi_DrawHost(void) {
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, scene);
     PcUi_Solid(scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1], PC_UI_PURE_BLACK, 0.62f);
     // In front of everything, the text included, so these are drawn nearer than the text of what is underneath
-    // Section 16's window (PcUi_ModalLayout); three answers need 780 across
-    const PcUiModal modal = PcUi_ModalLayout(780, 1, LEAVE_ANSWERS);
-    PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, PC_UI_PANEL, 1, PC_UI_ACCENT, 2, -0.63f);
+    // Section 16's window; three answers need 780 across
     PcUi_FrontText(true);
-    PcUi_BoxLabel(font, "Leave the game?", modal.title, 0, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
-    PcUi_BoxLabel(font, "Anything since the last save will be lost.", modal.lines[0], 0, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+    PcUiModalSpec modal = { .title = "Leave the game?", .lines = { "Anything since the last save will be lost." }, .lineCount = 1,
+                            .answerCount = LEAVE_ANSWERS, .chosen = (int)leaveCursor, .width = 780, .depth = -0.63f };
     for (unsigned i = 0; i < LEAVE_ANSWERS; i++) {
-        PcUiRect rect = modal.buttons[i];
-        bool chosen = leaveCursor == i;
-        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_BUTTON, 1,
-                      chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, -0.65f);
-        PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
-        PcUi_BoxLabel(font, answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
+        modal.answers[i] = answers[i];
+        modal.actions[i] = (PcUiAction){ PC_UI_ACTION_ROW, (int)i };
     }
+    PcUi_Modal(font, &modal);
 }
 
 bool PcOverlayUi_HasStarterPrompt(void) {
@@ -728,6 +726,8 @@ typedef struct {
     BmpWin *window;
     // The point of the field the game attached the balloon to
     const VecFx32 *target;
+    // A framed window stands where the game put it, among other things of its layer: only its own tiles are blanked
+    bool framed;
 } Speech;
 
 static void StreamRange(PrintStream *stream, PcDialogueSpec *spec) {
@@ -747,7 +747,8 @@ static u32 Speeches(Speech *out, u32 max) {
         IntroMsgNativeState intro;
         if (max && IntroMsg_GetNativeState(&intro) && intro.font)
             out[count++] = (Speech){ .spec = { .font = intro.font, .style = PC_DIALOGUE_SPEECH, .from = intro.page, .to = intro.cursor,
-                                               .maxLines = 2, .open = true, .waiting = intro.printState == PRINT_STREAM_PAUSED, .busy = intro.busy != 0,
+                                               .maxLines = 2, .sourceWidth = BmpWin_GetSizeX(intro.window) * 8.0f - 8, .open = true,
+                                               .waiting = intro.printState == PRINT_STREAM_PAUSED, .busy = intro.busy != 0,
                                                .click = confirm },
                                      .window = intro.window };
         return count;
@@ -761,7 +762,8 @@ static u32 Speeches(Speech *out, u32 max) {
         if (!TalkMsgWin_GetNativeState(i, &state))
             continue;
         Speech *say = &out[count++];
-        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SPEECH, .open = state.opening >= 8, .click = confirm },
+        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SPEECH, .open = state.opening >= 8, .click = confirm,
+                                   .sourceWidth = state.bitmap ? GFL_BitmapGetWidth(state.bitmap) - 8.0f : 0 },
                          .target = state.hasTarget ? state.target : NULL };
         if (state.stream)
             StreamRange(state.stream, &say->spec);
@@ -771,9 +773,20 @@ static u32 Speeches(Speech *out, u32 max) {
     u32 systems = MsgBGPrinter_GetNativeSysWins(streams, windows, 4);
     for (u32 i = 0; i < systems && count < max; i++) {
         Speech *say = &out[count++];
-        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SYSTEM, .open = true, .click = confirm }, .window = windows[i] };
+        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SYSTEM, .open = true, .click = confirm,
+                                   .sourceWidth = BmpWin_GetSizeX(windows[i]) * 8.0f - 8 },
+                         .window = windows[i] };
         if (streams[i])
             StreamRange(streams[i], &say->spec);
+    }
+    // The framed message windows: what a PC, a bookshelf or a notice says. A person's window without a speaker.
+    u32 plain = MsgBGPrinter_GetNativePlainWins(streams, windows, 4);
+    for (u32 i = 0; i < plain && count < max; i++) {
+        Speech *say = &out[count++];
+        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SPEECH, .open = true, .click = confirm,
+                                   .sourceWidth = BmpWin_GetSizeX(windows[i]) * 8.0f - 8 },
+                         .window = windows[i], .framed = true };
+        StreamRange(streams[i], &say->spec);
     }
     // A sign: two lines of its text a page, printed at once
     SignMsgWinNativeState sign;
@@ -839,7 +852,16 @@ static bool SpeakerPoint(const VecFx32 *attached, float *x, float *y, float *gam
         found[count++] = actor;
     }
     const float target[3] = { attached->x / 4096.0f, attached->y / 4096.0f, attached->z / 4096.0f };
-    int chosen = PcSpeakerPoint_Choose(target, candidates, count, held, heldOffset);
+    // The game says who speaks (the actor its script named for this balloon); only a balloon it has no name for
+    // falls back on the nearest actor
+    u16 speakerId;
+    FieldActor *named = ActorMsgWin_GetNativeSpeaker(attached, &speakerId) ? FindFieldActor(actors, speakerId) : NULL;
+    int chosen = -1;
+    for (int i = 0; named && i < count; i++)
+        if (found[i] == named)
+            chosen = i;
+    if (chosen < 0)
+        chosen = PcSpeakerPoint_Choose(target, candidates, count, held, heldOffset);
     if (chosen >= 0 && chosen != held)
         for (int i = 0; i < 3; i++)
             heldOffset[i] = target[i] - candidates[chosen].position[i];
@@ -903,7 +925,9 @@ static void DrawSpeech(void) {
         if (say->window) {
             u8 bg = BmpWin_GetBGIndex(say->window);
             int y = SDL_max(BmpWin_GetPosY(say->window) - 2, 0), rows = SDL_min(BmpWin_GetSizeY(say->window) + 4, 24 - y);
-            GFL_BGSysFillScrArea(bg, 0, 0, (u8)y, 32, (u8)rows, 0);
+            int x = say->framed ? SDL_max(BmpWin_GetPosX(say->window) - 2, 0) : 0;
+            int columns = say->framed ? SDL_min(BmpWin_GetSizeX(say->window) + 4, 32 - x) : 32;
+            GFL_BGSysFillScrArea(bg, 0, (u8)x, (u8)y, (u8)columns, (u8)rows, 0);
             GFL_BGSysLoadScr(bg);
         }
         float gameX = 0;

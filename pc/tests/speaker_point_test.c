@@ -49,46 +49,42 @@ int main(void) {
     // The same point lands at the same fraction of the picture at every size: no fixed 256 by 192 or 16:9 in it
     Near("half way at 1024 x 768", (PcSpeakerPoint_Pixel(0.5f, classic, 1) - 512) / 512, 0.5f, 1e-6f);
     Near("half way at 16:9", (PcSpeakerPoint_Pixel(0.5f, wide, 0.75f) - 640) / 480, 0.5f, 1e-6f);
-    // The tail (window 112 to 1168, base 60 wide, kept 26 from the ends, rise 200): the tip on the speaker; the base
-    // under the tip, leaning a quarter of the way to the window's middle, by no more than half the rise
+    // The tail (window 112 to 1168, base 40 wide, kept 26 from the ends, 32 tall): the base under the speaker, the
+    // tip on the speaker
     float tip, base, from, to;
-    PcSpeakerPoint_Tail(640, 112, 1056, 26, 60, 200, 0, 1280, &tip, &base);
+    PcSpeakerPoint_Tail(640, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
     Near("tip on a speaker in the middle", tip, 640, 1e-4f);
     Near("base under a speaker in the middle", base, 640, 1e-4f);
-    PcSpeakerPoint_Tail(500.25f, 112, 1056, 26, 60, 200, 0, 1280, &tip, &base);
+    PcSpeakerPoint_Tail(500.25f, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
     Near("tip on the speaker", tip, 500.25f, 1e-4f);
-    Near("base leans to the middle", base, 500.25f + (640 - 500.25f) / 4, 1e-4f);
-    // Crossing the middle: no jump. A step of the speaker moves the base by less than that step.
-    float before = 0;
-    for (int step = 0; step <= 400; step++) {
-        float speaker = 440 + step;
-        PcSpeakerPoint_Tail(speaker, 112, 1056, 26, 60, 200, 0, 1280, &tip, &base);
-        Near("tip follows the speaker across the middle", tip, speaker, 1e-4f);
-        if (step && (base - before < 0 || base - before > 1.0001f)) {
-            printf("base jumps at speaker %.0f: %.3f to %.3f\n", speaker, before, base);
+    Near("base under the speaker", base, 500.25f, 1e-4f);
+    // All the way across, past both ends: neither the base nor the tip jumps, and the tip is never farther across
+    // from the base than the tail is tall
+    float before = 0, tipBefore = 0;
+    for (int step = 0; step <= 1400; step++) {
+        float speaker = -60 + step;
+        PcSpeakerPoint_Tail(speaker, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
+        if (step && (base - before < 0 || base - before > 1.0001f || tip - tipBefore < 0 || tip - tipBefore > 1.0001f)) {
+            printf("the tail jumps at speaker %.0f\n", speaker);
             failures++;
         }
+        if (fabsf(tip - base) > 32.0001f) {
+            printf("the tail leans %.1f at speaker %.0f\n", tip - base, speaker);
+            failures++;
+        }
+        // On the speaker to the pixel wherever the base can stand under them
+        if (speaker >= 112 + 26 + 20 && speaker <= 112 + 1056 - 26 - 20)
+            Near("tip on the speaker over the window", tip, speaker, 1e-4f);
         before = base;
+        tipBefore = tip;
     }
-    // Never long and thin: the base is never farther across from the tip than half the rise while the tip is over
-    // the window's straight edge
-    for (float speaker = 220; speaker <= 1060; speaker += 7) {
-        PcSpeakerPoint_Tail(speaker, 112, 1056, 26, 60, 200, 0, 1280, &tip, &base);
-        if (fabsf(base - tip) > 100.0001f) {
-            printf("tail leans %.1f at speaker %.0f\n", base - tip, speaker);
-            failures++;
-        }
-    }
-    // At the ends: the base stays clear of the cut corners, the tip inside what can be seen
-    PcSpeakerPoint_Tail(20, 112, 1056, 26, 60, 200, 0, 1280, &tip, &base);
-    Near("tip on a speaker left of the window", tip, 20, 1e-4f);
-    Near("base held at the left end", base, 112 + 26 + 30, 1e-4f);
-    PcSpeakerPoint_Tail(1400, 112, 1056, 26, 60, 200, 0, 1280, &tip, &base);
-    Near("tip inside the screen", tip, 1276, 1e-4f);
-    Near("base held at the right end", base, 112 + 1056 - 26 - 30, 1e-4f);
-    // A short tail leans less
-    PcSpeakerPoint_Tail(300, 112, 1056, 26, 60, 40, 0, 1280, &tip, &base);
-    Near("base under a short tail", base, 320, 1e-4f);
+    // At the ends: the base stays clear of the cut corners, the tip leans towards the speaker and stays on screen
+    PcSpeakerPoint_Tail(20, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
+    Near("base held at the left end", base, 112 + 26 + 20, 1e-4f);
+    Near("tip leaning to a speaker left of the window", tip, 112 + 26 + 20 - 32, 1e-4f);
+    PcSpeakerPoint_Tail(1400, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
+    Near("base held at the right end", base, 112 + 1056 - 26 - 20, 1e-4f);
+    Near("tip leaning to a speaker right of the window", tip, 112 + 1056 - 26 - 20 + 32, 1e-4f);
 
     // Who speaks: the actor nearest the game's point, another before the player, and the same one while the point
     // stays with them

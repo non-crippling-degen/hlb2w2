@@ -65,9 +65,9 @@ int main(void) {
                      // D was bound to L for this run (POKEBW2_TEST_REBIND): the shortcut for Y does not take it,
                      // and Q, which L had, is bound to nothing now
                      { SDL_SCANCODE_D, PAD_BUTTON_L },      { SDL_SCANCODE_Q, 0 },
-                     // T and Tab are bound to nothing: the shortcuts stand
+                     // T is bound to nothing: its shortcut stands. Tab is a screen's own key, never a button
                      { SDL_SCANCODE_T, PAD_BUTTON_START },  { SDL_SCANCODE_W, PAD_BUTTON_R },
-                     { SDL_SCANCODE_TAB, PAD_BUTTON_R },    { SDL_SCANCODE_F, PAD_BUTTON_X },
+                     { SDL_SCANCODE_TAB, 0 },               { SDL_SCANCODE_F, PAD_BUTTON_X },
                      { SDL_SCANCODE_S, 0 } };
     // Hints name the key that acts: a bound key the menu does not keep for itself, else the host's, else a shortcut
     CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_Y), "A") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_L), "D"));
@@ -77,6 +77,36 @@ int main(void) {
     CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_START), "T") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_B), "X"));
     // Outside menus the binding is the binding
     CHECK(PcSettings_Key(SDL_SCANCODE_RETURN) == PAD_BUTTON_START && !strcmp(PcSettings_KeyLabel(PAD_BUTTON_START), "Enter"));
+    // A screen's own keys: free while bound to nothing, not while bound, never a host key or a shortcut's key
+    CHECK(PcUi_KeyFree(SDL_SCANCODE_TAB) && PcUi_KeyFree(SDL_SCANCODE_V) && PcUi_KeyFree(SDL_SCANCODE_Q));
+    CHECK(!PcUi_KeyFree(SDL_SCANCODE_D) && !PcUi_KeyFree(SDL_SCANCODE_F) && !PcUi_KeyFree(SDL_SCANCODE_RETURN));
+    CHECK(!PcUi_KeyFree(SDL_SCANCODE_T) && !PcUi_KeyFree(SDL_SCANCODE_UP) && !PcUi_KeyFree(SDL_SCANCODE_UNKNOWN));
+    event.key.scancode = SDL_SCANCODE_V;
+    CHECK(PcUi_HostShortcut(&event, SDL_SCANCODE_V) && !PcUi_HostShortcut(&event, SDL_SCANCODE_TAB));
+    event.key.repeat = true;
+    CHECK(!PcUi_HostShortcut(&event, SDL_SCANCODE_V));
+    event.key.repeat = false;
+    event.key.scancode = SDL_SCANCODE_D;
+    CHECK(!PcUi_HostShortcut(&event, SDL_SCANCODE_D));
+    // Held keys and key events give the same button for every key there is: one resolver. Enter and Escape are
+    // read when held whatever is bound (START has Enter here; with START moved away Enter still confirms).
+    for (int code = 1; code < SDL_SCANCODE_COUNT; code++) {
+        // Only keys something reads when held: the host's, the bound and the shortcuts'
+        event.key.scancode = (SDL_Scancode)code;
+        Uint16 byEvent = PcUi_MenuEventKey(&event);
+        keyboard[code] = true;
+        CHECK(PcUi_KeyboardPad(true) == byEvent);
+        keyboard[code] = false;
+    }
+    // A held direction: at once, nothing for the delay, then every step
+    unsigned moves = 0;
+    for (unsigned held = 0; held < 60; held++)
+        moves += PcUi_RepeatDue(held);
+    CHECK(PcUi_RepeatDue(0) && !PcUi_RepeatDue(1) && !PcUi_RepeatDue(PC_UI_REPEAT_DELAY - 1) && PcUi_RepeatDue(PC_UI_REPEAT_DELAY));
+    CHECK(moves == 1 + (60 - PC_UI_REPEAT_DELAY + PC_UI_REPEAT_STEP - 1) / PC_UI_REPEAT_STEP && !PcUi_RepeatHeld(0));
+    keyboard[SDL_SCANCODE_RETURN] = true;
+    CHECK(PcUi_KeyboardPad(true) == PAD_BUTTON_A);
+    keyboard[SDL_SCANCODE_RETURN] = false;
     for (unsigned i = 0; i < SDL_arraysize(bindings); i++) {
         event.key.scancode = bindings[i].key;
         CHECK(PcUi_MenuEventKey(&event) == bindings[i].button);

@@ -15,7 +15,7 @@ static void DrawMail(MailSysWork *wk) {
     font = wk->font;
     bool write = wk->initialPhase == MAIL_PHASE_WRITE;
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "MAIL", write ? "WRITE" : "READ", NULL, PC_UI_CATEGORY_MAIL,
-                                          write ? "Up/Down: Choose a line   {A}: Edit   T: Finish"
+                                          write ? "Up/Down: Choose a line   {A}: Edit   {START}: Finish"
                                                 : "{A} or {B}: Return to Pokémon");
     // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
     // the columns' edges are taken from the frame.

@@ -67,10 +67,7 @@ static void DrawMap(TownMapNativeState *state) {
     }
     PcUi_LineLabel(font, state->mode == TOWNMAP_MODE_VIEW ? "LOCATIONS" : "AVAILABLE FLIGHTS", rx, 180, rr,
                    PcUi_Category()->accent, PC_UI_TEXT_BODY);
-    if (mapCursor < mapStart)
-        mapStart = mapCursor;
-    if (mapCursor >= mapStart + 6)
-        mapStart = mapCursor - 5;
+    mapStart = PcUi_ListStart(mapStart, mapCursor, 6, mapCount);
     for (u32 row = 0; row < 6 && mapStart + row < mapCount; row++) {
         TownMapNativePlace place;
         u32 index = mapStart + row;

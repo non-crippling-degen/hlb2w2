@@ -333,21 +333,16 @@ static void DrawSaves(Font *font) {
             (PcUiAction){ saves.asking ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)(profiles + i) });
     }
     if (saves.asking) {
-        static const char *const answers[] = { "KEEP AS IT IS", "PUT IT BACK" };
-        const PcUiModal modal = PcUi_ModalLayout(700, 2, 2);
-        PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, PC_UI_PANEL_RAISED, 1,
-                      PC_UI_WARNING, 2, -0.42f);
-        PcUi_BoxLabel(font, "Put this copy back as the save?", modal.title, 0, PC_UI_WARNING, PC_UI_TEXT_CARD_TITLE);
-        PcUi_BoxLabel(font, "The save in use now is kept as the newest copy,", modal.lines[0], 0, PC_UI_WHITE, PC_UI_TEXT_LABEL);
-        PcUi_BoxLabel(font, "and the game starts again at this menu.", modal.lines[1], 0, PC_UI_WHITE, PC_UI_TEXT_LABEL);
-        for (unsigned i = 0; i < 2; i++) {
-            PcUiRect rect = modal.buttons[i];
-            bool chosen = saves.answer == i;
-            PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_BUTTON, 1,
-                          chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, -0.44f);
-            PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
-            PcUi_BoxLabel(font, answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
-        }
+        PcUi_Modal(font, &(PcUiModalSpec){ .title = "Put this copy back as the save?",
+                                           .lines = { "The save in use now is kept as the newest copy,", "and the game starts again at this menu." },
+                                           .lineCount = 2,
+                                           .answers = { "KEEP AS IT IS", "PUT IT BACK" },
+                                           .actions = { { PC_UI_ACTION_MENU, 0 }, { PC_UI_ACTION_MENU, 1 } },
+                                           .answerCount = 2,
+                                           .chosen = (int)saves.answer,
+                                           .width = 700,
+                                           .warning = true,
+                                           .depth = -0.42f });
     }
 }
 
@@ -711,19 +706,12 @@ bool PcStartUi_Draw(void) {
         }
     }
     if (confirmExit) {
-        static const char *const answers[] = { "EXIT", "STAY" };
-        const PcUiModal modal = PcUi_ModalLayout(PC_UI_MODAL_WIDTH, 0, 2);
-        PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, PC_UI_PANEL, 1, PC_UI_ACCENT, 2, -0.40f);
-        PcUi_BoxLabel(font, "Exit the game?", modal.title, 0, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
-        for (unsigned i = 0; i < 2; i++) {
-            PcUiRect rect = modal.buttons[i];
-            PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, i ? PC_UI_BUTTON : PC_UI_ACCENT_DEEP, 1,
-                          i ? PC_UI_PANEL_LINE : PC_UI_ACCENT_PALE, 2, -0.42f);
-            PcUi_Control(PcUi_CutShape(rect, 6),
-                         i ? (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B }
-                           : (PcUiAction){ PC_UI_ACTION_CUSTOM, HOST_EXIT });
-            PcUi_BoxLabel(font, answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
-        }
+        PcUi_Modal(font, &(PcUiModalSpec){ .title = "Exit the game?",
+                                           .answers = { "EXIT", "STAY" },
+                                           .actions = { { PC_UI_ACTION_CUSTOM, HOST_EXIT }, { PC_UI_ACTION_KEY, PAD_BUTTON_B } },
+                                           .answerCount = 2,
+                                           .chosen = 0,
+                                           .depth = -0.40f });
     }
     // The game reads these keys itself, so the hints name the ones the player bound
     float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;

@@ -178,6 +178,12 @@ void PcUi_Plate(PcMenuSkinAsset asset, float x, float y, float width, float heig
         PcMenuSkin_Add(asset, x, y, width, height, state | PC_MENU_SKIN_FRAME);
 }
 
+void PcUi_PlateControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUiAction action) {
+    PcUi_Plate(asset, rect.x, rect.y, rect.width, rect.height, state);
+    if (action.kind != PC_UI_ACTION_NONE)
+        PcUi_Control(NativeControl(asset) ? PcUi_CutShape(rect, NativeCut(asset)) : PcUi_SkinShape(asset, rect), action);
+}
+
 void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUiAction action) {
     if (NativeControl(asset)) {
         DrawNative(asset, rect, (state & 1) != 0, action.kind == PC_UI_ACTION_NONE && !(state & 1));
@@ -262,4 +268,21 @@ void PcUi_CenteredButtonLabel(Font *font, const char *label, PcUiRect rect, bool
     // Disabled: the disabled text colour, the boundary still drawn, no click (section 6)
     PcUi_BoxLabel(font, label, rect, PC_UI_SPACE_MD, !enabled ? PC_UI_DISABLED : selected ? PC_UI_INK : PC_UI_WHITE,
                   PC_UI_TEXT_BUTTON);
+}
+
+void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
+    const PcUiModal modal = PcUi_ModalLayout(spec->width > 0 ? spec->width : PC_UI_MODAL_WIDTH, spec->lineCount, spec->answerCount);
+    PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, spec->warning ? PC_UI_PANEL_RAISED : PC_UI_PANEL, 1,
+                  spec->warning ? PC_UI_WARNING : PC_UI_ACCENT, 2, spec->depth);
+    PcUi_BoxLabel(font, spec->title, modal.title, 0, spec->warning ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+    for (unsigned i = 0; i < spec->lineCount && i < 3; i++)
+        PcUi_BoxLabel(font, spec->lines[i], modal.lines[i], 0, spec->warning ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_LABEL);
+    for (unsigned i = 0; i < spec->answerCount && i < 3; i++) {
+        const PcUiRect rect = modal.buttons[i];
+        const bool chosen = spec->chosen == (int)i;
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_BUTTON, 1,
+                      chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, spec->depth - 0.02f);
+        PcUi_Control(PcUi_CutShape(rect, 6), spec->actions[i]);
+        PcUi_BoxLabel(font, spec->answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
+    }
 }

@@ -14,6 +14,7 @@ include/demo/intro.h
 include/field/field_menu.h
 include/field/field_msgbg.h
 include/field/field_weather.h
+include/field/scrcmd_msg.h
 include/field/scrcmd_shop.h
 include/field/talkmsgwin.h
 include/save/adventure.h
@@ -31,6 +32,7 @@ src/ov012/event_battle_lose.c
 src/ov036/field_buildmodel.c
 src/ov036/field_menu.c
 src/ov036/field_msgbg.c
+src/ov036/scrcmd_msg.c
 src/ov036/scrcmd_shop.c
 src/ov036/talkmsgwin.c
 src/ov036/weather_task.c

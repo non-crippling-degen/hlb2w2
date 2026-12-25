@@ -7,15 +7,18 @@
 //   1. the host's own keys, which no binding changes: Enter confirms, Escape goes back, the arrows move
 //      (PcUi_EventKey);
 //   2. what the player bound, first or second key (PcSettings_Key);
-//   3. the menu shortcuts below, for a key the player has bound to nothing: Tab, T, A and D stand for R, START,
-//      SELECT and Y, so that a menu can be worked with one hand whatever START and SELECT are bound to.
+//   3. the menu shortcuts below, for a key the player has bound to nothing: T, A and D stand for START, SELECT and
+//      Y, so that a menu can be worked with one hand whatever START and SELECT are bound to.
 // A key the player bound is never taken by a shortcut. Hints are named by the same rule (PcUi_MenuKeyLabel), so a
-// hint and the key that acts cannot disagree.
+// hint and the key that acts cannot disagree. Key events and held-key polling both come through here
+// (PcUi_MenuEventKey, PcUi_KeyboardPad), so one press is one button whichever way a screen reads it.
+//
+// A screen's own keys (Tab for the next page, V for the back view and the like) are the host's too, but only while
+// the player has given the key no button: PcUi_HostShortcut. They are never also a button.
 static const struct {
     SDL_Scancode key;
     Uint16 button;
-} shortcuts[] = { { SDL_SCANCODE_TAB, PAD_BUTTON_R }, { SDL_SCANCODE_T, PAD_BUTTON_START }, { SDL_SCANCODE_A, PAD_BUTTON_SELECT },
-                  { SDL_SCANCODE_D, PAD_BUTTON_Y } };
+} shortcuts[] = { { SDL_SCANCODE_T, PAD_BUTTON_START }, { SDL_SCANCODE_A, PAD_BUTTON_SELECT }, { SDL_SCANCODE_D, PAD_BUTTON_Y } };
 
 static bool HostKey(SDL_Scancode code) {
     return code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_UP || code == SDL_SCANCODE_DOWN ||
@@ -34,6 +37,14 @@ Uint16 PcUi_MenuEventKey(const SDL_Event *event) {
     if (!key && event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat)
         key = MenuKey(event->key.scancode);
     return key;
+}
+
+bool PcUi_KeyFree(SDL_Scancode code) {
+    return code && !HostKey(code) && !PcSettings_Key(code) && !MenuKey(code);
+}
+
+bool PcUi_HostShortcut(const SDL_Event *event, SDL_Scancode code) {
+    return event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && event->key.scancode == code && PcUi_KeyFree(code);
 }
 
 const char *PcUi_MenuKeyLabel(Uint16 button) {
@@ -64,8 +75,10 @@ Uint16 PcUi_KeyboardPad(bool menu) {
     Uint16 keys = PcSettings_MenuGamepad();
     // Every key the player bound, and the arrows: each goes the way a key event of it would
     const PcSettings *settings = PcSettings_Get();
-    SDL_Scancode held[2 * PC_SETTINGS_KEYS + 4] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT };
-    unsigned count = 4;
+    // The host's own keys are read whatever is bound: Enter confirms in a menu even when START has another key
+    SDL_Scancode held[2 * PC_SETTINGS_KEYS + 6] = { SDL_SCANCODE_UP,    SDL_SCANCODE_DOWN,   SDL_SCANCODE_LEFT,
+                                                    SDL_SCANCODE_RIGHT, SDL_SCANCODE_RETURN, SDL_SCANCODE_ESCAPE };
+    unsigned count = 6;
     for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++) {
         held[count++] = (SDL_Scancode)settings->keys[i];
         held[count++] = (SDL_Scancode)settings->alternate[i];
@@ -77,10 +90,10 @@ Uint16 PcUi_KeyboardPad(bool menu) {
         event.key.scancode = held[i];
         keys |= PcUi_MenuEventKey(&event);
     }
-    // The shortcuts and Escape, which may be bound to nothing
-    for (unsigned i = 0; i <= SDL_arraysize(shortcuts); i++) {
+    // The shortcuts, which are bound to nothing
+    for (unsigned i = 0; i < SDL_arraysize(shortcuts); i++) {
         SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN } };
-        event.key.scancode = i < SDL_arraysize(shortcuts) ? shortcuts[i].key : SDL_SCANCODE_ESCAPE;
+        event.key.scancode = shortcuts[i].key;
         if (pressed[event.key.scancode])
             keys |= PcUi_MenuEventKey(&event);
     }

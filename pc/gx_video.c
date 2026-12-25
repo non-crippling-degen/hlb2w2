@@ -433,8 +433,11 @@ static void EdgeExtend(SDL_GPUCommandBuffer *commands, PcViewport fitted, PcView
     }
 }
 
+PcGxVideoStats PcGxVideoCounters;
+
 bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     *presented = false;
+    const Uint64 began = SDL_GetTicksNS();
     if (PcGx.failed)
         return SDL_SetError("%s", PcGx.error);
     SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(video->device);
@@ -569,6 +572,11 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         dest.size = PC_UI_TEX_BYTES;
         SDL_UploadToGPUBuffer(copy, &source, &dest, true);
     }
+    PcGxVideoCounters.uploadBytes += vertex_bytes + sizeof(PcGx.textures) + sizeof(PcGx.palettes) + 2 * sizeof(PcGxBackgroundState) +
+                                     256 * 192 * sizeof(PcGxRearPixel) + sizeof(PcGxWideCapture) + (worldChanged ? PC_GX_TEX_BYTES + PC_GX_PLTT_BYTES : 0) +
+                                     (uiChanged ? PC_UI_TEX_BYTES : 0);
+    PcGxVideoCounters.uiUploads += uiChanged;
+    PcGxVideoCounters.vertices += PcGx.vertex_count;
     SDL_EndGPUCopyPass(copy);
     if (worldUpload)
         SDL_ReleaseGPUTransferBuffer(video->device, worldUpload);
@@ -609,6 +617,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                                             .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
                                             .cycle = true };
     SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
+    PcGxVideoCounters.passes++;
     SDL_GPUViewport viewport = { .x = (float)fitted.x,
                                  .y = (float)fitted.y,
                                  .w = (float)fitted.width,
@@ -662,6 +671,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
             color.load_op = SDL_GPU_LOADOP_LOAD;
             color.cycle = false;
             pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
+            PcGxVideoCounters.passes++;
             SDL_SetGPUViewport(pass, &viewport);
             SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
             SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
@@ -670,7 +680,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         if (layer == 1 && PcGx.composite_scene && (PcGxMainDisplay & 0x108) == 0x108 && fitted.width && fitted.height) {
             SetViewport(commands, pass, &scene_viewport, captureMode, true);
             SDL_BindGPUGraphicsPipeline(pass, (samples ? renderer.multisample[samples - 1][1] : renderer.pipelines[1]));
-            SDL_DrawGPUPrimitives(pass, 6, 1, PcGx.vertex_count, 0);
+            PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, 6, 1, PcGx.vertex_count, 0);
             renderer.batches[renderer.batchCount++] = (CaptureBatch){ PcGx.vertex_count, 6, 1, true };
             if (world) {
                 // Behind BG0's depth interval: the sky at the back, and the map in front of it, drawn from its own
@@ -683,7 +693,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                 SetWorldViewport(commands, pass, &world_viewport, captureMode, true, world, 2);
                 SDL_BindGPUGraphicsPipeline(pass,
                                             (samples ? renderer.multisample[samples - 1][0] : renderer.pipelines[0]));
-                SDL_DrawGPUPrimitives(pass, 6, 1, PcGx.vertex_count, 0);
+                PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, 6, 1, PcGx.vertex_count, 0);
                 world_viewport.min_depth = scene_viewport.max_depth + 0.0002f;
                 world_viewport.max_depth = scene_viewport.max_depth + 0.007f;
                 SDL_GPUBufferBinding worldBinding = { .buffer = renderer.worldVertices };
@@ -694,7 +704,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                     unsigned pipeline = world->draws[i].pipeline;
                     SDL_BindGPUGraphicsPipeline(pass, (samples ? renderer.multisample[samples - 1][pipeline]
                                                                : renderer.pipelines[pipeline]));
-                    SDL_DrawGPUPrimitives(pass, world->draws[i].count, 1, world->draws[i].first, 0);
+                    PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, world->draws[i].count, 1, world->draws[i].first, 0);
                 }
                 SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
                 SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
@@ -744,7 +754,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                         break;
                     end += 3;
                 }
-                SDL_DrawGPUPrimitives(pass, end - i, 1, i, 0);
+                PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, end - i, 1, i, 0);
                 if (!ui)
                     renderer.batches[renderer.batchCount++] = (CaptureBatch){ i, end - i, (unsigned)pipeline, scene };
                 i = end;
@@ -756,6 +766,8 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                              .destination = { .texture = swapchain, .w = width, .h = height },
                              .load_op = SDL_GPU_LOADOP_DONT_CARE,
                              .filter = SDL_GPU_FILTER_NEAREST };
+    PcGxVideoCounters.frames++;
+    PcGxVideoCounters.buildNanoseconds += SDL_GetTicksNS() - began;
     if (!offscreen) {
         SDL_BlitGPUTexture(commands, &blit);
         if (!SDL_SubmitGPUCommandBuffer(commands))
@@ -843,6 +855,7 @@ static void CaptureScreen(u32 control) {
                                             .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
                                             .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE };
     SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
+    PcGxVideoCounters.passes++;
     SDL_GPUBufferBinding binding = { .buffer = renderer.vertices };
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
     SDL_GPUBuffer *storage[] = { renderer.textures, renderer.palettes, renderer.backgrounds, renderer.rearPlane,
@@ -860,7 +873,7 @@ static void CaptureScreen(u32 control) {
                                      .max_depth = batch->scene ? renderer.sceneMaxDepth : 1 };
         SetViewport(commands, pass, &viewport, mode, batch->scene);
         SDL_BindGPUGraphicsPipeline(pass, renderer.pipelines[batch->pipeline]);
-        SDL_DrawGPUPrimitives(pass, batch->count, 1, batch->first, 0);
+        PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, batch->count, 1, batch->first, 0);
     }
     SDL_EndGPURenderPass(pass);
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);

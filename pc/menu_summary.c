@@ -56,10 +56,7 @@ static void DrawSummaryPortrait(PStatusNativeState *state) {
             PcUi_CenteredTypeBadge(type2, 1, 6, 221, 453, 122, 34);
         SDL_snprintf(label, sizeof(label), "HP  %u / %u", Param(pkm, PKM_PARAM_HP), Param(pkm, PKM_PARAM_MAX_HP));
         PcUi_RoleCenteredLabel(font, label, 44, 500, 379, 530, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_Solid(72, 535, 278, 7, PC_UI_DIVIDER, 1);
-        u32 maxHp = Param(pkm, PKM_PARAM_MAX_HP);
-        if (maxHp)
-            PcUi_Solid(72, 535, 278.0f * Param(pkm, PKM_PARAM_HP) / maxHp, 7, PcUi_Category()->second, 1);
+        PcUi_HpBar(72, 535, 278, 7, Param(pkm, PKM_PARAM_HP), Param(pkm, PKM_PARAM_MAX_HP), 0);
         static const char *const marks[] = { "●", "▲", "■", "♥", "★", "◆" };
         u32 markings = Param(pkm, PKM_PARAM_MARKINGS);
         for (u32 i = 0; i < 6; i++) {
@@ -305,7 +302,7 @@ bool PcMenuSummary_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (!PStatus_GetNativeState(&state))
         return false;
     Sync(&state);
-    if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && event->key.scancode == SDL_SCANCODE_V)
+    if (PcUi_HostShortcut(event, SDL_SCANCODE_V))
         backView = !backView;
     return PcUiInput_Event(&input, video, event);
 }

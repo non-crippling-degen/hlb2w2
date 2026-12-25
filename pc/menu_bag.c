@@ -35,15 +35,10 @@ bool PcMenuBag_Draw(void) {
     u32 phase = ItemMenu_GetNativePhase(wk);
     PcUi_BeginControls(input.owner, input.phase);
     if (phase == ITEMMENU_NATIVE_MESSAGE)
-        PcUi_Control((PcUiShape){ .rect = { 64, 102, 1152, 530 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     u32 count = ItemMenu_GetItemCount(wk);
     u32 cursor = count ? (u32)ItemMenu_GetCursorIndex(wk) : 0;
-    if (cursor < listStart)
-        listStart = cursor;
-    if (cursor >= listStart + 6)
-        listStart = cursor - 5;
-    if (listStart + 6 > count)
-        listStart = count > 6 ? count - 6 : 0;
+    listStart = PcUi_ListStart(listStart, cursor, 6, count);
     char text[96];
     SDL_snprintf(text, sizeof(text), "%u %s", count, count == 1 ? "ITEM" : "ITEMS");
     PcBagView view = { .font = font,

@@ -80,5 +80,14 @@ bool PcGxVideo_Init(PcVideo *video);
 void PcGxVideo_Destroy(PcVideo *video);
 void PcGxVideo_TargetSize(PcVideo *video, Uint32 *width, Uint32 *height);
 bool PcGxVideo_Present(PcVideo *video, bool *presented);
+// What the renderer did since it began, for measurements (POKEBW2_TEST_FRAME_TIMES prints it): frames presented,
+// render passes begun, draw calls, bytes handed to the GPU, uploads of the port's own textures, and the processor
+// time spent building each frame's commands (to the point they are handed over, no waiting in it).
+typedef struct {
+    Uint64 frames, passes, draws, uploadBytes, uiUploads, buildNanoseconds, vertices;
+    // The game's own tick, and the port's drawing of it (PcBoot_Draw), counted by the host loop
+    Uint64 ticks, tickNanoseconds, drawNanoseconds;
+} PcGxVideoStats;
+extern PcGxVideoStats PcGxVideoCounters;
 bool PcGxVideo_Screenshot(PcVideo *video, const char *path);
 #endif

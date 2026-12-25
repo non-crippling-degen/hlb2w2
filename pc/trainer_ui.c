@@ -342,10 +342,7 @@ static void Records(TrainerCardWork *wk) {
     if (!count)
         return;
     recordCursor = SDL_min(recordCursor, count - 1);
-    if (recordCursor < recordStart)
-        recordStart = recordCursor;
-    if (recordCursor >= recordStart + 5)
-        recordStart = recordCursor - 4;
+    recordStart = PcUi_ListStart(recordStart, recordCursor, 5, count);
     PcUi_LineLabel(font, "ADVENTURE RECORDS", lx, upper.y + 14, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
     for (u32 i = 0; i < 5 && recordStart + i < count; i++) {
         u16 label[128];
@@ -609,13 +606,11 @@ bool PcTrainerUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         return false;
     TrainerCardWork *wk = TrainerCard_GetNativeWork();
     if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_MOUSE_WHEEL) {
-        pendingKeys |= PcUi_EventKey(event);
-        if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
-            if (event->key.scancode == SDL_SCANCODE_TAB)
-                pendingKeys |= PAD_BUTTON_R;
-            if (event->key.scancode == SDL_SCANCODE_E && wk && page == PAGE_SIGNATURE)
-                erase = !erase;
-        }
+        pendingKeys |= PcUi_MenuEventKey(event);
+        if (PcUi_HostShortcut(event, SDL_SCANCODE_TAB))
+            pendingKeys |= PAD_BUTTON_R;
+        if (PcUi_HostShortcut(event, SDL_SCANCODE_E) && wk && page == PAGE_SIGNATURE)
+            erase = !erase;
         return true;
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && event->button.button == SDL_BUTTON_LEFT) {

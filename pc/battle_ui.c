@@ -261,7 +261,7 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     if (Commands(input.screen)) {
         if (!ChoiceExists(&state, &input, cursor))
             cursor = 0;
-        if (directions && (heldFrames == 0 || (heldFrames >= 20 && heldFrames % 5 == 0))) {
+        if (directions && PcUi_RepeatDue(heldFrames)) {
             u16 direction = directions & PAD_KEY_RIGHT  ? PAD_KEY_RIGHT
                             : directions & PAD_KEY_LEFT ? PAD_KEY_LEFT
                             : directions & PAD_KEY_DOWN ? PAD_KEY_DOWN
@@ -487,7 +487,8 @@ static void Message(const BtlvNativeState *state, bool decision) {
 }
 
 static void HealthBar(float x, float y, float width, float height, float fill) {
-    u32 color = fill > .5f ? PC_UI_HP_HEALTHY : fill > .2f ? PC_UI_HP_MEDIUM : PC_UI_HP_CRITICAL;
+    // The shared rule's colour (pc/ui_widgets.c), for a gauge the game animates in fractions
+    u32 color = PcUi_HpColor((u32)(fill * 1000), 1000);
     u32 light = PcUi_Mix(color, PC_UI_PURE_WHITE, 0.5f);
     if (fill > 0) {
         PcUi_Solid(x, y, width * fill, height, color, 1);
@@ -677,16 +678,17 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         if (selected)
             MoveInfo(font, move);
     }
-    static const char *const extras[] = { "Shift", "Q: Rotate left", "W: Rotate right" };
+    static const char *const extras[] = { "Shift", ": Rotate left", ": Rotate right" };
     for (int choice = CHOICE_SHIFT; choice < CHOICE_COUNT; choice++) {
         if (!ChoiceExists(state, input, choice))
             continue;
         const char *label = extras[choice - CHOICE_SHIFT];
         char rotate[32];
-        if (choice >= CHOICE_ROTATE_LEFT && PcSettings_UsingController()) {
-            // The rotations are on the shoulder buttons, by whatever the pad calls them
-            const char *mark = PcSettings_ControllerMark(choice == CHOICE_ROTATE_LEFT ? PAD_BUTTON_L : PAD_BUTTON_R);
-            SDL_snprintf(rotate, sizeof(rotate), "%s%s", mark ? mark : "", label + 1);
+        if (choice >= CHOICE_ROTATE_LEFT) {
+            // The rotations are on L and R: the key bound to each, or whatever the pad in use calls them
+            const Uint16 button = choice == CHOICE_ROTATE_LEFT ? PAD_BUTTON_L : PAD_BUTTON_R;
+            const char *mark = PcSettings_UsingController() ? PcSettings_ControllerMark(button) : PcUi_MenuKeyLabel(button);
+            SDL_snprintf(rotate, sizeof(rotate), "%s%s", mark ? mark : "", label);
             label = rotate;
         }
         PcUiRect rect = ChoiceRect(state, input, choice);

@@ -11,7 +11,7 @@ its PC port towards something you can play from start to credits on a single wid
 Only the port's own code:
 
 - `pc/` is the host layer (C99, SDL3 GPU): renderer, input, audio, save handling and the one-screen menus.
-- `patches/` holds line edits to 71 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
+- `patches/` holds line edits to 73 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
   nothing else.
 - `setup.sh` fetches the decompilation at the commit these edits were written against and lays the port over it.
 

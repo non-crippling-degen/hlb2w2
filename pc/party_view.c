@@ -101,10 +101,6 @@ static const char *Status(const PcPartyMember *member) {
     return status < SDL_arraysize(names) ? names[status] : "";
 }
 
-static u32 HpColor(u32 hp, u32 maximum) {
-    return hp * 5 <= maximum ? PC_UI_DANGER : hp * 2 <= maximum ? PC_UI_WARNING : PC_UI_HP_HEALTHY;
-}
-
 void PcPartyView_DrawIcon(PartyPkm *pkm, float x, float y) {
     animationFrame++;
     DrawIcon(pkm, PARTY_SIZE - 1, x, y, true);
@@ -155,10 +151,7 @@ void PcPartyView_DrawPreview(Font *font, PokeParty *party) {
         u32 hp = PokeParty_GetParam(pkm, PKM_PARAM_HP, NULL);
         u32 maxHp = PokeParty_GetParam(pkm, PKM_PARAM_MAX_HP, NULL);
         // The bar: 8 high in a border of 2
-        PcUi_Solid(nameLeft, second - 6, 132, 12, PC_UI_BORDER, 1);
-        PcUi_Solid(nameLeft + 2, second - 4, 128, 8, PC_UI_DIVIDER, 1);
-        if (hp && maxHp)
-            PcUi_Solid(nameLeft + 2, second - 4, SDL_max(2.0f, 128.0f * SDL_min(hp, maxHp) / maxHp), 8, HpColor(hp, maxHp), 1);
+        PcUi_HpBar(nameLeft + 2, second - 4, 128, 8, hp, maxHp, 2);
         u32 status = GetStatusCond(pkm);
         static const char *const conditions[] = { "", "PAR", "SLP", "FRZ", "BRN", "PSN" };
         if (!hp || (status && status < SDL_arraysize(conditions))) {
@@ -178,8 +171,7 @@ PcUiRect PcPartyView_ChoiceRect(u32 row) {
 }
 void PcPartyView_Choice(Font *font, const char *label, const u16 *text, u32 row, bool selected, PcUiAction action) {
     PcUiRect rect = PcPartyView_ChoiceRect(row);
-    PcUi_Plate(PC_MENU_ROW, rect.x, rect.y, rect.width, rect.height, selected);
-    PcUi_Control(PcUi_CutShape(rect, 6), action);
+    PcUi_PlateControl(PC_MENU_ROW, rect, selected, action);
     if (text)
         PcUi_RoleText(font, text, rect.x + 20, rect.y + 4, rect.x + rect.width - 12, rect.y + rect.height, PC_UI_WHITE,
                       PC_UI_TEXT_BODY);
@@ -198,15 +190,14 @@ static void DrawRoster(const PcPartyView *view, PcUiRect column) {
         const float nameLeft = x + 96, barWidth = 300;
         char number[32];
         bool present = view->members[slot].pkm != NULL;
-        PcUi_Plate(PC_MENU_ROW, row.x, row.y, row.width, row.height, present && slot == view->selected);
+        PcUi_PlateControl(PC_MENU_ROW, row, present && slot == view->selected,
+                          present && view->interactiveRows ? (PcUiAction){ view->rowAction, (int)slot } : (PcUiAction){ 0 });
         if (!present) {
             SDL_snprintf(number, sizeof(number), "%02u", slot + 1);
             PcUi_BoxLabel(font, number, (PcUiRect){ x + 16, y, 64, ROW }, 0, PC_UI_DISABLED, PC_UI_TEXT_BODY);
             PcUi_RoleLabel(font, "Empty", nameLeft, y + 27, right, y + 56, PC_UI_DISABLED, PC_UI_TEXT_LABEL);
             continue;
         }
-        if (view->interactiveRows)
-            PcUi_Control(PcUi_CutShape(row, 6), (PcUiAction){ view->rowAction, (int)slot });
         // The one picked up to be moved keeps a mark at its right end
         if (slot == view->marked)
             PcUi_Fill(row.x + row.width - 8, row.y + 8, 4, row.height - 16, -0.42f, PC_UI_WARNING, 1);
@@ -227,11 +218,7 @@ static void DrawRoster(const PcPartyView *view, PcUiRect column) {
             u32 hp = member->hp;
             u32 maxHp = member->maxHp;
             // The bar: 7 high in a border of 2
-            PcUi_Solid(nameLeft, y + 43, barWidth + 4, 11, PC_UI_BORDER, 1);
-            PcUi_Solid(nameLeft + 2, y + 45, barWidth, 7, PC_UI_DIVIDER, 1);
-            if (maxHp && hp)
-                PcUi_Solid(nameLeft + 2, y + 45, SDL_max(2.0f, barWidth * SDL_min(hp, maxHp) / (float)maxHp), 7,
-                           HpColor(hp, maxHp), 1);
+            PcUi_HpBar(nameLeft + 2, y + 45, barWidth, 7, hp, maxHp, 2);
             SDL_snprintf(number, sizeof(number), "%u / %u HP", hp, maxHp);
             PcUi_RoleLabel(font, number, nameLeft, y + 57, x + 300, y + 79, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
         }
@@ -359,10 +346,7 @@ void PcPartyView_DrawDetails(const PcPartyView *view) {
             PcUi_TypeBadge(type2, 1, 6, PC_PARTY_INFO_X + 140, PC_PARTY_INFO_Y + 129, 132, 40);
         u32 hp = member->hp;
         u32 maximum = member->maxHp;
-        PcUi_Solid(PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 186, 272, 13, PC_UI_BORDER, 1);
-        PcUi_Solid(PC_PARTY_INFO_X + 2, PC_PARTY_INFO_Y + 188, 268, 9, PC_UI_DIVIDER, 1);
-        if (maximum && hp)
-            PcUi_Solid(PC_PARTY_INFO_X + 3, PC_PARTY_INFO_Y + 189, 266 * SDL_min(hp, maximum) / (float)maximum, 7, HpColor(hp, maximum), 1);
+        PcUi_HpBar(PC_PARTY_INFO_X + 2, PC_PARTY_INFO_Y + 188, 268, 9, hp, maximum, 2);
         SDL_snprintf(text, sizeof(text), "%u / %u HP", hp, maximum);
         PcUi_RoleLabel(font, text, PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 209, PC_PARTY_INFO_X + 180, PC_PARTY_INFO_Y + 237, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_STAT_VALUE);
         const char *status = Status(member);
@@ -424,10 +408,8 @@ bool PcPartyView_Draw(const PcPartyView *view) {
     for (u32 i = 0; i < 2; i++) {
         const PcUiRect tab = { frame.right.x + i * (tabWidth + PC_UI_SPACE_SM), frame.right.y, tabWidth, 36 };
         bool on = (i == 1) == view->overview;
-        PcUi_Plate(PC_MENU_TAB, tab.x, tab.y, tab.width, tab.height, on);
+        PcUi_PlateControl(PC_MENU_TAB, tab, on, view->interactiveTabs ? (PcUiAction){ PC_UI_ACTION_TAB, (int)i } : (PcUiAction){ 0 });
         PcUi_BoxLabel(view->font, tabNames[i], tab, PC_UI_SPACE_SM, on ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_TAB);
-        if (view->interactiveTabs)
-            PcUi_Control(PcUi_CutShape(tab, 6), (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
     }
     PcUiFrame_SubPanel((PcUiRect){ PC_PARTY_RIGHT_X, PC_PARTY_INFO_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_INFO_HEIGHT });
     PcUiFrame_SubPanel((PcUiRect){ PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT });

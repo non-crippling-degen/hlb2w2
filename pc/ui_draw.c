@@ -163,7 +163,7 @@ bool PcUi_Begin(void) {
     if (!PcUi_LoadFonts(SDL_GetBasePath()))
         return false;
     u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    SDL_memset(atlas, 0, PC_UI_ATLAS_WIDTH * PC_UI_ATLAS_HEIGHT * sizeof(*atlas));
+    // The whole atlas is the glyph masks again (fontPixels is all of it): icons of the last frame go with it
     SDL_memcpy(atlas, fontPixels, sizeof(fontPixels));
     atlas[255 * PC_UI_ATLAS_WIDTH + 255] = 0xffff;
     glyphFrame++;

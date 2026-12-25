@@ -161,7 +161,7 @@ Uint16 PcNamingUi_Pad(void) {
     Uint16 pressed = pad & ~previous;
     // A held arrow goes on after a moment, as the game's cursor did
     held = (pad & arrows) && (pad & arrows) == (previous & arrows) ? held + 1 : 0;
-    if (held >= 24 && held % 6 == 0)
+    if (PcUi_RepeatHeld(held))
         pressed |= pad & arrows;
     previous = pad;
     for (Uint16 direction = PAD_KEY_RIGHT; direction <= PAD_KEY_DOWN; direction <<= 1)

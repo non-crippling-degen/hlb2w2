@@ -258,28 +258,13 @@ bool PcSaveUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (!PcSaveUi_IsActive())
         return false;
     if (event->type == SDL_EVENT_KEY_DOWN) {
-        if (!event->key.repeat) {
-            switch (event->key.scancode) {
-            case SDL_SCANCODE_RETURN:
-                pendingKeys |= PAD_BUTTON_A;
-                break;
-            case SDL_SCANCODE_ESCAPE:
-                pendingKeys |= PAD_BUTTON_B;
-                break;
-            case SDL_SCANCODE_UP:
-            case SDL_SCANCODE_LEFT:
-                pendingKeys |= PAD_KEY_UP;
-                break;
-            case SDL_SCANCODE_DOWN:
-            case SDL_SCANCODE_RIGHT:
-                pendingKeys |= PAD_KEY_DOWN;
-                break;
-            default:
-                // Whatever is bound to the confirming key and the one that goes back
-                pendingKeys |= PcSettings_Key(event->key.scancode) & (PAD_BUTTON_A | PAD_BUTTON_B);
-                break;
-            }
-        }
+        // The menu's keys by the one resolver; left and right walk the list as up and down do
+        Uint16 key = PcUi_MenuEventKey(event);
+        if (key & PAD_KEY_LEFT)
+            key |= PAD_KEY_UP;
+        if (key & PAD_KEY_RIGHT)
+            key |= PAD_KEY_DOWN;
+        pendingKeys |= key & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_KEY_UP | PAD_KEY_DOWN);
         return true;
     }
     if (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN || event->button.button != SDL_BUTTON_LEFT)

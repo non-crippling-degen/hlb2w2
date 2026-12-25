@@ -1,0 +1,9 @@
+33a
+#ifdef POKEBW2_PC
+// Who speaks in the balloon attached to target: the id of the actor the script named. FALSE when target is not the
+// point of the balloon last made for an actor. Read only; target is compared, never read.
+BOOL ActorMsgWin_GetNativeSpeaker(const VecFx32 *target, u16 *actorId);
+#endif
+.
+w
+q

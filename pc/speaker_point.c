@@ -28,10 +28,9 @@ static float Clamp(float value, float low, float high) {
 
 void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float rise, float visibleLeft,
                          float visibleRight, float *tipX, float *baseX) {
-    *tipX = Clamp(speakerX, visibleLeft + 4, visibleRight - 4);
-    const float reach = rise > 0 ? rise / 2 : 0;
-    const float lean = Clamp((left + width / 2 - *tipX) / 4, -reach, reach);
-    *baseX = Clamp(*tipX + lean, left + inset + baseWidth / 2, left + width - inset - baseWidth / 2);
+    const float reach = rise > 0 ? rise : 0;
+    *baseX = Clamp(speakerX, left + inset + baseWidth / 2, left + width - inset - baseWidth / 2);
+    *tipX = Clamp(Clamp(speakerX, *baseX - reach, *baseX + reach), visibleLeft + 4, visibleRight - 4);
 }
 
 static float Far(const float a[3], const float b[3]) {

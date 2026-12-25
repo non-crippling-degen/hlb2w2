@@ -44,6 +44,54 @@ BOOL MsgBGPrinter_GetNativeSign(SignMsgWinNativeState *out) {
 #endif
 
 .
+1324a
+#ifdef POKEBW2_PC
+    u32 slot;
+
+    for (slot = 0; slot < NELEMS(sNativePlainWins); slot++) {
+        if (sNativePlainWins[slot] == win) {
+            sNativePlainWins[slot] = NULL;
+        }
+    }
+#endif
+.
+1313a
+    for (slot = 0; slot < NELEMS(sNativePlainWins); slot++) {
+        if (sNativePlainWins[slot] == NULL) {
+            sNativePlainWins[slot] = win;
+            break;
+        }
+    }
+#endif
+
+.
+1312a
+#ifdef POKEBW2_PC
+    u32 slot;
+.
+1309a
+#ifdef POKEBW2_PC
+// The framed message windows that are up, for a host that draws them
+static InfoMsgWin *sNativePlainWins[4];
+
+u32 MsgBGPrinter_GetNativePlainWins(PrintStream **streams, BmpWin **windows, u32 max) {
+    u32 count = 0;
+    u32 i;
+
+    for (i = 0; i < NELEMS(sNativePlainWins) && count < max; i++) {
+        InfoMsgWin *win = sNativePlainWins[i];
+
+        if (win != NULL && win->stream != NULL && win->stream->stream != NULL) {
+            streams[count] = win->stream->stream;
+            windows[count] = win->window;
+            count++;
+        }
+    }
+    return count;
+}
+#endif
+
+.
 992a
 #ifdef POKEBW2_PC
     {

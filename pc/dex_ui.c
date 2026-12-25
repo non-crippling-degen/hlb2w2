@@ -307,7 +307,7 @@ Uint16 PcDexUi_FilterKeys(Uint16 keys) {
             filtersOpen = false;
         else if (pressed & PAD_BUTTON_A)
             ApplyFilters(&state);
-        else if (pressed || (heldFrames >= 18 && heldFrames % 5 == 0)) {
+        else if (pressed || PcUi_RepeatHeld(heldFrames)) {
             if (keys & PAD_KEY_UP)
                 filterRow = (filterRow + 6) % 7;
             if (keys & PAD_KEY_DOWN)
@@ -359,7 +359,7 @@ Uint16 PcDexUi_FilterKeys(Uint16 keys) {
             return PAD_BUTTON_B;
         }
     }
-    if (pressed || (heldFrames >= 18 && heldFrames % 5 == 0)) {
+    if (pressed || PcUi_RepeatHeld(heldFrames)) {
         if (keys & PAD_KEY_UP)
             ChangeSelection(-1);
         if (keys & PAD_KEY_DOWN)
@@ -393,29 +393,13 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (event->type == SDL_EVENT_KEY_DOWN) {
         SDL_Scancode key = event->key.scancode;
         if (!searching && !event->key.repeat) {
-            // The arrows are the host's; every other key is what the player bound
-            switch (key) {
-            case SDL_SCANCODE_UP:
-                pendingKeys |= PAD_KEY_UP;
-                break;
-            case SDL_SCANCODE_DOWN:
-                pendingKeys |= PAD_KEY_DOWN;
-                break;
-            case SDL_SCANCODE_LEFT:
-                pendingKeys |= PAD_KEY_LEFT;
-                break;
-            case SDL_SCANCODE_RIGHT:
-                pendingKeys |= PAD_KEY_RIGHT;
-                break;
-            default:
-                pendingKeys |= PcSettings_Key(key);
-                break;
-            }
+            // One resolver for events and held keys alike (pc/ui_input.c)
+            pendingKeys |= PcUi_MenuEventKey(event);
         }
         if (filtersOpen) {
             if (key == SDL_SCANCODE_ESCAPE)
                 filtersOpen = false;
-            else if (key == SDL_SCANCODE_R && !event->key.repeat) {
+            else if (key == SDL_SCANCODE_R && PcUi_KeyFree(key) && !event->key.repeat) {
                 PokedexCommon_InitCriteria(state.pokedex, &draftCriteria);
                 filterRow = 0;
             }
@@ -440,37 +424,36 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             return true;
         }
         if (!filtersOpen && !event->key.repeat) {
-            if (key == SDL_SCANCODE_L && activeTab == PC_DEX_ENTRY) {
+            if (key == SDL_SCANCODE_L && PcUi_KeyFree(key) && activeTab == PC_DEX_ENTRY) {
                 ChangeLanguage(&state);
                 return true;
             }
-            if (key == SDL_SCANCODE_SPACE && activeTab == PC_DEX_FORMS) {
+            if (key == SDL_SCANCODE_SPACE && PcUi_KeyFree(key) && activeTab == PC_DEX_FORMS) {
                 animationPlaying = !animationPlaying;
                 PcDexMedia_Play(animationPlaying);
                 return true;
             }
-            if (key == SDL_SCANCODE_V && activeTab == PC_DEX_FORMS) {
+            if (key == SDL_SCANCODE_V && PcUi_KeyFree(key) && activeTab == PC_DEX_FORMS) {
                 backView = !backView;
                 return true;
             }
-            if (key == SDL_SCANCODE_C) {
+            if (key == SDL_SCANCODE_C && PcUi_KeyFree(key)) {
                 if (activeTab == PC_DEX_FORMS)
                     compareForms = variantCount > 1 && !compareForms;
                 else
                     showWave = !showWave;
                 return true;
             }
-            if (key == SDL_SCANCODE_H && activeTab == PC_DEX_AREA) {
+            if (key == SDL_SCANCODE_H && PcUi_KeyFree(key) && activeTab == PC_DEX_AREA) {
                 habitatsMode = !habitatsMode;
                 return true;
             }
         }
-        if (key == SDL_SCANCODE_TAB) {
-            if (!event->key.repeat)
-                activeTab = (activeTab + ((event->key.mod & SDL_KMOD_SHIFT) ? 2 : 1)) % PC_DEX_TAB_COUNT;
+        if (PcUi_HostShortcut(event, SDL_SCANCODE_TAB)) {
+            activeTab = (activeTab + ((event->key.mod & SDL_KMOD_SHIFT) ? PC_DEX_TAB_COUNT - 1 : 1)) % PC_DEX_TAB_COUNT;
             return true;
         }
-        if (key == SDL_SCANCODE_SLASH || (key == SDL_SCANCODE_F && (event->key.mod & SDL_KMOD_CTRL))) {
+        if ((key == SDL_SCANCODE_SLASH && PcUi_KeyFree(key)) || (key == SDL_SCANCODE_F && (event->key.mod & SDL_KMOD_CTRL))) {
             searching = true;
             SDL_StartTextInput(video->window);
             return true;
@@ -1251,10 +1234,8 @@ static void DrawScreen(void) {
     const float tabWidth = (frame.right.width - 2 * PC_UI_SPACE_SM) / 3;
     for (u32 i = 0; i < 3; i++) {
         const PcUiRect tab = { frame.right.x + i * (tabWidth + PC_UI_SPACE_SM), frame.content.y, tabWidth, 36 };
-        PcUi_Plate(PC_MENU_TAB, tab.x, tab.y, tab.width, tab.height, activeTab == i);
+        PcUi_PlateControl(PC_MENU_TAB, tab, activeTab == i, filtersOpen ? (PcUiAction){ 0 } : (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
         PcUi_BoxLabel(font, tabLabels[i], tab, PC_UI_SPACE_SM, activeTab == i ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_TAB);
-        if (!filtersOpen)
-            PcUi_Control(PcUi_CutShape(tab, 6), (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
     }
     if (!filtersOpen) {
         PcUi_Control(PcUi_CutShape(searchBox, 6), (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_SEARCH });
@@ -1317,9 +1298,8 @@ static void DrawScreen(void) {
     for (u32 row = 0; row < DEX_LIST_ROWS && start + row < resultCount; row++) {
         u16 item = results[start + row];
         const PcUiRect rect = { DEX_LIST_X, DEX_LIST_TOP + 3 + row * (DEX_ROW_HEIGHT + PC_UI_SPACE_SM), DEX_LIST_WIDTH, DEX_ROW_HEIGHT };
-        PcUi_Plate(PC_MENU_ROW, rect.x, rect.y, rect.width, rect.height, start + row == selected);
-        if (!filtersOpen)
-            PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_ROW, (int)(start + row) });
+        PcUi_PlateControl(PC_MENU_ROW, rect, start + row == selected,
+                          filtersOpen ? (PcUiAction){ 0 } : (PcUiAction){ PC_UI_ACTION_ROW, (int)(start + row) });
         bool seen = PokeDex_IsSeen(state.pokedex, item);
         SDL_snprintf(number, sizeof(number), "%03u", dexNumbers[item]);
         if (seen)

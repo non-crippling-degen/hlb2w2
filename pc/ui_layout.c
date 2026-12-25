@@ -116,3 +116,13 @@ PcUiRect PcUi_GridRect(PcUiRect first, float gap, unsigned column, unsigned row)
 PcUiRect PcUi_AnswerRect(unsigned index) {
     return (PcUiRect){ 848, 582 + index * 46.0f, 400, 42 };
 }
+
+unsigned PcUi_ListStart(unsigned first, unsigned cursor, unsigned shown, unsigned count) {
+    if (!shown || count <= shown)
+        return 0;
+    if (cursor < first)
+        first = cursor;
+    if (cursor >= first + shown)
+        first = cursor - shown + 1;
+    return first + shown > count ? count - shown : first;
+}

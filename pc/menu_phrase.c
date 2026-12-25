@@ -21,7 +21,7 @@ static void DrawPhrase(PMSInputNativeState *state) {
                                           : state->phase == PMS_NATIVE_CATEGORIES ? "CATEGORIES"
                                                                                   : "WORDS",
                                           trainer ? PC_UI_CATEGORY_TRAINER : PC_UI_CATEGORY_MAIL,
-                                          "Arrows: Browse   A: Categories/search   {L}/{R}: Word pages");
+                                          "Arrows: Browse   {SELECT}: Categories/search   {L}/{R}: Word pages");
     // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
     // the columns' edges are taken from the frame.
     PcUiFrame_SubPanel(frame.left);
@@ -86,7 +86,7 @@ static void DrawPhrase(PMSInputNativeState *state) {
                                  (PcUiAction){ PC_UI_ACTION_ROW, 0xfc + i });
             }
         } else {
-            PcUi_LineLabel(font, "A: Search by letter", rx, 237, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, PcUi_Hint("{SELECT}: Search by letter"), rx, 237, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
             PcUi_LineLabel(font, PcUi_Hint("{B}: Return to phrase"), rx, 285, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         }
     } else {

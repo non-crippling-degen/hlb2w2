@@ -264,23 +264,31 @@ void PcDexSkin_Destroy(PcVideo *video) {
 // The group the pieces being drawn belong to
 static PcUiAnchor blitAnchor = PC_UI_ANCHOR_FRAME;
 
+// The pass every piece of a frame is drawn in: begun by the first piece, ended by PcMenuSkin_Blit. One pass, however
+// many pieces: a pass apiece made the GPU load and store the whole picture for each key of a hint.
+static SDL_GPURenderPass *blitPass;
+
 static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 piece,
                        Uint32 sx, Uint32 sy, Uint32 sw, Uint32 sh, float x, float y, float width, float height,
                        bool clear) {
-    // SVG pixels are premultiplied by Cairo. Source-over preserves transparent overlays.
-    SDL_GPUColorTargetInfo color = { .texture = target,
-                                     // The canvas under every full-screen menu (section 5)
-                                     .clear_color = { ((PC_UI_CANVAS >> 16) & 255) / 255.0f, ((PC_UI_CANVAS >> 8) & 255) / 255.0f,
-                                                      (PC_UI_CANVAS & 255) / 255.0f, 1 },
-                                     .load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
-                                     .store_op = SDL_GPU_STOREOP_STORE };
-    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
     PcViewport viewport = space->scene;
-    SDL_GPUViewport area = {
-        .x = viewport.x, .y = viewport.y, .w = viewport.width, .h = viewport.height, .min_depth = 0, .max_depth = 1
-    };
-    SDL_SetGPUViewport(pass, &area);
-    SDL_BindGPUGraphicsPipeline(pass, skinPipeline);
+    if (!blitPass) {
+        // SVG pixels are premultiplied by Cairo. Source-over preserves transparent overlays.
+        SDL_GPUColorTargetInfo color = { .texture = target,
+                                         // The canvas under every full-screen menu (section 5)
+                                         .clear_color = { ((PC_UI_CANVAS >> 16) & 255) / 255.0f, ((PC_UI_CANVAS >> 8) & 255) / 255.0f,
+                                                          (PC_UI_CANVAS & 255) / 255.0f, 1 },
+                                         .load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
+                                         .store_op = SDL_GPU_STOREOP_STORE };
+        blitPass = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
+        PcGxVideoCounters.passes++;
+        SDL_GPUViewport area = {
+            .x = viewport.x, .y = viewport.y, .w = viewport.width, .h = viewport.height, .min_depth = 0, .max_depth = 1
+        };
+        SDL_SetGPUViewport(blitPass, &area);
+        SDL_BindGPUGraphicsPipeline(blitPass, skinPipeline);
+    }
+    SDL_GPURenderPass *pass = blitPass;
     // Through the same space as the port's text and hit shapes, in the group the piece was added in. Round shared
     // endpoints, not extents, so sliced edges remain joined at fractional window scales.
     float left, top, right, bottom;
@@ -297,8 +305,8 @@ static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, c
     SDL_PushGPUVertexUniformData(commands, 0, rect, sizeof(rect));
     SDL_GPUTextureSamplerBinding binding = { skin[piece].texture, skinSampler };
     SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+    PcGxVideoCounters.draws++;
     SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
-    SDL_EndGPURenderPass(pass);
 }
 
 void PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float height, Uint32 state) {
@@ -368,4 +376,7 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, con
                    layer->x, layer->y, layer->width, layer->height, clear);
     }
     blitAnchor = PC_UI_ANCHOR_FRAME;
+    if (blitPass)
+        SDL_EndGPURenderPass(blitPass);
+    blitPass = NULL;
 }
