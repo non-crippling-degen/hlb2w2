@@ -855,6 +855,10 @@ void PcBoot_Update(void) {
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene ||
                       current == &TITLE_PROC_FUNCTIONS || current == &PselProcFunctions;
+    // The new game's introduction keeps its 4:3 picture, and what stands at the picture's sides (the gradient, the
+    // ground, the checked bands behind the choice of a boy or a girl and behind the rival) goes on to the frame's
+    // edges (pc/gx_video.c)
+    PcGx.edge_extend = current == &INTRO_PROC_FUNCTIONS;
     PcGx.projection_scale_y = 1;
     PcGx.projection_shift_y = 0;
     PcBattleUi_Projection(&PcGx.projection_scale_y, &PcGx.projection_shift_y);
@@ -1059,9 +1063,11 @@ static void DrawScene(void) {
         PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
         // The films and the 2D sequences keep the console's shape; the port fills the sides it leaves
         const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
-        if (current == &BOOT_SCREENS_PROC_FUNCTIONS || current == &CDEMO_PROC_FUNCTIONS ||
-            current == &INTRO_PROC_FUNCTIONS || current == &STAFF_ROLL_PROC_FUNCTIONS ||
-            current == &THE_END_PROC_FUNCTIONS || current == &HALL_OF_FAME_DEMO_PROC_FUNCTIONS)
+        if (current == &INTRO_PROC_FUNCTIONS) {
+            // The introduction's picture is carried to the frame's edges after it is drawn (PcGx.edge_extend)
+        } else if (current == &BOOT_SCREENS_PROC_FUNCTIONS || current == &CDEMO_PROC_FUNCTIONS ||
+                   current == &STAFF_ROLL_PROC_FUNCTIONS || current == &THE_END_PROC_FUNCTIONS ||
+                   current == &HALL_OF_FAME_DEMO_PROC_FUNCTIONS)
             PcSideFill_Draw(ticks);
     }
     bool seasonBanner = EventSeasonBanner_IsNativeActive();

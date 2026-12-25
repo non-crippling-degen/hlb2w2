@@ -30,6 +30,8 @@ static struct {
     u8 uiSentPixels[PC_UI_TEX_BYTES];
     SDL_GPUTransferBuffer *upload;
     SDL_GPUTexture *color, *depth, *msColor, *msDepth;
+    // Two strips of the picture, on their way to its margins
+    SDL_GPUTexture *edge;
     unsigned samples;
     Uint32 width, height;
     PcVideo *video;
@@ -282,6 +284,8 @@ void PcGxVideo_Destroy(PcVideo *video) {
         SDL_ReleaseGPUBuffer(video->device, renderer.wideCapture);
     if (renderer.upload)
         SDL_ReleaseGPUTransferBuffer(video->device, renderer.upload);
+    if (renderer.edge)
+        SDL_ReleaseGPUTexture(video->device, renderer.edge);
     if (renderer.color)
         SDL_ReleaseGPUTexture(video->device, renderer.color);
     if (renderer.depth)
@@ -298,6 +302,8 @@ void PcGxVideo_Destroy(PcVideo *video) {
         SDL_ReleaseGPUTransferBuffer(video->device, renderer.captureWideDownload);
     SDL_zero(renderer);
 }
+// The widest strip of the picture that is repeated into its margins, in pixels
+enum { EDGE_STRIP = 512 };
 static bool Resize(PcVideo *video, Uint32 width, Uint32 height) {
     unsigned samples = PcSettings_Get()->antialiasing;
     if (samples && !renderer.multisample[samples - 1][0])
@@ -315,6 +321,12 @@ static bool Resize(PcVideo *video, Uint32 width, Uint32 height) {
     SDL_GPUTexture *color = SDL_CreateGPUTexture(video->device, &info);
     if (!color)
         return false;
+    info.width = 2 * EDGE_STRIP;
+    SDL_GPUTexture *edge = SDL_CreateGPUTexture(video->device, &info);
+    info.width = width;
+    if (renderer.edge)
+        SDL_ReleaseGPUTexture(video->device, renderer.edge);
+    renderer.edge = edge;
     info.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     SDL_GPUTexture *depth = SDL_CreateGPUTexture(video->device, &info);
@@ -371,6 +383,48 @@ void PcGxVideo_TargetSize(PcVideo *video, Uint32 *width, Uint32 *height) {
     if (SDL_GetWindowSizeInPixels(video->window, &pixelWidth, &pixelHeight) && pixelWidth > 0 && pixelHeight > 0) {
         *width = (Uint32)pixelWidth;
         *height = (Uint32)pixelHeight;
+    }
+}
+
+// What is at the sides of the introduction's 4:3 picture goes on to the frame's edges. Called between the scene and
+// the layers drawn in front of it, so that the message window is not carried out with it.
+static void EdgeExtend(SDL_GPUCommandBuffer *commands, PcViewport fitted) {
+    // The 4:3 picture stands in the middle three quarters of the frame. What is at its sides goes on to the
+    // frame's edges: the strip of the picture next to each side, 16 of the game's pixels wide, is repeated
+    // outwards. Level lines and flat or graded ground run straight on, and a pattern that repeats within 16
+    // pixels (the checks of the bands) continues unbroken. The strips go by way of a picture of their own,
+    // since a picture cannot be copied onto itself.
+    const float left = fitted.x + fitted.width / 8.0f, right = fitted.x + fitted.width * 7 / 8.0f;
+    const float period = fitted.width * 0.75f / 256 * 16;
+    const Uint32 strip = (Uint32)SDL_roundf(period);
+    if (strip >= 2 && strip <= EDGE_STRIP) {
+        const Uint32 from[2] = { (Uint32)SDL_roundf(left), (Uint32)SDL_roundf(right) - strip };
+        for (int side = 0; side < 2; side++) {
+            SDL_GPUBlitInfo out = { .source = { .texture = renderer.color, .x = from[side], .y = fitted.y, .w = strip, .h = fitted.height },
+                                    .destination = { .texture = renderer.edge, .x = (Uint32)side * EDGE_STRIP, .y = fitted.y, .w = strip,
+                                                     .h = fitted.height },
+                                    .load_op = SDL_GPU_LOADOP_LOAD,
+                                    .filter = SDL_GPU_FILTER_NEAREST };
+            SDL_BlitGPUTexture(commands, &out);
+        }
+        for (int side = 0; side < 2; side++)
+            for (int tile = 0;; tile++) {
+                // The tile's span and the part of it inside the frame; the same part of the strip is its source
+                float near = side ? right + tile * period : left - tile * period, far = side ? near + period : near - period;
+                float first = SDL_min(near, far);
+                float low = SDL_max(first, (float)fitted.x), high = SDL_min(SDL_max(near, far), (float)(fitted.x + fitted.width));
+                Uint32 x0 = (Uint32)SDL_roundf(low), x1 = (Uint32)SDL_roundf(high);
+                if (high <= low || x1 <= x0)
+                    break;
+                Uint32 s0 = (Uint32)SDL_roundf((low - first) / period * strip), s1 = (Uint32)SDL_roundf((high - first) / period * strip);
+                s1 = SDL_min(SDL_max(s1, s0 + 1), strip);
+                SDL_GPUBlitInfo back = { .source = { .texture = renderer.edge, .x = (Uint32)side * EDGE_STRIP + s0, .y = fitted.y, .w = s1 - s0,
+                                                     .h = fitted.height },
+                                         .destination = { .texture = renderer.color, .x = x0, .y = fitted.y, .w = x1 - x0, .h = fitted.height },
+                                         .load_op = SDL_GPU_LOADOP_LOAD,
+                                         .filter = SDL_GPU_FILTER_NEAREST };
+                SDL_BlitGPUTexture(commands, &back);
+            }
     }
 }
 
@@ -586,9 +640,12 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     renderer.sceneMaxDepth = scene_viewport.max_depth;
     renderer.sceneProjectionScaleX = PcGx.wide_scene ? PcGx.projection_scale_x : 1.0f;
     for (int layer = 0; layer < 4; layer++) {
-        if (layer == 3 && (samples || PcGx.battle_ui)) {
+        const bool extend = layer == 2 && PcGx.edge_extend && renderer.edge;
+        if (extend || (layer == 3 && (samples || PcGx.battle_ui))) {
             SDL_EndGPURenderPass(pass);
-            if (PcGx.battle_ui)
+            if (extend)
+                EdgeExtend(commands, fitted);
+            else if (PcGx.battle_ui)
                 PcMenuSkin_Blit(commands, renderer.color, &space);
             samples = 0;
             color.texture = renderer.color;

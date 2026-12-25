@@ -29,6 +29,9 @@ typedef struct {
     // The projection matrix the frame's first vertex was drawn with.
     float first_projection[4][4];
     bool wide_scene;
+    // The 4:3 picture's outermost columns are carried straight out to the 16:9 frame's edges (the introduction: a
+    // gradient, flat ground and bands that run off the picture's sides)
+    bool edge_extend;
     float projection_scale_x;
     // A wide scene can also be drawn smaller and raised, to stand clear of panels along the bottom of the canvas.
     float projection_scale_y, projection_shift_y;
