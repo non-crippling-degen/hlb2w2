@@ -254,7 +254,7 @@ static void DrawBag(BBagWork *work) {
     PcBagView view = { .font = font,
                        .itemNames = itemNames,
                        .section = "BATTLE",
-                       .hint = "Q/W: Pocket   Left/Right: Page   Arrows: Select",
+                       .hint = "{L}/{R}: Pocket   Left/Right: Page   Arrows: Select",
                        .heading = heading,
                        .pockets = pockets,
                        .pocketCount = 4,
@@ -304,7 +304,7 @@ static void DrawBag(BBagWork *work) {
         if (phase == BBAG_NATIVE_MESSAGE) {
             PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(work->strBuf), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_BOTTOM - 30, PC_UI_DEFAULT_COLOR,
                                PC_UI_TEXT_BODY);
-            PcUi_LineLabel(font, PcUi_Hint("{Z}: Continue"), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+            PcUi_LineLabel(font, PcUi_Hint("{A}: Continue"), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
         } else if (work->page == 2) {
             PcUi_LineLabel(font, "USE THIS ITEM?", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_VALUE);
             for (u32 i = 0; i < 2; i++)
@@ -355,7 +355,7 @@ static void DrawPartyActions(BPlistWork *work, BPlistNativePhase phase, u32 curs
             PcUi_RoleParagraph(font, description, PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 34, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 132, PC_UI_WHITE, PC_UI_TEXT_LABEL);
         }
         PcUi_Control((PcUiShape){ .rect = { PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 140, PC_PARTY_DETAIL_R - PC_PARTY_DETAIL_X, 28 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
-        PcUi_LineLabel(font, PcUi_Hint("{X}: Back"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 140, PC_PARTY_DETAIL_R, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUi_LineLabel(font, PcUi_Hint("{B}: Back"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 140, PC_PARTY_DETAIL_R, PC_UI_CYAN, PC_UI_TEXT_LABEL);
     } else {
         PcUi_LineLabel(font, work->param->unk1F == 3 ? "CHOOSE A TARGET" : "CHOOSE A POKÉMON", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R,
                        PC_UI_CYAN, PC_UI_TEXT_BODY);
@@ -364,7 +364,7 @@ static void DrawPartyActions(BPlistWork *work, BPlistNativePhase phase, u32 curs
             PcUi_LineLabel(font, "Select the Pokémon to use it on.", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 92, PC_PARTY_DETAIL_R, PC_UI_MUTED,
                            PC_UI_TEXT_STAT_LABEL);
         } else
-            PcUi_LineLabel(font, PcUi_Hint("{Z}: Switch, summary or moves"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 51, PC_PARTY_DETAIL_R, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+            PcUi_LineLabel(font, PcUi_Hint("{A}: Switch, summary or moves"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 51, PC_PARTY_DETAIL_R, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
     }
 }
 
@@ -456,12 +456,12 @@ static void DrawParty(BPlistWork *work) {
     } else if (phase == BPLIST_NATIVE_PARTY && work->param->unk1F != 3) {
         PcPartyView_DrawHeldItem(&view);
         PcUi_Control((PcUiShape){ .rect = { PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT } }, (PcUiAction){ PC_UI_ACTION_MENU, shownParty });
-        PcUi_LineLabel(font, PcUi_Hint("{Z}: Switch, summary or moves"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 154, PC_PARTY_DETAIL_R, PC_UI_CYAN, PC_UI_TEXT_STAT_LABEL);
+        PcUi_LineLabel(font, PcUi_Hint("{A}: Switch, summary or moves"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 154, PC_PARTY_DETAIL_R, PC_UI_CYAN, PC_UI_TEXT_STAT_LABEL);
     } else {
         DrawPartyActions(work, phase, cursor);
     }
     PcUiFrame_Footer(font,
-                     phase == BPLIST_NATIVE_SUMMARY ? "Left/Right: Pokémon   Z: Moves   X: Back"
+                     phase == BPLIST_NATIVE_SUMMARY ? "Left/Right: Pokémon   {A}: Moves   {B}: Back"
                      : work->param->unk1F == 3      ? "Arrows: Target   V: Front / Back"
                                                     : "Tab: Page   V: Front / Back",
                      "Select", true, true);

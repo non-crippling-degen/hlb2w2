@@ -434,7 +434,7 @@ static void DrawGreetings(PMSSelectNativeState *state) {
     font = state->font;
     PcUi_BeginControls(state->font, (state->menu ? PAGE_COUNT + 1 : PAGE_COUNT));
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "TRAINER", "GREETING", NULL, PC_UI_CATEGORY_TRAINER,
-                                          "Up/Down: Browse   Z: Choose or edit a phrase");
+                                          "Up/Down: Browse   {A}: Choose or edit a phrase");
     PcUiFrame_SubPanel(frame.left);
     PcUiFrame_SubPanel(frame.right);
     const PcUiRect l = frame.left, r = frame.right;
@@ -504,8 +504,8 @@ bool PcTrainerUi_Draw(void) {
     // Section 13: the four pages are tabs across the content; the left column holds the page, in an upper and a
     // lower panel, and the right the trainer. The Trainer Card is green.
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "TRAINER", "CARD", NULL, PC_UI_CATEGORY_TRAINER,
-                                          page == PAGE_SIGNATURE ? "Q/W: Tabs   E: Pen/Eraser   Mouse: Sign"
-                                                                 : "Q/W: Tabs   Arrows: Browse   Z: Select");
+                                          page == PAGE_SIGNATURE ? "{L}/{R}: Tabs   E: Pen/Eraser   Mouse: Sign"
+                                                                 : "{L}/{R}: Tabs   Arrows: Browse   {A}: Select");
     enum { TAB_HEIGHT = 36 };
     const float tabWidth = (frame.content.width - (PAGE_COUNT - 1) * PC_UI_SPACE_SM) / PAGE_COUNT;
     for (u32 i = 0; i < PAGE_COUNT; i++)

@@ -31,22 +31,21 @@ Uint16 PcUi_KeyboardPad(bool menu) {
     if (!menu)
         return PcSettings_Keyboard() | PcSettings_Gamepad();
     const bool *pressed = SDL_GetKeyboardState(NULL);
-    static const struct {
-        SDL_Scancode code;
-        Uint16 button;
-    } bindings[] = { { SDL_SCANCODE_Z, PAD_BUTTON_A },          { SDL_SCANCODE_X, PAD_BUTTON_B },
-                     { SDL_SCANCODE_RETURN, PAD_BUTTON_START }, { SDL_SCANCODE_BACKSPACE, PAD_BUTTON_SELECT },
-                     { SDL_SCANCODE_UP, PAD_KEY_UP },           { SDL_SCANCODE_DOWN, PAD_KEY_DOWN },
-                     { SDL_SCANCODE_LEFT, PAD_KEY_LEFT },       { SDL_SCANCODE_RIGHT, PAD_KEY_RIGHT },
-                     { SDL_SCANCODE_A, PAD_BUTTON_Y },          { SDL_SCANCODE_S, PAD_BUTTON_X },
-                     { SDL_SCANCODE_Q, PAD_BUTTON_L },          { SDL_SCANCODE_W, PAD_BUTTON_R } };
     Uint16 keys = PcSettings_MenuGamepad();
-    for (unsigned i = 0; i < SDL_arraysize(bindings); i++) {
-        if (!pressed[bindings[i].code])
+    // Every key the player bound, and the arrows: each goes the way a key event of it would
+    const PcSettings *settings = PcSettings_Get();
+    SDL_Scancode held[2 * PC_SETTINGS_KEYS + 4] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT };
+    unsigned count = 4;
+    for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++) {
+        held[count++] = (SDL_Scancode)settings->keys[i];
+        held[count++] = (SDL_Scancode)settings->alternate[i];
+    }
+    for (unsigned i = 0; i < count; i++) {
+        if (!held[i] || !pressed[held[i]])
             continue;
         SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN } };
-        event.key.scancode = bindings[i].code;
-        keys |= menu ? PcUi_MenuEventKey(&event) : bindings[i].button;
+        event.key.scancode = held[i];
+        keys |= PcUi_MenuEventKey(&event);
     }
     if (menu) {
         const SDL_Scancode extra[] = { SDL_SCANCODE_TAB, SDL_SCANCODE_T, SDL_SCANCODE_D, SDL_SCANCODE_ESCAPE };
@@ -67,11 +66,11 @@ Uint16 PcUi_EventKey(const SDL_Event *event) {
     }
     if (event->type != SDL_EVENT_KEY_DOWN || event->key.repeat)
         return 0;
+    // The host's own keys first, which no binding changes: Enter confirms and Escape goes back in every menu, and the
+    // arrows move. Everything else is whatever the player bound.
     switch (event->key.scancode) {
-    case SDL_SCANCODE_Z:
     case SDL_SCANCODE_RETURN:
         return PAD_BUTTON_A;
-    case SDL_SCANCODE_X:
     case SDL_SCANCODE_ESCAPE:
         return PAD_BUTTON_B;
     case SDL_SCANCODE_UP:
@@ -82,12 +81,8 @@ Uint16 PcUi_EventKey(const SDL_Event *event) {
         return PAD_KEY_LEFT;
     case SDL_SCANCODE_RIGHT:
         return PAD_KEY_RIGHT;
-    case SDL_SCANCODE_Q:
-        return PAD_BUTTON_L;
-    case SDL_SCANCODE_W:
-        return PAD_BUTTON_R;
     default:
-        return 0;
+        return PcSettings_Key(event->key.scancode);
     }
 }
 

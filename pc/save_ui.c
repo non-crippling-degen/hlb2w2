@@ -1,3 +1,4 @@
+#include "settings.h"
 #include "save_ui.h"
 #include "constants/arc.h"
 #include "constants/pokemon.h"
@@ -212,7 +213,7 @@ bool PcSaveUi_Draw(void) {
                                      true, true, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
         }
     }
-    PcUiFrame_Footer(font, writing ? "Saving in progress" : "Arrows: Choose   Z: Confirm   X: Back", "Select", false,
+    PcUiFrame_Footer(font, writing ? "Saving in progress" : "Arrows: Choose   {A}: Confirm   {B}: Back", "Select", false,
                      !writing);
     return true;
 }
@@ -259,11 +260,9 @@ bool PcSaveUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (event->type == SDL_EVENT_KEY_DOWN) {
         if (!event->key.repeat) {
             switch (event->key.scancode) {
-            case SDL_SCANCODE_Z:
             case SDL_SCANCODE_RETURN:
                 pendingKeys |= PAD_BUTTON_A;
                 break;
-            case SDL_SCANCODE_X:
             case SDL_SCANCODE_ESCAPE:
                 pendingKeys |= PAD_BUTTON_B;
                 break;
@@ -276,6 +275,8 @@ bool PcSaveUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
                 pendingKeys |= PAD_KEY_DOWN;
                 break;
             default:
+                // Whatever is bound to the confirming key and the one that goes back
+                pendingKeys |= PcSettings_Key(event->key.scancode) & (PAD_BUTTON_A | PAD_BUTTON_B);
                 break;
             }
         }

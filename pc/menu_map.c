@@ -29,7 +29,7 @@ static void DrawMap(TownMapNativeState *state) {
     RefreshMapPlaces(state);
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "UNOVA", state->mode == TOWNMAP_MODE_VIEW ? "TOWN MAP" : "FLY", NULL,
                                           PC_UI_CATEGORY_VERSION,
-                                          "Click a destination   Up/Down: Browse   Z: Fly   X: Back");
+                                          "Click a destination   Up/Down: Browse   {A}: Fly   {B}: Back");
     // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
     // the columns' edges are taken from the frame.
     PcUiFrame_SubPanel(frame.left);
@@ -82,7 +82,7 @@ static void DrawMap(TownMapNativeState *state) {
         TownMapNativePlace place;
         TownMap_GetNativePlace(state->selected, &place);
         PcUi_RoleParagraph(font, place.description, rx, 503, rr, 596, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
-        PcUi_LineLabel(font, place.canFly ? PcUi_Hint("{Z}: Fly here") : "Not available for Fly", rx, 603, rr,
+        PcUi_LineLabel(font, place.canFly ? PcUi_Hint("{A}: Fly here") : "Not available for Fly", rx, 603, rr,
                        place.canFly ? PcUi_Category()->accent : PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
     }
     PcUi_Origin(0, 0);

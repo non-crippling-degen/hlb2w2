@@ -392,13 +392,41 @@ void PcSettings_LimitFrame(Uint64 start) {
     if (target > now)
         SDL_DelayPrecise(target - now);
 }
+// Test aid: POKEBW2_TEST_REBIND="4:F,8:1" binds, for the run, the game's button of that index (the order of the
+// Bindings page: 0 to 3 the arrows, 4 A, 5 B, 6 X, 7 Y, 8 L, 9 R, 10 Start, 11 Select) to the named key
+static void TestRebind(void) {
+    static bool done;
+    const char *value = SDL_getenv("POKEBW2_TEST_REBIND");
+    if (done || !value)
+        return;
+    done = true;
+    while (*value) {
+        char name[32];
+        unsigned index = (unsigned)SDL_strtoul(value, (char **)&value, 10), length = 0;
+        if (*value == ':')
+            value++;
+        while (*value && *value != ',' && length + 1 < sizeof(name))
+            name[length++] = *value++;
+        name[length] = 0;
+        SDL_Scancode code = SDL_GetScancodeFromName(name);
+        if (index < PC_SETTINGS_KEYS && code != SDL_SCANCODE_UNKNOWN) {
+            current.keys[index] = (Uint16)code;
+            current.alternate[index] = 0;
+        }
+        if (*value == ',')
+            value++;
+    }
+}
+
 Uint16 PcSettings_Key(SDL_Scancode code) {
+    TestRebind();
     for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++)
         if (current.keys[i] == code || (code && current.alternate[i] == code))
             return buttons[i];
     return 0;
 }
 const char *PcSettings_KeyLabel(Uint16 padButton) {
+    TestRebind();
     static const struct {
         SDL_Scancode code;
         const char *label;

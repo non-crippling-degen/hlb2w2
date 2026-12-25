@@ -1,3 +1,4 @@
+#include "settings.h"
 #include "dex_ui.h"
 #include "app/townmap/townmap_data.h"
 #include "app/pokedex_common.h"
@@ -392,25 +393,8 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (event->type == SDL_EVENT_KEY_DOWN) {
         SDL_Scancode key = event->key.scancode;
         if (!searching && !event->key.repeat) {
+            // The arrows are the host's; every other key is what the player bound
             switch (key) {
-            case SDL_SCANCODE_Z:
-                pendingKeys |= PAD_BUTTON_A;
-                break;
-            case SDL_SCANCODE_X:
-                pendingKeys |= PAD_BUTTON_B;
-                break;
-            case SDL_SCANCODE_S:
-                pendingKeys |= PAD_BUTTON_X;
-                break;
-            case SDL_SCANCODE_A:
-                pendingKeys |= PAD_BUTTON_Y;
-                break;
-            case SDL_SCANCODE_Q:
-                pendingKeys |= PAD_BUTTON_L;
-                break;
-            case SDL_SCANCODE_W:
-                pendingKeys |= PAD_BUTTON_R;
-                break;
             case SDL_SCANCODE_UP:
                 pendingKeys |= PAD_KEY_UP;
                 break;
@@ -423,13 +407,8 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             case SDL_SCANCODE_RIGHT:
                 pendingKeys |= PAD_KEY_RIGHT;
                 break;
-            case SDL_SCANCODE_RETURN:
-                pendingKeys |= PAD_BUTTON_START;
-                break;
-            case SDL_SCANCODE_BACKSPACE:
-                pendingKeys |= PAD_BUTTON_SELECT;
-                break;
             default:
+                pendingKeys |= PcSettings_Key(key);
                 break;
             }
         }
@@ -662,7 +641,7 @@ static void DrawFilters(Font *font, PokeDexSave *pokedex) {
     PcUi_Control((PcUiShape){ .rect = { 850, 590, 180, 35 } }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_RESET_FILTERS });
     PcUi_Control((PcUiShape){ .rect = { 1105, 590, 135, 35 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     PcUi_RoleLabel(font, "R: Reset", 850, 593, 1030, 625, PC_UI_MUTED, PC_UI_TEXT_BODY);
-    PcUi_RoleLabel(font, PcUi_Hint("{Z}: Apply"), 1105, 593, 1240, 625, PcUi_Category()->second, PC_UI_TEXT_BODY);
+    PcUi_RoleLabel(font, PcUi_Hint("{A}: Apply"), 1105, 593, 1240, 625, PcUi_Category()->second, PC_UI_TEXT_BODY);
     if (!PokeDex_IsNationalObtained(pokedex))
         PcUi_RoleLabel(font, "National Dex locked", 463, 578, 773, 610, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
 }
@@ -820,7 +799,7 @@ static void DrawHabitatMap(const PokedexNativeListState *state) {
         PcUi_RoleCenteredText(state->font, text, DEX_STAGE_X, 513, DEX_STAGE_X + DEX_STAGE_WIDTH, 545, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
     } else
         PcUi_RoleCenteredLabel(state->font, "Click a location", DEX_STAGE_X, 513, DEX_STAGE_X + DEX_STAGE_WIDTH, 545, PC_UI_MUTED, PC_UI_TEXT_BODY);
-    PcUi_RoleLabel(state->font, "A:", 407, 548, 435, 577, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
+    PcUi_RoleLabel(state->font, PcUi_Hint("{Y}:"), 407, 548, 435, 577, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
     PcUi_RoleLabel(state->font, "Next location", 439, 548, 680, 577, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
     PcUi_RoleLabel(state->font, "H:", 407, 580, 435, 609, PcUi_Category()->second, PC_UI_TEXT_LABEL);
     PcUi_RoleLabel(state->font, habitatsMode ? "Species habitats" : "Habitat completion", 439, 580, 680, 609,
@@ -1255,9 +1234,9 @@ static void DrawScreen(void) {
     SDL_snprintf(counter, sizeof(counter), "Seen %u   Caught %u", seenCount, caughtCount);
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "POKÉDEX", criteria.regional ? "UNOVA" : "NATIONAL", counter, PC_UI_CATEGORY_DEX, NULL);
     PcUiFrame_Footer(font,
-                     filtersOpen                ? "Up/Down: Row   Left/Right: Value   X: Cancel"
-                     : activeTab == PC_DEX_AREA ? "A: Location   H: Completion   Backspace: List page"
-                                                : "Tab: Page   /: Search   S: Filters",
+                     filtersOpen                ? "Up/Down: Row   Left/Right: Value   {B}: Cancel"
+                     : activeTab == PC_DEX_AREA ? "{Y}: Location   H: Completion   {SELECT}: List page"
+                                                : "Tab: Page   /: Search   {X}: Filters",
                      filtersOpen ? "Apply" : "Cry", true, true);
     // In the header: the search, and the way into the filters
     const PcUiRect searchBox = { frame.panel.x + 340, frame.panel.y + 7, 360, 34 };

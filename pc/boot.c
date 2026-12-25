@@ -1,3 +1,5 @@
+#include "app/local_tvt/local_tvt_common.h"
+#include "save/hollow_rival_savedata.h"
 #include "field/player_state.h"
 #include "constants/arc.h"
 #include "constants/text_banks.h"
@@ -495,7 +497,9 @@ static GameEventReturnCode TestYesNoEvent(GameEvent *event, u32 *state, void *wo
     (void)work;
     FieldMsgBG *messages = Field_GetMsgBGSys(GSYS_GetField(GameEvent_GetGameSystem(event)));
     if (*state == 0) {
-        menu = MsgBGPrinter_CreateYesNoMenu(messages, 0);
+        // POKEBW2_TEST_CHOICES=N asks with N answers in place of the two
+        const char *choices = SDL_getenv("POKEBW2_TEST_CHOICES");
+        menu = choices ? MsgBGPrinter_CreateTestMenu(messages, (u32)SDL_atoi(choices)) : MsgBGPrinter_CreateYesNoMenu(messages, 0);
         (*state)++;
     } else if (MsgBGPrinter_YesNoMenuMain(menu) != MSGBG_YES_NO_WAITING) {
         MsgBGPrinter_DeleteMenuFunc(menu);
@@ -558,6 +562,11 @@ static void TestCallMap(void) {
     Field *field = GSYS_GetField(g_GameSystem);
     if (call) {
         static LocalTvtParam param;
+        // The scratch save has nobody to call yet: for this run alone, the four people the game lists are made
+        // callable, as its own story does with the same flags. Nothing is written to the save file.
+        HollowRivalSave *contacts = getHollow_RivalBlk(GameData_GetSaveControl(GSYS_GetGameData(g_GameSystem)));
+        for (u16 person = LOCAL_TVT_CALL_DOCTOR; person <= LOCAL_TVT_CALL_MOTHER; person++)
+            HollowRivalSave_SetFlag(contacts, person, 1);
         param = (LocalTvtParam){ .mode = LOCAL_TVT_MODE_CALL, .scriptId = 4, .gameData = GSYS_GetGameData(g_GameSystem),
                                  .gsys = g_GameSystem };
         GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(g_GameSystem, field, OVERLAY_ID(259),

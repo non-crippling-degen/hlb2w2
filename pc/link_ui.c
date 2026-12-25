@@ -57,7 +57,7 @@ bool PcLinkUi_Draw(void) {
         section[n] = 0;
     }
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "UNOVA LINK", section, NULL, PC_UI_CATEGORY_VERSION,
-                                          state.listCount ? "Up/Down: Choose   Z: Confirm   X: Back" : "Z: Continue   X: Back");
+                                          state.listCount ? "Up/Down: Choose   {A}: Confirm   {B}: Back" : "{A}: Continue   {B}: Back");
     PcUiFrame_SubPanel(frame.left);
     PcUiFrame_SubPanel(frame.right);
     // The list: rows of 48 with gutters of 8

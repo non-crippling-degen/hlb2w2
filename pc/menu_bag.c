@@ -49,7 +49,7 @@ bool PcMenuBag_Draw(void) {
     PcBagView view = { .font = font,
                        .itemNames = itemNames,
                        .section = wk->mode == 2 ? "GIVE ITEM" : "INVENTORY",
-                       .hint = "Q/W: Pocket   T: Sort/filter   A: Move   D: Register",
+                       .hint = "{L}/{R}: Pocket   T: Sort/filter   A: Move   D: Register",
                        .heading = text,
                        .pockets = pockets,
                        .pocketCount = 6,
@@ -81,10 +81,10 @@ bool PcMenuBag_Draw(void) {
         PcUi_LineLabel(font, "QUANTITY", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_MUTED, PC_UI_TEXT_BODY);
         SDL_snprintf(text, sizeof(text), "−        %03d        +", wk->quantity);
         PcUi_RoleCenteredLabel(font, text, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 44, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_TOP + 104, PC_UI_CYAN, PC_UI_TEXT_HERO_VALUE);
-        PcUi_LineLabel(font, "Arrows: Adjust   Z: Confirm   X: Cancel", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 124, PC_BAG_ACTION_RIGHT, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        PcUi_LineLabel(font, PcUi_Hint("Arrows: Adjust   {A}: Confirm   {B}: Cancel"), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 124, PC_BAG_ACTION_RIGHT, PC_UI_WHITE, PC_UI_TEXT_LABEL);
     } else if (phase == ITEMMENU_NATIVE_MESSAGE) {
         PcUi_RoleParagraph(font, wk->nativeMessage, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_BOTTOM - 30, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, PcUi_Hint("{Z}: Continue"), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUi_LineLabel(font, PcUi_Hint("{A}: Continue"), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
     } else {
         PcUi_LineLabel(font,
                        wk->movingItem  ? "MOVE ITEM"
@@ -92,7 +92,7 @@ bool PcMenuBag_Draw(void) {
                                        : "CHOOSE AN ITEM",
                        PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_SECTION);
         PcUi_LineLabel(font,
-                       wk->movingItem  ? "Move the item, then press Z to finish."
+                       wk->movingItem  ? PcUi_Hint("Move the item, then press {A} to finish.")
                        : wk->mode == 2 ? "Select an item for the chosen Pokémon."
                                        : "Select an item to see its available actions.",
                        PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 44, PC_BAG_ACTION_RIGHT, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);

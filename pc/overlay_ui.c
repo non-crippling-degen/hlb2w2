@@ -896,28 +896,48 @@ static void DrawChoices(void) {
         return;
     BmpMenuList_HideNative();
     PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM);
-    const float width = SDL_clamp(longest + 2 * PC_UI_SPACE_LG + 20, 240.0f, 400.0f), height = count * 48.0f + 2 * PC_UI_SPACE_SM;
-    // Inside what the group shows at this interface scale, whether or not a speech window stands under it
+    // Inside what the group shows at this interface scale, whether or not a speech window stands under it: across,
+    // within the speech window's span; down, from 16 under the field's bar to 16 over the speech window (or the
+    // frame's bottom). The rows that do not fit are reached by moving: the row in hand is always among those shown.
     float bounds[4];
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM, bounds);
     const float span = SDL_min((float)SPEECH_WIDTH, bounds[2] - bounds[0] - 2 * PC_UI_SPACE_LG);
-    const float x = (bounds[0] + bounds[2] + span) / 2 - width, bottom = SDL_min(speechTop, (float)PC_UI_HEIGHT) - PC_UI_SPACE_LG;
+    const float bottom = SDL_min(speechTop, (float)PC_UI_HEIGHT) - PC_UI_SPACE_LG;
+    const float top = bounds[1] + 36 + PC_UI_SPACE_LG;
+    int fit = (int)((bottom - top - 2 * PC_UI_SPACE_SM) / 48);
+    fit = SDL_clamp(fit, 1, count);
+    static int first;
+    if (choiceCursor < first)
+        first = choiceCursor;
+    if (choiceCursor >= first + fit)
+        first = choiceCursor - fit + 1;
+    first = SDL_clamp(first, 0, count - fit);
+    const float width = SDL_clamp(longest + 2 * PC_UI_SPACE_LG + 20, 240.0f, SDL_min(400.0f, span)), height = fit * 48.0f + 2 * PC_UI_SPACE_SM;
+    const float x = (bounds[0] + bounds[2] + span) / 2 - width;
     const float y = bottom - height;
     PcUi_CutPanel(x, y, width, height, 12, PC_UI_SPEECH_EDGE, 1, PC_UI_SPEECH_BORDER, 3, -0.44f);
     PcUi_CutPanel(x + 3, y + 3, width - 6, height - 6, 10, PC_UI_SPEECH_PAPER, 1, PC_UI_SPEECH_EDGE, 2, -0.45f);
-    for (int i = 0; i < count; i++) {
-        const PcUiRect row = { x + 6, y + PC_UI_SPACE_SM + i * 48.0f, width - 12, 48 };
+    for (int k = 0; k < fit; k++) {
+        int i = first + k;
+        const PcUiRect row = { x + 6, y + PC_UI_SPACE_SM + k * 48.0f, width - 12, 48 };
         bool selected = i == choiceCursor;
         if (selected) {
             PcUi_CutPanel(row.x, row.y + 2, row.width, row.height - 4, 6, PC_UI_ACCENT_PALE, 1, PC_UI_ACCENT_DEEP, 2, -0.46f);
             PcUi_Fill(row.x + 6, row.y + 12, 5, row.height - 24, -0.47f, PC_UI_ACCENT_DEEP, 1);
         }
+        // Words longer than the row are made to fit it, never to run past it
         if (labels[i])
             PcUi_BoxText(font, labels[i], (PcUiRect){ row.x + 10, row.y, row.width - 10, row.height }, PC_UI_SPACE_LG - 6,
                          isLabel[i] ? PC_UI_SPEECH_EDGE : PC_UI_SPEECH_INK, PC_UI_TEXT_BODY);
         if (!isLabel[i])
             PcUi_Control(PcUi_CutShape(row, 6), (PcUiAction){ PC_UI_ACTION_ROW, i });
     }
+    // More above or below: a mark at that edge
+    for (int end = 0; end < 2; end++)
+        if (end ? first + fit < count : first > 0)
+            for (int step = 0; step < 3; step++)
+                PcUi_Fill(x + width / 2 - 9 + step * 3, end ? y + height - 9 + step * 2 - 4 : y + 9 - step * 2, 18 - step * 6, 2, -0.47f,
+                          PC_UI_ACCENT_DEEP, 1);
     PcUiSpace_Anchor(before);
 }
 

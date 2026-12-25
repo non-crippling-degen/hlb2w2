@@ -1,5 +1,7 @@
 250a
 #ifdef POKEBW2_PC
+// Test only: a list of count answers (2 to 16), for the host's POKEBW2_TEST_CHOICES
+ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count);
 // The streams and windows of the system windows that are up and printing, for a host that draws them
 u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 max);
 #endif

@@ -253,7 +253,8 @@ static void DrawOverviewStats(const PcPartyView *view, PartyPkm *pkm) {
         { "Defense", PKM_PARAM_DEFENSE }, { "Sp. Def", PKM_PARAM_SP_DEFENSE },
     };
     for (u32 i = 0; i < SDL_arraysize(stats); i++) {
-        float left = PC_PARTY_INFO_X + (i % 2) * 148;
+        // Two columns 32 apart, labels at the left edge and numbers at the right, a hairline under each
+        float left = PC_PARTY_INFO_X + (i % 2) * 152;
         float y = PC_PARTY_INFO_Y + 91 + (i / 2) * 41;
         char text[32];
         u32 value = values[i];
@@ -261,7 +262,8 @@ static void DrawOverviewStats(const PcPartyView *view, PartyPkm *pkm) {
             SDL_snprintf(text, sizeof(text), "%u/%u", value, member->maxHp);
         else
             SDL_snprintf(text, sizeof(text), "%u", value);
-        PcUi_StatRow(view->font, stats[i].label, text, (PcUiRect){ left, y, 124, 27 }, true);
+        PcUi_StatRow(view->font, stats[i].label, text, (PcUiRect){ left, y, 120, 27 }, true);
+        PcUi_Fill(left, y + 30, 120, 1, -0.38f, PC_UI_DIVIDER, 1);
     }
     u16 nature[40];
     GFL_MsgDataLoadRawStr(natureNames, PokeParty_GetParam(pkm, PKM_PARAM_NATURE, NULL), nature, SDL_arraysize(nature));
@@ -314,7 +316,7 @@ void PcPartyView_DrawMoves(const PcPartyView *view) {
         SDL_snprintf(text, sizeof(text), "Next: %u EXP", next > exp ? next - exp : 0);
     } else
         SDL_strlcpy(text, "Maximum level", sizeof(text));
-    PcUi_RoleCenteredLabel(view->font, text, PC_PARTY_NOTE_X, PC_PARTY_NOTE_Y + 24, PC_PARTY_NOTE_R, PC_PARTY_NOTE_Y + 48,
+    PcUi_RoleCenteredLabel(view->font, text, PC_PARTY_NOTE_X, PC_PARTY_NOTE_Y + 26, PC_PARTY_NOTE_R, PC_PARTY_NOTE_Y + 50,
                            PcUi_Category()->pale, PC_UI_TEXT_CAPTION);
 }
 

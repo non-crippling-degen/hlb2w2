@@ -53,6 +53,35 @@ u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 m
 #endif
 
 .
+903a
+#ifdef POKEBW2_PC
+// Test only (the host's POKEBW2_TEST_CHOICES): a list of count answers, item names, as the yes/no list is made.
+// Nothing in the game calls it.
+ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count) {
+    ListMenuRequest request = sYesNoMenuRequest;
+    ListMenuRow rows[16];
+    MsgData *msgData = MsgBGPrinter_CreateMsgData(sys, TEXT_BANK_ITEM_NAMES);
+    ListMenuOption *options;
+    ListMenuUI *menu;
+    u32 shown;
+    u32 i;
+
+    count = count < 2 ? 2 : count > 16 ? 16 : count;
+    shown = count > 8 ? 8 : count;
+    for (i = 0; i < count; i++) {
+        rows[i].messageId = 1 + i * 7;
+        rows[i].value = (sptr)i;
+    }
+    options = MsgBGPrinter_CreateMenuItemsFromTable(rows, count, msgData, sys->heapId);
+    GFL_MsgDataFree(msgData);
+    ListMenuRequest_Set(&request, count, 14, 18 - shown * 2, 16, shown * 2);
+    menu = ListMenuUI_CreateCore(sys, &request, options, 0, 0, sys->palette, NULL, NULL, NULL);
+    BmpMenuList_SetCancelDisabled(menu->list, FALSE);
+    return menu;
+}
+#endif
+
+.
 33a
 #ifdef POKEBW2_PC
 #include "talk_frame.h"

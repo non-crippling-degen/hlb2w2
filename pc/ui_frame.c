@@ -122,21 +122,35 @@ float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float 
     return left;
 }
 
-// The pad button a key of the default layout stands for in a hint's words, or 0: hints are written with the default
-// keys and shown with whatever is bound now, on whichever device is in use
+// The pad button a name in braces stands for, or 0. A hint names the game's buttons ("{A}", "{L}/{R}", "{START}");
+// what is shown is the key bound to each now, or the controller's own mark for it while a controller is in use.
+// A key written bare ("Tab", "V", "T") is one of the host's own, which no binding changes.
 static u16 HintButton(const char *key, size_t length) {
     static const struct {
         const char *name;
         u16 button;
-    } keys[] = { { "Z", PAD_BUTTON_A }, { "X", PAD_BUTTON_B }, { "S", PAD_BUTTON_X }, { "A", PAD_BUTTON_Y },
-                 { "Q", PAD_BUTTON_L }, { "W", PAD_BUTTON_R }, { "Enter", PAD_BUTTON_START }, { "Backspace", PAD_BUTTON_SELECT } };
+    } keys[] = { { "A", PAD_BUTTON_A }, { "B", PAD_BUTTON_B }, { "X", PAD_BUTTON_X }, { "Y", PAD_BUTTON_Y },
+                 { "L", PAD_BUTTON_L }, { "R", PAD_BUTTON_R }, { "START", PAD_BUTTON_START }, { "SELECT", PAD_BUTTON_SELECT } };
     for (u32 i = 0; i < SDL_arraysize(keys); i++)
         if (SDL_strlen(keys[i].name) == length && !SDL_strncmp(keys[i].name, key, length))
             return keys[i].button;
     return 0;
 }
+static const char *HintName(u16 button) {
+    if (PcSettings_UsingController()) {
+        // The pad's own mark where it is a letter; a pad of shapes is named by the game's button
+        static const char *const names[] = { "A", "B", "Select", "Start", "", "", "", "", "R", "L", "X", "Y" };
+        const char *mark = PcSettings_ControllerMark(button);
+        if (mark && (unsigned char)mark[0] >= 0x20)
+            return mark;
+        for (u32 bit = 0; bit < SDL_arraysize(names); bit++)
+            if (button == (1u << bit))
+                return names[bit];
+    }
+    return PcSettings_KeyLabel(button);
+}
 
-// Words with keys in braces, as "{Z}: Choose" or "{Q}/{W}: Page", with the keys bound now in their place. The result
+// Words with buttons in braces, as "{A}: Choose" or "{L}/{R}: Page", with what is bound now in their place. The result
 // is good until four more have been asked for.
 const char *PcUi_Hint(const char *words) {
     static char buffers[4][160];
@@ -147,7 +161,7 @@ const char *PcUi_Hint(const char *words) {
         const char *close = *p == '{' ? SDL_strchr(p, '}') : NULL;
         u16 button = close ? HintButton(p + 1, (size_t)(close - p - 1)) : 0;
         if (button) {
-            length += SDL_strlcpy(out + length, PcSettings_KeyLabel(button), sizeof(buffers[0]) - length);
+            length += SDL_strlcpy(out + length, HintName(button), sizeof(buffers[0]) - length);
             length = SDL_min(length, sizeof(buffers[0]) - 1);
             p = close + 1;
         } else
@@ -155,6 +169,21 @@ const char *PcUi_Hint(const char *words) {
     }
     out[length] = 0;
     return out;
+}
+
+// A footer too narrow for all its groups says so: a mark where the next would stand, and one line in the log for
+// each such footer (a layout check), so that none is dropped unnoticed
+static void FooterOverflow(Font *font, const char *hint, float x, float center) {
+    static const char *reported[16];
+    static unsigned count;
+    float scale = PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_KEY_HINT, scale, center);
+    PcUi_RoleLabel(font, "...", x, top, PC_UI_WIDTH, top + 16 * scale + 1, PC_UI_MUTED, PC_UI_TEXT_KEY_HINT);
+    for (unsigned i = 0; i < count; i++)
+        if (reported[i] == hint)
+            return;
+    if (count < SDL_arraysize(reported))
+        reported[count++] = hint;
+    SDL_Log("Layout check: the footer has no room for all of \"%s\"", hint);
 }
 
 void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool browse, bool enabled) {
@@ -187,11 +216,12 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
             // The keys, each replaced by what is bound; "or" and "/" kept between them
             for (char *key = entry; *key;) {
                 size_t run = strcspn(key, "/ ");
-                u16 button = HintButton(key, run);
+                bool braced = key[0] == '{' && run > 2 && key[run - 1] == '}';
+                u16 button = braced ? HintButton(key + 1, run - 2) : 0;
                 if (run == 2 && !SDL_strncmp(key, "or", 2)) {
                     SDL_strlcat(keys, "/", sizeof(keys));
                 } else if (button) {
-                    SDL_strlcat(keys, PcSettings_KeyLabel(button), sizeof(keys));
+                    SDL_strlcat(keys, HintName(button), sizeof(keys));
                     bound = true;
                     first = first ? first : button;
                     // The confirming key and the one that goes back are the first groups already
@@ -217,14 +247,18 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
             continue;
         if (colon) {
             float keyWidth = SDL_max(PcUi_RoleLabelWidth(font, keys, PC_UI_TEXT_KEY_HINT) + 2 * PC_UI_SPACE_SM, (float)PC_UI_KEY_HEIGHT);
-            if (x + keyWidth + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT) > limit)
+            if (x + keyWidth + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT) > limit) {
+                FooterOverflow(font, hint, x, center);
                 break;
+            }
             x = PcUiFrame_KeyHintAt(font, keys, label, x, center, keyWidth, SDL_strchr(keys, '/') ? 0 : first) + PC_UI_KEY_GROUP_GAP;
         } else {
             float scale = PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_KEY_HINT, scale, center);
             float width = PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
-            if (x + width > limit)
+            if (x + width > limit) {
+                FooterOverflow(font, hint, x, center);
                 break;
+            }
             PcUi_RoleLabel(font, label, x, top, limit, top + 16 * scale + 1, PC_UI_MUTED, PC_UI_TEXT_KEY_HINT);
             x += width + PC_UI_KEY_GROUP_GAP;
         }

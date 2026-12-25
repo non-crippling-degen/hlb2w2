@@ -34,6 +34,33 @@ Uint16 PcXtransceiverUi_FilterKeys(Uint16 keys) {
         previousKeys = keys;
         return keys;
     }
+    // Test aids, by state and not by the clock (a call's timing differs from run to run):
+    // POKEBW2_TEST_CALL_TOPIC=N chooses topic N the first time the topics are up, and
+    // POKEBW2_TEST_PICKER=DDUA... presses Down, Up, the confirming key (A) or the one that goes back (B), one every
+    // 40 frames, once the party's rows are up.
+    {
+        static bool topicDone;
+        static unsigned pickerStep, pickerWait;
+        const char *topic = SDL_getenv("POKEBW2_TEST_CALL_TOPIC"), *script = SDL_getenv("POKEBW2_TEST_PICKER");
+        LocalTvtMenuNativeState topics;
+        if (topic && !topicDone && !LocalTvtPokeSelect_IsNativeActive() && LocalTvtMenu_GetNativeState(&topics) && topics.count > 1) {
+            static unsigned settle;
+            if (++settle > 30) {
+                pendingRow = SDL_atoi(topic);
+                topicDone = true;
+                SDL_Log("Test aid: topic %d chosen of %u", pendingRow, (unsigned)topics.count);
+            }
+        }
+        if (script && LocalTvtPokeSelect_IsNativeActive() && script[pickerStep] && ++pickerWait >= 40) {
+            char press = script[pickerStep++];
+            pickerWait = 0;
+            keys |= press == 'D' ? PAD_KEY_DOWN : press == 'U' ? PAD_KEY_UP : press == 'A' ? PAD_BUTTON_A : press == 'B' ? PAD_BUTTON_B : 0;
+            PokeParty *testParty;
+            int testCursor = -1;
+            LocalTvtPokeSelect_GetNativeState(&testParty, &testCursor);
+            SDL_Log("Test aid: picker press %c with the cursor on row %d", press, testCursor);
+        }
+    }
     // The party's rows stand in one column, where the game's own panels stood in two: Up and Down go to the row
     // above and below (round the ends), and the game is not given the arrows, which would move by its grid
     PokeParty *party;

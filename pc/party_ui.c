@@ -147,7 +147,7 @@ static void DrawActions(PokeListWork *wk, const PcPartyView *view) {
     PcPartyView_DrawHeldItem(view);
     if (PokeList_GetNativePhase(wk) == POKELIST_NATIVE_BROWSE) {
         PcUi_Control((PcUiShape){ .rect = { PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
-        PcUi_RoleLabel(wk->font, PcUi_Hint("{Z}: Choose an action"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 154, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 183, PcUi_Category()->pale, PC_UI_TEXT_STAT_LABEL);
+        PcUi_RoleLabel(wk->font, PcUi_Hint("{A}: Choose an action"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 154, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 183, PcUi_Category()->pale, PC_UI_TEXT_STAT_LABEL);
     }
 }
 
@@ -201,7 +201,7 @@ bool PcPartyUi_Draw(void) {
     if (message && phase != POKELIST_NATIVE_MESSAGE && !view.overview)
         PcUi_RoleParagraph(wk->font, message, PC_PARTY_NOTE_X, PC_PARTY_NOTE_Y, PC_PARTY_NOTE_R, PC_PARTY_NOTE_Y + 50, PC_UI_MUTED, PC_UI_TEXT_CAPTION);
     PcUiFrame_Footer(
-        wk->font, phase == POKELIST_NATIVE_TARGET ? "Choose a destination.  X: Cancel" : "Tab: Page   V: Front / Back",
+        wk->font, phase == POKELIST_NATIVE_TARGET ? "Choose a destination   {B}: Cancel" : "Tab: Page   V: Front / Back",
         "Select", true, true);
     return true;
 }

@@ -177,25 +177,29 @@ static void DrawMoves(PStatusNativeState *state) {
                         PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
         }
         PcUi_LineLabel(font,
-                       state->confirming ? PcUi_Hint("{Z}: Forget it and learn the new move   {X}: Cancel")
-                       : state->swapping ? "Choose a destination, then Z to swap. X cancels."
-                       : forget          ? PcUi_Hint("{Z}: Choose move   {X}: Cancel learning")
-                                         : PcUi_Hint("{Z}: Pick up move to reorder   {X}: Return to stats"),
+                       state->confirming ? PcUi_Hint("{A}: Forget it and learn the new move   {B}: Cancel")
+                       : state->swapping ? PcUi_Hint("Choose a destination, then {A} to swap. {B} cancels.")
+                       : forget          ? PcUi_Hint("{A}: Choose move   {B}: Cancel learning")
+                                         : PcUi_Hint("{A}: Pick up move to reorder   {B}: Return to stats"),
                        lx, ly + 600, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
     } else {
         static const u32 params[] = { PKM_PARAM_MAX_HP,    PKM_PARAM_ATTACK,     PKM_PARAM_DEFENSE,
                                       PKM_PARAM_SP_ATTACK, PKM_PARAM_SP_DEFENSE, PKM_PARAM_SPEED };
         static const char *const labels[] = { "HP", "Attack", "Defense", "Sp. Atk", "Sp. Def", "Speed" };
         char text[48];
-        const float statWidth = SDL_floorf((lw - 2 * PC_UI_SPACE_XL) / 3);
+        // Two columns of three, 48 apart: each label at its column's left edge and each number at its right, with a
+        // hairline under every row, so that no number stands against the next label
+        static const u32 order[] = { 0, 3, 1, 4, 2, 5 };
+        const float gutter = 2 * PC_UI_SPACE_XL, statWidth = SDL_floorf((lw - gutter) / 2);
         for (u32 i = 0; i < 6; i++) {
-            float x = lx + (i % 3) * (statWidth + PC_UI_SPACE_XL), y = ly + 449 + (i / 3) * 32;
-            SDL_snprintf(text, sizeof(text), "%u", Param(state->pkm, params[i]));
-            PcUi_StatRow(font, labels[i], text, (PcUiRect){ x, y, statWidth, 30 }, false);
+            float x = lx + (i % 2) * (statWidth + gutter), y = ly + 444 + (i / 2) * 30;
+            SDL_snprintf(text, sizeof(text), "%u", Param(state->pkm, params[order[i]]));
+            PcUi_StatRow(font, labels[order[i]], text, (PcUiRect){ x, y, statWidth, 28 }, false);
+            PcUi_Fill(x, y + 28, statWidth, 1, -0.38f, PC_UI_DIVIDER, 1);
         }
         u32 ability = Param(state->pkm, PKM_PARAM_ABILITY);
-        PcMenu_Name(font, abilityNames, ability, lx, ly + 525, lr, PcUi_Category()->second, PC_UI_TEXT_BODY);
-        PcMenu_Paragraph(font, abilityDescriptions, ability, lx, ly + 559, lr, ly + 625, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+        PcMenu_Name(font, abilityNames, ability, lx, ly + 544, lr, PcUi_Category()->second, PC_UI_TEXT_BODY);
+        PcMenu_Paragraph(font, abilityDescriptions, ability, lx, ly + 576, lr, ly + 628, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
     }
 }
 
@@ -224,7 +228,7 @@ static void DrawRibbons(void) {
     PStatus_GetNativeRibbon(ribbonCursor, name, 100, description, 256, &icon, &palette);
     PcUi_LineText(font, name, lx, ly + 449, lr, PcUi_Category()->second, PC_UI_TEXT_BODY);
     PcUi_RoleParagraph(font, description, lx, ly + 489, lr, ly + 591, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-    PcUi_LineLabel(font, "Click a Ribbon or use Z, then Up/Down to browse.", lx, ly + 601, lr, PC_UI_DEFAULT_COLOR,
+    PcUi_LineLabel(font, PcUi_Hint("Click a Ribbon or use {A}, then Up/Down to browse."), lx, ly + 601, lr, PC_UI_DEFAULT_COLOR,
                    PC_UI_TEXT_LABEL);
 }
 
@@ -233,7 +237,7 @@ static void DrawSummary(PStatusNativeState *state) {
     // Section 13: the three pages are tabs across the content; the left column holds the page, in an upper and a
     // lower panel, and the right the Pokémon. The Summary is blue, with cyan beside it.
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "POKÉMON", "SUMMARY", NULL, PC_UI_CATEGORY_SUMMARY,
-                                          "Q/W: Page   Up/Down: Pokémon   V: Front/back");
+                                          "{L}/{R}: Page   Up/Down: Pokémon   V: Front/back");
     enum { TAB_HEIGHT = 36 };
     static const char *const tabs[] = { "INFO", "MOVES", "RIBBONS" };
     const bool on[] = { state->page == PSTATUS_PAGE_INFO,
