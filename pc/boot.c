@@ -128,6 +128,10 @@ static u32 fieldCaptureGrace;
 static bool fieldCaptureWasActive;
 static u16 pendingBackKeys;
 
+// Test aid: a touch held on the lower screen by the event script's d and u lines
+static bool testTouch;
+static unsigned testTouchX, testTouchY;
+
 bool PcBoot_Start(const char *root, PcBootEntry entry) {
     ticks = 0;
     pendingBackKeys = 0;
@@ -374,6 +378,12 @@ static void TestEvents(void) {
             event.type = SDL_EVENT_MOUSE_WHEEL;
             event.wheel.y = (float)SDL_atof(text);
             SDL_PushEvent(&event);
+        } else if (kind == 'd') {
+            // A touch held on the lower screen, in its own pixels, until a 'u'
+            SDL_sscanf(text, "%u %u", &testTouchX, &testTouchY);
+            testTouch = true;
+        } else if (kind == 'u') {
+            testTouch = false;
         } else if (kind == 'm') {
             event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
             event.button.button = SDL_BUTTON_LEFT;
@@ -623,7 +633,7 @@ void PcBoot_Update(void) {
     // any window from 4:3 to 21:9
     PcGx.projection_scale_x = (4.0f / 3) / PcUiSpace_SceneAspect(PcUiSpace_Get()) * PcGx.projection_scale_y;
     bool mouseDown = !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
-                     (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0;
+                     ((SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0 || testTouch);
     touchPressed = mouseDown && !mouseHeld;
     mouseHeld = mouseDown;
     tapped = false;
@@ -806,20 +816,7 @@ static void DrawScene(void) {
     } else if (PcBoxUi_IsActive()) {
         // The box's wallpaper, then its frames and windows, join the port's own pass, each at a depth of its own,
         // so that the port's panels can lie between them. Its fixed frame (BG2) is the port's to draw.
-        u32 first = PcGx.vertex_count;
-        PcGx_DrawBackgroundLayers(0, scene, 256, 192, 1u << 3);
-        for (u32 i = first; i < PcGx.vertex_count; i++) {
-            PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
-            PcGx.vertices[i].clip[2] = -0.30f;
-            PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
-        }
-        first = PcGx.vertex_count;
-        PcGx_DrawBackgroundLayers(0, scene, 256, 192, (1u << 0) | (1u << 1));
-        for (u32 i = first; i < PcGx.vertex_count; i++) {
-            PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
-            PcGx.vertices[i].clip[2] = -0.45f;
-            PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
-        }
+        // Nothing of the box's own screen is drawn: the port draws the box from the game's state (pc/box_ui.c)
     } else {
         PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
         // The films and the 2D sequences keep the console's shape; the port fills the sides it leaves
@@ -841,7 +838,7 @@ static void DrawScene(void) {
                                   (SDL_FRect){ seasonBanner ? 255 : 0, 0, edgeWidth, 192 }, 1u << 3);
     }
     // The starter's hand is a sprite, which the port's pointer stands in for
-    if (!battleScene && !PcOverlayUi_ShopOpen() && GCTX_ProcMgrCurrentFunctions() != &PselProcFunctions) {
+    if (!battleScene && !PcOverlayUi_ShopOpen() && GCTX_ProcMgrCurrentFunctions() != &PselProcFunctions && !PcBoxUi_IsActive()) {
         u32 first = PcGx.vertex_count;
         if (placeBanner && !seasonBanner)
             PcGx_DrawBannerObjects(0, scene);
@@ -863,14 +860,6 @@ static void DrawScene(void) {
         PcGx_DrawBackgroundsInViewport(1, menu, 256, 192);
         PcGx_DrawObjects(1, menu);
     }
-    if (calling && LocalTvtPokeSelect_IsNativeActive()) {
-        // The game exposes only the picker visibility. Keep the live rows inside the call frame.
-        u32 first = PcGx.vertex_count;
-        PcGx_DrawBackgroundsInViewport(1, PcXtransceiverUi_PartyView, 256, 192);
-        PcGx_DrawObjects(1, PcXtransceiverUi_PartyView);
-        for (u32 i = first; i < PcGx.vertex_count; i++)
-            PcGx.vertices[i].clip[2] -= 0.4f;
-    }
     if (GCTX_ProcMgrCurrentFunctions() == &TITLE_PROC_FUNCTIONS) {
         // The original lower-screen logo and prompt become an overlay on the animated title scene.
         // Its own prompt is a sprite, which the port's stands in for.
@@ -891,7 +880,7 @@ static void DrawScene(void) {
     bool menuDrawn = PcMenuUi_Draw();
     if (!partyDrawn && !menuDrawn)
         PcDexUi_Draw();
-    if (dexOpenTime && PcGx.dex_ui) {
+    if (dexOpenTime && PcDexUi_IsActive()) {
         SDL_Log("Pokédex first frame: %.1f ms, %llu game ticks", (SDL_GetTicksNS() - dexOpenTime) / 1000000.0,
                 (unsigned long long)(ticks - dexOpenTick));
         dexOpenTime = 0;
@@ -1098,6 +1087,11 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
         *y = tapY;
         return TRUE;
     }
+    if (testTouch) {
+        *x = testTouchX;
+        *y = testTouchY;
+        return TRUE;
+    }
     float mouseX, mouseY, pixelX, pixelY, canvasX, canvasY;
     SDL_GetMouseState(&mouseX, &mouseY);
     // The same way to the game's picture as every other pointer takes (video.c, ui_space.c)
@@ -1111,14 +1105,8 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
         return FALSE;
     }
     if (PcXtransceiverUi_IsActive()) {
-        // Its lower screen shows only for the party list; everything else is the overlay's own rows.
-        PcViewport lower = PcXtransceiverUi_PartyView;
-        if (!LocalTvtPokeSelect_IsNativeActive() || canvasX < lower.x || canvasX >= lower.x + lower.width ||
-            canvasY < lower.y || canvasY >= lower.y + lower.height)
-            return FALSE;
-        *x = (u32)((canvasX - lower.x) * 256 / lower.width);
-        *y = (u32)((canvasY - lower.y) * 192 / lower.height);
-        return TRUE;
+        // The port draws the call's rows and the party's itself; nothing of its lower screen takes a touch
+        return FALSE;
     }
     if (PcBoxUi_IsActive()) {
         PcViewport box = PcBoxUi_Scene;

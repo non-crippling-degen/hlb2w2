@@ -33,21 +33,8 @@ typedef struct {
     // A wide scene can also be drawn smaller and raised, to stand clear of panels along the bottom of the canvas.
     float projection_scale_y, projection_shift_y;
     bool battle_ui;
-    bool dex_ui;
-    bool party_ui;
     u32 menu_layer_count;
     PcMenuSkinLayer menu_layers[160];
-    bool party_overview;
-    bool party_overview_data;
-    u32 party_selected;
-    u32 party_marked;
-    u32 party_menu_row;
-    u32 party_occupied;
-    u32 party_sex;
-    u32 party_hp_rows;
-    u32 dex_selected_row;
-    u32 dex_tab;
-    u32 dex_filter_row;
     PcViewport scene_viewport;
     u8 textures[PC_GX_TEX_BYTES], palettes[PC_GX_PLTT_BYTES];
     u16 clear_color[256 * 256], clear_depth[256 * 256];

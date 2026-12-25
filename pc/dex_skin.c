@@ -16,84 +16,26 @@ static SDL_GPUSampler *skinSampler;
 
 enum { DEX_SKIN_WIDTH = 1280, DEX_SKIN_HEIGHT = 720 };
 enum {
-    SKIN_HEADER,
-    SKIN_CENTER,
-    SKIN_INFORMATION,
-    SKIN_DESCRIPTION,
-    SKIN_STATS,
-    SKIN_FOOTER,
-    SKIN_ROW,
-    SKIN_SELECTION,
-    SKIN_TABS,
-    SKIN_TOP_JUNCTION,
-    SKIN_HEADER_CORNER,
-    SKIN_FILTER_ROW,
-    SKIN_FORM_CONTROLS,
-    SKIN_PARTY_HEADER,
-    SKIN_PARTY_ROW,
-    SKIN_PARTY_HEADING,
-    SKIN_PARTY_GENDER,
-    SKIN_PARTY_HP,
-    SKIN_PARTY_STATS,
-    SKIN_PARTY_MOVES,
-    SKIN_PROFILE,
-    SKIN_MENU_BASE,
+    SKIN_MENU_BASE = 0,
     SKIN_COUNT = SKIN_MENU_BASE + PC_MENU_SKIN_COUNT
 };
 
 static const char *const skinNames[SKIN_COUNT] = {
-    "dex/header",
-    "dex/center",
-    "dex/information-card",
-    "dex/description-card",
-    "dex/stats",
-    "dex/footer",
-    "dex/row",
-    "dex/selection",
-    "dex/tabs",
-    "dex/top-junction",
-    "dex/header-corner",
-    "dex/filter-row",
-    "dex/form-controls",
-    "party/header",
-    "party/row",
-    "party/heading",
-    "party/gender",
-    "party/hp",
-    "party/stats",
-    "party/moves",
-    "menu/profile",
-    "party/header",
     "menu/footer",
-    "menu/bag",
-    "menu/summary",
-    "menu/mail",
-    "menu/trainer",
-    "menu/signature-pad",
-    "menu/save",
     "menu/tab",
     "menu/row",
     "menu/light-row",
     "menu/button",
-    "menu/marking",
-    "menu/trainer-badge",
-    "menu/greeting-row",
-    "menu/save-progress",
-    "battle/panel",
     "battle/enemy-hp",
     "battle/player-hp",
     "battle/move",
     "battle/action",
     "battle/icons",
-    "battle/cursor",
     "battle/notice",
     "battle/keys",
-    "menu/settings",
-    "menu/settings-selection",
     "menu/field-icon",
     "menu/cgear",
     "menu/call-header",
-    "menu/call-party",
     "menu/field-shade",
     "menu/field-command",
     "menu/field-heading",
@@ -359,66 +301,6 @@ static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, c
     SDL_EndGPURenderPass(pass);
 }
 
-static void Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 piece, float x,
-                 float y, float width, float height, bool clear) {
-    BlitRegion(commands, target, space, piece, 0, 0, skin[piece].width, skin[piece].height, x, y, width, height,
-               clear);
-}
-
-void PcDexSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 selectedRow,
-                    Uint32 tab, Uint32 filterRow) {
-    Blit(commands, target, space, SKIN_HEADER, 0, 0, 1280, 81, true);
-    Blit(commands, target, space, SKIN_CENTER, 375, 81, 421, 565, false);
-    Blit(commands, target, space, SKIN_INFORMATION, 796, 144, 484, 280, false);
-    Blit(commands, target, space, SKIN_DESCRIPTION, 796, 424, 484, 222, false);
-    if (tab == 0 && filterRow >= 7)
-        Blit(commands, target, space, SKIN_STATS, 855, 354, 400, 54, false);
-    if (tab == 2 && filterRow >= 7)
-        Blit(commands, target, space, SKIN_FORM_CONTROLS, 850, 295, 398, 114, false);
-    if (filterRow < 7) {
-        static const float rows[] = { 258, 300, 342, 384, 453, 495, 537 };
-        BlitRegion(commands, target, space, SKIN_FILTER_ROW, 0, filterRow < 4 ? 0 : 64, 800, 64, 848,
-                   rows[filterRow] - 3, 400, 32, false);
-    }
-    for (Uint32 row = 0; row < 9; row++)
-        Blit(commands, target, space, SKIN_ROW, 0, 90 + row * 61, 375, 61, false);
-    if (selectedRow < 9)
-        Blit(commands, target, space, SKIN_SELECTION, 0, 90 + selectedRow * 61, 375, 61, false);
-    Blit(commands, target, space, SKIN_TOP_JUNCTION, 356, 81, 44, 18, false);
-    Blit(commands, target, space, SKIN_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, false);
-    BlitRegion(commands, target, space, SKIN_TABS, 0, (tab < 3 ? tab : 0) * 86, 972, 86, 794, 101, 486, 43, false);
-    Blit(commands, target, space, SKIN_HEADER_CORNER, 1256, 81, 24, 24, false);
-}
-
-void PcPartySkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 selected,
-                      Uint32 marked, Uint32 menuRow, Uint32 occupied, Uint32 sex, Uint32 hpRows, bool overview,
-                      bool overviewData) {
-    Blit(commands, target, space, SKIN_PARTY_HEADER, 0, 0, 1280, 81, true);
-    Blit(commands, target, space, SKIN_CENTER, 375, 81, 421, 565, false);
-    Blit(commands, target, space, SKIN_INFORMATION, 796, 144, 484, 280, false);
-    Blit(commands, target, space, SKIN_DESCRIPTION, 796, 424, 484, 222, false);
-    if (overviewData) {
-        Blit(commands, target, space, SKIN_PARTY_STATS, 850, 252, 398, 150, false);
-        Blit(commands, target, space, SKIN_PARTY_MOVES, 850, 474, 398, 136, false);
-    }
-    for (Uint32 row = 0; row < 6; row++) {
-        Uint32 state = !(occupied & (1u << row)) ? 3 : row == selected ? 1 : row == marked ? 2 : 0;
-        BlitRegion(commands, target, space, SKIN_PARTY_ROW, 0, state * 178, 750, 178, 0, 90 + row * 89, 375, 89,
-                   false);
-        if (hpRows & (1u << row))
-            Blit(commands, target, space, SKIN_PARTY_HP, 122, 133 + row * 89, 220, 11, false);
-    }
-    if (menuRow < 5)
-        BlitRegion(commands, target, space, SKIN_FILTER_ROW, 0, 64, 800, 64, 848, 447 + menuRow * 34, 400, 32,
-                   false);
-    Blit(commands, target, space, SKIN_TOP_JUNCTION, 356, 81, 44, 18, false);
-    Blit(commands, target, space, SKIN_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, false);
-    BlitRegion(commands, target, space, SKIN_PARTY_HEADING, 0, overview ? 86 : 0, 972, 86, 794, 101, 486, 43, false);
-    if (sex < 2)
-        BlitRegion(commands, target, space, SKIN_PARTY_GENDER, sex * 64, 0, 64, 64, 1208, 254, 32, 32, false);
-    Blit(commands, target, space, SKIN_HEADER_CORNER, 1256, 81, 24, 24, false);
-}
-
 void PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float height, Uint32 state) {
     if ((unsigned)asset >= PC_MENU_SKIN_COUNT || width <= 0 || height <= 0 ||
         PcGx.menu_layer_count >= SDL_arraysize(PcGx.menu_layers))
@@ -433,11 +315,7 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, con
         const u32 layerState = layer->state & PC_MENU_SKIN_STATE;
         u32 piece = SKIN_MENU_BASE + layer->asset;
         blitAnchor = (PcUiAnchor)layer->anchor;
-        bool clear = i == 0 && !PcGx.battle_ui && !PcGx.party_ui && !PcGx.dex_ui;
-        if (layer->asset == PC_MENU_SUMMARY || layer->asset == PC_MENU_TRAINER || layer->asset == PC_MENU_SAVE) {
-            Blit(commands, target, space, SKIN_PROFILE, layer->x, layer->y, layer->width, layer->height, clear);
-            clear = false;
-        }
+        bool clear = i == 0 && !PcGx.battle_ui;
         if (layer->asset == PC_BATTLE_KEY) {
             u32 size = skin[piece].height;
             if (layerState == 0) {

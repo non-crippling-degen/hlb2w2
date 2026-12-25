@@ -405,7 +405,6 @@ bool PcPartyView_Draw(const PcPartyView *view) {
     PcGx.composite_scene = false;
     PcGx.battle_ui = false;
     // The screen is drawn here, to the standard's panel; the party's own picture pass is not used
-    PcGx.party_ui = false;
     bool hasSelection = view->selected < PARTY_SIZE && view->members[view->selected].pkm;
     if (!PcUi_Begin()) {
         PcGx.failed = true;

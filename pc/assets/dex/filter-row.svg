@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="400" height="64" viewBox="0 0 400 64">
-<defs>
- <linearGradient id="hot" x2="0" y2="1"><stop stop-color="#386630"/><stop offset="1" stop-color="#234226"/></linearGradient>
-</defs>
- <path fill="url(#hot)" stroke="#c7f961" stroke-width="1.5" d="M1 1H399V31H1Z"/>
- <g transform="translate(0 32)"><path fill="url(#hot)" stroke="#c7f961" stroke-width="1.5" d="M1 1H399V31H1Z"/></g>
-</svg>

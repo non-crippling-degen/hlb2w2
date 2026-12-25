@@ -32,6 +32,19 @@ BOOL Box2Main_GetNativeInfo(Font **font, Box2NativeInfo *out) {
     return TRUE;
 }
 
+BOOL Box2Main_GetNativeActor(u32 id, Box2NativeActor *out) {
+    if (sNativeSys == NULL || sNativeSys->app == NULL) {
+        return FALSE;
+    }
+    return Box2Obj_GetNative(sNativeSys->app, id, out);
+}
+
+void Box2Main_GetNativeCursor(u32 *pos, u32 *getTray, u32 *trayScroll) {
+    *pos = sNativeSys != NULL ? sNativeSys->pos : 0;
+    *getTray = sNativeSys != NULL ? sNativeSys->getTray : 0xff;
+    *trayScroll = sNativeSys != NULL ? sNativeSys->trayScroll : 0;
+}
+
 BOOL Box2Main_GetNativeState(Box2NativeState *out) {
     Box2SysWork *syswk = sNativeSys;
 

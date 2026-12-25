@@ -1,3 +1,5 @@
+#include "field/talkmsgwin.h"
+#include "gfl/bmp.h"
 #include "ui_space.h"
 #include "overlay_ui.h"
 #include "app/psel.h"
@@ -49,6 +51,8 @@ static PcUiRect choiceRow;
 static bool choiceShown;
 // Its rows: the one the cursor is on, how many show and how far apart, for clicks on the others
 static int choiceCursor, choiceCount;
+// Where the speech window's top is while one shows (the frame's bottom otherwise): the choices stand over it
+static float speechTop;
 static float choiceStride;
 // The shop's menu, read once a tick
 static ShopNativeState shop;
@@ -709,6 +713,116 @@ static void DrawCGear(void) {
                              (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
 }
 
+// Overworld speech (pc/UI_DESIGN.md, section 14). The words are the game's own: it goes on printing them into its
+// window's bitmap, a letter at a time, scrolling and clearing as it always did, and that bitmap is what stands in the
+// port's window, at the size of the dialogue role. The window is the port's: x = 112, 1056 wide, 24 above the bottom,
+// at least 120 high, padding 24 across and 16 down, a border of 3 and an inner edge of 2, corners cut by 12, and a
+// pointer on its upper edge under whoever speaks.
+enum { SPEECH_LEFT = 112, SPEECH_WIDTH = 1056, SPEECH_BOTTOM_GAP = 24, SPEECH_MIN_HEIGHT = 120, SPEECH_PAD_X = 24, SPEECH_PAD_Y = 16 };
+static u16 SpeechColor(u32 index) {
+    // The game's letters are 1 with a shadow of 2; its red and blue pairs follow. 0 and 15 are the window's ground.
+    static const u32 colors[16] = { 0, PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW, PC_UI_DANGER, PC_UI_SPEECH_SHADOW, PC_UI_ACCENT_SECONDARY,
+                                    PC_UI_SPEECH_SHADOW, PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW, PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW,
+                                    PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW, PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW, 0 };
+    u32 color = colors[index & 15];
+    if (!color)
+        return 0;
+    return (u16)(0x8000 | ((color >> 19) & 31) | (((color >> 11) & 31) << 5) | (((color >> 3) & 31) << 10));
+}
+static bool SpeechShown(void) {
+    TalkMsgWinNativeState state;
+    if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS)
+        return false;
+    for (u32 i = 0; i < 32; i++)
+        if (TalkMsgWin_GetNativeState(i, &state))
+            return true;
+    return false;
+}
+static void DrawSpeech(void) {
+    const float scale = PcUi_Style(PC_UI_TEXT_DIALOGUE)->scale;
+    float bottom = PC_UI_HEIGHT - SPEECH_BOTTOM_GAP;
+    u32 shown = 0;
+    u16 *picture = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
+    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM);
+    speechTop = PC_UI_HEIGHT;
+    for (u32 i = 0; i < 32 && shown < 3; i++) {
+        TalkMsgWinNativeState state;
+        if (!TalkMsgWin_GetNativeState(i, &state) || !state.bitmap)
+            continue;
+        u32 width = SDL_min((u32)GFL_BitmapGetWidth(state.bitmap), 256u), height = SDL_min((u32)GFL_BitmapGetHeight(state.bitmap), 80u);
+        const u8 *pixels = GFL_BitmapGetPixelData(state.bitmap);
+        u32 tilesX = GFL_BitmapGetWidth(state.bitmap) / 8, top = shown * 84;
+        for (u32 y = 0; y < height; y++)
+            for (u32 x = 0; x < width; x++) {
+                u8 byte = pixels[((y / 8) * tilesX + x / 8) * 32 + (y & 7) * 4 + (x & 7) / 2];
+                picture[(top + y) * 256 + x] = SpeechColor(x & 1 ? byte >> 4 : byte & 15);
+            }
+        const float textHeight = height * scale;
+        const PcUiRect window = { SPEECH_LEFT, 0, SPEECH_WIDTH, SDL_max((float)SPEECH_MIN_HEIGHT, SDL_ceilf(textHeight) + 2 * SPEECH_PAD_Y) };
+        const float y = bottom - window.height;
+        PcUi_CutPanel(window.x, y, window.width, window.height, 12, PC_UI_SPEECH_EDGE, 1, PC_UI_SPEECH_BORDER, 3, -0.44f);
+        PcUi_CutPanel(window.x + 3, y + 3, window.width - 6, window.height - 6, 10, PC_UI_SPEECH_PAPER, 1, PC_UI_SPEECH_EDGE, 2, -0.45f);
+        // The pointer: under the speaker, kept inside the window's straight edge; the field's 4:3 picture is the
+        // middle 960 of the frame
+        if (state.hasTarget) {
+            float tip = SDL_clamp(160 + state.targetX * 3.75f, window.x + 40, window.x + window.width - 40);
+            for (int step = 0; step < 6; step++) {
+                PcUi_Fill(tip - 15 + step * 2.5f, y - (step + 1) * 3 + 3, 30 - step * 5, 3, -0.46f, PC_UI_SPEECH_BORDER, 1);
+                if (step < 5)
+                    PcUi_Fill(tip - 11 + step * 2.5f, y - step * 3 + 3, 22 - step * 5, 3, -0.47f, PC_UI_SPEECH_PAPER, 1);
+            }
+        }
+        if (state.opening >= 8)
+            PcUi_Quad(window.x + SPEECH_PAD_X, y + (window.height - textHeight) / 2, width * scale, textHeight, -0.48f, 1, 1, 1,
+                      PcUi_PictureTexture(), 0, top, width, height);
+        // A click on the window is the confirming key, as a tap on it was
+        PcUi_Control(PcUi_CutShape((PcUiRect){ window.x, y, window.width, window.height }, 12), (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        speechTop = y;
+        bottom = y - PC_UI_SPACE_SM;
+        shown++;
+    }
+    PcUiSpace_Anchor(before);
+}
+
+// The choices (section 14): 240 to 400 wide by their longest answer, rows of 48, padding 16 across and 8 down, at
+// the speech window's right end and 16 over it (16 from the frame's bottom where there is none). The row in hand is
+// pale, with dark words, a leading mark and a clear border.
+static void DrawChoices(void) {
+    const u16 *labels[16];
+    BOOL isLabel[16];
+    Font *font = NULL;
+    int count = SDL_min(choiceCount, 16);
+    float longest = 0;
+    for (int i = 0; i < count; i++) {
+        labels[i] = BmpMenuList_GetNativeOption(i, &isLabel[i], &font);
+        if (labels[i] && font)
+            longest = SDL_max(longest, PcUi_RoleTextWidth(font, labels[i], PC_UI_TEXT_BODY));
+    }
+    if (!font || !count)
+        return;
+    BmpMenuList_HideNative();
+    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM);
+    const float width = SDL_clamp(longest + 2 * PC_UI_SPACE_LG + 20, 240.0f, 400.0f), height = count * 48.0f + 2 * PC_UI_SPACE_SM;
+    const float x = SPEECH_LEFT + SPEECH_WIDTH - width, bottom = SDL_min(speechTop, (float)PC_UI_HEIGHT) - PC_UI_SPACE_LG;
+    const float y = bottom - height;
+    PcUi_CutPanel(x, y, width, height, 12, PC_UI_SPEECH_EDGE, 1, PC_UI_SPEECH_BORDER, 3, -0.44f);
+    PcUi_CutPanel(x + 3, y + 3, width - 6, height - 6, 10, PC_UI_SPEECH_PAPER, 1, PC_UI_SPEECH_EDGE, 2, -0.45f);
+    for (int i = 0; i < count; i++) {
+        const PcUiRect row = { x + 6, y + PC_UI_SPACE_SM + i * 48.0f, width - 12, 48 };
+        bool selected = i == choiceCursor;
+        if (selected) {
+            PcUi_CutPanel(row.x, row.y + 2, row.width, row.height - 4, 6, PC_UI_ACCENT_PALE, 1, PC_UI_ACCENT_DEEP, 2, -0.46f);
+            PcUi_Fill(row.x + 6, row.y + 12, 5, row.height - 24, -0.47f, PC_UI_ACCENT_DEEP, 1);
+        }
+        if (labels[i])
+            PcUi_BoxText(font, labels[i], (PcUiRect){ row.x + 10, row.y, row.width - 10, row.height }, PC_UI_SPACE_LG - 6,
+                         isLabel[i] ? PC_UI_SPEECH_EDGE : PC_UI_SPEECH_INK, PC_UI_TEXT_BODY);
+        if (!isLabel[i])
+            PcUi_Control(PcUi_CutShape(row, 6), (PcUiAction){ PC_UI_ACTION_ROW, i });
+    }
+    PcUiSpace_Anchor(before);
+}
+
 bool PcOverlayUi_Draw(void) {
     if (cgearOpen && !PcOverlayUi_CGearRunning())
         cgearOpen = false;
@@ -724,10 +838,16 @@ bool PcOverlayUi_Draw(void) {
     }
     shopOpen = ScrcmdShop_GetNativeState(&shop);
     Overlay overlay = Current();
-    if (overlay == LAYER_NONE || !PcUi_Begin())
+    bool speech = (overlay == LAYER_NONE || overlay == LAYER_BAR || overlay == LAYER_CHOICE) && SpeechShown();
+    if ((overlay == LAYER_NONE && !speech) || !PcUi_Begin())
         return false;
     PcGx.battle_ui = true; // drawn over the scene, which stays
     PcUi_BeginControls(&pendingRow, overlay);
+    speechTop = PC_UI_HEIGHT;
+    if (speech)
+        DrawSpeech();
+    if (overlay == LAYER_NONE)
+        return false;
     if (overlay == LAYER_FIELD_MENU)
         DrawFieldMenu();
     else if (overlay == LAYER_STARTER)
@@ -741,18 +861,7 @@ bool PcOverlayUi_Draw(void) {
         // The bar is only a strip of the field's own frame, which goes on being drawn as it was
         return false;
     } else {
-        // The chosen row: a pale wash over it, which leaves its text dark, inside a strong line
-        PcUiRect r = { choiceRow.x - 6, choiceRow.y - 4, choiceRow.width + 12, choiceRow.height + 10 };
-        // Every row that shows takes a click, each where the game drew it
-        for (int i = 0; i < choiceCount; i++)
-            PcUi_Control((PcUiShape){ .rect = { r.x, r.y + (i - choiceCursor) * choiceStride, r.width,
-                                                SDL_max(choiceStride, r.height) } },
-                         (PcUiAction){ PC_UI_ACTION_ROW, i });
-        PcUi_Solid(r.x, r.y, r.width, r.height, PC_UI_ACCENT, 0.28f);
-        PcUi_Solid(r.x, r.y, r.width, 4, PC_UI_ACCENT, 1);
-        PcUi_Solid(r.x, r.y + r.height - 4, r.width, 4, PC_UI_ACCENT, 1);
-        PcUi_Solid(r.x, r.y, 4, r.height, PC_UI_ACCENT, 1);
-        PcUi_Solid(r.x + r.width - 4, r.y, 4, r.height, PC_UI_ACCENT, 1);
+        DrawChoices();
     }
     return true;
 }

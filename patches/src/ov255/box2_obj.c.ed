@@ -1,8 +1,49 @@
+1458a
+#ifdef POKEBW2_PC
+    if (id >= BOX2_ACTOR_TRAY_ICON && id < BOX2_ACTOR_TRAY_ICON + 6) {
+        sNativeTray[id - BOX2_ACTOR_TRAY_ICON] = (u8)tray;
+    }
+#endif
+.
 976a
 #ifdef POKEBW2_PC
     // The port draws the Pokémon itself, beside the box
     Box2Obj_SetVisible(syswk->app, id, FALSE);
 #endif
+.
+494a
+#ifdef POKEBW2_PC
+    if (id >= BOX2_ACTOR_POKEICON && id < BOX2_ACTOR_POKEICON + 66) {
+        MI_CpuCopy8(chr, sNativeIconChar[id - BOX2_ACTOR_POKEICON], 0x200);
+        sNativeIconPal[id - BOX2_ACTOR_POKEICON] = (u8)palette;
+    }
+#endif
+.
+493a
+#ifdef POKEBW2_PC
+// What the game last gave each Pokémon icon and each of the box list's small pictures, for the host to draw
+static u8 sNativeIconChar[66][0x200];
+static u8 sNativeIconPal[66];
+static u8 sNativeTray[6];
+
+BOOL Box2Obj_GetNative(Box2AppWork *app, u32 id, Box2NativeActor *out) {
+    ClActorPos pos;
+
+    if (id >= BOX2_ACTOR_MAX || app->actors[id] == NULL || !ClActor_IsVisible(app->actors[id])) {
+        return FALSE;
+    }
+    ClActor_GetSurfacePos(app->actors[id], &pos, 0);
+    out->x = pos.x;
+    out->y = pos.y;
+    out->sequence = ClActor_GetSequence(app->actors[id]);
+    out->palette = id >= BOX2_ACTOR_POKEICON && id < BOX2_ACTOR_POKEICON + 66 ? sNativeIconPal[id - BOX2_ACTOR_POKEICON]
+                                                                                 : ClActor_GetPalette(app->actors[id]);
+    out->tray = id >= BOX2_ACTOR_TRAY_ICON && id < BOX2_ACTOR_TRAY_ICON + 6 ? sNativeTray[id - BOX2_ACTOR_TRAY_ICON] : 0;
+    out->chars = id >= BOX2_ACTOR_POKEICON && id < BOX2_ACTOR_POKEICON + 66 ? sNativeIconChar[id - BOX2_ACTOR_POKEICON] : NULL;
+    return TRUE;
+}
+#endif
+
 .
 w
 q

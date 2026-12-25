@@ -37,6 +37,21 @@ void LocalTvtMenu_SetNativeSelected(int index) {
 BOOL LocalTvtPokeSelect_IsNativeActive(void) {
     return sNativePokeSelect != NULL;
 }
+
+BOOL LocalTvtPokeSelect_GetNativeState(PokeParty **party, int *cursor) {
+    if (sNativePokeSelect == NULL) {
+        return FALSE;
+    }
+    *party = sNativePokeSelect->setup.party;
+    *cursor = sNativePokeSelect->cursor;
+    return TRUE;
+}
+
+void LocalTvtPokeSelect_SetNativeCursor(int index) {
+    if (sNativePokeSelect != NULL && index >= 0 && index < PokeParty_GetPkmCount(sNativePokeSelect->setup.party)) {
+        sNativePokeSelect->cursor = index;
+    }
+}
 #endif
 
 .

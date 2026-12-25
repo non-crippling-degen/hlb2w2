@@ -5,6 +5,7 @@ include/app/local_tvt/local_tvt_util.h
 include/app/name_entry.h
 include/app/psel.h
 include/app/start_menu.h
+include/app/unova_link.h
 include/battle/btlv_effect.h
 include/battle/btlv_field.h
 include/battle/btlv_input.h
@@ -12,6 +13,7 @@ include/battle/btlv_mcss.h
 include/field/field_menu.h
 include/field/field_weather.h
 include/field/scrcmd_shop.h
+include/field/talkmsgwin.h
 include/save/adventure.h
 include/save/box.h
 include/save/high_link.h
@@ -57,6 +59,7 @@ src/ov307/egg_demo_view.c
 src/ov316/psel.c
 src/ov323/pkwd_selectscreen.c
 src/ov332/cygnus_flow.c
+src/ov332/key_system_util.c
 src/system/bmp_menulist.c
 src/system/bmp_winframe.c
 src/system/game_event.c

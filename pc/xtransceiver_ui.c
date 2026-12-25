@@ -1,3 +1,6 @@
+#include "ui_assets.h"
+#include "pml/poke_party.h"
+#include "constants/pokemon.h"
 #include "xtransceiver_ui.h"
 #include "app/local_tvt/local_tvt_callselect.h"
 #include "app/local_tvt/local_tvt_util.h"
@@ -12,16 +15,17 @@
 
 enum { ROWS_X = 958, ROWS_Y = 174, ROW_WIDTH = 312, ROW_HEIGHT = 52, ROW_STEP = 58 };
 // The same viewport drives the live party image, touch mapping and surrounding frame.
-const PcViewport PcXtransceiverUi_PartyView = { 231, 36, 144, 108 };
 static Uint16 pendingKeys;
 static int pendingRow = -1;
+// The font of the rows last drawn, which the party's rows are drawn in too (the picker keeps none of its own)
+static Font *lastFont;
 
 bool PcXtransceiverUi_IsActive(void) {
     return GCTX_ProcMgrCurrentFunctions() == &XTRANSCEIVER_PROC_FUNCTIONS;
 }
 
 Uint16 PcXtransceiverUi_FilterKeys(Uint16 keys) {
-    if (!PcXtransceiverUi_IsActive() || LocalTvtPokeSelect_IsNativeActive()) {
+    if (!PcXtransceiverUi_IsActive()) {
         pendingKeys = 0;
         pendingRow = -1;
         return keys;
@@ -33,7 +37,9 @@ Uint16 PcXtransceiverUi_FilterKeys(Uint16 keys) {
     if (pendingRow >= 0) {
         LocalTvtMenuNativeState menu;
         LocalTvtCallSelectNativeState list;
-        if (LocalTvtMenu_GetNativeState(&menu))
+        if (LocalTvtPokeSelect_IsNativeActive())
+            LocalTvtPokeSelect_SetNativeCursor(pendingRow);
+        else if (LocalTvtMenu_GetNativeState(&menu))
             LocalTvtMenu_SetNativeSelected(pendingRow);
         else if (LocalTvtCallSelect_GetNativeState(&list))
             LocalTvtCallSelect_SetNativeCursor(pendingRow);
@@ -47,9 +53,7 @@ bool PcXtransceiverUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (!PcXtransceiverUi_IsActive() || event->type != SDL_EVENT_MOUSE_BUTTON_DOWN ||
         event->button.button != SDL_BUTTON_LEFT)
         return false;
-    if (LocalTvtPokeSelect_IsNativeActive())
-        return false;
-    PcUiAction action = PcUi_PointerAction(video, event, &pendingRow, 0);
+    PcUiAction action = PcUi_PointerAction(video, event, &pendingRow, LocalTvtPokeSelect_IsNativeActive() ? 1 : 0);
     if (action.kind == PC_UI_ACTION_ROW)
         pendingRow = action.value;
     else if (action.kind == PC_UI_ACTION_KEY)
@@ -70,13 +74,41 @@ static void TextRow(Font *font, const u16 *text, u32 row, bool selected, u32 col
 bool PcXtransceiverUi_Draw(void) {
     if (!PcXtransceiverUi_IsActive())
         return false;
-    if (LocalTvtPokeSelect_IsNativeActive()) {
-        PcViewport v = PcXtransceiverUi_PartyView;
+    PokeParty *party;
+    int partyCursor;
+    if (LocalTvtPokeSelect_GetNativeState(&party, &partyCursor)) {
+        // The Pokémon to show on the call: a row each, in the place of the topics, drawn from the party itself
+        if (!lastFont || !PcUi_Begin())
+            return false;
         PcGx.battle_ui = true;
         PcUi_BeginControls(&pendingRow, 1);
-        PcMenuSkin_Add(PC_MENU_CALL_PARTY, v.x * PC_UI_WIDTH / PC_CANVAS_WIDTH - 12,
-                       v.y * PC_UI_HEIGHT / PC_CANVAS_HEIGHT - 12, v.width * PC_UI_WIDTH / PC_CANVAS_WIDTH + 24,
-                       v.height * PC_UI_HEIGHT / PC_CANVAS_HEIGHT + 24, 0);
+        PcMenuSkin_Add(PC_MENU_CALL_HEADER, ROWS_X, ROWS_Y - 64, ROW_WIDTH, 56, 0);
+        PcUi_RoleLabel(lastFont, "Xtransceiver", ROWS_X + 49, ROWS_Y - 47, ROWS_X + 175, ROWS_Y - 10, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
+        PcUi_RoleLabel(lastFont, "POKÉMON", ROWS_X + 205, ROWS_Y - 47, ROWS_X + 301, ROWS_Y - 10, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+        u32 count = SDL_min((u32)PokeParty_GetPkmCount(party), 6u);
+        for (u32 i = 0; i < count; i++) {
+            PartyPkm *pkm = PokeParty_GetPkm(party, i);
+            bool egg = PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL) != 0;
+            PcUiRect rect = Row(i);
+            u16 name[32];
+            char level[16];
+            PcUi_SkinControl(PC_MENU_BUTTON, rect, partyCursor == (int)i, (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
+            PcUi_PokemonIcon(pkm, i, rect.x + 8, rect.y - 8, 64);
+            if (egg)
+                PcUi_RoleLabel(lastFont, "Egg", rect.x + 80, rect.y + 13, rect.x + rect.width - 12, rect.y + rect.height, PC_UI_MUTED,
+                               PC_UI_TEXT_BODY);
+            else {
+                PokeParty_GetParam(pkm, PKM_PARAM_NICKNAME_RAW, name);
+                PcUi_RoleText(lastFont, name, rect.x + 80, rect.y + 13, rect.x + rect.width - 84, rect.y + rect.height, PC_UI_WHITE,
+                              PC_UI_TEXT_BODY);
+                SDL_snprintf(level, sizeof(level), "Lv.%u", (unsigned)PokeParty_GetParam(pkm, PKM_PARAM_LEVEL, NULL));
+                PcUi_RightLabel(lastFont, level, rect.x + rect.width - 84, rect.y + 15, rect.x + rect.width - 14, rect.y + rect.height,
+                                PC_UI_MUTED, PC_UI_TEXT_LABEL);
+            }
+        }
+        PcUiRect back = Row(count);
+        PcUi_SkinControl(PC_MENU_BUTTON, back, false, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
+        PcUi_BoxLabel(lastFont, "Back", back, 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
         return true;
     }
     LocalTvtCallSelectNativeState list;
@@ -88,6 +120,7 @@ bool PcXtransceiverUi_Draw(void) {
     PcGx.battle_ui = true; // the rows go over the call, which stays on screen
     PcUi_BeginControls(&pendingRow, 0);
     Font *font = hasMenu ? menu.font : list.font;
+    lastFont = font;
     PcMenuSkin_Add(PC_MENU_CALL_HEADER, ROWS_X, ROWS_Y - 64, ROW_WIDTH, 56, 0);
     PcUi_RoleLabel(font, "Xtransceiver", ROWS_X + 49, ROWS_Y - 47, ROWS_X + 175, ROWS_Y - 10, PC_UI_WHITE,
                    PC_UI_TEXT_BUTTON);

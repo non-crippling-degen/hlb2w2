@@ -121,17 +121,6 @@ float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float 
     return left;
 }
 
-void PcUiFrame_Header(Font *font, const char *title, const char *section) {
-    PcUiRect rect = PcUi_HeaderTitleBounds;
-    PcUi_RoleLabel(font, title, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, PC_UI_DEFAULT_COLOR,
-                   PC_UI_TEXT_SCREEN_TITLE);
-    if (section) {
-        rect = PcUi_HeaderSectionBounds;
-        PcUi_RoleCenteredLabel(font, section, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height,
-                               PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
-    }
-}
-
 void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool browse, bool enabled) {
     // The keys stand at the left, as on every screen; what the screen says about itself is at the right
     float x = PC_UI_FOOTER_HINT_LEFT;
@@ -148,13 +137,6 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
                     PC_UI_TEXT_KEY_HINT);
 }
 
-void PcUiFrame_Draw(Font *font, PcMenuSkinAsset body, const char *title, const char *section, const char *hint) {
-    PcMenuSkin_Add(PC_MENU_HEADER, 0, 0, PC_UI_WIDTH, PC_UI_HEADER_HEIGHT, 0);
-    PcMenuSkin_Add(body, 0, PC_UI_HEADER_HEIGHT, PC_UI_WIDTH, PC_UI_BODY_HEIGHT, 0);
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
-    PcUiFrame_Header(font, title, section);
-    PcUiFrame_Footer(font, hint, "Select", false, true);
-}
 
 PcUiMenuFrame PcUiFrame_MenuLayout(void) {
     PcUiMenuFrame frame;

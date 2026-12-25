@@ -50,6 +50,55 @@ BOOL BmpMenuList_GetNativeRows(int *cursorRow, int *shown, int *stride) {
     *stride = RowY(list, 1) - RowY(list, 0);
     return TRUE;
 }
+
+const u16 *BmpMenuList_GetNativeOption(int row, BOOL *label, Font **font) {
+    BmpMenuList *list = sNativeList;
+    const ListMenuOption *option;
+
+    if (list == NULL || sNativeFrames == 0 || row < 0 || list->listTop + row >= list->header.count) {
+        return NULL;
+    }
+    option = &list->header.options[list->listTop + row];
+    if (option->text == NULL || option->text == LIST_MENU_END) {
+        return NULL;
+    }
+    *label = option->value == BMPMENULIST_LABEL;
+    *font = list->header.font;
+    return GFL_StrBufGetStringPtr(option->text);
+}
+
+void BmpMenuList_HideNative(void) {
+    BmpMenuList *list = sNativeList;
+    BmpWin *window;
+    int x, y, width, height;
+    u8 bg;
+
+    if (list == NULL || sNativeFrames == 0) {
+        return;
+    }
+    window = list->header.printWindow->window;
+    bg = BmpWin_GetBGIndex(window);
+    x = BmpWin_GetPosX(window) - 1;
+    y = BmpWin_GetPosY(window) - 1;
+    width = BmpWin_GetSizeX(window) + 2;
+    height = BmpWin_GetSizeY(window) + 2;
+    if (x < 0) {
+        width += x;
+        x = 0;
+    }
+    if (y < 0) {
+        height += y;
+        y = 0;
+    }
+    if (x + width > 32) {
+        width = 32 - x;
+    }
+    if (y + height > 24) {
+        height = 24 - y;
+    }
+    GFL_BGSysFillScrArea(bg, 0, (u8)x, (u8)y, (u8)width, (u8)height, 0);
+    GFL_BGSysLoadScr(bg);
+}
 #endif
 
 .

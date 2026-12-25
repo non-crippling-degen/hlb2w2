@@ -520,14 +520,8 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         space = PcSettings_Space(width, height);
     PcViewport fitted = space.frame, whole = space.scene;
     bool skinDrawn =
-        !PcGx.battle_ui && (PcGx.dex_ui || PcGx.party_ui || PcGx.menu_layer_count) && fitted.width && fitted.height;
+        !PcGx.battle_ui && PcGx.menu_layer_count && fitted.width && fitted.height;
     if (skinDrawn) {
-        if (PcGx.party_ui)
-            PcPartySkin_Blit(commands, renderer.color, &space, PcGx.party_selected, PcGx.party_marked,
-                             PcGx.party_menu_row, PcGx.party_occupied, PcGx.party_sex, PcGx.party_hp_rows,
-                             PcGx.party_overview, PcGx.party_overview_data);
-        else if (PcGx.dex_ui)
-            PcDexSkin_Blit(commands, renderer.color, &space, PcGx.dex_selected_row, PcGx.dex_tab, PcGx.dex_filter_row);
         if (PcGx.menu_layer_count)
             PcMenuSkin_Blit(commands, renderer.color, &space);
     }

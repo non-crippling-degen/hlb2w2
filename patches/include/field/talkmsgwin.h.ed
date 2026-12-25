@@ -1,0 +1,19 @@
+93a
+#ifdef POKEBW2_PC
+// What the host draws a talk window from: the window's own bitmap, which the game goes on printing into, where the
+// game placed it, and where on the screen its speaker stands. The host draws the window; the game no longer does.
+typedef struct {
+    GFLBitmap *bitmap;
+    u8 shape; // 0 as asked, 1 across the top, 2 across the bottom
+    u8 frameType;
+    u8 opening; // frames of the eight it opens over
+    BOOL hasTarget;
+    int targetX, targetY;
+    PrintStream *stream;
+} TalkMsgWinNativeState;
+BOOL TalkMsgWin_GetNativeState(u32 index, TalkMsgWinNativeState *out);
+#endif
+
+.
+w
+q

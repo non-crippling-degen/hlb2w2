@@ -556,8 +556,6 @@ void PcGx_Write(uptr address, u32 value) {
 void PcGx_BeginFrame(void) {
     PcGx.vertex_count = 0;
     PcGx.composite_scene = false;
-    PcGx.dex_ui = false;
-    PcGx.party_ui = false;
     PcGx.menu_layer_count = 0;
     PcGx.battle_ui = false;
 }

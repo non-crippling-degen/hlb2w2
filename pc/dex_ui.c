@@ -47,7 +47,8 @@ enum {
     DEX_RESET_FILTERS
 };
 static unsigned ControlPhase(void);
-// The standard's panel (pc/UI_DESIGN.md, section 13). The left column holds the search over two parts side by side:
+// The standard's panel (pc/UI_DESIGN.md, section 13). The search and the way into the filters stand in the header,
+// between the heading and the counters. The left column holds two parts side by side:
 // the list, and the stage where the Pokémon or the map stands. The right column holds the tabs over two panels.
 // What stands on the stage and in the right column keeps the measures it was laid out with, 53 and 130 further
 // right; the drawing origin puts it in place.
@@ -56,8 +57,9 @@ enum {
     DEX_BOTTOM = 632,
     DEX_LIST_X = 64,
     DEX_LIST_WIDTH = 304,
-    DEX_LIST_ROWS = 8,
-    DEX_ROW_HEIGHT = 52,
+    DEX_LIST_TOP = 102,
+    DEX_LIST_ROWS = 9,
+    DEX_ROW_HEIGHT = 51,
     DEX_STAGE_X = 376,
     DEX_STAGE_WIDTH = 312,
     DEX_STAGE_SHIFT = -53,
@@ -1248,7 +1250,6 @@ static void DrawScreen(void) {
     PcUi_BeginControls(sourceList, ControlPhase());
     PcGx.composite_scene = false;
     // Drawn here, to the standard's panel; the Pokédex's own picture pass is not used
-    PcGx.dex_ui = false;
     Font *font = state.font;
     char counter[48];
     SDL_snprintf(counter, sizeof(counter), "Seen %u   Caught %u", seenCount, caughtCount);
@@ -1258,9 +1259,9 @@ static void DrawScreen(void) {
                      : activeTab == PC_DEX_AREA ? "A: Location   H: Completion   Backspace: List page"
                                                 : "Tab: Page   /: Search   S: Filters",
                      filtersOpen ? "Apply" : "Cry", true, true);
-    // Over the left column: the search, and the way into the filters
-    const PcUiRect searchBox = { frame.left.x, frame.content.y, frame.left.width - 140 - PC_UI_SPACE_SM, 36 };
-    const PcUiRect filterButton = { searchBox.x + searchBox.width + PC_UI_SPACE_SM, frame.content.y, 140, 36 };
+    // In the header: the search, and the way into the filters
+    const PcUiRect searchBox = { frame.panel.x + 340, frame.panel.y + 7, 360, 34 };
+    const PcUiRect filterButton = { searchBox.x + searchBox.width + PC_UI_SPACE_SM, searchBox.y, 120, 34 };
     PcUi_Plate(PC_MENU_ROW, searchBox.x, searchBox.y, searchBox.width, searchBox.height, searching);
     PcUi_RoleLabel(font, search[0] ? search : "Search Pokémon...", searchBox.x + 16, searchBox.y + 5, searchBox.x + searchBox.width - 12,
                    searchBox.y + searchBox.height, searching || search[0] ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_LABEL);
@@ -1280,7 +1281,7 @@ static void DrawScreen(void) {
         PcUi_Control(PcUi_CutShape(searchBox, 6), (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_SEARCH });
         PcUi_Control(PcUi_CutShape(filterButton, 6), (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_FILTERS });
     }
-    const PcUiRect stage = { DEX_STAGE_X, DEX_TOP, DEX_STAGE_WIDTH, DEX_BOTTOM - DEX_TOP };
+    const PcUiRect stage = { DEX_STAGE_X, DEX_LIST_TOP, DEX_STAGE_WIDTH, DEX_BOTTOM - DEX_LIST_TOP };
     PcUiFrame_SubPanel(stage);
     PcUiFrame_SubPanel((PcUiRect){ frame.right.x, DEX_TOP, frame.right.width, DEX_UPPER_HEIGHT });
     PcUiFrame_SubPanel((PcUiRect){ frame.right.x, DEX_TOP + DEX_UPPER_HEIGHT + PC_UI_SPACE_SM, frame.right.width,
@@ -1329,21 +1330,21 @@ static void DrawScreen(void) {
     u16 name[32];
     u16 data[256];
     char number[40];
-    // The list: eight rows of 52 with gutters of 8. Picture, number, name.
-    u32 start = selected > 3 ? selected - 3 : 0;
+    // The list: nine rows of 51 with gutters of 8. Picture, number, name.
+    u32 start = selected > 4 ? selected - 4 : 0;
     if (start + DEX_LIST_ROWS > resultCount)
         start = resultCount > DEX_LIST_ROWS ? resultCount - DEX_LIST_ROWS : 0;
     listStart = start;
     for (u32 row = 0; row < DEX_LIST_ROWS && start + row < resultCount; row++) {
         u16 item = results[start + row];
-        const PcUiRect rect = { DEX_LIST_X, DEX_TOP + 5 + row * (DEX_ROW_HEIGHT + PC_UI_SPACE_SM), DEX_LIST_WIDTH, DEX_ROW_HEIGHT };
+        const PcUiRect rect = { DEX_LIST_X, DEX_LIST_TOP + 3 + row * (DEX_ROW_HEIGHT + PC_UI_SPACE_SM), DEX_LIST_WIDTH, DEX_ROW_HEIGHT };
         PcUi_Plate(PC_MENU_ROW, rect.x, rect.y, rect.width, rect.height, start + row == selected);
         if (!filtersOpen)
             PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_ROW, (int)(start + row) });
         bool seen = PokeDex_IsSeen(state.pokedex, item);
         SDL_snprintf(number, sizeof(number), "%03u", dexNumbers[item]);
         if (seen)
-            DrawListIcon(&state, item, row, rect.x + 10, rect.y + 2);
+            DrawListIcon(&state, item, row, rect.x + 10, rect.y + 1);
         PcUi_RoleLabel(font, number, rect.x + 66, rect.y + 13, rect.x + 116, rect.y + rect.height, PC_UI_MUTED, PC_UI_TEXT_LABEL);
         if (seen) {
             GFL_MsgDataLoadRawStr(g_PMLSpeciesNamesResident, item, name, SDL_arraysize(name));

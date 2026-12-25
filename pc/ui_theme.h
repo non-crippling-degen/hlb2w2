@@ -123,6 +123,14 @@ enum {
 #endif
 // The colour of links and lit edges is the version's own accent: cyan for Black 2, orange for White 2
 enum { PC_UI_CYAN = PC_UI_ACCENT, PC_UI_LINK = PC_UI_ACCENT };
+// Overworld speech (pc/UI_DESIGN.md, section 14): a light window
+enum {
+    PC_UI_SPEECH_PAPER = 0xfafafa,
+    PC_UI_SPEECH_INK = 0x454650,
+    PC_UI_SPEECH_SHADOW = 0xb4b5be,
+    PC_UI_SPEECH_BORDER = 0x101116,
+    PC_UI_SPEECH_EDGE = 0x9699a2
+};
 enum {
     PC_UI_CANVAS = 0x080a0e,
     PC_UI_PANEL = 0x101216,

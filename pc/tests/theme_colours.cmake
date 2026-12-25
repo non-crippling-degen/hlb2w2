@@ -1,6 +1,6 @@
 # The port's screens take their colours from pc/ui_theme.h, and its pictures from the tokens dex_skin.c puts in
 # (pc/UI_DESIGN.md, section 5): no screen holds a colour of its own.
-set(screens battle_ui battle_menu box_ui dex_ui menu_ui menu_apps menu_bag menu_mail menu_map menu_phrase menu_summary
+set(screens battle_ui battle_menu box_ui dex_ui menu_ui menu_apps menu_bag menu_mail menu_map menu_phrase menu_summary link_ui
     overlay_ui party_ui party_view save_ui side_fill start_ui ui_components ui_widgets ui_frame trainer_ui settings_ui
     naming_ui xtransceiver_ui bag_view talk_frame)
 foreach(screen ${screens})
@@ -11,7 +11,7 @@ foreach(screen ${screens})
     endif()
 endforeach()
 # The shared controls' pictures and the keyboard's name the theme's colours and no others
-foreach(picture menu/button menu/tab menu/naming menu/naming-key menu/footer dex/footer)
+foreach(picture menu/button menu/tab menu/naming menu/naming-key menu/footer)
     file(READ "${PC_DIR}/assets/${picture}.svg" text)
     string(REGEX MATCH "(fill|stroke|stop-color)=\"#[0-9a-fA-F]+" found "${text}")
     if(found)

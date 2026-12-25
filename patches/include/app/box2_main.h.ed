@@ -44,6 +44,20 @@ void Box2Frame_GetNative(BGWinFrame *frames, Box2NativeState *out);
 void Box2Bmp_GetNative(Box2AppWork *app, Box2NativeState *out);
 void Box2Bmp_ResetNative(void);
 BOOL Box2Main_GetNativeState(Box2NativeState *out);
+// One of the box's actors as the host draws it: where it is on the lower screen, its animation and palette, and, for
+// a Pokémon's icon, the 32 by 32 picture the game gave it (16 tiles of 4 bits a pixel) or, for a box's small picture
+// in the box list, the box it shows. FALSE when the actor is not shown.
+typedef struct {
+    s16 x, y;
+    u16 sequence;
+    u8 palette;
+    u8 tray;
+    const u8 *chars;
+} Box2NativeActor;
+BOOL Box2Obj_GetNative(Box2AppWork *app, u32 id, Box2NativeActor *out);
+BOOL Box2Main_GetNativeActor(u32 id, Box2NativeActor *out);
+// The cursor's place (a position of the box's own numbering) and the box a held Pokémon came from
+void Box2Main_GetNativeCursor(u32 *pos, u32 *getTray, u32 *trayScroll);
 #endif
 .
 264a

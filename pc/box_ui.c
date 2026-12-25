@@ -18,14 +18,18 @@
 #include "ui_draw.h"
 #include "ui_frame.h"
 #include "ui_space.h"
+#include "app/box2_obj.h"
+#include "system/poke_icon.h"
+#include "gfl/arc_util.h"
 #include "ui_theme.h"
 #include "ui_widgets.h"
 
 // The PC Box keeps the game's own tray, party and menus, which the keys drive as they did the lower screen. The port
 // frames them and draws what the upper screen showed, the Pokémon under the cursor, beside them.
 // It stands in the left column of the standard's panel (pc/UI_DESIGN.md, section 13), under the bar that names the
-// box: on the 384 by 216 canvas, which is the panel's (66.7, 146.7, 620, 466.7).
-const PcViewport PcBoxUi_Scene = { 20, 44, 186, 140 };
+// box: on the 384 by 216 canvas, which is the panel's (63.3, 150, 623.3, 466.7). Nothing of
+// the game's screen is shown there: the rectangle is where a pointer is read as a touch, and where the port draws.
+const PcViewport PcBoxUi_Scene = { 19, 45, 187, 140 };
 
 static MsgData *itemNames, *abilityNames, *natureNames, *moveNames;
 static StrBuf *boxName;
@@ -76,33 +80,134 @@ static void BoxFill(float left, float top, float right, float bottom, float dept
     PcUi_Fill(BoxX(left), BoxY(top), BoxX(right) - BoxX(left), BoxY(bottom) - BoxY(top), depth, color, alpha);
 }
 
-// The frame around the tray, in place of the console's: the port's panel everywhere but over the box's name and
-// its wallpaper, which stay the game's, with a place marked for each of the thirty Pokémon. It lies over the
-// wallpaper and under the game's own frames, windows and sprites.
+// One of the game's sprites, if it is shown and on the lower screen (the game parks some beside it)
+static bool Actor(u32 id, Box2NativeActor *actor) {
+    return Box2Main_GetNativeActor(id, actor) && actor->x > -24 && actor->x < 280 && actor->y > -24 && actor->y < 216;
+}
+
+static PcUiRect BoxRect(float left, float top, float right, float bottom) {
+    return (PcUiRect){ BoxX(left), BoxY(top), BoxX(right) - BoxX(left), BoxY(bottom) - BoxY(top) };
+}
+
+// The tray: a panel with a cell for each of the thirty places, where the game puts its Pokémon and takes its touch:
+// 24 of its pixels square from (12, 40)
 static void TrayFrame(void) {
-    enum { LEFT = 6, RIGHT = 162, NAME_TOP = 18, NAME_BOTTOM = 39, TRAY_TOP = 40, TRAY_BOTTOM = 162 };
-    const float depth = -0.40f;
-    BoxFill(0, 0, 256, NAME_TOP, depth, PC_UI_PANEL, 1);
-    BoxFill(0, NAME_BOTTOM, 256, TRAY_TOP, depth, PC_UI_PANEL, 1);
-    BoxFill(0, TRAY_BOTTOM, 256, 192, depth, PC_UI_PANEL, 1);
-    BoxFill(0, NAME_TOP, LEFT, TRAY_BOTTOM, depth, PC_UI_PANEL, 1);
-    BoxFill(RIGHT, NAME_TOP, 256, TRAY_BOTTOM, depth, PC_UI_PANEL, 1);
-    // A line of the accent round the tray, and a quieter one round the name
-    BoxFill(LEFT, TRAY_TOP, RIGHT, TRAY_TOP + 1, -0.41f, PcUi_Category()->accent, 1);
-    BoxFill(LEFT, TRAY_BOTTOM - 1, RIGHT, TRAY_BOTTOM, -0.41f, PcUi_Category()->accent, 1);
-    BoxFill(LEFT, TRAY_TOP, LEFT + 1, TRAY_BOTTOM, -0.41f, PcUi_Category()->accent, 1);
-    BoxFill(RIGHT - 1, TRAY_TOP, RIGHT, TRAY_BOTTOM, -0.41f, PcUi_Category()->accent, 1);
-    BoxFill(LEFT, NAME_TOP, RIGHT, NAME_TOP + 1, -0.41f, PC_UI_PANEL_LINE, 1);
-    BoxFill(LEFT, NAME_BOTTOM - 1, RIGHT, NAME_BOTTOM, -0.41f, PC_UI_PANEL_LINE, 1);
-    // Each place is where the game puts its Pokémon and takes its touch: 24 pixels square from (12, 40)
+    PcUiFrame_SubPanel(BoxRect(6, 36, 162, 164));
     for (unsigned i = 0; i < 30; i++) {
         float x = 12 + (i % 6) * 24.0f, y = 40 + (i / 6) * 24.0f;
-        BoxFill(x + 1, y + 1, x + 23, y + 23, -0.41f, PC_UI_PURE_BLACK, 0.16f);
-        BoxFill(x + 1, y + 22, x + 23, y + 23, -0.42f, PC_UI_PURE_WHITE, 0.22f);
-        BoxFill(x + 22, y + 1, x + 23, y + 23, -0.42f, PC_UI_PURE_WHITE, 0.22f);
+        PcUiRect cell = BoxRect(x + 1, y + 1, x + 23, y + 23);
+        PcUi_CutPanel(cell.x, cell.y, cell.width, cell.height, 5, PC_UI_PANEL, 1, PC_UI_DIVIDER, 1, -0.40f);
     }
-    // The empty side of the frame, where the party and the menus come in
-    BoxFill(RIGHT + 6, NAME_TOP, RIGHT + 7, TRAY_BOTTOM, -0.41f, PC_UI_PANEL_LINE, 1);
+}
+
+// The Pokémon. Each is one of the game's own icons, drawn where the game has it at the moment (in its cell, under
+// the pointer while it is dragged, on its way while two change places, sliding while the box changes) from the
+// picture the game gave that icon, at twice its size.
+static u16 iconColors[4 * 16];
+static bool iconColorsLoaded;
+static void Icons(void) {
+    if (!iconColorsLoaded) {
+        NNSG2dPaletteData *palette;
+        void *file = GFL_G2DIOReadNCLR(ARCID_POKEICON, PokeIcon_GetPaletteFile(), &palette, HEAPID_SYSTEM);
+        if (file) {
+            SDL_memcpy(iconColors, palette->pRawData, SDL_min(sizeof(iconColors), (size_t)palette->szByte));
+            GFL_HeapFree(file);
+        }
+        iconColorsLoaded = true;
+    }
+    u16 *picture = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
+    u32 shown = 0;
+    for (u32 id = BOX2_ACTOR_POKEICON; id < BOX2_ACTOR_POKEICON + 66 && shown < 64; id++) {
+        Box2NativeActor actor;
+        if (!Actor(id, &actor) || !actor.chars)
+            continue;
+        const u16 *colors = iconColors + (actor.palette & 3) * 16;
+        u32 tx = (shown % 8) * 32, ty = (shown / 8) * 32;
+        for (u32 py = 0; py < 32; py++)
+            for (u32 px = 0; px < 32; px++) {
+                u32 index = (actor.chars[((py / 8) * 4 + px / 8) * 32 + (py & 7) * 4 + (px & 7) / 2] >> ((px & 1) * 4)) & 15;
+                picture[(ty + py) * 256 + tx + px] = index ? colors[index] | 0x8000 : 0;
+            }
+        // The game's icon stands 4 of its pixels above its place's middle
+        PcUi_Quad(BoxX(actor.x) - 32, BoxY(actor.y + 4) - 36, 64, 64, -0.45f, 1, 1, 1, PcUi_PictureTexture(), tx, ty, 32, 32);
+        shown++;
+    }
+}
+
+// The game's fixed sprites, as the port's own controls where the game has them: the three ways of moving, the
+// buttons of the bottom row, the cursor, the dots round a range and the box list's small boxes
+static void Fixed(Font *font, const Box2NativeState *state) {
+    // Test aid: POKEBW2_TEST_BOX_ACTORS=1 lists, every 200 frames, which of the game's sprites are shown and where
+    static unsigned frames;
+    if (SDL_getenv("POKEBW2_TEST_BOX_ACTORS") && ++frames % 200 == 0) {
+        char line[1024] = "";
+        for (u32 id = 0; id < BOX2_ACTOR_MAX; id++) {
+            Box2NativeActor shown;
+            if (id >= BOX2_ACTOR_POKEICON && id < BOX2_ACTOR_POKEICON + 66)
+                continue;
+            if (Box2Main_GetNativeActor(id, &shown))
+                SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " %u(%d,%d,%u)", id, shown.x, shown.y, shown.sequence);
+        }
+        SDL_Log("Box actors:%s | party %d,%d menu %d x%u buttons %u pick %u mode %u", line, state->partyX, state->partyY, state->menuX,
+                state->menuCount, state->buttons, state->pickState, state->moveMode);
+    }
+    static const char *const ways[] = { "SINGLE", "QUICK", "RANGE" };
+    Box2NativeActor actor;
+    for (u32 i = 0; i < 3; i++)
+        if (Actor(9 + i, &actor)) {
+            PcUiRect tab = BoxRect(actor.x - 24, actor.y - 7, actor.x + 24, actor.y + 7);
+            PcUi_Plate(PC_MENU_TAB, tab.x, tab.y, tab.width, tab.height, state->moveMode == i);
+            PcUi_BoxLabel(font, ways[i], tab, 4, state->moveMode == i ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_CAPTION);
+        }
+    static const struct {
+        u8 id;
+        const char *label;
+    } buttons[] = { { 30, "FIND" }, { 7, "CLOSE" }, { 6, "BACK" }, { 8, "LIST" } };
+    for (u32 i = 0; i < SDL_arraysize(buttons); i++)
+        if (Actor(buttons[i].id, &actor)) {
+            PcUiRect button = BoxRect(actor.x + 1, actor.y + 2, actor.x + 23, actor.y + 22);
+            PcUi_Plate(PC_MENU_BUTTON, button.x, button.y, button.width, button.height, 0);
+            PcUi_BoxLabel(font, buttons[i].label, button, 2, PC_UI_WHITE, PC_UI_TEXT_KEY_HINT);
+        }
+    for (u32 i = 0; i < 6; i++)
+        if (Actor(BOX2_ACTOR_TRAY_ICON + i, &actor)) {
+            char number[8];
+            PcUiRect box = BoxRect(actor.x - 14, actor.y - 14, actor.x + 14, actor.y + 14);
+            bool current = actor.tray == state->tray;
+            PcUi_CutPanel(box.x, box.y, box.width, box.height, 6, current ? PcUi_Category()->deep : PC_UI_PANEL_RAISED, 1,
+                          current ? PcUi_Category()->pale : PC_UI_PANEL_LINE, 2, -0.50f);
+            SDL_snprintf(number, sizeof(number), "%u", actor.tray + 1);
+            PcUi_BoxLabel(font, number, box, 2, PC_UI_WHITE, PC_UI_TEXT_BODY);
+        }
+    // The six markings, when the game has them up: a panel behind them, each lit while it is set
+    static const char *const marks[] = { "●", "▲", "■", "♥", "★", "◆" };
+    if (Actor(15, &actor) && actor.y < 192) {
+        Box2NativeActor last;
+        if (Actor(20, &last)) {
+            PcUiRect panel = BoxRect(actor.x - 20, actor.y - 18, last.x + 20, last.y + 18);
+            PcUi_CutPanel(panel.x, panel.y, panel.width, panel.height, 6, PC_UI_PANEL, 1, PcUi_Category()->accent, 2, -0.50f);
+        }
+        for (u32 i = 0; i < 6; i++)
+            if (Actor(15 + i, &actor)) {
+                PcUiRect mark = BoxRect(actor.x - 12, actor.y - 10, actor.x + 12, actor.y + 10);
+                PcUi_Plate(PC_MENU_BUTTON, mark.x, mark.y, mark.width, mark.height, actor.sequence & 1);
+                PcUi_BoxLabel(font, marks[i], mark, 2, actor.sequence & 1 ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_BODY);
+            }
+    }
+    for (u32 i = 0; i < 16; i++)
+        if (Actor(BOX2_ACTOR_RANGE_DOT + i, &actor))
+            PcUi_Fill(BoxX(actor.x) - 3, BoxY(actor.y) - 3, 6, 6, -0.47f, PcUi_Category()->pale, 1);
+    if (Actor(BOX2_ACTOR_ITEM_ICON, &actor))
+        for (int step = 0; step < 4; step++)
+            PcUi_Fill(BoxX(actor.x) - 3 - step * 3, BoxY(actor.y) - 12 + step * 3, 6 + step * 6, 3, -0.47f, PC_UI_WARNING, 1);
+    // The cursor: a pointer over the place it is on, cut in steps
+    if (Actor(BOX2_ACTOR_CURSOR, &actor)) {
+        float x = BoxX(actor.x), y = BoxY(actor.y);
+        for (int step = 0; step < 6; step++) {
+            PcUi_Fill(x - 3 - step * 3, y - 30 + (5 - step) * 4 - 2, 6 + step * 6, 6, -0.475f, PC_UI_BORDER, 1);
+            PcUi_Fill(x - 1 - step * 3, y - 30 + (5 - step) * 4, 2 + step * 6, 4, -0.48f, PcUi_Category()->pale, 1);
+        }
+    }
 }
 
 // A panel of the port's over one of the game's on the lower screen, given in its pixels and kept inside it
@@ -132,31 +237,31 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
     float x = state->partyX * 8.0f, y = state->partyY * 8.0f;
     // The game keeps the frame between columns 2 and 21: at column 0 it has not been put anywhere yet
     if (state->partyX >= 2 && y < 192 && x < 256) {
-        BoxPanel(x, y, x + 88, y + 120, PC_UI_PANEL, PcUi_Category()->accent, -0.46f);
+        BoxPanel(x, y, x + 88, y + 120, PC_UI_PANEL, PcUi_Category()->accent, -0.42f);
         for (unsigned i = 0; i < 6; i++) {
             float left = x + places[i][0] - 16, top = y + places[i][1] - 13;
             if (top + 26 <= 192 && left + 32 <= 256)
-                BoxFill(left, top, left + 32, top + 26, -0.47f, PC_UI_PANEL_RAISED, 1);
+                BoxFill(left, top, left + 32, top + 26, -0.43f, PC_UI_PANEL_RAISED, 1);
         }
     }
     for (unsigned i = 0; i < state->menuCount && state->menuX < 32; i++) {
         float top = (2 + 3 * (6 - state->menuCount + i)) * 8.0f;
         x = state->menuX * 8.0f;
         BoxPanel(x, top + 1, x + 88, top + 23, PC_UI_PANEL_RAISED, state->menuArrow[i] ? PC_UI_PANEL_LINE : PcUi_Category()->accent,
-                 -0.46f);
+                 -0.50f);
         BoxText(font, state->msgData, state->menuMsg[i], x, top, x + 88, top + 24);
     }
     if (state->buttons && !state->message) {
         u32 id = state->buttons & BOX2_NATIVE_BUTTON_BOX_LIST ? BtlPokeparamBoxMainSaveInit_Text_BoxList
                : state->mode == BOX2_MODE_BATTLE_BOX          ? BtlPokeparamBoxMainSaveInit_Text_BattleBox
                                                               : BtlPokeparamBoxMainSaveInit_Text_Party;
-        BoxPanel(0, 169, 96, 191, PC_UI_PANEL_RAISED, PcUi_Category()->accent, -0.46f);
+        BoxPanel(0, 169, 96, 191, PC_UI_PANEL_RAISED, PcUi_Category()->accent, -0.50f);
         BoxText(font, state->msgData, id, 0, 168, 96, 192);
     }
     if (state->message) {
         float left = (state->messageX - 1) * 8.0f, top = (state->messageY - 1) * 8.0f;
         float right = left + (state->messageWidth + 2) * 8.0f, bottom = top + (state->messageHeight + 2) * 8.0f;
-        BoxPanel(left, top, right, bottom, PC_UI_PANEL, PC_UI_PANEL_LINE, -0.48f);
+        BoxPanel(left, top, right, bottom, PC_UI_PANEL, PC_UI_PANEL_LINE, -0.52f);
         PcUi_RoleParagraph(font, state->message, BoxX(left) + 18, BoxY(top) + 10, BoxX(SDL_min(right, 256)) - 18,
                            BoxY(SDL_min(bottom, 192)), PC_UI_WHITE, PC_UI_TEXT_BODY);
     }
@@ -167,7 +272,7 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
             float top = (18 - 3 * (answers.count - i)) * 8.0f;
             bool chosen = i == answers.cursor;
             BoxPanel(192, top + 1, 256, top + 23, chosen ? PcUi_Category()->deep : PC_UI_PANEL_RAISED,
-                     chosen ? PcUi_Category()->pale : PC_UI_PANEL_LINE, -0.48f);
+                     chosen ? PcUi_Category()->pale : PC_UI_PANEL_LINE, -0.54f);
             PcUi_BoxText(font, answers.labels[i],
                          (PcUiRect){ BoxX(192), BoxY(top), BoxX(256) - BoxX(192), BoxY(top + 24) - BoxY(top) }, 0, PC_UI_WHITE,
                          PC_UI_TEXT_BUTTON);
@@ -229,7 +334,7 @@ bool PcBoxUi_Draw(void) {
     bool has = Box2Main_GetNativeInfo(&font, &shown);
     if (!font || !PcUi_Begin())
         return false;
-    PcGx.battle_ui = true; // drawn over the scene, which stays
+    PcGx.battle_ui = false; // the whole screen is the port's
     if (!itemNames) {
         itemNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_ITEM_NAMES, HEAPID_SYSTEM);
         abilityNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_ABILITY_NAMES, HEAPID_SYSTEM);
@@ -243,15 +348,13 @@ bool PcBoxUi_Draw(void) {
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "PC BOX", known && state.mode < SDL_arraysize(modes) ? modes[state.mode] : "STORAGE",
                                           NULL, PC_UI_CATEGORY_BOX, NULL);
     PcUi_BeginControls(&owner, OWNER_BOX);
-    // The game keeps a few of its marks above its screen; nothing of them is to show over the canvas there
-    float bounds[4];
-    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
-    PcUi_Fill(bounds[0], bounds[1], bounds[2] - bounds[0], frame.panel.y - bounds[1], -0.48f, PC_UI_CANVAS, 1);
     TrayFrame();
     if (known) {
         BoxWindows(font, &state);
         BoxBar(font, &state);
+        Fixed(font, &state);
     }
+    Icons();
     // The game reads these keys itself, so the hints name the ones the player bound
     float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
     hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;

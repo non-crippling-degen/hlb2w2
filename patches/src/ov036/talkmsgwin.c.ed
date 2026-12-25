@@ -1,3 +1,13 @@
+1379a
+#ifdef POKEBW2_PC
+    return;
+#endif
+.
+1375a
+#ifdef POKEBW2_PC
+    return;
+#endif
+.
 893a
 #ifdef POKEBW2_PC
     PcTalkFrame_LoadTalk(sys->setup.bg, sys->setup.frameChar);
@@ -22,6 +32,81 @@
         return size;
     }
 #endif
+.
+796a
+#ifdef POKEBW2_PC
+        sNativeTarget[win - sys->windows][0] = x;
+        sNativeTarget[win - sys->windows][1] = y;
+#endif
+.
+534a
+#ifdef POKEBW2_PC
+    // The host draws the window and its pointer
+    return;
+#endif
+.
+223a
+#ifdef POKEBW2_PC
+    if (sNativeSys == sys) {
+        sNativeSys = NULL;
+    }
+#endif
+.
+222a
+#ifdef POKEBW2_PC
+BOOL TalkMsgWin_GetNativeState(u32 index, TalkMsgWinNativeState *out) {
+    TalkMsgWinSys *sys = sNativeSys;
+    TalkMsgWin *win;
+
+    if (sys == NULL || index >= TALKMSG_WIN_COUNT) {
+        return FALSE;
+    }
+    win = &sys->windows[index];
+    if ((win->state != TALKMSG_WIN_STATE_OPENING && win->state != TALKMSG_WIN_STATE_SHOWN) || win->bmpWin == NULL) {
+        return FALSE;
+    }
+    out->bitmap = BmpWin_GetBitmap(win->bmpWin);
+    out->shape = (u8)win->shape;
+    out->frameType = win->frameType;
+    out->opening = win->state == TALKMSG_WIN_STATE_SHOWN ? TALKMSG_WIN_OPEN_FRAMES : (u8)win->frame;
+    out->hasTarget = win->target != NULL && win->skipAnim == 0;
+    out->targetX = sNativeTarget[index][0];
+    out->targetY = sNativeTarget[index][1];
+    out->stream = win->stream;
+    return TRUE;
+}
+#endif
+
+.
+205a
+#ifdef POKEBW2_PC
+    {
+        // The host draws these windows: their tiles are kept off the screen, and their bitmaps go on being printed
+        BOOL any = FALSE;
+
+        for (i = 0; i < TALKMSG_WIN_COUNT; i++) {
+            if (sys->windows[i].state != TALKMSG_WIN_STATE_FREE && sys->windows[i].bmpWin != NULL) {
+                BmpWin_ClearScreen(sys->windows[i].bmpWin);
+                any = TRUE;
+            }
+        }
+        if (any) {
+            GFL_BGSysLoadScr(sys->setup.bg);
+        }
+    }
+#endif
+.
+177a
+#ifdef POKEBW2_PC
+    sNativeSys = sys;
+#endif
+.
+108a
+#ifdef POKEBW2_PC
+static TalkMsgWinSys *sNativeSys;
+static int sNativeTarget[TALKMSG_WIN_COUNT][2];
+#endif
+
 .
 12a
 #ifdef POKEBW2_PC

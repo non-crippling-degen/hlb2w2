@@ -10,6 +10,9 @@ typedef struct {
 BOOL LocalTvtMenu_GetNativeState(LocalTvtMenuNativeState *state);
 void LocalTvtMenu_SetNativeSelected(int index);
 BOOL LocalTvtPokeSelect_IsNativeActive(void);
+// The party being chosen from and the cursor's place in it; and the cursor put on one, as the keys would
+BOOL LocalTvtPokeSelect_GetNativeState(PokeParty **party, int *cursor);
+void LocalTvtPokeSelect_SetNativeCursor(int index);
 #endif
 .
 w

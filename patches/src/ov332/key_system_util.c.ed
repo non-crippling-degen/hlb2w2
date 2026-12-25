@@ -1,0 +1,88 @@
+587a
+#ifdef POKEBW2_PC
+    if (sNativeList == list) {
+        sNativeList = NULL;
+    }
+#endif
+.
+581a
+#ifdef POKEBW2_PC
+    sNativeList = list;
+#endif
+.
+212a
+#ifdef POKEBW2_PC
+    {
+        u32 slot;
+
+        for (slot = 0; slot < KEY_SYSTEM_NATIVE_WINS; slot++) {
+            if (sNativeWins[slot] == win) {
+                sNativeWins[slot] = NULL;
+            }
+        }
+    }
+#endif
+.
+195a
+        for (slot = 0; slot < KEY_SYSTEM_NATIVE_WINS; slot++) {
+            if (sNativeWins[slot] == NULL) {
+                sNativeWins[slot] = win;
+                break;
+            }
+        }
+    }
+#endif
+
+.
+194a
+#ifdef POKEBW2_PC
+    {
+        u32 slot;
+.
+191a
+#ifdef POKEBW2_PC
+static KeySystemMsgWin *sNativeWins[KEY_SYSTEM_NATIVE_WINS];
+static KeySystemList *sNativeList;
+
+BOOL KeySystem_GetNativeState(KeySystemNativeState *out) {
+    u32 i, j;
+
+    out->count = 0;
+    out->font = NULL;
+    out->listCount = sNativeList != NULL ? (int)sNativeList->setup.count : 0;
+    out->listCursor = sNativeList != NULL ? sNativeList->cursor : 0;
+    for (i = 0; i < KEY_SYSTEM_NATIVE_WINS; i++) {
+        KeySystemMsgWin *win = sNativeWins[i];
+        KeySystemNativeWin *native;
+
+        if (win == NULL) {
+            continue;
+        }
+        native = &out->wins[out->count++];
+        native->text = GFL_StrBufGetStringPtr(win->str);
+        native->x = BmpWin_GetPosX(win->window);
+        native->y = BmpWin_GetPosY(win->window);
+        native->width = BmpWin_GetSizeX(win->window);
+        native->height = BmpWin_GetSizeY(win->window);
+        native->row = 0xff;
+        for (j = 0; sNativeList != NULL && j < sNativeList->setup.count; j++) {
+            if (sNativeList->wins[j] == win) {
+                native->row = (u8)j;
+            }
+        }
+        out->font = win->font;
+    }
+    return out->count != 0;
+}
+
+void KeySystem_SetNativeListCursor(int cursor) {
+    if (sNativeList != NULL && cursor >= 0 && cursor < (int)sNativeList->setup.count && sNativeList->cursor != cursor) {
+        sNativeList->cursor = cursor;
+        sNativeList->changed = TRUE;
+    }
+}
+#endif
+
+.
+w
+q

@@ -1,3 +1,4 @@
+#include "link_ui.h"
 #include "menu_ui.h"
 #include "app/config_panel.h"
 #include "app/itemmenu.h"
@@ -16,6 +17,7 @@ typedef enum {
     MENU_NONE,
     MENU_SAVE,
     MENU_TRAINER,
+    MENU_LINK,
     MENU_BAG,
     MENU_SUMMARY,
     MENU_MAIL,
@@ -51,6 +53,8 @@ static MenuKind Current(const void **current) {
         return MENU_SAVE;
     if (PcTrainerUi_IsActive())
         return MENU_TRAINER;
+    if (PcLinkUi_IsActive())
+        return MENU_LINK;
     if ((*current = PMSInput_GetNativeWork()))
         return MENU_PHRASE;
     if ((*current = MailSys_GetNativeWork()))
@@ -91,6 +95,9 @@ Uint16 PcMenuUi_FilterKeys(Uint16 keys) {
     if (kind == MENU_TRAINER)
         return PcTrainerUi_FilterKeys(keys);
     PcTrainerUi_FilterKeys(0);
+    if (kind == MENU_LINK)
+        return PcLinkUi_FilterKeys(keys);
+    PcLinkUi_FilterKeys(0);
     return controllers[kind].filter ? controllers[kind].filter(keys) : keys;
 }
 bool PcMenuUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
@@ -99,6 +106,8 @@ bool PcMenuUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         return PcSaveUi_HandleEvent(video, event);
     if (kind == MENU_TRAINER)
         return PcTrainerUi_HandleEvent(video, event);
+    if (kind == MENU_LINK)
+        return PcLinkUi_HandleEvent(video, event);
     return controllers[kind].event && controllers[kind].event(video, event);
 }
 bool PcMenuUi_Draw(void) {
@@ -107,6 +116,8 @@ bool PcMenuUi_Draw(void) {
         return PcSaveUi_Draw();
     if (kind == MENU_TRAINER)
         return PcTrainerUi_Draw();
+    if (kind == MENU_LINK)
+        return PcLinkUi_Draw();
     if (kind == MENU_NONE)
         return false;
     PcGx.vertex_count = 0;

@@ -1,0 +1,26 @@
+622a
+#ifdef POKEBW2_PC
+// What Unova Link has up, for a host that draws it: every message window with its words and where the game put it
+// (in tiles), which of them are the rows of the list in hand, and the list's cursor. FALSE when nothing is up.
+#define KEY_SYSTEM_NATIVE_WINS 24
+typedef struct {
+    const u16 *text;
+    u8 x, y, width, height;
+    // The row of the list this window is, or 0xff
+    u8 row;
+} KeySystemNativeWin;
+typedef struct {
+    Font *font;
+    u32 count;
+    KeySystemNativeWin wins[KEY_SYSTEM_NATIVE_WINS];
+    int listCount;
+    int listCursor;
+} KeySystemNativeState;
+BOOL KeySystem_GetNativeState(KeySystemNativeState *out);
+// Puts the list's cursor on a row, as the keys would
+void KeySystem_SetNativeListCursor(int cursor);
+#endif
+
+.
+w
+q
