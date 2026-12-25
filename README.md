@@ -13,12 +13,34 @@ Only the port's own code:
 - `pc/` is the host layer (C99, SDL3 GPU): renderer, input, audio, save handling and the one-screen menus.
 - `patches/` holds line edits to 77 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
   nothing else.
-- `setup.sh` fetches the decompilation at the commit these edits were written against and lays the port over it.
+- `launcher.py` installs and starts the game from your ROM. `hlb2w2.app` opens it on a Mac.
+- `setup.sh` fetches the decompilation at the commit these edits were written against and lays the port over it, for
+  working on the port.
 
 There is no game code, no game data and no ROM here, and there never will be. You need your own copy of the game,
 dumped from a cartridge you own. The decompilation's README explains how it builds from that dump.
 
-## Building
+## Playing
+
+Open `launcher.py` (on a Mac, `hlb2w2.app`), choose your dump of Black 2 (USA, Europe) and press Install, then Play.
+It needs Python 3.11 or newer; in a terminal it is `python3 launcher.py`, or `python3 launcher.py --terminal ROM` for
+no window at all.
+
+An install takes the game's data files out of the ROM, fetches the part of the decompilation the port is built from
+(about 36 MB), lays the port over it and compiles the game. If the compiler or a library is missing, it shows the
+command that installs it, with Homebrew, MSYS2 or your distribution's package manager, and asks before running it. All
+it makes is in `game/`, under 500 MB; delete that to start over. Saves are kept elsewhere. After an update of this
+repository the button says Update, and only what changed is compiled again.
+
+| System | State |
+| --- | --- |
+| macOS on Apple silicon | Installed from a ROM and run |
+| Linux | Every file but the SVG loader type-checked for it; not yet built or run there |
+| Windows 10 and 11, 64-bit Intel or AMD | The same; the link and the install of the tools are untested too |
+
+Linux needs a distribution that packages SDL3, such as Debian 13, Ubuntu 25.04, Fedora or Arch.
+
+## Building by hand
 
 ```sh
 ./setup.sh                      # clones the decompilation into ./upstream and applies the port

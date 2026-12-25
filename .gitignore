@@ -4,3 +4,5 @@ build/
 *.sav
 *.srm
 .DS_Store
+game/
+__pycache__/
