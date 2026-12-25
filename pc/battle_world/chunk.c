@@ -1,0 +1,189 @@
+// A chunk's mesh holds more than ground: most outdoor maps build their trees, signs and lamps into it. The battle
+// treats those as objects (their bounds are kept clear, and one goes whole or not at all), so a chunk's triangles are
+// joined into pieces by the corners they share, as Project Eidos's trees.c does, and the pieces that stand up from
+// the ground and are no wider than a few squares become objects of their own. What lies over such a piece, as a
+// tree's leaf layers and the shadow under it do, goes with it.
+#include "world.h"
+#include <SDL3/SDL.h>
+#include <math.h>
+
+typedef struct {
+    float min[3], max[3];
+    u32 triangles, group;
+    bool stands;
+} Piece;
+
+static u32 Root(u32 *parent, u32 at) {
+    while (parent[at] != at) {
+        parent[at] = parent[parent[at]];
+        at = parent[at];
+    }
+    return at;
+}
+
+static float Overlap(const Piece *a, const Piece *b) {
+    float x = fminf(a->max[0], b->max[0]) - fmaxf(a->min[0], b->min[0]);
+    float z = fminf(a->max[2], b->max[2]) - fmaxf(a->min[2], b->min[2]);
+    return x > 0 && z > 0 ? x * z : 0;
+}
+
+static float Footprint(const Piece *piece) {
+    return fmaxf(piece->max[0] - piece->min[0], 1) * fmaxf(piece->max[2] - piece->min[2], 1);
+}
+
+u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex) {
+    // How tall a piece must stand, how wide it may be, and how far over the ground it may begin
+    const float tall = 10, widest = 6 * PC_BW_TILE, lifted = 2 * PC_BW_TILE;
+    PcBwObject terrain = snapshot->objects[objectIndex];
+    u32 triangles = terrain.vertexCount / 3, made = 0;
+    if (triangles < 2)
+        return 0;
+    PcGxVertex *vertices = snapshot->vertices + terrain.firstVertex;
+    u32 tableSize = 1;
+    while (tableSize < triangles * 6)
+        tableSize <<= 1;
+    u32 *parent = SDL_malloc(triangles * sizeof(u32)), *table = SDL_malloc(tableSize * sizeof(u32));
+    u32 *pieceOf = SDL_malloc(triangles * sizeof(u32));
+    Piece *pieces = NULL;
+    PcGxVertex *sorted = NULL;
+    if (!parent || !table || !pieceOf)
+        goto done;
+    SDL_memset(table, 0xff, tableSize * sizeof(u32));
+    for (u32 i = 0; i < triangles; i++)
+        parent[i] = i;
+    // Triangles that share a corner, to a quarter of a unit, are one piece
+    for (u32 i = 0; i < triangles * 3; i++) {
+        int key[3];
+        for (int axis = 0; axis < 3; axis++)
+            key[axis] = (int)floorf(vertices[i].clip[axis] * 4 + 0.5f);
+        u32 hash = ((u32)key[0] * 73856093u) ^ ((u32)key[1] * 19349663u) ^ ((u32)key[2] * 83492791u);
+        for (u32 slot = hash & (tableSize - 1);; slot = (slot + 1) & (tableSize - 1)) {
+            if (table[slot] == 0xffffffff) {
+                table[slot] = i;
+                break;
+            }
+            const float *other = vertices[table[slot]].clip;
+            if ((int)floorf(other[0] * 4 + 0.5f) == key[0] && (int)floorf(other[1] * 4 + 0.5f) == key[1] &&
+                (int)floorf(other[2] * 4 + 0.5f) == key[2]) {
+                u32 a = Root(parent, i / 3), b = Root(parent, table[slot] / 3);
+                if (a != b)
+                    parent[a] = b;
+                break;
+            }
+        }
+    }
+    u32 pieceCount = 0;
+    for (u32 i = 0; i < triangles; i++)
+        if (Root(parent, i) == i)
+            pieceOf[i] = pieceCount++;
+    pieces = SDL_calloc(pieceCount, sizeof(Piece));
+    sorted = SDL_malloc(terrain.vertexCount * sizeof(PcGxVertex));
+    if (!pieces || !sorted)
+        goto done;
+    for (u32 i = 0; i < pieceCount; i++) {
+        for (int axis = 0; axis < 3; axis++) {
+            pieces[i].min[axis] = 1e30f;
+            pieces[i].max[axis] = -1e30f;
+        }
+        pieces[i].group = i;
+    }
+    u32 largest = 0;
+    for (u32 i = 0; i < triangles; i++) {
+        Piece *piece = &pieces[pieceOf[Root(parent, i)]];
+        piece->triangles++;
+        for (u32 corner = 0; corner < 3; corner++)
+            for (int axis = 0; axis < 3; axis++) {
+                piece->min[axis] = fminf(piece->min[axis], vertices[i * 3 + corner].clip[axis]);
+                piece->max[axis] = fmaxf(piece->max[axis], vertices[i * 3 + corner].clip[axis]);
+            }
+    }
+    // The ground is the piece that covers the most of the chunk
+    for (u32 i = 1; i < pieceCount; i++)
+        if (Footprint(&pieces[i]) > Footprint(&pieces[largest]))
+            largest = i;
+    for (u32 i = 0; i < pieceCount; i++) {
+        Piece *piece = &pieces[i];
+        float ground = PcBwGrid_Height(&snapshot->grid, (piece->min[0] + piece->max[0]) / 2,
+                                       (piece->min[2] + piece->max[2]) / 2, piece->min[1]);
+        float width = fmaxf(piece->max[0] - piece->min[0], piece->max[2] - piece->min[2]);
+        piece->stands = i != largest && width <= widest && piece->max[1] - ground >= tall &&
+                        piece->min[1] - ground <= lifted && piece->max[1] - piece->min[1] >= tall / 2;
+    }
+    // Standing pieces in one another's place are one thing: a trunk and its crown, the cards of one tree
+    for (bool joined = true; joined;) {
+        joined = false;
+        for (u32 a = 0; a < pieceCount; a++) {
+            for (u32 b = a + 1; pieces[a].stands && b < pieceCount; b++) {
+                if (!pieces[b].stands || pieces[a].group == pieces[b].group ||
+                    Overlap(&pieces[a], &pieces[b]) < 0.25f * fminf(Footprint(&pieces[a]), Footprint(&pieces[b])))
+                    continue;
+                u32 from = pieces[b].group, to = pieces[a].group;
+                for (u32 i = 0; i < pieceCount; i++)
+                    if (pieces[i].group == from)
+                        pieces[i].group = to;
+                joined = true;
+            }
+        }
+    }
+    // What lies flat over or under a standing piece and within its place goes with it
+    for (u32 flat = 0; flat < pieceCount; flat++) {
+        Piece *piece = &pieces[flat];
+        if (piece->stands || flat == largest ||
+            fmaxf(piece->max[0] - piece->min[0], piece->max[2] - piece->min[2]) > widest)
+            continue;
+        for (u32 other = 0; other < pieceCount; other++) {
+            if (pieces[other].stands && Overlap(piece, &pieces[other]) >= 0.6f * Footprint(piece)) {
+                piece->group = pieces[other].group;
+                piece->stands = true;
+                break;
+            }
+        }
+    }
+    // The ground first, then each object's triangles together
+    u32 count = 0;
+    for (u32 i = 0; i < triangles; i++)
+        if (!pieces[pieceOf[Root(parent, i)]].stands) {
+            SDL_memcpy(sorted + count, vertices + i * 3, 3 * sizeof(PcGxVertex));
+            count += 3;
+        }
+    snapshot->objects[objectIndex].vertexCount = count;
+    for (u32 group = 0; group < pieceCount; group++) {
+        u32 first = count;
+        for (u32 i = 0; i < triangles; i++) {
+            const Piece *piece = &pieces[pieceOf[Root(parent, i)]];
+            if (piece->stands && piece->group == group) {
+                SDL_memcpy(sorted + count, vertices + i * 3, 3 * sizeof(PcGxVertex));
+                count += 3;
+            }
+        }
+        if (count == first)
+            continue;
+        PcBwObject *object = PcBwSnapshot_AddObject(snapshot, PC_BW_BUILDING, 0x20000 + (objectIndex << 8) + made);
+        if (!object)
+            break;
+        made++;
+        object->firstVertex = terrain.firstVertex + first;
+        object->vertexCount = count - first;
+        for (int axis = 0; axis < 3; axis++) {
+            object->min[axis] = 1e30f;
+            object->max[axis] = -1e30f;
+        }
+        for (u32 i = first; i < count; i++)
+            for (int axis = 0; axis < 3; axis++) {
+                object->min[axis] = fminf(object->min[axis], sorted[i].clip[axis]);
+                object->max[axis] = fmaxf(object->max[axis], sorted[i].clip[axis]);
+            }
+    }
+    // Triangles of an object that could not be recorded stay with the ground
+    if (count == terrain.vertexCount)
+        SDL_memcpy(vertices, sorted, count * sizeof(PcGxVertex));
+    else
+        snapshot->objects[objectIndex].vertexCount = terrain.vertexCount;
+done:
+    SDL_free(parent);
+    SDL_free(table);
+    SDL_free(pieceOf);
+    SDL_free(pieces);
+    SDL_free(sorted);
+    return made;
+}

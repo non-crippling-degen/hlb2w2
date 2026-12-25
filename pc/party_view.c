@@ -83,7 +83,7 @@ static void DrawIcon(PartyPkm *pkm, u32 slot, float x, float y, bool selected) {
     u32 frame = selected && GetStatusCond(pkm) == 0 && PokeParty_GetParam(pkm, PKM_PARAM_HP, NULL)
                     ? (animationFrame / 15) % 2
                     : 0;
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 row = 0; row < 32; row++)
         SDL_memcpy(atlas + (160 + row) * PC_UI_ATLAS_WIDTH + tx, icons[slot].pixels + (row + frame * 32) * 32,
                    32 * sizeof(u16));

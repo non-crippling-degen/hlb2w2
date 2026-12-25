@@ -59,6 +59,12 @@ int main(int argc, char **argv) {
     CHECK(PC_UI_FOOTER_BAR_TOP + PC_UI_FOOTER_BAR_HEIGHT == PC_UI_HEIGHT && PC_UI_KEY_GAP == 8);
     CHECK(PC_UI_KEY_GROUP_GAP == 20 && PC_UI_KEY_STEP - PC_UI_KEY_WIDTH == 3);
     CHECK(argc == 2 && SDL_Init(0));
+    // The game owns the console's texture and palette memory, all of it: nothing the port draws may change a byte.
+    static u8 gameTextures[PC_GX_TEX_BYTES], gamePalettes[PC_GX_PLTT_BYTES];
+    for (u32 i = 0; i < PC_GX_TEX_BYTES; i++)
+        gameTextures[i] = PcGx.textures[i] = (u8)(i * 31 + (i >> 9) + 1);
+    for (u32 i = 0; i < PC_GX_PLTT_BYTES; i++)
+        gamePalettes[i] = PcGx.palettes[i] = (u8)(i * 13 + (i >> 7) + 5);
     char temporary[512], directory[1024], source[1024], destination[1024];
     SDL_snprintf(temporary, sizeof(temporary), "ui-font-test-%llu/", (unsigned long long)SDL_GetPerformanceCounter());
     SDL_snprintf(directory, sizeof(directory), "%sassets/fonts", temporary);
@@ -212,11 +218,26 @@ int main(int argc, char **argv) {
     PcUi_Shutdown();
     PcUi_Shutdown();
     CHECK(PcUi_LabelWidth(NULL, "WW", PC_UI_FONT_BOLD, 1) == 0);
-    for (u32 i = PC_UI_ATLAS_BASE; i < sizeof(PcGx.textures); i++)
-        CHECK(PcGx.textures[i] == 0);
+    for (u32 i = 0; i < PC_UI_TEX_BYTES; i++)
+        CHECK(PcUiTextures[i] == 0);
     CHECK(PcUi_LoadFonts(argv[1]) && PcUi_Begin());
     CHECK(PcUi_TextWidth(NULL, two, PC_UI_FONT_BOLD, 1) == pair_width);
+    // Glyphs and fills are in the port's own pictures, and every quad says to read them from there.
+    PcGx.vertex_count = 0;
+    CHECK(PcUi_Begin());
+    PcUi_Text(NULL, two, 10, 10, 300, 100, 0xffffff, 1, PC_UI_FONT_BOLD);
+    PcUi_Solid(0, 0, 10, 10, 0xffffff, 1);
+    CHECK(PcGx.vertex_count == 18);
+    for (u32 i = 0; i < PcGx.vertex_count; i++)
+        CHECK(PcGx.vertices[i].polygon & PC_GX_POLYGON_UI_TEXTURE);
+    CHECK(((u16 *)PcUiTextures)[255 * PC_UI_ATLAS_WIDTH + 255] == 0xffff);
+    u32 inked = 0;
+    for (u32 i = 0; i < PC_UI_ATLAS_WIDTH * PC_UI_ATLAS_HEIGHT; i++)
+        inked += ((u16 *)PcUiTextures)[i] != 0;
+    CHECK(inked > 1000);
     PcUi_Shutdown();
+    CHECK(!SDL_memcmp(PcGx.textures, gameTextures, sizeof(gameTextures)));
+    CHECK(!SDL_memcmp(PcGx.palettes, gamePalettes, sizeof(gamePalettes)));
     SDL_Quit();
     puts("Font failure recovery, cleanup, wrapping, metrics and bounded text passed");
     return EXIT_SUCCESS;

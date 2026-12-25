@@ -22,7 +22,7 @@
 #include "app/local_tvt/local_tvt_util.h"
 #include "app/xtransceiver.h"
 #include "audio.h"
-#include "battle_backdrop.h"
+#include "battle_world/world.h"
 #include "battle/battle_proc.h"
 #include "battle/trainer_data.h"
 #include "constants/battle.h"
@@ -82,6 +82,8 @@
 #include "save/player_info.h"
 #include "save/pokedex_savedata.h"
 #include "settings.h"
+#include "system/season.h"
+#include "field/event_mapchange.h"
 #include "side_fill.h"
 #include "field/event_fly.h"
 #include "demo/hall_of_fame_demo.h"
@@ -520,6 +522,55 @@ static void TestGameClear(void) {
                                          : GameEvent_Create(g_GameSystem, NULL, TestBlackoutEvent, 0));
     done = true;
 }
+// Test aid: POKEBW2_TEST_WARP=TICK:ZONE:WARP[,TICK:ZONE:WARP...] moves the player to a zone's numbered door from the
+// field, each once its game tick has passed; TICK:ZONE:X:Z stands the player on a grid square of the zone instead.
+static void TestWarp(void) {
+    static const char *next;
+    static bool started;
+    if (!started) {
+        next = SDL_getenv("POKEBW2_TEST_WARP");
+        started = true;
+    }
+    static bool arriving;
+    unsigned long long tick;
+    int zone, first, second = -1;
+    if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem) ||
+        !GSYS_GetField(g_GameSystem) || !Field_CheckMapLoadFinished(GSYS_GetField(g_GameSystem)))
+        return;
+    Field *field = GSYS_GetField(g_GameSystem);
+    // Test aid: POKEBW2_TEST_BATTLE_AUDIT=1 audits battle places on each map that a test warp arrives at
+    static u16 audited = 0xffff;
+    if (SDL_getenv("POKEBW2_TEST_BATTLE_AUDIT") && started && ticks > 1000 &&
+        audited != Field_GetPlayerStateZoneID(field)) {
+        audited = Field_GetPlayerStateZoneID(field);
+        PcBattleWorld_Audit();
+    }
+    if (arriving) {
+        // The map change that takes a door's number is the one Fly uses, whose own event then sets up the field's
+        // message layers as it lands; nothing lands here, so this does it.
+        FieldG2D_Prepare3DSurface(field);
+        arriving = false;
+    }
+    if (!next || SDL_sscanf(next, "%llu:%d:%d:%d", &tick, &zone, &first, &second) < 3 || ticks < tick)
+        return;
+    // POKEBW2_TEST_SEASON=0..3 (spring to winter) sets the saved season before each warp, so that the map arrived
+    // at loads in it; give POKEBW2_TEST_CLOCK the matching month, or the game sets it back from the clock.
+    const char *season = SDL_getenv("POKEBW2_TEST_SEASON");
+    if (season)
+        Season_Set(GSYS_GetGameData(g_GameSystem), (u16)SDL_clamp(SDL_atoi(season), 0, 3));
+    if (second < 0) {
+        ZoneSpawnInfo spawn;
+        SetupZoneSpawnInfoWarp(&spawn, (u16)zone, (u16)first, 0);
+        GSYS_SetNowEvent(g_GameSystem, EventMapChange_CreateForFly(g_GameSystem, field, 0, &spawn, 0));
+        arriving = true;
+    } else {
+        VecFx32 position = { (first * 16 + 8) * FX32_ONE, 0, (second * 16 + 8) * FX32_ONE };
+        GSYS_SetNowEvent(g_GameSystem, EventMapChange_CreateGridDefault(g_GameSystem, field, (u16)zone, &position, 0));
+    }
+    next = SDL_strchr(next, ',');
+    if (next)
+        next++;
+}
 // Test aid: POKEBW2_TEST_FLY=TICK:ZONE flies the player to a zone from the field once that game tick has passed, to
 // stand outdoors without playing there.
 static void TestFly(void) {
@@ -534,6 +585,7 @@ static void TestFly(void) {
 }
 void PcBoot_Update(void) {
     const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
+    TestWarp();
     TestFly();
     TestWildBattle();
     TestEvents();
@@ -606,10 +658,37 @@ bool PcBoot_InGame(void) {
     return g_GameSystem != NULL;
 }
 static void DrawScene(void);
+// Test aid: POKEBW2_TEST_TEXTURE_GUARD=1 stops the game with an error if drawing a frame, the port's own panels,
+// text and pictures included, changes a byte of the console's texture or palette memory, which is the game's alone.
+static void GuardGameTextures(bool after) {
+    static u8 *saved;
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = SDL_getenv("POKEBW2_TEST_TEXTURE_GUARD") != NULL;
+    if (!enabled || (!saved && !(saved = SDL_malloc(sizeof(PcGx.textures) + sizeof(PcGx.palettes)))))
+        return;
+    if (!after) {
+        SDL_memcpy(saved, PcGx.textures, sizeof(PcGx.textures));
+        SDL_memcpy(saved + sizeof(PcGx.textures), PcGx.palettes, sizeof(PcGx.palettes));
+        return;
+    }
+    for (u32 i = 0; i < sizeof(PcGx.textures) + sizeof(PcGx.palettes) && !PcGx.failed; i++) {
+        u8 now = i < sizeof(PcGx.textures) ? PcGx.textures[i] : PcGx.palettes[i - sizeof(PcGx.textures)];
+        if (now != saved[i]) {
+            PcGx.failed = true;
+            SDL_snprintf(PcGx.error, sizeof(PcGx.error), "Drawing changed game %s memory at 0x%x",
+                         i < sizeof(PcGx.textures) ? "texture" : "palette",
+                         (unsigned)(i < sizeof(PcGx.textures) ? i : i - sizeof(PcGx.textures)));
+        }
+    }
+}
 void PcBoot_Draw(void) {
     PcUi_NewFrame();
+    PcBattleWorld_NewFrame();
+    GuardGameTextures(false);
     DrawScene();
     PcOverlayUi_DrawHost();
+    GuardGameTextures(true);
 }
 static void DrawScene(void) {
     PcViewport scene = { 48, 0, 288, 216 };
@@ -657,7 +736,6 @@ static void DrawScene(void) {
             if (PcGx.vertex_count <= fieldVertexCapacity) {
                 fieldVertexCount = PcGx.vertex_count;
                 SDL_memcpy(fieldVertices, PcGx.vertices, fieldVertexCount * sizeof(*fieldVertices));
-                PcBattleBackdrop_CaptureField(fieldVertices, fieldVertexCount);
             }
         } else if (fieldVertexCount) {
             if (PcGx.vertex_count)
@@ -676,7 +754,7 @@ static void DrawScene(void) {
     unsigned fieldLayers =
         fieldScene && PcOverlayUi_ShopOpen() ? 9 : fieldScene && FieldMenu_IsOpenNative() ? 15 & ~(1u << 1) : 15;
     if (battleScene) {
-        PcBattleBackdrop_Compose();
+        PcBattleWorld_Compose();
         // BG0 is the arena. Messages and gauges are composed from their original live state below.
     } else if (wideCapture) {
         PcGx_DrawBackgroundLayers(0, scene, 256, 192, fieldLayers & ~(1u << 2));

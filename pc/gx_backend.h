@@ -9,6 +9,9 @@ enum { PC_GX_MAX_VERTICES = 262144, PC_GX_TEX_BYTES = 524288, PC_GX_PLTT_BYTES =
 // Native UI colors are independent of the original screen's brightness and blend registers.
 enum { PC_GX_POLYGON_WIDE_CAPTURE = 1u << 21, PC_GX_POLYGON_UI = 1u << 23 };
 enum { PC_GX_POLYGON_WIPE = PC_GX_POLYGON_WIDE_CAPTURE | PC_GX_POLYGON_UI };
+// Bit 8 is unused by the hardware too: the polygon's texture is read from the port's own pictures (PcUiTextures),
+// never from the console's texture memory, which belongs to the game alone.
+enum { PC_GX_POLYGON_UI_TEXTURE = 1u << 8 };
 typedef struct {
     float clip[4], uv[2], color[4];
     u32 texture, palette, polygon;
@@ -16,10 +19,10 @@ typedef struct {
 typedef struct {
     PcGxVertex vertices[PC_GX_MAX_VERTICES];
     u32 vertex_count;
-    // The first backdrop_count vertices lie behind BG0's scene: backdrop_far_count of the battle's own arena, then a
-    // saved field map, which reads the VRAM saved with it.
-    u32 backdrop_count, backdrop_far_count;
     bool composite_scene;
+    // While set, vertices keep their eye-space position (w = 1) in clip[], every box test passes and a full list
+    // drops triangles and sets eye_capture_full instead of failing: the battle world's capture of the field's map.
+    bool eye_capture, eye_capture_full;
     // Whether the game asked for the scene to be depth tested by W, the distance from the camera, as it does where
     // surfaces lie too close together for Z; set by each swap of the buffers.
     bool w_buffer;
@@ -52,7 +55,6 @@ typedef struct {
     char error[128];
 } PcGxFrame;
 extern PcGxFrame PcGx;
-extern u8 PcGxBackdropTextures[PC_GX_TEX_BYTES], PcGxBackdropPalettes[PC_GX_PLTT_BYTES];
 extern u32 PcGxWideCapture[PC_CANVAS_WIDTH * PC_CANVAS_HEIGHT];
 bool PcGx_WideCaptureActive(void);
 // Decoded rear-plane pixels are shared by the display and capture passes.

@@ -16,6 +16,15 @@ RTCResult RTC_GetDateTimeAsync(RTCDate *date, RTCTime *time, RTCCallback callbac
         return RTC_RESULT_ILLEGAL_PARAMETER;
     *date = (RTCDate){ (u32)(local.year - 2000), (u32)local.month, (u32)local.day, (RTCWeek)local.day_of_week };
     *time = (RTCTime){ (u32)local.hour, (u32)local.minute, (u32)local.second };
+    // Test aid: POKEBW2_TEST_CLOCK=MONTH:HOUR reads the clock as that month (the season follows it: 1 spring, 2
+    // summer, 3 autumn, 4 winter) and that hour of the day.
+    const char *clock = SDL_getenv("POKEBW2_TEST_CLOCK");
+    int month, hour;
+    if (clock && SDL_sscanf(clock, "%d:%d", &month, &hour) == 2 && month >= 1 && month <= 12 && hour >= 0 && hour < 24) {
+        date->month = (u32)month;
+        date->day = 15;
+        time->hour = (u32)hour;
+    }
     if (callback)
         callback(RTC_RESULT_SUCCESS, arg);
     return RTC_RESULT_SUCCESS;

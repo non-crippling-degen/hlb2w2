@@ -1,0 +1,9 @@
+21a
+#ifdef POKEBW2_PC
+// How far the background's colours are blended toward a colour (0 to 16) by a move's effect, and whether the
+// background is hidden. The host's map takes the place of this model and follows both.
+void BtlvField_GetNativeFade(BtlvField *field, u32 *evy, u16 *color, BOOL *hidden);
+#endif
+.
+w
+q

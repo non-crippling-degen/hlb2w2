@@ -1,0 +1,15 @@
+114a
+// The bytes a particle has for its own work. The console's 0x28 hold every weather's particle there, where a pointer
+// is four bytes; a snowflake's two pointers make it 0x30 on a 64-bit host, whose last two fields then lay over the
+// particle's link to the one before it. The host's particles have room for a particle whose every field is a pointer.
+#ifdef POKEBW2_PC
+#define WEATHER_PARTICLE_WORK_SIZE 0x50
+// Fails to compile when a weather's particle outgrows that room
+#define WEATHER_PARTICLE_FITS(type) typedef char type##FitsParticleWork[sizeof(type) <= WEATHER_PARTICLE_WORK_SIZE ? 1 : -1]
+#else
+#define WEATHER_PARTICLE_WORK_SIZE 0x28
+#define WEATHER_PARTICLE_FITS(type) typedef char type##FitsParticleWork[1]
+#endif
+.
+w
+q

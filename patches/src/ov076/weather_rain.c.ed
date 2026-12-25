@@ -1,0 +1,10 @@
+133a
+#ifdef POKEBW2_PC
+WEATHER_PARTICLE_FITS(RainDrop);
+WEATHER_PARTICLE_FITS(ThunderDrop);
+WEATHER_PARTICLE_FITS(GustParticle);
+#endif
+
+.
+w
+q

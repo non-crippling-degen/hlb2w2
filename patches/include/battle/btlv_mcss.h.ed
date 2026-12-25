@@ -1,0 +1,9 @@
+83a
+#ifdef POKEBW2_PC
+// Where the sprite at a position is this frame, with the offset its animation gives it; FALSE when there is none
+// or it is hidden. For the host's shadows on a battle's map.
+BOOL BtlvMcss_GetNativePos(BtlvMcss *work, int pos, VecFx32 *out);
+#endif
+.
+w
+q

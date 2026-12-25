@@ -1,0 +1,18 @@
+455a
+#ifdef POKEBW2_PC
+        PcBattleWorld_End();
+#endif
+.
+437a
+#ifdef POKEBW2_PC
+        // The host stages the battle on this map, and reads it now, before the encounter's effect and the close
+        PcBattleWorld_Begin(wk->setup->battleStyle, wk->setup->battleType != 0);
+#endif
+.
+4a
+#ifdef POKEBW2_PC
+#include "host_battle_backdrop.h"
+#endif
+.
+w
+q

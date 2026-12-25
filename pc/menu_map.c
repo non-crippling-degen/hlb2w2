@@ -33,8 +33,8 @@ static void DrawMap(TownMapNativeState *state) {
     PcUi_LineLabel(font, "UNOVA REGION", 65, 174, 800, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
     const u16 *pixels = PcDexMedia_Map();
     if (pixels) {
-        SDL_memcpy(PcGx.textures, pixels, 256 * 256 * sizeof(u16));
-        u32 texture = (7u << 26) | (5u << 23) | (5u << 20);
+        SDL_memcpy(PcUiTextures + PC_UI_PICTURE_BASE, pixels, 256 * 256 * sizeof(u16));
+        u32 texture = PcUi_PictureTexture();
         PcUi_Quad(128, 215, 614.4f, 403.2f, -0.4f, 1, 1, 1, texture, 0, 0, 256, 168);
     }
     for (u32 i = 0; i < state->count; i++) {

@@ -16,9 +16,11 @@ layout(set=2,binding=2,std430) readonly buffer BackgroundMemory { BackgroundStat
 struct RearPixel { uint color; float depth; };
 layout(set=2,binding=3,std430) readonly buffer RearPlaneMemory { RearPixel rearPixels[]; };
 layout(set=2,binding=4,std430) readonly buffer WideCaptureMemory { uint widePixels[]; };
+layout(set=2,binding=5,std430) readonly buffer UiTextureMemory { uint uiTexels[]; };
 layout(location=0) in vec2 texcoord;
 layout(location=1) in vec4 vertexColor;
 layout(location=2) flat in uvec3 attributes;
+layout(location=3) in vec3 worldPosition;
 layout(location=0) out vec4 outColor;
 layout(set=3, binding=0) uniform CaptureState {
     vec4 sceneRect;
@@ -28,8 +30,26 @@ layout(set=3, binding=0) uniform CaptureState {
     uint wideCaptureActive;
     uint wipeType;
     float wipeProgress;
+    // A battle's map: 1 for its triangles, 2 for the sky behind them
+    uint worldMode;
+    uint shadowCount;
+    float worldPadding;
+    vec4 skyColor;
+    // How soft the shadows' edges are (0 to 1) and how dark they are
+    vec4 shadowStyle;
+    vec4 fogColor;
+    vec4 fogRange;
+    // A move's effect on the background: a colour, and how far the map goes toward it
+    vec4 tintColor;
+    // Where each Pokémon stands (x, the height of its ground, z) and its shadow's radius
+    vec4 shadows[8];
 };
-uint byteAt(uint address) { return (texels[(address & 524287u) >> 2] >> ((address & 3u) * 8u)) & 255u; }
+// The port's own pictures are read from memory of their own, so that drawing them never touches the game's textures.
+bool uiTexture = false;
+uint byteAt(uint address) {
+    uint word = uiTexture ? uiTexels[(address & 524287u) >> 2] : texels[(address & 524287u) >> 2];
+    return (word >> ((address & 3u) * 8u)) & 255u;
+}
 uint halfAt(uint address) { return byteAt(address) | (byteAt(address + 1u) << 8u); }
 vec3 rgb(uint value) { return vec3(value & 31u, (value >> 5u) & 31u, (value >> 10u) & 31u) / 31.0; }
 vec3 palette(uint address) {
@@ -200,6 +220,13 @@ vec3 applyBrightness(vec3 color, uint engine, uint plane) {
 void main() {
     uint param = attributes.x, poly = attributes.z, format = (param >> 26u) & 7u;
     gl_FragDepth = gl_FragCoord.z;
+    if (worldMode == 2u) {
+        // The sky is lighter toward the horizon
+        float height = clamp((gl_FragCoord.y - sceneRect.y) / sceneRect.w, 0.0, 1.0);
+        vec3 sky = mix(skyColor.rgb, mix(skyColor.rgb, vec3(1), 0.35), height * height);
+        outColor = vec4(applyBrightness(mix(sky, tintColor.rgb, tintColor.a), 0u, 0u), 1);
+        return;
+    }
     if ((poly & 10485760u) == 10485760u) {
         float edge = clamp(wipeProgress, 0.0, 1.0);
         bool covered = false;
@@ -262,6 +289,7 @@ void main() {
     }
     // The DS cull bits enable the back and front faces independently.
     if ((poly & (gl_FrontFacing ? 128u : 64u)) == 0u) discard;
+    uiTexture = (poly & 256u) != 0u;
     int width = 8 << ((param >> 20u) & 7u), height = 8 << ((param >> 23u) & 7u);
     int x = coordinate(texcoord.x, width, (param & 65536u) != 0u, (param & 262144u) != 0u);
     int y = coordinate(texcoord.y, height, (param & 131072u) != 0u, (param & 524288u) != 0u);
@@ -293,6 +321,21 @@ void main() {
     uint mode = (poly >> 4u) & 3u;
     outColor = mode == 1u ? vec4(mix(vertexColor.rgb, tex.rgb, tex.a), vertexColor.a) : tex * vertexColor;
     if (outColor.a <= 0) discard;
+    if (worldMode == 1u) {
+        for (uint i = 0u; i < shadowCount; i++) {
+            float reach = distance(worldPosition.xz, shadows[i].xz) / shadows[i].w;
+            // Only the ground the Pokémon stands on, not a roof or a branch over it
+            float level = 1.0 - smoothstep(0.5, 1.2, abs(worldPosition.y - shadows[i].y));
+            float shade = (1.0 - smoothstep(1.0 - shadowStyle.x, 1.0, reach)) * level * shadowStyle.y;
+            outColor.rgb *= 1.0 - shade;
+        }
+        if (fogColor.a > 0) {
+            float distanceFromEye = 1.0 / gl_FragCoord.w;
+            float fog = clamp((distanceFromEye - fogRange.x) / max(fogRange.y - fogRange.x, 0.001), 0.0, 1.0);
+            outColor.rgb = mix(outColor.rgb, fogColor.rgb, fog * fogColor.a);
+        }
+        outColor.rgb = mix(outColor.rgb, tintColor.rgb, tintColor.a);
+    }
     // Unused hardware bit 23 marks native UI; bits 24-29 remain the original polygon ID.
     if ((poly & 8388608u) == 0u)
         outColor.rgb = applyBrightness(outColor.rgb, 0u, 0u);

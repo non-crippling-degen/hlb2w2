@@ -72,7 +72,7 @@ static void TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float 
     }
     if (!typeBadges[slot].visibleWidth || !typeBadges[slot].visibleHeight)
         return;
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 y = 0; y < typeBadges[slot].height; y++)
         SDL_memcpy(atlas + (224 - (slot / 4) * 32 + y) * PC_UI_ATLAS_WIDTH + (slot % 4) * 64,
                    typeBadges[slot].pixels + y * 64, typeBadges[slot].width * sizeof(u16));
@@ -141,7 +141,7 @@ void PcUi_BattleGender(u32 sex, float x, float y, float height) {
     }
     if (!signs[sex].width || !signs[sex].height)
         return;
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 row = 0; row < 16; row++)
         SDL_memcpy(atlas + (160 + row) * PC_UI_ATLAS_WIDTH + sex * 8, signs[sex].pixels + row * 8, 16);
     float scale = height / signs[sex].height;
@@ -185,7 +185,7 @@ static void ArchiveIcon(u32 arc, u32 charId, u32 paletteId, u32 paletteIndex, u3
         if (paletteFile)
             GFL_HeapFree(paletteFile);
     }
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 row = 0; row < 32; row++)
         SDL_memcpy(atlas + (128 + row) * PC_UI_ATLAS_WIDTH + slot * 32, icons[slot].pixels + row * 32, 64);
     PcUi_Quad(x, y, size, size, -0.45f, 1, 1, 1, PcUi_FontTexture(), slot * 32, 128, 32, 32);

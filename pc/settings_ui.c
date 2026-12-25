@@ -27,7 +27,7 @@ static const char *const accessLabels[] = { "Text speed", "Reduced motion", "Hig
 enum { GAME_ROWS = 4 };
 static const char *const graphicsLabels[] = { "Display mode",        "Window resolution", "VSync",
                                               "Drawing frame limit", "3D anti-aliasing",  "Integer scaling",
-                                              "2D sprite filtering" };
+                                              "2D sprite filtering", "Battle backgrounds", "Battle shadows" };
 static const char *const keyLabels[] = { "Move up",       "Move down",      "Move left", "Move right",
                                          "Confirm",       "Back / Run",     "Open menu", "Registered item",
                                          "Left shoulder", "Right shoulder", "Start",     "Select" };
@@ -116,6 +116,7 @@ static bool Dirty(void) {
            ui.draft.vsync != saved->vsync || ui.draft.frameLimit != saved->frameLimit ||
            ui.draft.volume != saved->volume || ui.draft.antialiasing != saved->antialiasing ||
            ui.draft.integerScale != saved->integerScale || ui.draft.spriteFilter != saved->spriteFilter ||
+           ui.draft.battleBackground != saved->battleBackground || ui.draft.shadowQuality != saved->shadowQuality ||
            ui.draft.controller != saved->controller || ui.draft.deadzone != saved->deadzone ||
            ui.draft.leftStick != saved->leftStick || ui.draft.controllerSlot != saved->controllerSlot ||
            ui.draft.controllerPathHash != saved->controllerPathHash ||
@@ -133,7 +134,7 @@ static bool Dirty(void) {
            SDL_memcmp(ui.game, ui.savedGame, sizeof(ui.game)) || ui.sound != ui.savedSound;
 }
 static unsigned RowCount(void) {
-    static const unsigned counts[] = { 7, 7, 6, 6, 4, 4 };
+    static const unsigned counts[] = { 7, 9, 6, 6, 4, 4 };
     if (ui.category == CATEGORY_CONTROLLER && ui.controllerBindings)
         return 6;
     return ui.category == CATEGORY_KEYBOARD && ui.mousePage ? 1 : counts[ui.category];
@@ -198,6 +199,10 @@ static void Value(unsigned row, char *value, size_t size) {
             text = ui.draft.integerScale ? "On" : "Off";
         if (row == 6)
             text = ui.draft.spriteFilter ? "Linear" : "Nearest";
+        if (row == 7)
+            text = ui.draft.battleBackground ? "Original" : "Real map";
+        if (row == 8)
+            text = (const char *const[]){ "Off", "Original", "Soft", "Sharp" }[ui.draft.shadowQuality];
         break;
     case CATEGORY_AUDIO:
         if (row < 4) {
@@ -286,6 +291,12 @@ static void Change(int delta) {
             value = &ui.draft.integerScale;
         if (row == 6)
             value = &ui.draft.spriteFilter;
+        if (row == 7)
+            value = &ui.draft.battleBackground;
+        if (row == 8) {
+            value = &ui.draft.shadowQuality;
+            count = 4;
+        }
         break;
     case CATEGORY_CONTROLLER:
         if (ui.controllerBindings) {
@@ -630,6 +641,18 @@ static void Help(Font *font) {
             lines[2] = "sprites. Native menus and";
             lines[3] = "text remain crisp.";
         }
+        if (ui.row == 7) {
+            lines[0] = "Real map: battles take place";
+            lines[1] = "where they began. Original:";
+            lines[2] = "the game's own backgrounds,";
+            lines[3] = "also used where no map fits.";
+        }
+        if (ui.row == 8) {
+            lines[0] = "On the real map: no shadows,";
+            lines[1] = "the game's own, or soft or";
+            lines[2] = "sharp ones that lie on the";
+            lines[3] = "ground under each Pokémon.";
+        }
     } else if (ui.category == CATEGORY_KEYBOARD) {
         lines[0] = "Select a binding, then press";
         lines[1] = "a key. Escape cancels.";
@@ -746,22 +769,24 @@ bool PcSettingsUi_Draw(void) {
         bool graphics = ui.category == CATEGORY_GRAPHICS;
         if (graphics && i == 4) {
             // The band of the panel's first heading, drawn behind the text as that one is.
-            PcUi_Quad(298, 410, 528, 30, -0.59f, 0x24 / 255.0f, 0x43 / 255.0f, 0x4b / 255.0f, PcUi_FontTexture(), 255,
+            PcUi_Quad(298, 376, 528, 30, -0.59f, 0x24 / 255.0f, 0x43 / 255.0f, 0x4b / 255.0f, PcUi_FontTexture(), 255,
                       255, 1, 1);
-            PcUi_LineLabel(font, "IMAGE QUALITY", 325, 417, 800, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
+            PcUi_LineLabel(font, "IMAGE QUALITY", 325, 383, 800, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
         }
         // Seven rows fill the panel at the closer spacing
         bool close = graphics || RowCount() > 6;
-        PcUiRect rect = { 312, graphics ? 211 + i * 48 + (i >= 4 ? 46 : 0) : 211 + i * (close ? 57 : 59), 510,
-                          close ? 44 : 50 };
+        // Nine rows of graphics: four of the display, then five of the picture, closer still
+        PcUiRect rect = { 312, graphics ? 211 + i * 40 + (i >= 4 ? 40 : 0) : 211 + i * (close ? 57 : 59), 510,
+                          graphics ? 36 : close ? 44 : 50 };
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, rect, !ui.sidebar && ui.row == i, (PcUiAction){ PC_UI_ACTION_ROW, i });
         bool unavailable = host.open && GameRow(i);
-        PcUi_LineLabel(font, Label(i), rect.x + 16, rect.y + 14, 592, unavailable ? PC_UI_DISABLED : PC_UI_INK,
+        float inset = graphics ? 4 : 0;
+        PcUi_LineLabel(font, Label(i), rect.x + 16, rect.y + 14 - inset, 592, unavailable ? PC_UI_DISABLED : PC_UI_INK,
                        PC_UI_TEXT_LABEL);
-        PcMenuSkin_Add(PC_MENU_BUTTON, 610, rect.y + 7, 204, 36, 0);
+        PcMenuSkin_Add(PC_MENU_BUTTON, 610, rect.y + 7 - inset, 204, graphics ? 30 : 36, 0);
         char value[64];
         Value(i, value, sizeof(value));
-        PcUi_LineCenteredLabel(font, unavailable ? "In game" : value, 618, rect.y + 15, 800,
+        PcUi_LineCenteredLabel(font, unavailable ? "In game" : value, 618, rect.y + 15 - 1.75f * inset, 800,
                                unavailable ? PC_UI_DISABLED : PC_UI_WHITE, PC_UI_TEXT_LABEL);
     }
     if (bindings)

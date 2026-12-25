@@ -6,6 +6,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
+u8 PcUiTextures[PC_UI_TEX_BYTES];
 static u16 fontPixels[PC_UI_ATLAS_WIDTH * PC_UI_ATLAS_HEIGHT];
 static bool fontReady;
 static FT_Library fontLibrary;
@@ -37,7 +38,7 @@ void PcUi_Quad(float x, float y, float w, float h, float z, float r, float g, fl
                                                            .color = { r, g, b, 1 },
                                                            .texture = texture,
                                                            .palette = 0,
-                                                           .polygon = PC_GX_POLYGON_UI | 192 | (31 << 16) };
+                                                           .polygon = PC_GX_POLYGON_UI | PC_GX_POLYGON_UI_TEXTURE | 192 | (31 << 16) };
     }
 }
 
@@ -54,7 +55,7 @@ void PcUi_Shutdown(void) {
     glyphFrame = 0;
     SDL_memset(glyphs, 0, sizeof(glyphs));
     SDL_memset(fontPixels, 0, sizeof(fontPixels));
-    SDL_memset(PcGx.textures + PC_UI_ATLAS_BASE, 0, sizeof(fontPixels));
+    SDL_memset(PcUiTextures + PC_UI_ATLAS_BASE, 0, sizeof(fontPixels));
 }
 
 static void GlyphBounds(u32 style, u32 slot, const u16 *bitmap, u32 pitch) {
@@ -137,7 +138,7 @@ static float textDepth = -0.6f;
 bool PcUi_Begin(void) {
     if (!PcUi_LoadFonts(SDL_GetBasePath()))
         return false;
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     SDL_memset(atlas, 0, PC_UI_ATLAS_WIDTH * PC_UI_ATLAS_HEIGHT * sizeof(*atlas));
     SDL_memcpy(atlas, fontPixels, sizeof(fontPixels));
     atlas[255 * PC_UI_ATLAS_WIDTH + 255] = 0xffff;
@@ -214,7 +215,7 @@ static u32 Glyph(Font *font, u16 code, PcUiFont style) {
     glyphs[style][slot].source = font;
     glyphs[style][slot].loaded = true;
     glyphs[style][slot].used = glyphFrame;
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 y = 0; y < 16; y++) {
         SDL_memcpy(fontPixels + (ty + y) * PC_UI_ATLAS_WIDTH + tx, bitmap + y * 16, 32);
         SDL_memcpy(atlas + (ty + y) * PC_UI_ATLAS_WIDTH + tx, bitmap + y * 16, 32);
@@ -224,6 +225,9 @@ static u32 Glyph(Font *font, u16 code, PcUiFont style) {
 
 u32 PcUi_FontTexture(void) {
     return (7u << 26) | (5u << 23) | (6u << 20) | (PC_UI_ATLAS_BASE / 8);
+}
+u32 PcUi_PictureTexture(void) {
+    return (7u << 26) | (5u << 23) | (5u << 20) | (PC_UI_PICTURE_BASE / 8);
 }
 
 enum { TEXT_LIMIT = 256 };

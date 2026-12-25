@@ -1,0 +1,19 @@
+626a
+#ifdef POKEBW2_PC
+BOOL BtlvMcss_GetNativePos(BtlvMcss *work, int pos, VecFx32 *out) {
+    int index = BtlvMcss_GetIndex(work, pos);
+    VecFx32 offset;
+
+    if (index == -1 || work->entries[index].mcss == NULL || MCSS_IsHidden(work->entries[index].mcss)) {
+        return FALSE;
+    }
+    MCSS_GetPosition(work->entries[index].mcss, out);
+    MCSS_GetPositionOffset(work->entries[index].mcss, &offset);
+    VEC_Add(out, &offset, out);
+    return TRUE;
+}
+#endif
+
+.
+w
+q

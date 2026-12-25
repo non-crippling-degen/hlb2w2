@@ -2,6 +2,8 @@
 #include "gx_backend.h"
 #include "settings.h"
 #include "system/wipe.h"
+#include "ui_draw.h"
+#include "battle_world/world.h"
 #include <stddef.h>
 
 static const Uint32 vertex_code[] =
@@ -19,7 +21,13 @@ typedef struct {
 static struct {
     SDL_GPUGraphicsPipeline *pipelines[3], *multisample[2][3];
     SDL_GPUBuffer *vertices, *textures, *palettes, *backgrounds, *rearPlane, *wideCapture;
-    SDL_GPUBuffer *backdropTextures, *backdropPalettes;
+    // A battle's map: its triangles, sent once for each battle, and the textures and palettes of its encounter
+    SDL_GPUBuffer *backdropTextures, *backdropPalettes, *worldVertices;
+    Uint32 worldCapacity, worldGeneration;
+    // The port's own pictures, and the copy of them the GPU holds: they are sent again only when they change
+    SDL_GPUBuffer *uiTextures;
+    bool uiSent;
+    u8 uiSentPixels[PC_UI_TEX_BYTES];
     SDL_GPUTransferBuffer *upload;
     SDL_GPUTexture *color, *depth, *msColor, *msDepth;
     unsigned samples;
@@ -43,14 +51,20 @@ static const PcGxVertex rearVertices[6] = {
     { .clip = { 1, 1, 1, 1 }, .polygon = 1u << 22 },   { .clip = { -1, 1, 1, 1 }, .polygon = 1u << 22 },
 };
 
-static void SetViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, const SDL_GPUViewport *viewport,
-                        Uint32 captureMode, bool scene) {
-    float projectionScale[4] = { 1, 1, 1, 1 };
+// world and worldMode are for a battle's map (1) and the sky behind it (2); NULL and 0 otherwise
+static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, const SDL_GPUViewport *viewport,
+                             Uint32 captureMode, bool scene, const PcBwFrame *world, Uint32 worldMode) {
+    struct {
+        float scale[4], world[4][4];
+    } projection = { { 1, 1, 1, 1 }, { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } } };
+    float *projectionScale = projection.scale;
     struct {
         float rect[4], depth[4];
         Uint32 captureMode, spriteFilter, wideCaptureActive, wipeType;
         float wipeProgress;
-        float padding[3];
+        Uint32 worldMode, shadowCount;
+        float padding;
+        float sky[4], shadowStyle[4], fog[4], fogRange[4], tint[4], shadows[8][4];
     } state = { .rect = { viewport->x, viewport->y, viewport->w, viewport->h },
                 .depth = { viewport->min_depth, viewport->max_depth, scene ? 1 : 0, scene && PcGx.w_buffer ? 1 : 0 },
                 .captureMode = captureMode,
@@ -65,8 +79,29 @@ static void SetViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass,
     SDL_SetGPUViewport(pass, viewport);
     if (captureMode && scene && renderer.sceneProjectionScaleX > 0)
         projectionScale[0] = 1.0f / renderer.sceneProjectionScaleX;
-    SDL_PushGPUVertexUniformData(commands, 0, projectionScale, sizeof(projectionScale));
+    if (world) {
+        state.worldMode = worldMode;
+        SDL_memcpy(state.sky, world->sky, sizeof(world->sky));
+        SDL_memcpy(state.tint, world->tint, sizeof(state.tint));
+        if (worldMode == 1) {
+            SDL_memcpy(projection.world, world->view, sizeof(projection.world));
+            // The map reaches far: its depth goes by the logarithm of the distance, as the W buffer's does
+            state.depth[3] = 1;
+            state.shadowCount = world->shadowCount;
+            state.shadowStyle[0] = world->shadowSoftness;
+            state.shadowStyle[1] = world->shadowStrength;
+            SDL_memcpy(state.fog, world->fog, sizeof(state.fog));
+            state.fogRange[0] = world->fogRange[0];
+            state.fogRange[1] = world->fogRange[1];
+            SDL_memcpy(state.shadows, world->shadows, sizeof(state.shadows));
+        }
+    }
+    SDL_PushGPUVertexUniformData(commands, 0, &projection, sizeof(projection));
     SDL_PushGPUFragmentUniformData(commands, 0, &state, sizeof(state));
+}
+static void SetViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, const SDL_GPUViewport *viewport,
+                        Uint32 captureMode, bool scene) {
+    SetWorldViewport(commands, pass, viewport, captureMode, scene, NULL, 0);
 }
 
 static int DrawLayer(const PcGxVertex *vertex, float sceneDepth) {
@@ -82,12 +117,6 @@ static int DrawLayer(const PcGxVertex *vertex, float sceneDepth) {
     return 1;
 }
 
-static int BlendPipeline(const PcGxVertex *vertex) {
-    unsigned format = (vertex->texture >> 26) & 7;
-    bool blend = vertex->color[3] < 1 || format == 1 || format == 6;
-    return blend ? ((vertex->polygon & 0x800) ? 2 : 1) : 0;
-}
-
 bool PcGxVideo_Init(PcVideo *video) {
     SDL_GPUShaderCreateInfo shader_info = { .code = (const Uint8 *)vertex_code,
                                             .code_size = sizeof(vertex_code),
@@ -101,7 +130,7 @@ bool PcGxVideo_Init(PcVideo *video) {
     shader_info.code = (const Uint8 *)fragment_code;
     shader_info.code_size = sizeof(fragment_code);
     shader_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-    shader_info.num_storage_buffers = 5;
+    shader_info.num_storage_buffers = 6;
     shader_info.num_uniform_buffers = 1;
     SDL_GPUShader *frag = SDL_CreateGPUShader(video->device, &shader_info);
     if (!frag) {
@@ -195,6 +224,8 @@ bool PcGxVideo_Init(PcVideo *video) {
     renderer.backdropPalettes = SDL_CreateGPUBuffer(video->device, &buffer_info);
     buffer_info.size = sizeof(PcGx.textures);
     renderer.backdropTextures = SDL_CreateGPUBuffer(video->device, &buffer_info);
+    buffer_info.size = PC_UI_TEX_BYTES;
+    renderer.uiTextures = SDL_CreateGPUBuffer(video->device, &buffer_info);
     buffer_info.size = 2 * sizeof(PcGxBackgroundState);
     renderer.backgrounds = SDL_CreateGPUBuffer(video->device, &buffer_info);
     buffer_info.size = 256 * 192 * sizeof(PcGxRearPixel);
@@ -205,14 +236,13 @@ bool PcGxVideo_Init(PcVideo *video) {
                                                       .size = sizeof(PcGx.vertices) + sizeof(PcGx.textures) +
                                                               sizeof(PcGx.palettes) + 2 * sizeof(PcGxBackgroundState) +
                                                               sizeof(rearVertices) + 256 * 192 * sizeof(PcGxRearPixel) +
-                                                              sizeof(PcGxWideCapture) +
-                                                              sizeof(PcGxBackdropTextures) +
-                                                              sizeof(PcGxBackdropPalettes) };
+                                                              sizeof(PcGxWideCapture) + PC_GX_TEX_BYTES +
+                                                              PC_GX_PLTT_BYTES + PC_UI_TEX_BYTES };
     renderer.upload = SDL_CreateGPUTransferBuffer(video->device, &transfer_info);
     renderer.video = video;
     PcGx_SetCaptureCallback(CaptureScreen);
     return renderer.vertices && renderer.textures && renderer.palettes && renderer.backdropTextures &&
-           renderer.backdropPalettes && renderer.backgrounds && renderer.rearPlane &&
+           renderer.backdropPalettes && renderer.uiTextures && renderer.backgrounds && renderer.rearPlane &&
            renderer.wideCapture && renderer.upload && PcDexSkin_Init(video);
 }
 void PcGxVideo_Destroy(PcVideo *video) {
@@ -240,6 +270,10 @@ void PcGxVideo_Destroy(PcVideo *video) {
         SDL_ReleaseGPUBuffer(video->device, renderer.backdropTextures);
     if (renderer.backdropPalettes)
         SDL_ReleaseGPUBuffer(video->device, renderer.backdropPalettes);
+    if (renderer.worldVertices)
+        SDL_ReleaseGPUBuffer(video->device, renderer.worldVertices);
+    if (renderer.uiTextures)
+        SDL_ReleaseGPUBuffer(video->device, renderer.uiTextures);
     if (renderer.backgrounds)
         SDL_ReleaseGPUBuffer(video->device, renderer.backgrounds);
     if (renderer.rearPlane)
@@ -376,10 +410,41 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     PcGx_ReadRearPlane(rearPlane);
     SDL_memcpy(rearPlane + 256 * 192, PcGxWideCapture, sizeof(PcGxWideCapture));
     Uint8 *backdrop = (Uint8 *)(rearPlane + 256 * 192) + sizeof(PcGxWideCapture);
-    if (PcGx.backdrop_count) {
-        SDL_memcpy(backdrop, PcGxBackdropTextures, sizeof(PcGxBackdropTextures));
-        SDL_memcpy(backdrop + sizeof(PcGxBackdropTextures), PcGxBackdropPalettes, sizeof(PcGxBackdropPalettes));
+    // A battle's map is sent when the battle changes, not every frame
+    const PcBwFrame *world = PcBattleWorld_Frame();
+    bool worldChanged = world && world->generation != renderer.worldGeneration;
+    SDL_GPUTransferBuffer *worldUpload = NULL;
+    if (worldChanged) {
+        SDL_memcpy(backdrop, world->textures, PC_GX_TEX_BYTES);
+        SDL_memcpy(backdrop + PC_GX_TEX_BYTES, world->palettes, PC_GX_PLTT_BYTES);
+        Uint32 bytes = world->vertexCount * sizeof(PcGxVertex);
+        if (bytes > renderer.worldCapacity) {
+            if (renderer.worldVertices)
+                SDL_ReleaseGPUBuffer(video->device, renderer.worldVertices);
+            SDL_GPUBufferCreateInfo info = { .usage = SDL_GPU_BUFFERUSAGE_VERTEX, .size = bytes };
+            renderer.worldVertices = SDL_CreateGPUBuffer(video->device, &info);
+            renderer.worldCapacity = renderer.worldVertices ? bytes : 0;
+        }
+        SDL_GPUTransferBufferCreateInfo info = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes };
+        worldUpload = renderer.worldVertices ? SDL_CreateGPUTransferBuffer(video->device, &info) : NULL;
+        void *target = worldUpload ? SDL_MapGPUTransferBuffer(video->device, worldUpload, false) : NULL;
+        if (target) {
+            SDL_memcpy(target, world->vertices, bytes);
+            SDL_UnmapGPUTransferBuffer(video->device, worldUpload);
+        } else {
+            worldChanged = false;
+        }
     }
+    if (world && !worldChanged && world->generation != renderer.worldGeneration)
+        world = NULL;
+    Uint8 *ui = backdrop + PC_GX_TEX_BYTES + PC_GX_PLTT_BYTES;
+    bool uiChanged = !renderer.uiSent || SDL_memcmp(renderer.uiSentPixels, PcUiTextures, PC_UI_TEX_BYTES);
+    if (uiChanged) {
+        SDL_memcpy(ui, PcUiTextures, PC_UI_TEX_BYTES);
+        SDL_memcpy(renderer.uiSentPixels, PcUiTextures, PC_UI_TEX_BYTES);
+        renderer.uiSent = true;
+    }
+    Uint32 uiOffset = (Uint32)(ui - mapped);
     SDL_UnmapGPUTransferBuffer(video->device, renderer.upload);
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
     SDL_GPUTransferBufferLocation source = { .transfer_buffer = renderer.upload };
@@ -406,17 +471,30 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     dest.buffer = renderer.wideCapture;
     dest.size = sizeof(PcGxWideCapture);
     SDL_UploadToGPUBuffer(copy, &source, &dest, true);
-    if (PcGx.backdrop_count) {
+    if (worldChanged) {
         source.offset += dest.size;
         dest.buffer = renderer.backdropTextures;
-        dest.size = sizeof(PcGxBackdropTextures);
+        dest.size = PC_GX_TEX_BYTES;
         SDL_UploadToGPUBuffer(copy, &source, &dest, true);
         source.offset += dest.size;
         dest.buffer = renderer.backdropPalettes;
-        dest.size = sizeof(PcGxBackdropPalettes);
+        dest.size = PC_GX_PLTT_BYTES;
+        SDL_UploadToGPUBuffer(copy, &source, &dest, true);
+        SDL_GPUTransferBufferLocation worldSource = { .transfer_buffer = worldUpload };
+        SDL_GPUBufferRegion worldDest = { .buffer = renderer.worldVertices,
+                                          .size = world->vertexCount * sizeof(PcGxVertex) };
+        SDL_UploadToGPUBuffer(copy, &worldSource, &worldDest, false);
+        renderer.worldGeneration = world->generation;
+    }
+    if (uiChanged) {
+        source.offset = uiOffset;
+        dest.buffer = renderer.uiTextures;
+        dest.size = PC_UI_TEX_BYTES;
         SDL_UploadToGPUBuffer(copy, &source, &dest, true);
     }
     SDL_EndGPUCopyPass(copy);
+    if (worldUpload)
+        SDL_ReleaseGPUTransferBuffer(video->device, worldUpload);
     PcViewport fitted = PcSettings_Viewport(width, height);
     bool skinDrawn =
         !PcGx.battle_ui && (PcGx.dex_ui || PcGx.party_ui || PcGx.menu_layer_count) && fitted.width && fitted.height;
@@ -466,8 +544,8 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     SDL_GPUBufferBinding binding = { .buffer = renderer.vertices };
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
     SDL_GPUBuffer *storage[] = { renderer.textures, renderer.palettes, renderer.backgrounds, renderer.rearPlane,
-                                 renderer.wideCapture };
-    SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 5);
+                                 renderer.wideCapture, renderer.uiTextures };
+    SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
     Uint32 captureMode = 0;
     SetViewport(commands, pass, &viewport, captureMode, false);
     SDL_GPUViewport scene_viewport = viewport;
@@ -501,7 +579,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
             pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
             SDL_SetGPUViewport(pass, &viewport);
             SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
-            SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 5);
+            SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
             SetViewport(commands, pass, &viewport, captureMode, false);
         }
         if (layer == 1 && PcGx.composite_scene && (PcGxMainDisplay & 0x108) == 0x108 && fitted.width && fitted.height) {
@@ -509,41 +587,38 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
             SDL_BindGPUGraphicsPipeline(pass, (samples ? renderer.multisample[samples - 1][1] : renderer.pipelines[1]));
             SDL_DrawGPUPrimitives(pass, 6, 1, PcGx.vertex_count, 0);
             renderer.batches[renderer.batchCount++] = (CaptureBatch){ PcGx.vertex_count, 6, 1, true };
-            if (PcGx.backdrop_count) {
-                // Behind BG0's depth interval come one for the saved field map and, behind that, one for the arena.
+            if (world) {
+                // Behind BG0's depth interval: the sky at the back, and the map in front of it, drawn from its own
+                // triangles with the textures and palettes of its encounter
                 SDL_GPUBuffer *saved[] = { renderer.backdropTextures, renderer.backdropPalettes, renderer.backgrounds,
-                                           renderer.rearPlane, renderer.wideCapture };
-                for (int arena = 1; arena >= 0; arena--) {
-                    u32 first = arena ? 0 : PcGx.backdrop_far_count;
-                    u32 last = arena ? PcGx.backdrop_far_count : PcGx.backdrop_count;
-                    SDL_GPUViewport backdrop_viewport = scene_viewport;
-                    backdrop_viewport.min_depth = scene_viewport.max_depth + (arena ? 0.0062f : 0.0002f);
-                    backdrop_viewport.max_depth = scene_viewport.max_depth + (arena ? 0.0072f : 0.006f);
-                    SDL_BindGPUFragmentStorageBuffers(pass, 0, arena ? storage : saved, 5);
-                    SetViewport(commands, pass, &backdrop_viewport, captureMode, true);
-                    for (int translucent = 0; translucent < 2; translucent++) {
-                        for (u32 i = first; i < last;) {
-                            int pipeline = BlendPipeline(&PcGx.vertices[i]);
-                            u32 end = i + 3;
-                            while (end < last && BlendPipeline(&PcGx.vertices[end]) == pipeline)
-                                end += 3;
-                            if ((pipeline != 0) == (translucent != 0)) {
-                                SDL_BindGPUGraphicsPipeline(pass,
-                                                            (samples ? renderer.multisample[samples - 1][pipeline]
-                                                                     : renderer.pipelines[pipeline]));
-                                SDL_DrawGPUPrimitives(pass, end - i, 1, i, 0);
-                            }
-                            i = end;
-                        }
-                    }
+                                           renderer.rearPlane,        renderer.wideCapture,      renderer.uiTextures };
+                SDL_GPUViewport world_viewport = scene_viewport;
+                world_viewport.min_depth = scene_viewport.max_depth + 0.0072f;
+                world_viewport.max_depth = scene_viewport.max_depth + 0.0073f;
+                SetWorldViewport(commands, pass, &world_viewport, captureMode, true, world, 2);
+                SDL_BindGPUGraphicsPipeline(pass,
+                                            (samples ? renderer.multisample[samples - 1][0] : renderer.pipelines[0]));
+                SDL_DrawGPUPrimitives(pass, 6, 1, PcGx.vertex_count, 0);
+                world_viewport.min_depth = scene_viewport.max_depth + 0.0002f;
+                world_viewport.max_depth = scene_viewport.max_depth + 0.007f;
+                SDL_GPUBufferBinding worldBinding = { .buffer = renderer.worldVertices };
+                SDL_BindGPUVertexBuffers(pass, 0, &worldBinding, 1);
+                SDL_BindGPUFragmentStorageBuffers(pass, 0, saved, 6);
+                SetWorldViewport(commands, pass, &world_viewport, captureMode, true, world, 1);
+                for (u32 i = 0; i < world->drawCount; i++) {
+                    unsigned pipeline = world->draws[i].pipeline;
+                    SDL_BindGPUGraphicsPipeline(pass, (samples ? renderer.multisample[samples - 1][pipeline]
+                                                               : renderer.pipelines[pipeline]));
+                    SDL_DrawGPUPrimitives(pass, world->draws[i].count, 1, world->draws[i].first, 0);
                 }
-                SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 5);
+                SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+                SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
             }
         }
         for (int translucent = 0; fitted.width && fitted.height && translucent < 2; translucent++) {
             int active_pipeline = -1;
             int active_scene = -1;
-            for (u32 i = PcGx.backdrop_count; i < PcGx.vertex_count;) {
+            for (u32 i = 0; i < PcGx.vertex_count;) {
                 const PcGxVertex *v = &PcGx.vertices[i];
                 bool ui = (v->polygon & PC_GX_POLYGON_UI) != 0;
                 int vertexLayer = DrawLayer(v, scene_viewport.max_depth);
@@ -682,8 +757,8 @@ static void CaptureScreen(u32 control) {
     SDL_GPUBufferBinding binding = { .buffer = renderer.vertices };
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
     SDL_GPUBuffer *storage[] = { renderer.textures, renderer.palettes, renderer.backgrounds, renderer.rearPlane,
-                                 renderer.wideCapture };
-    SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 5);
+                                 renderer.wideCapture, renderer.uiTextures };
+    SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
     Uint32 mode = (control & (1u << 24)) ? 2 : 1;
 
     for (Uint32 i = 0; i < renderer.batchCount; i++) {

@@ -488,7 +488,6 @@ bool PcBattleMenu_Draw(void) {
         moveDescriptions = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_BTL_MAIN_13, HEAPID_SYSTEM);
     }
     PcGx.vertex_count = 0;
-    PcGx.backdrop_count = PcGx.backdrop_far_count = 0;
     PcGx.menu_layer_count = 0;
     PcGx.composite_scene = false;
     PcGx.battle_ui = false;

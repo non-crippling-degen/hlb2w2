@@ -1,0 +1,8 @@
+34a
+#ifdef POKEBW2_PC
+WEATHER_PARTICLE_FITS(SandGrain);
+#endif
+
+.
+w
+q

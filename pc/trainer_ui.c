@@ -145,7 +145,7 @@ static void LoadPortrait(TrainerCardWork *wk) {
 }
 
 static void Picture(float x, float y, float width, float height, u32 u, u32 v, u32 sw, u32 sh, float tint) {
-    u32 texture = (7u << 26) | (5u << 23) | (5u << 20);
+    u32 texture = PcUi_PictureTexture();
     PcUi_Quad(x, y, width, height, -0.45f, tint, tint, tint, texture, u, v, sw, sh);
 }
 
@@ -491,7 +491,7 @@ bool PcTrainerUi_Draw(void) {
         Badges(wk);
     else
         Signature(wk);
-    SDL_memcpy(PcGx.textures, pictures, sizeof(pictures));
+    SDL_memcpy(PcUiTextures + PC_UI_PICTURE_BASE, pictures, sizeof(pictures));
     return true;
 }
 

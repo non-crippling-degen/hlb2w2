@@ -1,0 +1,8 @@
+166a
+#ifdef POKEBW2_PC
+// The background model's fade and whether it is hidden (BtlvField_GetNativeFade); FALSE when no battle is up
+BOOL BtlvEffect_GetNativeFieldFade(u32 *evy, u16 *color, BOOL *hidden);
+#endif
+.
+w
+q

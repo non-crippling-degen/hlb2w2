@@ -1,0 +1,11 @@
+105a
+#ifdef POKEBW2_PC
+WEATHER_PARTICLE_FITS(Flake);
+WEATHER_PARTICLE_FITS(BlizzardFlake);
+WEATHER_PARTICLE_FITS(FlutterFlake);
+WEATHER_PARTICLE_FITS(Speck);
+#endif
+
+.
+w
+q

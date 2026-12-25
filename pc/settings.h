@@ -26,6 +26,9 @@ typedef struct {
     Uint8 fastForward;
     // Which of the saves is played, counted from 0
     Uint8 profile;
+    // Where battles are shown: 0 on the map they began on, 1 on the game's own backgrounds. And the shadow under
+    // each Pokémon there: 0 none, 1 the game's own, 2 soft and 3 sharp ones that lie on the map's ground.
+    Uint8 battleBackground, shadowQuality;
 } PcSettings;
 void PcSettings_Defaults(PcSettings *settings);
 const PcSettings *PcSettings_Get(void);

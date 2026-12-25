@@ -1,6 +1,21 @@
+902a
+
+#ifdef POKEBW2_PC
+BOOL BtlvEffect_GetNativeFieldFade(u32 *evy, u16 *color, BOOL *hidden) {
+    if (sBtlvEffect == NULL || sBtlvEffect->field == NULL) {
+        return FALSE;
+    }
+    BtlvField_GetNativeFade(sBtlvEffect->field, evy, color, hidden);
+    return TRUE;
+}
+#endif
+.
 384a
 #ifdef POKEBW2_PC
         PcBattleBackdrop_ArenaEnd();
+        // The host's shadow settings: none, or its own on the map's ground, in place of the sprites' own
+        if (PcBattleWorld_HidesGameShadows())
+            BtlvMcss_SetShadows(sBtlvEffect->mcss, FALSE);
 #endif
 .
 383c

@@ -753,8 +753,8 @@ static void DrawHabitatMap(const PokedexNativeListState *state) {
     areaCount = visibleCount;
     const u16 *pixels = PcDexMedia_Map();
     if (pixels) {
-        SDL_memcpy(PcGx.textures, pixels, 256 * 256 * sizeof(u16));
-        u32 texture = (7u << 26) | (5u << 23) | (5u << 20);
+        SDL_memcpy(PcUiTextures + PC_UI_PICTURE_BASE, pixels, 256 * 256 * sizeof(u16));
+        u32 texture = PcUi_PictureTexture();
         PcUi_Quad(mapRect.x, mapRect.y, mapRect.width, mapRect.height, -0.4f, 1, 1, 1, texture, 0, 0, 256, 168);
     }
     PcUi_Control((PcUiShape){ .rect = mapRect }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_MAP });
@@ -781,7 +781,7 @@ static void DrawHabitatMap(const PokedexNativeListState *state) {
         float x = mapRect.x + TownMapData_GetParam(townmap, i, TOWNMAP_PARAM_X) * 1.4f;
         float y = mapRect.y + TownMapData_GetParam(townmap, i, TOWNMAP_PARAM_Y) * 1.4f;
         if (found && pixels)
-            PcDexMedia_HighlightArea((u16 *)PcGx.textures, TownMapData_GetParam(townmap, i, TOWNMAP_PARAM_AREA_ANIM),
+            PcDexMedia_HighlightArea((u16 *)(PcUiTextures + PC_UI_PICTURE_BASE), TownMapData_GetParam(townmap, i, TOWNMAP_PARAM_AREA_ANIM),
                                      TownMapData_GetParam(townmap, i, TOWNMAP_PARAM_AREA_X),
                                      TownMapData_GetParam(townmap, i, TOWNMAP_PARAM_AREA_Y), color);
         PcUi_Solid(x - 2, y - 2, 4, 4, color, 1);
@@ -1069,7 +1069,7 @@ static void DrawPokemonArtwork(u16 species) {
         LoadPokemonArtwork(species);
     if (!artworkReady)
         return;
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 y = 0; y < 96; y++)
         SDL_memcpy(atlas + (128 + y) * PC_UI_ATLAS_WIDTH, artwork + y * 96, 96 * sizeof(u16));
     float width = 170;
@@ -1144,7 +1144,7 @@ static void DrawFootprint(u16 species, u32 form) {
         if (charFile)
             GFL_HeapFree(charFile);
     }
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 y = 0; y < 16; y++)
         SDL_memcpy(atlas + (224 + y) * PC_UI_ATLAS_WIDTH + 128, footprintPixels + y * 16, 16 * sizeof(u16));
     PcUi_Quad(1188, 293, 48, 48, -0.45f, 1, 1, 1, PcUi_FontTexture(), 128, 224, 16, 16);
@@ -1172,7 +1172,7 @@ static void DrawListIcon(const PokedexNativeListState *state, u16 species, u32 r
     }
     u32 tx = 96 + (row % 4) * 32;
     u32 ty = 128 + (row / 4) * 32;
-    u16 *atlas = (u16 *)(PcGx.textures + PC_UI_ATLAS_BASE);
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 iy = 0; iy < 32; iy++)
         SDL_memcpy(atlas + (ty + iy) * PC_UI_ATLAS_WIDTH + tx, iconPixels[row] + iy * 32, 32 * sizeof(u16));
     PcUi_Quad(54, y + 6, 48, 48, -0.45f, 1, 1, 1, PcUi_FontTexture(), tx, ty, 32, 32);

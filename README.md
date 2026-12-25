@@ -32,8 +32,11 @@ You need CMake, Ninja, Python 3.11+, SDL3 3.2+, FreeType, librsvg and glslc, plu
 
 ## What this adds to the upstream port
 
-- **Battles on the map you are standing on.** The battle is staged on the field around the player instead of the
-  stock arena. `POKEBW2_REAL_MAP_BATTLES=0` brings the arenas back.
+- **Battles on the map you are standing on.** At an encounter the loaded map is read back through the game's own
+  renderer and collision, a place and a facing are found where every Pokémon and the battle camera's whole path are
+  clear, and the battle is shown there, with shadows on the map's ground. Whole objects may be left out; nothing is
+  cut. `Settings > Graphics` chooses the original backgrounds instead, and the shadows. `pc/BATTLE_WORLD.md` says how
+  it works and what it does not do yet.
 - **Every battle style on one screen.** Double, triple and rotation battles get HP boxes for everything on the field,
   a target picker, Shift, and rotation controls.
 - **Lower-screen features as overlays.** The field menu, the naming prompt, the first partner's choice and the
@@ -84,6 +87,11 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_FULL_MENU=1` | Party, Pokédex and a few items in a new game |
 | `POKEBW2_TEST_WILD_BATTLE=TICK` | A wild battle from the field |
 | `POKEBW2_TEST_TRAINER_BATTLE=0..3` | Makes that a single, double, triple or rotation trainer battle |
+| `POKEBW2_TEST_WARP=TICK:ZONE:DOOR[,...]` | Moves the player to a zone's numbered door (or `TICK:ZONE:X:Z`, a grid square) |
+| `POKEBW2_TEST_CLOCK=MONTH:HOUR`, `POKEBW2_TEST_SEASON=0..3` | The clock's month and hour, and the saved season before a test warp |
+| `POKEBW2_TEST_TEXTURE_GUARD=1` | Stops the game if drawing a frame changes the game's texture or palette memory |
+| `POKEBW2_BATTLE_WORLD_DEBUG=1`, `POKEBW2_BATTLE_WORLD_DUMP=DIR` | Logs each battle's placement; writes a picture of its map from above |
+| `POKEBW2_TEST_BATTLE_AUDIT=1` | With a test warp: places a battle from every encounter square of each map arrived at |
 | `POKEBW2_TEST_BLACKOUT=TICK` | What follows a lost battle |
 | `POKEBW2_TEST_GAME_CLEAR=TICK` | The ending |
 | `POKEBW2_TEST_STARTER=TICK` | The first partner's choice |

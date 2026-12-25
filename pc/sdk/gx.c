@@ -180,6 +180,10 @@ static float Signed10(u32 word) {
     return (float)((s32)(word << 22) >> 22);
 }
 static void Triangle(PcGxVertex a, PcGxVertex b, PcGxVertex c) {
+    if (PcGx.vertex_count + 3 > PC_GX_MAX_VERTICES && PcGx.eye_capture) {
+        PcGx.eye_capture_full = true;
+        return;
+    }
     if (PcGx.vertex_count + 3 > PC_GX_MAX_VERTICES) {
         Fail("Geometry capacity exceeded", PcGx.vertex_count);
         return;
@@ -195,7 +199,9 @@ static void Vertex(void) {
     Transform(eye, gx.projection, v.clip);
     if (!PcGx.vertex_count)
         memcpy(PcGx.first_projection, gx.projection.m, sizeof(PcGx.first_projection));
-    if (PcGx.wide_scene) {
+    if (PcGx.eye_capture) {
+        memcpy(v.clip, eye, sizeof(v.clip));
+    } else if (PcGx.wide_scene) {
         v.clip[0] *= PcGx.projection_scale_x;
         v.clip[1] = v.clip[1] * PcGx.projection_scale_y + v.clip[3] * PcGx.projection_shift_y;
     }
@@ -496,6 +502,8 @@ static void Execute(u32 op, const u32 *a) {
                                (clip[2] < -clip[3] ? 16u : 0u) | (clip[2] > clip[3] ? 32u : 0u);
             outside_all &= outside;
         }
+        if (PcGx.eye_capture)
+            outside_all = 0;
         PcGxStatus = (PcGxStatus & ~REG_G3X_GXSTAT_TR_MASK) | (outside_all ? 0 : REG_G3X_GXSTAT_TR_MASK);
         break;
     }
@@ -547,7 +555,6 @@ void PcGx_Write(uptr address, u32 value) {
 }
 void PcGx_BeginFrame(void) {
     PcGx.vertex_count = 0;
-    PcGx.backdrop_count = PcGx.backdrop_far_count = 0;
     PcGx.composite_scene = false;
     PcGx.dex_ui = false;
     PcGx.party_ui = false;

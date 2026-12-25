@@ -1,0 +1,4 @@
+# Battle places fixed by hand. See pc/battle_world/overrides.c for the columns.
+# ZONE X0 Z0 X1 Z1 original
+# ZONE X0 Z0 X1 Z1 angle DEGREES
+# ZONE X0 Z0 X1 Z1 spot X Z DEGREES

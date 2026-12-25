@@ -1,0 +1,5 @@
+63c
+    u8 work[WEATHER_PARTICLE_WORK_SIZE];
+.
+w
+q

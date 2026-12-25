@@ -8,10 +8,15 @@
 enum {
     PC_UI_WIDTH = 1280,
     PC_UI_HEIGHT = 720,
-    PC_UI_ATLAS_BASE = 256 * 1024,
+    // The port's pictures have memory of their own, apart from the console's texture memory: the atlas of glyphs and
+    // icons, 512 by 256, then one picture of 256 by 256 for a screen's own use (the map, the Trainer Card).
+    PC_UI_TEX_BYTES = 512 * 1024,
+    PC_UI_ATLAS_BASE = 0,
     PC_UI_ATLAS_WIDTH = 512,
-    PC_UI_ATLAS_HEIGHT = 256
+    PC_UI_ATLAS_HEIGHT = 256,
+    PC_UI_PICTURE_BASE = 256 * 1024
 };
+extern u8 PcUiTextures[PC_UI_TEX_BYTES];
 typedef enum { PC_UI_FONT_REGULAR, PC_UI_FONT_BOLD, PC_UI_FONT_HEADING, PC_UI_FONT_COUNT } PcUiFont;
 
 // basePath is the asset root, including its trailing directory separator.
@@ -25,6 +30,8 @@ void PcUi_NewFrame(void);
 // question over a whole screen. Until the next frame, or until it is turned off.
 void PcUi_FrontText(bool front);
 u32 PcUi_FontTexture(void);
+// The screen's own picture, 256 by 256, at PcUiTextures + PC_UI_PICTURE_BASE
+u32 PcUi_PictureTexture(void);
 void PcUi_Quad(float x, float y, float width, float height, float depth, float red, float green, float blue,
                u32 texture, float u, float v, float textureWidth, float textureHeight);
 void PcUi_Solid(float x, float y, float width, float height, u32 color, float alpha);

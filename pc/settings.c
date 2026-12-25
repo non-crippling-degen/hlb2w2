@@ -15,7 +15,7 @@
 // The settings start as the defaults: the save that holds them is only opened once the title screen is passed, and
 // the keys and buttons have to work before that.
 #define DEFAULT_HOST                                                                                                  \
-    .musicVolume = 10, .effectVolume = 10, .cryVolume = 10, .hud = 1, .quitConfirm = 1, .fastForward = 2
+    .musicVolume = 10, .effectVolume = 10, .cryVolume = 10, .hud = 1, .quitConfirm = 1, .fastForward = 2, .shadowQuality = 2
 static PcSettings current = { .vsync = 1,
                               .frameLimit = 1,
                               .volume = 10,
@@ -84,7 +84,7 @@ static bool Valid(const PcSettings *s) {
     if (s->musicVolume > 10 || s->effectVolume > 10 || s->cryVolume > 10 || s->muteUnfocused > 1 ||
         s->pauseUnfocused > 1 || s->backgroundInput > 1 || s->reducedMotion > 1 || s->highContrast > 1 ||
         s->showFps > 1 || s->hud > 1 || s->quitConfirm > 1 || s->fastForward < 2 || s->fastForward > 8 ||
-        s->profile > 2)
+        s->profile > 2 || s->battleBackground > 1 || s->shadowQuality > 3)
         return false;
     if (s->fullscreen > 2 || s->resolution > 3 || s->vsync > 1 || s->frameLimit > 4 || s->volume > 10)
         return false;
@@ -225,7 +225,9 @@ static const struct {
                    { "quit_confirm", offsetof(PcSettings, quitConfirm) },
                    { "fast_forward", offsetof(PcSettings, fastForward) },
                    { "window_mode", offsetof(PcSettings, fullscreen) },
-                   { "profile", offsetof(PcSettings, profile) } };
+                   { "profile", offsetof(PcSettings, profile) },
+                   { "battle_background", offsetof(PcSettings, battleBackground) },
+                   { "shadow_quality", offsetof(PcSettings, shadowQuality) } };
 
 static void CopyHost(PcSettings *to, const PcSettings *from) {
     PcSettings game = *to;

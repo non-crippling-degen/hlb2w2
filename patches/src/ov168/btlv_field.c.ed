@@ -1,0 +1,12 @@
+322a
+#ifdef POKEBW2_PC
+void BtlvField_GetNativeFade(BtlvField *field, u32 *evy, u16 *color, BOOL *hidden) {
+    *evy = field->palFade.evy;
+    *color = field->palFade.color;
+    *hidden = field->hidden;
+}
+#endif
+
+.
+w
+q
