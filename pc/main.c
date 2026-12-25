@@ -393,7 +393,7 @@ static void CountFrameTime(unsigned *steps, Uint64 nanoseconds) {
 }
 static void LogFrameTimes(const char *what, const unsigned *steps) {
     unsigned long count = 0, passed = 0;
-    double sum = 0, median = 0, late = 0, longest = 0;
+    double sum = 0, median = 0, late = 0, later = 0, longest = 0;
     for (unsigned i = 0; i < FRAME_TIME_STEPS; i++) {
         count += steps[i];
         sum += steps[i] * (i + 0.5) / 10;
@@ -403,14 +403,17 @@ static void LogFrameTimes(const char *what, const unsigned *steps) {
             continue;
         if (passed * 2 < count)
             median = i / 10.0;
+        if (passed * 100 < count * 95)
+            later = i / 10.0;
         if (passed * 100 < count * 99)
             late = i / 10.0;
         longest = i / 10.0;
         passed += steps[i];
     }
     if (count)
-        SDL_Log("Test aid: %s: %lu frames, mean %.2f ms, median %.1f, 99th percentile %.1f, longest %.1f", what, count,
-                sum / count, median, late, longest);
+        SDL_Log("Test aid: %s: %lu frames, mean %.2f ms, median %.1f, 95th percentile %.1f, 99th percentile %.1f, "
+                "longest %.1f",
+                what, count, sum / count, median, later, late, longest);
 }
 int main(int argc, char **argv) {
     launch_arguments = argv;
@@ -706,8 +709,22 @@ int main(int argc, char **argv) {
         // Test aid: POKEBW2_TEST_TURBO=N runs N game ticks per presented frame, as fast as the host presents.
         if (test_turbo)
             updates = test_turbo;
+        if (SDL_getenv("POKEBW2_TEST_MINIMIZE") && (SDL_GetWindowFlags(video.window) & SDL_WINDOW_MINIMIZED)) {
+            static Uint64 seenMinimized;
+            if (!seenMinimized)
+                seenMinimized = SDL_GetTicks();
+            if (SDL_GetTicks() - seenMinimized > 6000) {
+                SDL_RestoreWindow(video.window);
+                SDL_Log("Test aid: restored after six seconds minimised");
+            }
+        }
+        // The space this frame is drawn in and its pointer is read in: the size of what will be drawn into
+        Uint32 targetWidth, targetHeight;
+        PcGxVideo_TargetSize(&video, &targetWidth, &targetHeight);
+        PcUiSpace_Set(PcSettings_Space(targetWidth, targetHeight));
         for (unsigned update = 0; update < updates; update++) {
             PcGx_BeginFrame();
+            PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
             if (boot) {
                 PcBoot_Update();
                 PcBoot_Draw();
@@ -764,6 +781,27 @@ int main(int argc, char **argv) {
                 PcGxVideo_Screenshot(&video, shot);
             }
             deadline = SDL_GetTicks() + 10000;
+            // Test aid: POKEBW2_TEST_FULLSCREEN=TICK goes to a borderless full screen at that game tick and back to
+            // the window 180 ticks later, and says what size is drawn into after each
+            static int fullscreenStage;
+            const char *fullscreenAt = SDL_getenv("POKEBW2_TEST_FULLSCREEN");
+            if (fullscreenAt && fullscreenStage < 2 &&
+                game_frames >= SDL_strtoull(fullscreenAt, NULL, 10) + (fullscreenStage ? 180u : 0u)) {
+                bool okay = SDL_SetWindowFullscreen(video.window, fullscreenStage == 0) && SDL_SyncWindow(video.window);
+                Uint32 drawnWidth, drawnHeight;
+                PcGxVideo_TargetSize(&video, &drawnWidth, &drawnHeight);
+                SDL_Log("Test aid: %s %s; drawing into %u x %u", fullscreenStage ? "back to the window" : "full screen",
+                        okay ? "done" : SDL_GetError(), (unsigned)drawnWidth, (unsigned)drawnHeight);
+                fullscreenStage++;
+            }
+            // Test aid: POKEBW2_TEST_MINIMIZE=TICK minimises the window at that game tick and restores it six seconds
+            // later, by the clock, to see what the host does with nothing to draw into
+            static Uint64 minimizedAt;
+            const char *minimizeAt = SDL_getenv("POKEBW2_TEST_MINIMIZE");
+            if (minimizeAt && !minimizedAt && game_frames >= SDL_strtoull(minimizeAt, NULL, 10)) {
+                minimizedAt = SDL_GetTicks();
+                SDL_Log("Test aid: minimised: %s", SDL_MinimizeWindow(video.window) ? "done" : SDL_GetError());
+            }
             if (resize_test && (frames == 3 || frames == 6)) {
                 if (!SDL_SetWindowSize(video.window, frames == 3 ? 640 : 960, frames == 3 ? 640 : 540) ||
                     !SDL_SyncWindow(video.window)) {

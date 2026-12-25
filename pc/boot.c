@@ -1,3 +1,4 @@
+#include "ui_space.h"
 #include "boot.h"
 #include "start_ui.h"
 #include "box_ui.h"
@@ -601,7 +602,9 @@ void PcBoot_Update(void) {
     PcGx.projection_scale_y = 1;
     PcGx.projection_shift_y = 0;
     PcBattleUi_Projection(&PcGx.projection_scale_y, &PcGx.projection_shift_y);
-    PcGx.projection_scale_x = 0.75f * PcGx.projection_scale_y;
+    // The game's 3D is made for 4:3; a wide scene fills the scene's own shape, so that nothing is stretched at
+    // any window from 4:3 to 21:9
+    PcGx.projection_scale_x = (4.0f / 3) / PcUiSpace_SceneAspect(PcUiSpace_Get()) * PcGx.projection_scale_y;
     bool mouseDown = !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
                      (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0;
     touchPressed = mouseDown && !mouseHeld;
@@ -791,12 +794,14 @@ static void DrawScene(void) {
         for (u32 i = first; i < PcGx.vertex_count; i++) {
             PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
             PcGx.vertices[i].clip[2] = -0.30f;
+            PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
         }
         first = PcGx.vertex_count;
         PcGx_DrawBackgroundLayers(0, scene, 256, 192, (1u << 0) | (1u << 1));
         for (u32 i = first; i < PcGx.vertex_count; i++) {
             PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
             PcGx.vertices[i].clip[2] = -0.45f;
+            PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
         }
     } else {
         PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
@@ -831,6 +836,7 @@ static void DrawScene(void) {
         for (u32 i = first; PcBoxUi_IsActive() && i < PcGx.vertex_count; i++) {
             PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
             PcGx.vertices[i].clip[2] = -0.629f + (PcGx.vertices[i].clip[2] - 0.495f) * 0.05f;
+            PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
         }
     }
     if (GCTX_ProcMgrCurrentFunctions() == &CONFIG_PANEL_PROC_FUNCTIONS ||
@@ -1075,17 +1081,11 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
         *y = tapY;
         return TRUE;
     }
-    SDL_Window *window = SDL_GetMouseFocus();
-    int width, height;
-    float mouseX, mouseY, canvasX, canvasY;
-    if (!window || !SDL_GetWindowSize(window, &width, &height) || width <= 0 || height <= 0)
-        return FALSE;
+    float mouseX, mouseY, pixelX, pixelY, canvasX, canvasY;
     SDL_GetMouseState(&mouseX, &mouseY);
-    int pixelWidth, pixelHeight;
-    if (!SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight) || pixelWidth <= 0 || pixelHeight <= 0)
-        return FALSE;
-    if (!PcViewport_MapPointer(PcSettings_Viewport(pixelWidth, pixelHeight), mouseX * pixelWidth / width,
-                               mouseY * pixelHeight / height, &canvasX, &canvasY))
+    // The same way to the game's picture as every other pointer takes (video.c, ui_space.c)
+    if (!PcVideo_PointerPixels(SDL_GetMouseFocus(), mouseX, mouseY, &pixelX, &pixelY) ||
+        !PcUiSpace_ToCanvas(PcUiSpace_Get(), pixelX, pixelY, &canvasX, &canvasY))
         return FALSE;
     if (GCTX_ProcMgrCurrentFunctions() == &NAME_ENTRY_PROC_FUNCTIONS)
         return FALSE;

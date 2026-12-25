@@ -1,5 +1,6 @@
 #ifndef POKEBW2_PC_SETTINGS_H
 #define POKEBW2_PC_SETTINGS_H
+#include "ui_space.h"
 #include "host_settings.h"
 #include "video.h"
 
@@ -29,6 +30,8 @@ typedef struct {
     // Where battles are shown: 0 on the map they began on, 1 on the game's own backgrounds. And the shadow under
     // each Pokémon there: 0 none, 1 the game's own, 2 soft and 3 sharp ones that lie on the map's ground.
     Uint8 battleBackground, shadowQuality;
+    // How large the controls held to the screen's edges are drawn: 0 to 4 for 80, 90, 100, 110 and 125 percent
+    Uint8 uiScale;
 } PcSettings;
 void PcSettings_Defaults(PcSettings *settings);
 const PcSettings *PcSettings_Get(void);
@@ -70,5 +73,8 @@ bool PcSettings_UsingController(void);
 const char *PcSettings_ControllerMark(Uint16 padButton);
 void PcSettings_InputEvent(const SDL_Event *event);
 void PcSettings_CloseInput(void);
+// The drawable's space with the player's UI scale and whole-multiple setting: see ui_space.h
+PcUiSpace PcSettings_Space(Uint32 width, Uint32 height);
+// The frame of that space: where the game's own picture is shown
 PcViewport PcSettings_Viewport(Uint32 width, Uint32 height);
 #endif

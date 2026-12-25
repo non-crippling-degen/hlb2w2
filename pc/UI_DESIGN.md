@@ -11,11 +11,30 @@ the game's art.
 
 ## 1. Coordinates
 
-- One transform for drawing, text, pointer, hover, focus, scissor and animation end points:
-  `scale = min(windowWidth / 1280, windowHeight / 720)` at the default UI scale.
-- Render at the drawable's size. Window and drawable coordinates are separate on HiDPI displays.
-- Controls are never stretched out of proportion. Extra width on ultrawide displays is used only where a screen
-  says so.
+One transform, `ui_space.h`, for drawing, text, the skins' pictures, the pointer, hit shapes, clipping and animation
+end points. It knows three rectangles of the window's drawable, in pixels:
+
+- **the scene**: what a real-time 3D scene fills. The whole drawable at any shape from 4:3 to 12:5 (every "21:9"
+  display); bars only beyond those. The game's 3D is drawn at the scene's own shape, never stretched.
+- **the frame**: the 16:9 design frame, fitted inside the scene and centred. The game's own 2D picture and every
+  full-screen menu are drawn in it, 1280 × 720 logical pixels. It is never scaled by the Interface scale and never
+  cut: `unit = frameWidth / 1280`.
+- **anchored groups**: controls drawn in the frame's coordinates but held to an edge or corner of the scene
+  (`PcUiSpace_Anchor`), and scaled about that anchor by the Interface scale (Settings › Graphics: 80, 90, 100, 110,
+  125 %). A group at the bottom right keeps its distance from that corner at any window shape and scale. What a
+  group can see of its own coordinates is `PcUiSpace_Visible`; a control that spans the scene (the field bar, the
+  battle's strip) is drawn across it, and one that fills what another leaves (the battle's message box) is sized
+  from it.
+
+Anchored today: the field bar (place top left, clock top middle, hints top right), the field menu (commands
+right, party left, hints at the bottom corners), and the battle (message, strip and hints bottom left; the
+player's panels, commands, moves, targets and level-up panel bottom right; the foe's panels top left). Everything
+else is drawn in the frame.
+
+- Render at the drawable's size. Window and drawable coordinates are separate on HiDPI displays; the pointer goes
+  window points → drawable pixels → a group's logical pixels (`PcVideo_PointerLogical`), by the same space.
+- Hit shapes are kept in the frame's coordinates whatever group they were drawn in (`PcUi_Control`).
+- Controls are never stretched out of proportion.
 - Positions come from shared rectangles and constants. A control's text, picture and hit area come from one
   rectangle.
 
@@ -382,6 +401,6 @@ What meets the standard today, and what does not yet, with the reason.
 | Battle HUD, field menu, main menu, full-screen menus, dialogue, modals | Drawn before this standard and not yet measured against sections 8 to 16. |
 | Colour tokens | The theme's values predate section 5 and differ slightly from it. |
 | Type sizes | Roles are set by scale, not yet calibrated to the visible heights of section 4. |
-| UI scale, ultrawide | The canvas is fixed at 16:9; other shapes get bars. No UI scale setting. |
+| UI scale, window shapes | One space (`ui_space.h`). The scene fills 4:3 to 12:5; anchored groups (field bar, field menu, battle) hold to its edges and take the Interface scale. Full-screen menus stay in the 16:9 frame, so on 16:10 and 4:3 they have bands above and below, and the game's own 2D screens are shown in the frame too. Screen captures the game takes of itself are of the frame only. No clipping is used anywhere yet (`PcUiSpace_ClipRect` is there for it). |
 | Motion timings | Only the title-to-menu fade and Reduced Motion exist. |
 | Layout view, remaining automated checks | Not built (section 19). |

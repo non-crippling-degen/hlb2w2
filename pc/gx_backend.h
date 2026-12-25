@@ -84,6 +84,7 @@ void PcGx_DrawBackgroundLayers(unsigned engine, PcViewport viewport, unsigned so
 void PcGx_DrawBackgroundRegion(unsigned engine, PcViewport viewport, SDL_FRect source, unsigned layers);
 bool PcGxVideo_Init(PcVideo *video);
 void PcGxVideo_Destroy(PcVideo *video);
+void PcGxVideo_TargetSize(PcVideo *video, Uint32 *width, Uint32 *height);
 bool PcGxVideo_Present(PcVideo *video, bool *presented);
 bool PcGxVideo_Screenshot(PcVideo *video, const char *path);
 #endif

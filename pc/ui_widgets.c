@@ -42,6 +42,9 @@ float PcUi_RoleLineTop(Font *font, PcUiTextRole role, float scale, float centerY
     return SDL_roundf(centerY - PcUi_CapitalMiddle(font, PcUi_Style(role)->font) * scale);
 }
 void PcUi_BoxText(Font *font, const u16 *text, PcUiRect rect, float padding, u32 color, PcUiTextRole role) {
+    // The layout view: the box the text is centred in, and its middle line
+    if (PcUi_DebugLayout())
+        PcUi_DebugRect(rect.x, rect.y, rect.width, rect.height, 0x40e0ff, true);
     const PcUiTextStyle *style = PcUi_Style(role);
     float scale = SDL_min(PcUi_FitText(font, text, role, rect.width - 2 * padding).scale, rect.height / 16);
     float top = PcUi_RoleLineTop(font, role, scale, rect.y + rect.height / 2);
@@ -49,6 +52,9 @@ void PcUi_BoxText(Font *font, const u16 *text, PcUiRect rect, float padding, u32
                      TextColor(style, color), scale, style->font, 0.5f);
 }
 void PcUi_BoxLabel(Font *font, const char *text, PcUiRect rect, float padding, u32 color, PcUiTextRole role) {
+    // The layout view: the box the text is centred in, and its middle line
+    if (PcUi_DebugLayout())
+        PcUi_DebugRect(rect.x, rect.y, rect.width, rect.height, 0x40e0ff, true);
     const PcUiTextStyle *style = PcUi_Style(role);
     float scale = SDL_min(PcUi_FitLabel(font, text, role, rect.width - 2 * padding).scale, rect.height / 16);
     float top = PcUi_RoleLineTop(font, role, scale, rect.y + rect.height / 2);

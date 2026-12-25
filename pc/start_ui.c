@@ -48,7 +48,7 @@ static struct {
 } saves;
 
 static bool ReducedMotion(void) {
-    return PcSettings_Get()->reducedMotion != 0;
+    return PcUi_ReducedMotion();
 }
 
 Font *PcStartUi_HostFont(void) {

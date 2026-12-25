@@ -1,3 +1,4 @@
+#include "ui_space.h"
 #include "ui_draw.h"
 #include "gfl/graphics.h"
 #include "gx_backend.h"
@@ -28,12 +29,18 @@ void PcUi_Quad(float x, float y, float w, float h, float z, float r, float g, fl
     static const u8 corners[6] = { 0, 1, 2, 0, 2, 3 };
     if (PcGx.vertex_count + 6 > PC_GX_MAX_VERTICES)
         return;
+    // The one place the port's logical pixels become positions: through the frame's space and the group in force
+    const PcUiSpace *space = PcUiSpace_Get();
+    PcUiAnchor anchor = PcUiSpace_Current();
+    float edges[4];
+    PcUiSpace_ToClip(space, anchor, x, y, &edges[0], &edges[1]);
+    PcUiSpace_ToClip(space, anchor, x + w, y + h, &edges[2], &edges[3]);
     for (u32 i = 0; i < 6; i++) {
         u32 corner = corners[i];
         float right = corner == 1 || corner == 2;
         float bottom = corner >= 2;
-        PcGx.vertices[PcGx.vertex_count++] = (PcGxVertex){ .clip = { (x + right * w) * 2 / PC_UI_WIDTH - 1,
-                                                                     1 - (y + bottom * h) * 2 / PC_UI_HEIGHT, z, 1 },
+        PcGx.vertices[PcGx.vertex_count++] = (PcGxVertex){ .clip = { right ? edges[2] : edges[0],
+                                                                     bottom ? edges[3] : edges[1], z, 1 },
                                                            .uv = { u + right * tw, v + bottom * th },
                                                            .color = { r, g, b, 1 },
                                                            .texture = texture,
@@ -538,6 +545,25 @@ void PcUi_CenteredLabel(Font *font, const char *text, float left, float y, float
     u16 wide[TEXT_LIMIT + 1];
     DecodeLabel(text, wide);
     PcUi_CenteredText(font, wide, left, y, right, bottom, color, scale);
+}
+
+int PcUi_DebugLayout(void) {
+    static int level = -1;
+    if (level < 0) {
+        const char *value = SDL_getenv("POKEBW2_UI_DEBUG_LAYOUT");
+        level = value ? SDL_max(SDL_atoi(value), 1) : 0;
+    }
+    return level;
+}
+
+void PcUi_DebugRect(float x, float y, float width, float height, u32 color, bool middle) {
+    const float depth = -0.695f;
+    PcUi_Fill(x, y, width, 1, depth, color, 1);
+    PcUi_Fill(x, y + height - 1, width, 1, depth, color, 1);
+    PcUi_Fill(x, y, 1, height, depth, color, 1);
+    PcUi_Fill(x + width - 1, y, 1, height, depth, color, 1);
+    if (middle)
+        PcUi_Fill(x, y + height / 2, width, 1, depth, color, 0.6f);
 }
 
 void PcUi_Solid(float x, float y, float width, float height, u32 color, float alpha) {

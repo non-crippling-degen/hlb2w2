@@ -1,3 +1,4 @@
+#include "ui_space.h"
 #include "dex_skin.h"
 #include "gx_backend.h"
 #include <librsvg/rsvg.h>
@@ -275,7 +276,10 @@ void PcDexSkin_Destroy(PcVideo *video) {
     }
 }
 
-static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcViewport viewport, Uint32 piece,
+// The group the pieces being drawn belong to
+static PcUiAnchor blitAnchor = PC_UI_ANCHOR_FRAME;
+
+static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 piece,
                        Uint32 sx, Uint32 sy, Uint32 sw, Uint32 sh, float x, float y, float width, float height,
                        bool clear) {
     // SVG pixels are premultiplied by Cairo. Source-over preserves transparent overlays.
@@ -284,16 +288,21 @@ static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, P
                                      .load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
                                      .store_op = SDL_GPU_STOREOP_STORE };
     SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
+    PcViewport viewport = space->scene;
     SDL_GPUViewport area = {
         .x = viewport.x, .y = viewport.y, .w = viewport.width, .h = viewport.height, .min_depth = 0, .max_depth = 1
     };
     SDL_SetGPUViewport(pass, &area);
     SDL_BindGPUGraphicsPipeline(pass, skinPipeline);
-    // Round shared endpoints, not extents, so sliced edges remain joined at fractional window scales.
-    float left = SDL_roundf(x * viewport.width / DEX_SKIN_WIDTH);
-    float top = SDL_roundf(y * viewport.height / DEX_SKIN_HEIGHT);
-    float right = SDL_roundf((x + width) * viewport.width / DEX_SKIN_WIDTH);
-    float bottom = SDL_roundf((y + height) * viewport.height / DEX_SKIN_HEIGHT);
+    // Through the same space as the port's text and hit shapes, in the group the piece was added in. Round shared
+    // endpoints, not extents, so sliced edges remain joined at fractional window scales.
+    float left, top, right, bottom;
+    PcUiSpace_ToPixels(space, blitAnchor, x, y, &left, &top);
+    PcUiSpace_ToPixels(space, blitAnchor, x + width, y + height, &right, &bottom);
+    left = SDL_roundf(left - viewport.x);
+    top = SDL_roundf(top - viewport.y);
+    right = SDL_roundf(right - viewport.x);
+    bottom = SDL_roundf(bottom - viewport.y);
     float rect[8] = { left / viewport.width,           top / viewport.height,
                       (right - left) / viewport.width, (bottom - top) / viewport.height,
                       (float)sx / skin[piece].width,   (float)sy / skin[piece].height,
@@ -305,80 +314,82 @@ static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, P
     SDL_EndGPURenderPass(pass);
 }
 
-static void Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcViewport viewport, Uint32 piece, float x,
+static void Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 piece, float x,
                  float y, float width, float height, bool clear) {
-    BlitRegion(commands, target, viewport, piece, 0, 0, skin[piece].width, skin[piece].height, x, y, width, height,
+    BlitRegion(commands, target, space, piece, 0, 0, skin[piece].width, skin[piece].height, x, y, width, height,
                clear);
 }
 
-void PcDexSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcViewport viewport, Uint32 selectedRow,
+void PcDexSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 selectedRow,
                     Uint32 tab, Uint32 filterRow) {
-    Blit(commands, target, viewport, SKIN_HEADER, 0, 0, 1280, 81, true);
-    Blit(commands, target, viewport, SKIN_CENTER, 375, 81, 421, 565, false);
-    Blit(commands, target, viewport, SKIN_INFORMATION, 796, 144, 484, 280, false);
-    Blit(commands, target, viewport, SKIN_DESCRIPTION, 796, 424, 484, 222, false);
+    Blit(commands, target, space, SKIN_HEADER, 0, 0, 1280, 81, true);
+    Blit(commands, target, space, SKIN_CENTER, 375, 81, 421, 565, false);
+    Blit(commands, target, space, SKIN_INFORMATION, 796, 144, 484, 280, false);
+    Blit(commands, target, space, SKIN_DESCRIPTION, 796, 424, 484, 222, false);
     if (tab == 0 && filterRow >= 7)
-        Blit(commands, target, viewport, SKIN_STATS, 855, 354, 400, 54, false);
+        Blit(commands, target, space, SKIN_STATS, 855, 354, 400, 54, false);
     if (tab == 2 && filterRow >= 7)
-        Blit(commands, target, viewport, SKIN_FORM_CONTROLS, 850, 295, 398, 114, false);
+        Blit(commands, target, space, SKIN_FORM_CONTROLS, 850, 295, 398, 114, false);
     if (filterRow < 7) {
         static const float rows[] = { 258, 300, 342, 384, 453, 495, 537 };
-        BlitRegion(commands, target, viewport, SKIN_FILTER_ROW, 0, filterRow < 4 ? 0 : 64, 800, 64, 848,
+        BlitRegion(commands, target, space, SKIN_FILTER_ROW, 0, filterRow < 4 ? 0 : 64, 800, 64, 848,
                    rows[filterRow] - 3, 400, 32, false);
     }
     for (Uint32 row = 0; row < 9; row++)
-        Blit(commands, target, viewport, SKIN_ROW, 0, 90 + row * 61, 375, 61, false);
+        Blit(commands, target, space, SKIN_ROW, 0, 90 + row * 61, 375, 61, false);
     if (selectedRow < 9)
-        Blit(commands, target, viewport, SKIN_SELECTION, 0, 90 + selectedRow * 61, 375, 61, false);
-    Blit(commands, target, viewport, SKIN_TOP_JUNCTION, 356, 81, 44, 18, false);
-    Blit(commands, target, viewport, SKIN_FOOTER, 0, 646, 1280, 74, false);
-    BlitRegion(commands, target, viewport, SKIN_TABS, 0, (tab < 3 ? tab : 0) * 86, 972, 86, 794, 101, 486, 43, false);
-    Blit(commands, target, viewport, SKIN_HEADER_CORNER, 1256, 81, 24, 24, false);
+        Blit(commands, target, space, SKIN_SELECTION, 0, 90 + selectedRow * 61, 375, 61, false);
+    Blit(commands, target, space, SKIN_TOP_JUNCTION, 356, 81, 44, 18, false);
+    Blit(commands, target, space, SKIN_FOOTER, 0, 646, 1280, 74, false);
+    BlitRegion(commands, target, space, SKIN_TABS, 0, (tab < 3 ? tab : 0) * 86, 972, 86, 794, 101, 486, 43, false);
+    Blit(commands, target, space, SKIN_HEADER_CORNER, 1256, 81, 24, 24, false);
 }
 
-void PcPartySkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcViewport viewport, Uint32 selected,
+void PcPartySkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 selected,
                       Uint32 marked, Uint32 menuRow, Uint32 occupied, Uint32 sex, Uint32 hpRows, bool overview,
                       bool overviewData) {
-    Blit(commands, target, viewport, SKIN_PARTY_HEADER, 0, 0, 1280, 81, true);
-    Blit(commands, target, viewport, SKIN_CENTER, 375, 81, 421, 565, false);
-    Blit(commands, target, viewport, SKIN_INFORMATION, 796, 144, 484, 280, false);
-    Blit(commands, target, viewport, SKIN_DESCRIPTION, 796, 424, 484, 222, false);
+    Blit(commands, target, space, SKIN_PARTY_HEADER, 0, 0, 1280, 81, true);
+    Blit(commands, target, space, SKIN_CENTER, 375, 81, 421, 565, false);
+    Blit(commands, target, space, SKIN_INFORMATION, 796, 144, 484, 280, false);
+    Blit(commands, target, space, SKIN_DESCRIPTION, 796, 424, 484, 222, false);
     if (overviewData) {
-        Blit(commands, target, viewport, SKIN_PARTY_STATS, 850, 252, 398, 150, false);
-        Blit(commands, target, viewport, SKIN_PARTY_MOVES, 850, 474, 398, 136, false);
+        Blit(commands, target, space, SKIN_PARTY_STATS, 850, 252, 398, 150, false);
+        Blit(commands, target, space, SKIN_PARTY_MOVES, 850, 474, 398, 136, false);
     }
     for (Uint32 row = 0; row < 6; row++) {
         Uint32 state = !(occupied & (1u << row)) ? 3 : row == selected ? 1 : row == marked ? 2 : 0;
-        BlitRegion(commands, target, viewport, SKIN_PARTY_ROW, 0, state * 178, 750, 178, 0, 90 + row * 89, 375, 89,
+        BlitRegion(commands, target, space, SKIN_PARTY_ROW, 0, state * 178, 750, 178, 0, 90 + row * 89, 375, 89,
                    false);
         if (hpRows & (1u << row))
-            Blit(commands, target, viewport, SKIN_PARTY_HP, 122, 133 + row * 89, 220, 11, false);
+            Blit(commands, target, space, SKIN_PARTY_HP, 122, 133 + row * 89, 220, 11, false);
     }
     if (menuRow < 5)
-        BlitRegion(commands, target, viewport, SKIN_FILTER_ROW, 0, 64, 800, 64, 848, 447 + menuRow * 34, 400, 32,
+        BlitRegion(commands, target, space, SKIN_FILTER_ROW, 0, 64, 800, 64, 848, 447 + menuRow * 34, 400, 32,
                    false);
-    Blit(commands, target, viewport, SKIN_TOP_JUNCTION, 356, 81, 44, 18, false);
-    Blit(commands, target, viewport, SKIN_FOOTER, 0, 646, 1280, 74, false);
-    BlitRegion(commands, target, viewport, SKIN_PARTY_HEADING, 0, overview ? 86 : 0, 972, 86, 794, 101, 486, 43, false);
+    Blit(commands, target, space, SKIN_TOP_JUNCTION, 356, 81, 44, 18, false);
+    Blit(commands, target, space, SKIN_FOOTER, 0, 646, 1280, 74, false);
+    BlitRegion(commands, target, space, SKIN_PARTY_HEADING, 0, overview ? 86 : 0, 972, 86, 794, 101, 486, 43, false);
     if (sex < 2)
-        BlitRegion(commands, target, viewport, SKIN_PARTY_GENDER, sex * 64, 0, 64, 64, 1208, 254, 32, 32, false);
-    Blit(commands, target, viewport, SKIN_HEADER_CORNER, 1256, 81, 24, 24, false);
+        BlitRegion(commands, target, space, SKIN_PARTY_GENDER, sex * 64, 0, 64, 64, 1208, 254, 32, 32, false);
+    Blit(commands, target, space, SKIN_HEADER_CORNER, 1256, 81, 24, 24, false);
 }
 
 void PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float height, Uint32 state) {
     if ((unsigned)asset >= PC_MENU_SKIN_COUNT || width <= 0 || height <= 0 ||
         PcGx.menu_layer_count >= SDL_arraysize(PcGx.menu_layers))
         return;
-    PcGx.menu_layers[PcGx.menu_layer_count++] = (PcMenuSkinLayer){ asset, x, y, width, height, state };
+    PcGx.menu_layers[PcGx.menu_layer_count++] =
+        (PcMenuSkinLayer){ asset, x, y, width, height, state, (Uint8)PcUiSpace_Current() };
 }
 
-void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcViewport viewport) {
+void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space) {
     for (u32 i = 0; i < PcGx.menu_layer_count; i++) {
         const PcMenuSkinLayer *layer = &PcGx.menu_layers[i];
         u32 piece = SKIN_MENU_BASE + layer->asset;
+        blitAnchor = (PcUiAnchor)layer->anchor;
         bool clear = i == 0 && !PcGx.battle_ui && !PcGx.party_ui && !PcGx.dex_ui;
         if (layer->asset == PC_MENU_SUMMARY || layer->asset == PC_MENU_TRAINER || layer->asset == PC_MENU_SAVE) {
-            Blit(commands, target, viewport, SKIN_PROFILE, layer->x, layer->y, layer->width, layer->height, clear);
+            Blit(commands, target, space, SKIN_PROFILE, layer->x, layer->y, layer->width, layer->height, clear);
             clear = false;
         }
         if (layer->asset == PC_BATTLE_KEY) {
@@ -386,21 +397,21 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcV
             if (layer->state == 0) {
                 // Keep keycap corners round when a longer key name widens the middle.
                 float edge = 6 * layer->height / size;
-                BlitRegion(commands, target, viewport, piece, 0, 0, 6, size, layer->x, layer->y, edge, layer->height,
+                BlitRegion(commands, target, space, piece, 0, 0, 6, size, layer->x, layer->y, edge, layer->height,
                            false);
-                BlitRegion(commands, target, viewport, piece, 6, 0, size - 12, size, layer->x + edge, layer->y,
+                BlitRegion(commands, target, space, piece, 6, 0, size - 12, size, layer->x + edge, layer->y,
                            layer->width - 2 * edge, layer->height, false);
-                BlitRegion(commands, target, viewport, piece, size - 6, 0, 6, size, layer->x + layer->width - edge,
+                BlitRegion(commands, target, space, piece, size - 6, 0, 6, size, layer->x + layer->width - edge,
                            layer->y, edge, layer->height, false);
             } else {
-                BlitRegion(commands, target, viewport, piece, SDL_min(layer->state, 6u) * size, 0, size, size, layer->x,
+                BlitRegion(commands, target, space, piece, SDL_min(layer->state, 6u) * size, 0, size, size, layer->x,
                            layer->y, layer->width, layer->height, false);
             }
             continue;
         }
         if (layer->asset == PC_BATTLE_ICON) {
             u32 size = skin[piece].height;
-            BlitRegion(commands, target, viewport, piece, (layer->state % 22) * size, 0, size, size, layer->x, layer->y,
+            BlitRegion(commands, target, space, piece, (layer->state % 22) * size, 0, size, size, layer->x, layer->y,
                        layer->width, layer->height, false);
             continue;
         }
@@ -421,15 +432,16 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcV
             }
             u32 sourceY = (layer->state % states) * height;
             u32 width = skin[piece].width;
-            BlitRegion(commands, target, viewport, piece, 0, sourceY, leftSource, height, layer->x, layer->y, left,
+            BlitRegion(commands, target, space, piece, 0, sourceY, leftSource, height, layer->x, layer->y, left,
                        layer->height, false);
-            BlitRegion(commands, target, viewport, piece, leftSource, sourceY, width - leftSource - rightSource, height,
+            BlitRegion(commands, target, space, piece, leftSource, sourceY, width - leftSource - rightSource, height,
                        layer->x + left, layer->y, layer->width - left - right, layer->height, false);
-            BlitRegion(commands, target, viewport, piece, width - rightSource, sourceY, rightSource, height,
+            BlitRegion(commands, target, space, piece, width - rightSource, sourceY, rightSource, height,
                        layer->x + layer->width - right, layer->y, right, layer->height, false);
             continue;
         }
-        BlitRegion(commands, target, viewport, piece, 0, (layer->state % states) * height, skin[piece].width, height,
+        BlitRegion(commands, target, space, piece, 0, (layer->state % states) * height, skin[piece].width, height,
                    layer->x, layer->y, layer->width, layer->height, clear);
     }
+    blitAnchor = PC_UI_ANCHOR_FRAME;
 }

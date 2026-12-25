@@ -1,3 +1,4 @@
+#include "ui_space.h"
 #include "battle_ui.h"
 #include "battle/battle_proc.h"
 #include "battle/btl_main.h"
@@ -86,9 +87,12 @@ enum {
     LEVEL_UP_SLIDE_MS = 140,
     LEVEL_UP_STAGGER_MS = 40,
     LEVEL_UP_FLASH_MS = 320,
-    LEVEL_UP_GAIN = 0x61e77b
+    LEVEL_UP_GAIN = PC_UI_HP_HEALTHY
 };
-static const PcUiRect messageBox = { 12, 592, 884, 84 };
+// The message box, in the group held to the bottom left: it ends 12 short of the player's panels, which are held
+// to the bottom right, so it is as wide as the scene and the UI scale leave it
+static PcUiRect messageBox = { 12, 592, 884, 84 };
+static float sceneRight = PC_UI_WIDTH;
 // The top of the highest of the player's HP panels this frame
 static float playerGaugeTop;
 // The stage of the level-up panel on screen: 0 for none, 1 for the gains, 2 with the totals beside them
@@ -445,14 +449,16 @@ static void LevelUp(const BtlvNativeState *state) {
 static void Footer(Font *font, bool choosing) {
     const float center = PC_UI_FOOTER_HINT_CENTER;
     float left = PC_UI_FOOTER_HINT_LEFT;
+    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     if (!choosing) {
         // The key the player has bound to confirming, whatever it is
         PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Continue", left, center);
-        return;
+    } else {
+        left = PcUiFrame_DirectionHintAt(font, "Select", left, center) + PC_UI_KEY_GROUP_GAP;
+        left = PcUiFrame_KeyHintAt(font, "Enter", "Confirm", left, center, 54, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
+        PcUiFrame_KeyHintAt(font, "Esc", "Back", left, center, 42, PAD_BUTTON_B);
     }
-    left = PcUiFrame_DirectionHintAt(font, "Select", left, center) + PC_UI_KEY_GROUP_GAP;
-    left = PcUiFrame_KeyHintAt(font, "Enter", "Confirm", left, center, 54, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_KeyHintAt(font, "Esc", "Back", left, center, 42, PAD_BUTTON_B);
+    PcUiSpace_Anchor(before);
 }
 
 static void Message(const BtlvNativeState *state, bool decision) {
@@ -472,14 +478,14 @@ static void Message(const BtlvNativeState *state, bool decision) {
     text[out] = 0xffff;
     // An answer is asked for in the wide box, which stands a little higher than the message box
     if (decision)
-        PcUi_RoleParagraph(state->font, text, 30, 592, 820, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+        PcUi_RoleParagraph(state->font, text, 30, 592, sceneRight - 460, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
     else
         PcUi_RoleParagraph(state->font, text, messageBox.x + 18, messageBox.y + 8, messageBox.x + messageBox.width - 18,
                            messageBox.y + messageBox.height - 4, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
 }
 
 static void HealthBar(float x, float y, float width, float height, float fill) {
-    u32 color = fill > .5f ? 0x61e77b : fill > .2f ? 0xffcb39 : 0xf85848;
+    u32 color = fill > .5f ? PC_UI_HP_HEALTHY : fill > .2f ? PC_UI_HP_MEDIUM : PC_UI_HP_CRITICAL;
     u32 light = fill > .5f ? 0xb5ffba : fill > .2f ? 0xffec83 : 0xff9a75;
     if (fill > 0) {
         PcUi_Solid(x, y, width * fill, height, color, 1);
@@ -506,6 +512,8 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
         x -= (2 - (int)slot) * (width + 4);
     else
         y += slot * (player ? -64.0f : 64.0f);
+    // The player's panels hold to the bottom right of the scene, the foe's to the top left
+    PcUiAnchor before = PcUiSpace_Anchor(player ? PC_UI_ANCHOR_BOTTOM_RIGHT : PC_UI_ANCHOR_TOP_LEFT);
     PcMenuSkin_Add(showExp ? PC_BATTLE_PLAYER_HP : PC_BATTLE_ENEMY_HP, x, y, width, height, 0);
     if (player)
         playerGaugeTop = SDL_min(playerGaugeTop, y);
@@ -552,8 +560,9 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
         float exp = gauge.expMax ? SDL_clamp((float)gauge.exp / gauge.expMax, 0, 1) : 0;
         PcUi_LineLabel(state->font, "EXP", x + 18, y + 44, x + 60, 0x79d8ff, PC_UI_TEXT_CAPTION);
         PcUi_Solid(x + 64, y + 53, width - 82, 4, 0x39434a, 1);
-        PcUi_Solid(x + 64, y + 53, (width - 82) * exp, 4, 0x61cbff, 1);
+        PcUi_Solid(x + 64, y + 53, (width - 82) * exp, 4, PC_UI_EXPERIENCE, 1);
     }
+    PcUiSpace_Anchor(before);
 }
 
 static void DrawGauges(const BtlvNativeState *state, float panelTop, bool triple) {
@@ -631,7 +640,7 @@ static void MoveInfo(Font *font, u16 move) {
 
 static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *input) {
     static const char *const labels[] = { "FIGHT", "BAG", "POKÉMON", "RUN" };
-    static const u32 colors[] = { 0xff526c, 0xffc948, 0x93e255, 0x58c6ff };
+    static const u32 colors[] = { PC_UI_FIGHT, PC_UI_BAG, PC_UI_POKEMON, PC_UI_RUN };
     Font *font = state->font;
     BattleMon *chooser = Chooser(state, input);
     for (int i = 0; i < 4; i++) {
@@ -682,14 +691,26 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         PcUi_RoleCenteredLabel(font, label, rect.x + 8, rect.y + 4, rect.x + rect.width - 8, rect.y + rect.height,
                                cursor == choice ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_LABEL);
     }
+    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     float left = PcUiFrame_KeyHintAt(font, "Enter", input->screen == 1 ? "Select" : "Use", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER,
                                      54, PAD_BUTTON_A) +
                  PC_UI_KEY_GROUP_GAP;
     if (input->screen != 1 || input->later)
         PcUiFrame_KeyHintAt(font, "Esc", "Back", left, PC_UI_FOOTER_HINT_CENTER, 42, PAD_BUTTON_B);
+    PcUiSpace_Anchor(before);
 }
 
+static bool Draw(void);
 bool PcBattleUi_Draw(void) {
+    bool drawn = Draw();
+    PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
+    return drawn;
+}
+
+// The battle's own screens. Three groups: the message, its bar and the hints hold to the bottom left of the scene;
+// the player's panels, the commands, the moves, the targets and the level-up panel to the bottom right; the foe's
+// panels to the top left. Each keeps its distance from its corner at any window shape and UI scale.
+static bool Draw(void) {
     if (PcBattleMenu_Draw())
         return true;
     BtlvNativeState state;
@@ -706,9 +727,26 @@ bool PcBattleUi_Draw(void) {
     bool triple = input.rule == BTL_STYLE_TRIPLE;
     // A triple battle's three gauges stand in a row over the message box; the others go beside it
     bool beside = !triple && input.screen != 4;
-    PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, 1280, 150, input.screen == 4);
+    float bounds[4];
+    PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM_LEFT, bounds);
+    sceneRight = bounds[2];
+    messageBox.width = sceneRight - 396 - messageBox.x;
+    if (SDL_fabsf(sceneRight - PC_UI_WIDTH) < 0.5f && SDL_fabsf(bounds[0]) < 0.5f) {
+        PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, input.screen == 4);
+    } else {
+        // The bar's picture is drawn for a scene 1280 wide. On any other it is drawn here to the same measures:
+        // the strip under the hints across the whole scene, and the box as wide as the scene leaves it.
+        float boxRight = input.screen == 4 ? sceneRight - 12 : messageBox.x + messageBox.width;
+        float boxTop = input.screen == 4 ? 583 : 595;
+        PcUi_Fill(bounds[0], 688, bounds[2] - bounds[0], 32, -0.40f, 0x14171b, 1);
+        PcUi_Fill(bounds[0], 688, bounds[2] - bounds[0], 2, -0.41f, 0x555b61, 1);
+        PcUi_CutPanel(messageBox.x, boxTop - 3, boxRight - messageBox.x, input.screen == 4 ? 92 : 84, PC_UI_CUT, 0x17191f,
+                      0.93f, 0x656d74, 2, -0.40f);
+    }
     DrawGauges(&state, beside ? 678 : 570, triple);
     Message(&state, input.screen == 4);
+    PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
     if (choosing) {
         DrawGrid(&state, &input);
         return true;
@@ -729,7 +767,9 @@ bool PcBattleUi_Draw(void) {
             Footer(state.font, true);
             return true;
         }
+        PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
         PcUi_Control(PcUi_CutShape(messageBox, PC_UI_CUT), (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
         LevelUp(&state);
         Footer(state.font, false);
         return true;

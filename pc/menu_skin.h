@@ -1,6 +1,7 @@
 #ifndef POKEBW2_PC_MENU_SKIN_H
 #define POKEBW2_PC_MENU_SKIN_H
 
+#include "ui_space.h"
 #include "video.h"
 
 typedef enum {
@@ -50,6 +51,8 @@ typedef struct {
     PcMenuSkinAsset asset;
     float x, y, width, height;
     Uint32 state;
+    // The group it was added in (PcUiAnchor)
+    Uint8 anchor;
 } PcMenuSkinLayer;
 
 /* Measurements use the SVG's logical units, before its 2x rasterization. */
@@ -61,6 +64,6 @@ typedef struct {
 PcMenuSkinGeometry PcMenuSkin_GetGeometry(PcMenuSkinAsset asset);
 
 void PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float height, Uint32 state);
-void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, PcViewport viewport);
+void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space);
 
 #endif

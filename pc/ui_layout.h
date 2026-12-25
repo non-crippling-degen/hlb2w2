@@ -44,6 +44,15 @@ void PcUiControls_Begin(PcUiControls *controls, const void *owner, unsigned phas
 bool PcUiControls_Add(PcUiControls *controls, PcUiShape shape, PcUiAction action);
 PcUiAction PcUiControls_Hit(const PcUiControls *controls, const void *owner, unsigned phase, float x, float y);
 
+// What is wrong with a screen's controls as they were laid out (pc/UI_DESIGN.md, section 19): two that overlap by
+// more than a pixel each way without one lying inside the other, one that reaches outside what is on the screen,
+// and one too small to hit. first names the first pair or control found, for a message.
+typedef struct {
+    unsigned overlaps, outside, tiny;
+    int firstA, firstB;
+} PcUiAudit;
+PcUiAudit PcUiControls_Audit(const PcUiControls *controls, PcUiRect visible);
+
 // Rectangles from rectangles (pc/UI_DESIGN.md, sections 3 and 18): one drawn inside another by a margin, one of a
 // size in the middle of another, and a cell of a grid of equal cells with one gap between them
 PcUiRect PcUi_InsetRect(PcUiRect rect, float inset);

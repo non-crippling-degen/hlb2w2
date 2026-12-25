@@ -1,3 +1,4 @@
+#include "ui_space.h"
 #include "overlay_ui.h"
 #include "app/psel.h"
 #include "constants/species.h"
@@ -337,21 +338,36 @@ static void DrawFieldMenu(void) {
     FieldMenuNativeState menu;
     if (!FieldMenu_GetNativeState(&menu))
         return;
-    PcMenuSkin_Add(PC_MENU_FIELD_SHADE, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
+    // The shade covers the scene; the commands hold to its right edge, the party to its left, the hints to the
+    // bottom corners
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    PcMenuSkin_Add(PC_MENU_FIELD_SHADE, bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], 0);
+    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_RIGHT);
+    // The commands come in from the right as the menu opens: a menu's 140 ms and 12 pixels, by the clock
+    static Uint64 opened, lastDrawn;
+    Uint64 now = SDL_GetTicks();
+    if (now - lastDrawn > 250)
+        opened = now;
+    lastDrawn = now;
+    float slide = (1 - PcUi_Ease(opened, PC_UI_MOTION_MENU_OPEN)) * PC_UI_MOTION_TRAVEL;
     float y = 54;
     for (u32 slot = 0; slot < 6; slot++) {
         if (menu.items[slot] == FIELD_MENU_ITEM_NONE)
             continue;
         int extension = menu.cursor == slot ? 18 : 0;
-        PcUiRect rect = { 916 - extension, y, 346 + extension, 88 };
+        PcUiRect rect = { 916 - extension + slide, y, 346 + extension, 88 };
         PcUi_SkinControl(PC_MENU_FIELD_COMMAND, rect, menu.cursor == slot,
                          (PcUiAction){ PC_UI_ACTION_ROW, (int)slot });
         int item = menu.items[slot];
         if (item == FIELD_MENU_ITEM_POKEMON && g_GameSystem) {
             GameData *data = GSYS_GetGameData(g_GameSystem);
             PokeParty *party = data ? GameData_GetParty(data) : NULL;
-            if (party)
+            if (party) {
+                PcUiSpace_Anchor(PC_UI_ANCHOR_LEFT);
                 PcPartyView_DrawPreview(menu.font, party);
+                PcUiSpace_Anchor(PC_UI_ANCHOR_RIGHT);
+            }
         }
         bool shared = item == FIELD_MENU_ITEM_POKEMON || item == FIELD_MENU_ITEM_BAG;
         bool icon = shared || item == FIELD_MENU_ITEM_POKEDEX || item == FIELD_MENU_ITEM_TRAINER_CARD ||
@@ -369,13 +385,16 @@ static void DrawFieldMenu(void) {
                       PC_UI_TEXT_CARD_TITLE);
         y += 98;
     }
+    PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     float hints = PcUiFrame_DirectionHintAt(menu.font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
     hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_A, "Open", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
     PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, PC_UI_FOOTER_HINT_CENTER);
     // Leaving for the title screen, or leaving altogether, is asked about first
+    PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
     float leave = PcUiFrame_KeyHint(menu.font, "F10", "Title screen / Quit", 1252, PC_UI_FOOTER_HINT_CENTER, 44, 0);
     PcUi_Control((PcUiShape){ .rect = { leave, PC_UI_FOOTER_HINT_CENTER - PC_UI_KEY_HEIGHT / 2, 1252 - leave, PC_UI_KEY_HEIGHT } },
                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
+    PcUiSpace_Anchor(before);
 }
 
 // The game's own shop windows and sprites are left out of the picture while this draws the shop.
@@ -485,16 +504,24 @@ static void DrawBar(void) {
     RTC_GetCachedDateTime(&date, &time);
     SDL_snprintf(clock, sizeof(clock), "%02u:%02u", time.hour, time.minute);
     bool contrast = PcSettings_Get()->highContrast != 0;
-    PcUi_Fill(0, 0, PC_UI_WIDTH, 38, -0.40f, PC_UI_PANEL, contrast ? 1 : 0.78f);
-    PcUi_Fill(0, 38, PC_UI_WIDTH, 2, -0.40f, PC_UI_PANEL_LINE, 1);
+    // The bar spans the scene whatever its shape: the place at the top left, the clock in the middle, the hints
+    // at the top right
+    float bounds[4];
+    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_TOP_LEFT);
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_TOP_LEFT, bounds);
+    PcUi_Fill(bounds[0], 0, bounds[2] - bounds[0], 38, -0.40f, PC_UI_PANEL, contrast ? 1 : 0.78f);
+    PcUi_Fill(bounds[0], 38, bounds[2] - bounds[0], 2, -0.40f, PC_UI_PANEL_LINE, 1);
     // The pointer of the port's headings, cut in steps
     for (unsigned i = 0; i < 4; i++)
         PcUi_Fill(16 + i * 3.0f, 9 + i * 3.0f, 3, 20 - i * 6.0f, -0.42f, PC_UI_ACCENT, 1);
     PcUi_RoleText(font, barPlace, 40, 5, 520, 38, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    PcUiSpace_Anchor(PC_UI_ANCHOR_TOP);
     PcUi_CutPanel(576, 0, 128, 40, 8, PC_UI_PANEL_RAISED, 1, PC_UI_ACCENT, 2, -0.42f);
     PcUi_RoleCenteredLabel(font, clock, 580, 5, 700, 38, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    PcUiSpace_Anchor(PC_UI_ANCHOR_TOP_RIGHT);
     float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_X, "Menu", 1262, 19) - PC_UI_KEY_GROUP_GAP;
     PcUiFrame_ButtonHint(font, PAD_BUTTON_Y, "Item", right, 19);
+    PcUiSpace_Anchor(before);
 }
 
 void PcOverlayUi_DrawHost(void) {
@@ -518,7 +545,9 @@ void PcOverlayUi_DrawHost(void) {
     static const char *const answers[LEAVE_ANSWERS] = { "STAY", "TITLE SCREEN", "QUIT" };
     PcGx.battle_ui = true;
     PcUi_BeginControls(&pendingRow, LAYER_LEAVE);
-    PcUi_Solid(0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0x000000, 0.62f);
+    float scene[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, scene);
+    PcUi_Solid(scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1], 0x000000, 0.62f);
     // In front of everything, the text included, so these are drawn nearer than the text of what is underneath
     PcUi_CutPanel(250, 232, 780, 256, PC_UI_CUT + 4, PC_UI_PANEL, 1, PC_UI_ACCENT, 4, -0.63f);
     PcUi_AlignedLabel(font, "Leave the game?", 270, 258, 1010, 300, PC_UI_WHITE, 2.3f, PC_UI_FONT_BOLD, 0.5f);

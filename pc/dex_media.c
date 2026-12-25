@@ -1,3 +1,4 @@
+#include "ui_space.h"
 #include "dex_media.h"
 #include "constants/arc.h"
 #include "gfl/arc_util.h"
@@ -194,8 +195,7 @@ bool PcDexMedia_DrawPokemon(unsigned slot, float center, float floor, float widt
         float y = -vertex->clip[1] / vertex->clip[3] * 96;
         x = center + (x - (pokemon[slot].left + pokemon[slot].right) / 2) * scale;
         y = floor + (y - pokemon[slot].bottom) * scale;
-        vertex->clip[0] = x * 2 / 1280 - 1;
-        vertex->clip[1] = 1 - y * 2 / 720;
+        PcUiSpace_ToClip(PcUiSpace_Get(), PcUiSpace_Current(), x, y, &vertex->clip[0], &vertex->clip[1]);
         // Preserve cell ordering with enough depth separation for desktop rasterization.
         float z = vertex->clip[2] / vertex->clip[3];
         vertex->clip[2] = far > near ? -0.42f + (z - near) / (far - near) * 0.02f : -0.41f;

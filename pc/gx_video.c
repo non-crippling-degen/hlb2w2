@@ -356,6 +356,24 @@ static bool Resize(PcVideo *video, Uint32 width, Uint32 height) {
     renderer.height = height;
     return true;
 }
+// The size of what the next frame is drawn into: the window's pixels, or for a hidden window 1280 x 720 or the
+// size a test asked for. Test aid: POKEBW2_TEST_SIZE=WIDTHxHEIGHT renders a hidden window at that size.
+void PcGxVideo_TargetSize(PcVideo *video, Uint32 *width, Uint32 *height) {
+    *width = 1280;
+    *height = 720;
+    if (SDL_GetWindowFlags(video->window) & SDL_WINDOW_HIDDEN) {
+        const char *size = SDL_getenv("POKEBW2_TEST_SIZE");
+        if (size)
+            SDL_sscanf(size, "%ux%u", width, height);
+        return;
+    }
+    int pixelWidth, pixelHeight;
+    if (SDL_GetWindowSizeInPixels(video->window, &pixelWidth, &pixelHeight) && pixelWidth > 0 && pixelHeight > 0) {
+        *width = (Uint32)pixelWidth;
+        *height = (Uint32)pixelHeight;
+    }
+}
+
 bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     *presented = false;
     if (PcGx.failed)
@@ -364,12 +382,9 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     if (!commands)
         return false;
     SDL_GPUTexture *swapchain = NULL;
-    Uint32 width = 1280, height = 720;
+    Uint32 width, height;
     bool offscreen = (SDL_GetWindowFlags(video->window) & SDL_WINDOW_HIDDEN) != 0;
-    // Test aid: POKEBW2_TEST_SIZE=WIDTHxHEIGHT renders a hidden window at that size.
-    const char *size = offscreen ? SDL_getenv("POKEBW2_TEST_SIZE") : NULL;
-    if (size)
-        SDL_sscanf(size, "%ux%u", &width, &height);
+    PcGxVideo_TargetSize(video, &width, &height);
     if (!offscreen) {
         if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, video->window, &swapchain, &width, &height)) {
             SDL_CancelGPUCommandBuffer(commands);
@@ -498,18 +513,23 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     SDL_EndGPUCopyPass(copy);
     if (worldUpload)
         SDL_ReleaseGPUTransferBuffer(video->device, worldUpload);
-    PcViewport fitted = PcSettings_Viewport(width, height);
+    // The space the frame was drawn in, if it was drawn for this size; the frame's 16:9 rectangle holds the game's
+    // own picture, and the scene's holds what fills the window: a wide 3D scene and the port's own pass
+    PcUiSpace space = *PcUiSpace_Get();
+    if (space.pixelWidth != width || space.pixelHeight != height)
+        space = PcSettings_Space(width, height);
+    PcViewport fitted = space.frame, whole = space.scene;
     bool skinDrawn =
         !PcGx.battle_ui && (PcGx.dex_ui || PcGx.party_ui || PcGx.menu_layer_count) && fitted.width && fitted.height;
     if (skinDrawn) {
         if (PcGx.party_ui)
-            PcPartySkin_Blit(commands, renderer.color, fitted, PcGx.party_selected, PcGx.party_marked,
+            PcPartySkin_Blit(commands, renderer.color, &space, PcGx.party_selected, PcGx.party_marked,
                              PcGx.party_menu_row, PcGx.party_occupied, PcGx.party_sex, PcGx.party_hp_rows,
                              PcGx.party_overview, PcGx.party_overview_data);
         else if (PcGx.dex_ui)
-            PcDexSkin_Blit(commands, renderer.color, fitted, PcGx.dex_selected_row, PcGx.dex_tab, PcGx.dex_filter_row);
+            PcDexSkin_Blit(commands, renderer.color, &space, PcGx.dex_selected_row, PcGx.dex_tab, PcGx.dex_filter_row);
         if (PcGx.menu_layer_count)
-            PcMenuSkin_Blit(commands, renderer.color, fitted);
+            PcMenuSkin_Blit(commands, renderer.color, &space);
     }
     unsigned samples = skinDrawn ? 0 : renderer.samples;
     SDL_GPUColorTargetInfo color = { .texture = samples ? renderer.msColor : renderer.color,
@@ -551,12 +571,16 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
     Uint32 captureMode = 0;
     SetViewport(commands, pass, &viewport, captureMode, false);
+    // The port's own pass covers the scene; a wide 3D scene fills it too, at the window's own shape
+    SDL_GPUViewport ui_viewport = { .x = (float)whole.x, .y = (float)whole.y, .w = (float)whole.width,
+                                    .h = (float)whole.height, .min_depth = 0, .max_depth = 1 };
+    PcViewport sceneBase = PcGx.wide_scene ? whole : fitted;
     SDL_GPUViewport scene_viewport = viewport;
     if (PcGx.composite_scene) {
-        scene_viewport.x += (float)PcGx.scene_viewport.x * fitted.width / PC_CANVAS_WIDTH;
-        scene_viewport.y += (float)PcGx.scene_viewport.y * fitted.height / PC_CANVAS_HEIGHT;
-        scene_viewport.w = (float)PcGx.scene_viewport.width * fitted.width / PC_CANVAS_WIDTH;
-        scene_viewport.h = (float)PcGx.scene_viewport.height * fitted.height / PC_CANVAS_HEIGHT;
+        scene_viewport.x = sceneBase.x + (float)PcGx.scene_viewport.x * sceneBase.width / PC_CANVAS_WIDTH;
+        scene_viewport.y = sceneBase.y + (float)PcGx.scene_viewport.y * sceneBase.height / PC_CANVAS_HEIGHT;
+        scene_viewport.w = (float)PcGx.scene_viewport.width * sceneBase.width / PC_CANVAS_WIDTH;
+        scene_viewport.h = (float)PcGx.scene_viewport.height * sceneBase.height / PC_CANVAS_HEIGHT;
         // The vertex shader maps the BGs' clip-space depth (0.5 + priority * 0.08) to [0, 1].
         // Apply the same mapping to BG0's reserved scene interval while preserving homogeneous clipping.
         float priority = (PcGxRegisters[0].halves[4] & 3) * 0.04f;
@@ -571,7 +595,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         if (layer == 3 && (samples || PcGx.battle_ui)) {
             SDL_EndGPURenderPass(pass);
             if (PcGx.battle_ui)
-                PcMenuSkin_Blit(commands, renderer.color, fitted);
+                PcMenuSkin_Blit(commands, renderer.color, &space);
             samples = 0;
             color.texture = renderer.color;
             color.resolve_texture = NULL;
@@ -636,9 +660,11 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                     continue;
                 }
                 bool scene = PcGx.composite_scene && !(v->polygon & (0xc0000000u | PC_GX_POLYGON_UI));
-                if (scene != active_scene) {
-                    SetViewport(commands, pass, scene ? &scene_viewport : &viewport, captureMode, scene);
-                    active_scene = scene;
+                int target = scene ? 1 : ui ? 2 : 0;
+                if (target != active_scene) {
+                    SetViewport(commands, pass, scene ? &scene_viewport : ui ? &ui_viewport : &viewport, captureMode,
+                                scene);
+                    active_scene = target;
                 }
                 int pipeline = blend ? ((v->polygon & 0x800) ? 2 : 1) : 0;
                 if (pipeline != active_pipeline) {
@@ -653,7 +679,8 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                     bool next_blend = next->color[3] < 1 || next_format == 1 || next_format == 6;
                     bool next_scene = PcGx.composite_scene && !(next->polygon & (0xc0000000u | PC_GX_POLYGON_UI));
                     int next_pipeline = next_blend ? ((next->polygon & 0x800) ? 2 : 1) : 0;
-                    if (next_blend != blend || next_scene != scene || next_pipeline != pipeline ||
+                    bool next_ui = (next->polygon & PC_GX_POLYGON_UI) != 0;
+                    if (next_blend != blend || next_scene != scene || next_ui != ui || next_pipeline != pipeline ||
                         DrawLayer(next, scene_viewport.max_depth) != layer)
                         break;
                     end += 3;

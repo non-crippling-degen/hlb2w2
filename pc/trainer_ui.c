@@ -596,11 +596,9 @@ bool PcTrainerUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (!down && !motion)
         return false;
     float x, y;
-    if (!PcVideo_MapPointer(video, motion ? event->motion.x : event->button.x,
-                            motion ? event->motion.y : event->button.y, &x, &y))
+    if (!PcVideo_PointerLogical(video, motion ? event->motion.x : event->button.x,
+                                motion ? event->motion.y : event->button.y, PC_UI_ANCHOR_FRAME, &x, &y))
         return true;
-    x *= (float)PC_UI_WIDTH / PC_CANVAS_WIDTH;
-    y *= (float)PC_UI_HEIGHT / PC_CANVAS_HEIGHT;
     if (wk && page == PAGE_SIGNATURE && wk->data->canEdit &&
         PcUi_Contains((PcUiShape){ .rect = signatureRect }, x, y)) {
         if (down) {

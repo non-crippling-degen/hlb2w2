@@ -91,6 +91,10 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_CLOCK=MONTH:HOUR`, `POKEBW2_TEST_SEASON=0..3` | The clock's month and hour, and the saved season before a test warp |
 | `POKEBW2_TEST_TEXTURE_GUARD=1` | Stops the game if drawing a frame changes the game's texture or palette memory |
 | `POKEBW2_BATTLE_WORLD_DEBUG=1`, `POKEBW2_BATTLE_WORLD_DUMP=DIR` | Logs each battle's placement; writes a picture of its map from above |
+| `POKEBW2_TEST_UI_SCALE=0..4` | Stands in for the Interface scale setting: 80, 90, 100, 110, 125 percent |
+| `POKEBW2_UI_DEBUG_LAYOUT=1` or `2` | The layout view: hit areas and centred text boxes with their middle lines; with 2, the margins, the footer's strip and a grid of 16. Faults of a screen's controls (overlapping, off the screen, too small) are logged |
+| `POKEBW2_TEST_FULLSCREEN=TICK` | Goes to a borderless full screen at that tick and back 180 ticks later |
+| `POKEBW2_TEST_MINIMIZE=TICK` | Minimises the window at that tick and restores it six seconds later |
 | `POKEBW2_TEST_BATTLE_AUDIT=1` | With a test warp: places and judges a battle from every encounter square of each map arrived at, for every rule, wild and against a trainer |
 | `POKEBW2_TEST_BLACKOUT=TICK` | What follows a lost battle |
 | `POKEBW2_TEST_GAME_CLEAR=TICK` | The ending |

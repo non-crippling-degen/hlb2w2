@@ -15,7 +15,7 @@
 // The settings start as the defaults: the save that holds them is only opened once the title screen is passed, and
 // the keys and buttons have to work before that.
 #define DEFAULT_HOST                                                                                                  \
-    .musicVolume = 10, .effectVolume = 10, .cryVolume = 10, .hud = 1, .quitConfirm = 1, .fastForward = 2, .shadowQuality = 2
+    .musicVolume = 10, .effectVolume = 10, .cryVolume = 10, .hud = 1, .quitConfirm = 1, .fastForward = 2, .shadowQuality = 2, .uiScale = 2
 static PcSettings current = { .vsync = 1,
                               .frameLimit = 1,
                               .volume = 10,
@@ -84,7 +84,7 @@ static bool Valid(const PcSettings *s) {
     if (s->musicVolume > 10 || s->effectVolume > 10 || s->cryVolume > 10 || s->muteUnfocused > 1 ||
         s->pauseUnfocused > 1 || s->backgroundInput > 1 || s->reducedMotion > 1 || s->highContrast > 1 ||
         s->showFps > 1 || s->hud > 1 || s->quitConfirm > 1 || s->fastForward < 2 || s->fastForward > 8 ||
-        s->profile > 2 || s->battleBackground > 1 || s->shadowQuality > 3)
+        s->profile > 2 || s->battleBackground > 1 || s->shadowQuality > 3 || s->uiScale >= PC_UI_SCALES)
         return false;
     if (s->fullscreen > 2 || s->resolution > 3 || s->vsync > 1 || s->frameLimit > 4 || s->volume > 10)
         return false;
@@ -227,7 +227,8 @@ static const struct {
                    { "window_mode", offsetof(PcSettings, fullscreen) },
                    { "profile", offsetof(PcSettings, profile) },
                    { "battle_background", offsetof(PcSettings, battleBackground) },
-                   { "shadow_quality", offsetof(PcSettings, shadowQuality) } };
+                   { "shadow_quality", offsetof(PcSettings, shadowQuality) },
+                   { "ui_scale", offsetof(PcSettings, uiScale) } };
 
 static void CopyHost(PcSettings *to, const PcSettings *from) {
     PcSettings game = *to;
@@ -442,18 +443,14 @@ void PcSettings_ApplyGame(Config *config) {
     Config_SetSoundFlags(config, current.sound);
 }
 
+PcUiSpace PcSettings_Space(Uint32 width, Uint32 height) {
+    // Test aid: POKEBW2_TEST_UI_SCALE=0..4 stands in for the Interface scale setting
+    const char *test = SDL_getenv("POKEBW2_TEST_UI_SCALE");
+    unsigned scale = test ? (unsigned)SDL_clamp(SDL_atoi(test), 0, PC_UI_SCALES - 1) : current.uiScale;
+    return PcUiSpace_Make(width, height, PcUiSpace_ScaleOf(scale), current.integerScale != 0);
+}
 PcViewport PcSettings_Viewport(Uint32 width, Uint32 height) {
-    PcViewport viewport = PcViewport_Fit(width, height);
-    if (current.integerScale) {
-        unsigned scale = SDL_min(width / PC_CANVAS_WIDTH, height / PC_CANVAS_HEIGHT);
-        if (scale) {
-            viewport.width = PC_CANVAS_WIDTH * scale;
-            viewport.height = PC_CANVAS_HEIGHT * scale;
-            viewport.x = (width - viewport.width) / 2;
-            viewport.y = (height - viewport.height) / 2;
-        }
-    }
-    return viewport;
+    return PcSettings_Space(width, height).frame;
 }
 static bool GuidMatches(const Pad *pad, const PcSettings *settings) {
     return !settings->controllerGuid[0] || !SDL_strcmp(pad->guid, settings->controllerGuid);

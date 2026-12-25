@@ -50,6 +50,36 @@ int main(void) {
     CHECK(PcUiControls_Add(&controls, tab, (PcUiAction){ PC_UI_ACTION_TAB, 1 }));
     CHECK(PcUiControls_Add(&controls, tab, (PcUiAction){ PC_UI_ACTION_MENU, 3 }));
     CHECK(PcUiControls_Hit(&controls, &nextOwner, 0, 180, 120).kind == PC_UI_ACTION_MENU);
+    // The audit of a screen's controls: a clean row, then two that overlap, one off the screen, one too small, and
+    // an answer lying inside a larger control, which is a layer and no fault
+    {
+        PcUiControls row = { 0 };
+        int screen = 0;
+        PcUiRect visible = { 0, 0, 1280, 720 };
+        PcUiControls_Begin(&row, &screen, 0);
+        for (unsigned column = 0; column < 4; column++)
+            PcUiControls_Add(&row, (PcUiShape){ .rect = PcUi_GridRect((PcUiRect){ 908, 488, 176, 52 }, 8, column % 2, column / 2) },
+                             (PcUiAction){ PC_UI_ACTION_MENU, (int)column });
+        PcUiAudit audit = PcUiControls_Audit(&row, visible);
+        CHECK(!audit.overlaps && !audit.outside && !audit.tiny && audit.firstA < 0);
+        PcUiControls_Add(&row, (PcUiShape){ .rect = { 1000, 500, 176, 52 } }, (PcUiAction){ PC_UI_ACTION_MENU, 9 });
+        audit = PcUiControls_Audit(&row, visible);
+        CHECK(audit.overlaps == 4 && audit.firstA == 0 && audit.firstB == 4);
+        PcUiControls_Begin(&row, &screen, 0);
+        PcUiControls_Add(&row, (PcUiShape){ .rect = { 1200, 700, 100, 40 } }, (PcUiAction){ PC_UI_ACTION_KEY, 1 });
+        PcUiControls_Add(&row, (PcUiShape){ .rect = { 20, 20, 4, 30 } }, (PcUiAction){ PC_UI_ACTION_KEY, 2 });
+        audit = PcUiControls_Audit(&row, visible);
+        CHECK(audit.outside == 1 && audit.tiny == 1 && audit.firstA == 0 && !audit.overlaps);
+        PcUiControls_Begin(&row, &screen, 0);
+        PcUiControls_Add(&row, (PcUiShape){ .rect = { 12, 592, 884, 84 } }, (PcUiAction){ PC_UI_ACTION_KEY, 1 });
+        PcUiControls_Add(&row, (PcUiShape){ .rect = { 600, 600, 200, 40 } }, (PcUiAction){ PC_UI_ACTION_ROW, 0 });
+        audit = PcUiControls_Audit(&row, visible);
+        CHECK(!audit.overlaps && !audit.outside && !audit.tiny);
+        // On a wider scene what is visible is wider, and a control held to its edge is inside it
+        PcUiControls_Add(&row, (PcUiShape){ .rect = { 1300, 600, 100, 40 } }, (PcUiAction){ PC_UI_ACTION_ROW, 1 });
+        CHECK(PcUiControls_Audit(&row, visible).outside == 1);
+        CHECK(PcUiControls_Audit(&row, (PcUiRect){ -213, 0, 1706, 720 }).outside == 0);
+    }
     puts("UI controls: bevels, gaps, scope transitions and overlay precedence pass");
     return 0;
 }

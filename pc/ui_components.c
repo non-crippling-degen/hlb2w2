@@ -1,24 +1,103 @@
+#include "settings.h"
+#include "ui_space.h"
 #include "ui_components.h"
 #include "gfl/key.h"
 #include "ui_widgets.h"
 
 static PcUiControls controls;
 
+bool PcUi_ReducedMotion(void) {
+    return PcSettings_Get()->reducedMotion != 0;
+}
+
+float PcUi_Ease(Uint64 since, unsigned milliseconds) {
+    Uint64 now = SDL_GetTicks();
+    if (PcUi_ReducedMotion() || !milliseconds || now >= since + milliseconds)
+        return 1;
+    float along = now > since ? (float)(now - since) / milliseconds : 0;
+    return along * along * (3 - 2 * along);
+}
+
+bool PcUi_Blink(unsigned period) {
+    return PcUi_ReducedMotion() || !period || SDL_GetTicks() % period < period / 2;
+}
+
+// The layout view's checks run on the list a screen has finished: when the next list begins. A screen's faults
+// are logged once, until what is wrong changes.
+static void AuditFinished(void) {
+    static unsigned lastSignature;
+    static const void *lastOwner;
+    if (!controls.owner || !controls.count)
+        return;
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    PcUiAudit audit = PcUiControls_Audit(&controls, (PcUiRect){ bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1] });
+    unsigned signature = audit.overlaps * 10000 + audit.outside * 100 + audit.tiny + controls.phase * 1000000 + (unsigned)controls.count * 31;
+    if ((signature == lastSignature && controls.owner == lastOwner) || !(audit.overlaps + audit.outside + audit.tiny)) {
+        if (!(audit.overlaps + audit.outside + audit.tiny))
+            lastSignature = 0;
+        return;
+    }
+    lastSignature = signature;
+    lastOwner = controls.owner;
+    const PcUiRect *a = audit.firstA >= 0 ? &controls.controls[audit.firstA].shape.rect : NULL;
+    const PcUiRect *b = audit.firstB >= 0 ? &controls.controls[audit.firstB].shape.rect : NULL;
+    SDL_Log("Layout check: screen phase %u, %u controls: %u overlapping, %u outside the screen, %u too small; first "
+            "(%.0f, %.0f, %.0f, %.0f)%s(%.0f, %.0f, %.0f, %.0f)",
+            controls.phase, (unsigned)controls.count, audit.overlaps, audit.outside, audit.tiny, a ? a->x : 0,
+            a ? a->y : 0, a ? a->width : 0, a ? a->height : 0, b ? " with " : " ", b ? b->x : 0, b ? b->y : 0,
+            b ? b->width : 0, b ? b->height : 0);
+}
+
 void PcUi_BeginControls(const void *owner, unsigned phase) {
+    if (PcUi_DebugLayout()) {
+        AuditFinished();
+        if (PcUi_DebugLayout() >= 2) {
+            // What is on the screen, its edge margin, the footer's strip, and a grid of 16
+            float bounds[4];
+            PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
+            PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+            for (float x = 0; x <= PC_UI_WIDTH; x += 16)
+                PcUi_Fill(x, 0, 1, PC_UI_HEIGHT, -0.694f, 0xffffff, x == 640 ? 0.35f : 0.07f);
+            for (float y = 0; y <= PC_UI_HEIGHT; y += 16)
+                PcUi_Fill(0, y, PC_UI_WIDTH, 1, -0.694f, 0xffffff, y == 352 ? 0.2f : 0.07f);
+            PcUi_DebugRect(PC_UI_EDGE_MARGIN, PC_UI_EDGE_MARGIN, PC_UI_WIDTH - 2 * PC_UI_EDGE_MARGIN,
+                           PC_UI_HEIGHT - 2 * PC_UI_EDGE_MARGIN, 0x60ff60, false);
+            PcUi_DebugRect(bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, 0xffd040, true);
+            PcUiSpace_Anchor(before);
+        }
+    }
     PcUiControls_Begin(&controls, owner, phase);
 }
 
 void PcUi_Control(PcUiShape shape, PcUiAction action) {
+    // Hit shapes are kept in the frame's coordinates, whatever group they were drawn in: the same space puts them
+    // where their pictures went, and the pointer is asked for once
+    PcUiAnchor anchor = PcUiSpace_Current();
+    // The layout view: the hit area, where it is drawn
+    if (PcUi_DebugLayout())
+        PcUi_DebugRect(shape.rect.x, shape.rect.y, shape.rect.width, shape.rect.height, 0xff40ff, false);
+    if (anchor != PC_UI_ANCHOR_FRAME) {
+        const PcUiSpace *space = PcUiSpace_Get();
+        float pixelX, pixelY, grow = PcUiSpace_PixelsPerUnit(space, anchor) / PcUiSpace_PixelsPerUnit(space, PC_UI_ANCHOR_FRAME);
+        PcUiSpace_ToPixels(space, anchor, shape.rect.x, shape.rect.y, &pixelX, &pixelY);
+        PcUiSpace_ToLogical(space, PC_UI_ANCHOR_FRAME, pixelX, pixelY, &shape.rect.x, &shape.rect.y);
+        shape.rect.width *= grow;
+        shape.rect.height *= grow;
+        shape.topLeft *= grow;
+        shape.topRight *= grow;
+        shape.bottomRight *= grow;
+        shape.bottomLeft *= grow;
+    }
     PcUiControls_Add(&controls, shape, action);
 }
 
 PcUiAction PcUi_PointerAction(PcVideo *video, const SDL_Event *event, const void *owner, unsigned phase) {
     float x, y;
     if (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN || event->button.button != SDL_BUTTON_LEFT ||
-        !PcVideo_MapPointer(video, event->button.x, event->button.y, &x, &y))
+        !PcVideo_PointerLogical(video, event->button.x, event->button.y, PC_UI_ANCHOR_FRAME, &x, &y))
         return (PcUiAction){ PC_UI_ACTION_NONE, 0 };
-    return PcUiControls_Hit(&controls, owner, phase, x * PC_UI_WIDTH / PC_CANVAS_WIDTH,
-                            y * PC_UI_HEIGHT / PC_CANVAS_HEIGHT);
+    return PcUiControls_Hit(&controls, owner, phase, x, y);
 }
 
 PcUiShape PcUi_SkinShape(PcMenuSkinAsset asset, PcUiRect rect) {

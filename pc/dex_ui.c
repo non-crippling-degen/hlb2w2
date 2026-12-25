@@ -556,8 +556,8 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
                 break;
             case DEX_MAP: {
                 float x, y;
-                if (PcVideo_MapPointer(video, event->button.x, event->button.y, &x, &y))
-                    PickMapPlace(&state, x * PC_UI_WIDTH / PC_CANVAS_WIDTH, y * PC_UI_HEIGHT / PC_CANVAS_HEIGHT);
+                if (PcVideo_PointerLogical(video, event->button.x, event->button.y, PC_UI_ANCHOR_FRAME, &x, &y))
+                    PickMapPlace(&state, x, y);
                 break;
             }
             case DEX_HABITATS:

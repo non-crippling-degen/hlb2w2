@@ -273,8 +273,7 @@ bool PcNamingUi_Draw(void) {
     float x = left + 18 + PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE);
     PcUi_RoleText(font, name, left + 18, nameTop, RIGHT - 18, nameTop + 16 * nameScale + 1, PC_UI_WHITE,
                   PC_UI_TEXT_CARD_TITLE);
-    static unsigned blink;
-    if (state.length < state.maxLength && (blink++ / 30) % 2 == 0)
+    if (state.length < state.maxLength && PcUi_Blink(1000))
         PcUi_Solid(x + 2, 212, 3, 28, PC_UI_CYAN, 1);
     for (u32 i = state.length; i < state.maxLength; i++)
         PcUi_Solid(x + 10 + (i - state.length) * 22, 238, 16, 2, PC_UI_MUTED, 1);

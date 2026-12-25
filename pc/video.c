@@ -1,3 +1,4 @@
+#include "ui_space.h"
 #include "video.h"
 #include "settings.h"
 
@@ -145,12 +146,28 @@ bool PcVideo_Present(PcVideo *video, const PcPixel *pixels, bool *presented) {
     return true;
 }
 
-bool PcVideo_MapPointer(PcVideo *video, float x, float y, float *canvas_x, float *canvas_y) {
-    int width, height, pixel_width, pixel_height;
-    if (!SDL_GetWindowSize(video->window, &width, &height) ||
-        !SDL_GetWindowSizeInPixels(video->window, &pixel_width, &pixel_height) || width <= 0 || height <= 0) {
+bool PcVideo_PointerPixels(SDL_Window *window, float x, float y, float *pixelX, float *pixelY) {
+    int width, height;
+    // The pointer comes in window points; the space is in the pixels of what is drawn into, which on a HiDPI
+    // display, or in a hidden test window of another size, are not the same
+    const PcUiSpace *space = PcUiSpace_Get();
+    if (!window || !SDL_GetWindowSize(window, &width, &height) || width <= 0 || height <= 0 || !space->pixelWidth)
         return false;
-    }
-    return PcViewport_MapPointer(PcSettings_Viewport(pixel_width, pixel_height), x * pixel_width / width,
-                                 y * pixel_height / height, canvas_x, canvas_y);
+    *pixelX = x * space->pixelWidth / width;
+    *pixelY = y * space->pixelHeight / height;
+    return true;
+}
+
+bool PcVideo_PointerLogical(PcVideo *video, float x, float y, PcUiAnchor anchor, float *logicalX, float *logicalY) {
+    float pixelX, pixelY;
+    if (!PcVideo_PointerPixels(video->window, x, y, &pixelX, &pixelY))
+        return false;
+    PcUiSpace_ToLogical(PcUiSpace_Get(), anchor, pixelX, pixelY, logicalX, logicalY);
+    return true;
+}
+
+bool PcVideo_MapPointer(PcVideo *video, float x, float y, float *canvas_x, float *canvas_y) {
+    float pixelX, pixelY;
+    return PcVideo_PointerPixels(video->window, x, y, &pixelX, &pixelY) &&
+           PcUiSpace_ToCanvas(PcUiSpace_Get(), pixelX, pixelY, canvas_x, canvas_y);
 }

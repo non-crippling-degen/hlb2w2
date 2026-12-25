@@ -40,6 +40,44 @@ PcUiAction PcUiControls_Hit(const PcUiControls *controls, const void *owner, uns
     return (PcUiAction){ PC_UI_ACTION_NONE, 0 };
 }
 
+static bool Inside(PcUiRect inner, PcUiRect outer, float slack) {
+    return inner.x >= outer.x - slack && inner.y >= outer.y - slack &&
+           inner.x + inner.width <= outer.x + outer.width + slack &&
+           inner.y + inner.height <= outer.y + outer.height + slack;
+}
+
+PcUiAudit PcUiControls_Audit(const PcUiControls *controls, PcUiRect visible) {
+    PcUiAudit audit = { 0, 0, 0, -1, -1 };
+    for (size_t i = 0; i < controls->count; i++) {
+        PcUiRect a = controls->controls[i].shape.rect;
+        bool fault = false;
+        if (a.width < 8 || a.height < 8) {
+            audit.tiny++;
+            fault = true;
+        }
+        if (!Inside(a, visible, 1)) {
+            audit.outside++;
+            fault = true;
+        }
+        if (fault && audit.firstA < 0)
+            audit.firstA = (int)i;
+        for (size_t j = i + 1; j < controls->count; j++) {
+            PcUiRect b = controls->controls[j].shape.rect;
+            float across = (a.x + a.width < b.x + b.width ? a.x + a.width : b.x + b.width) - (a.x > b.x ? a.x : b.x);
+            float down = (a.y + a.height < b.y + b.height ? a.y + a.height : b.y + b.height) - (a.y > b.y ? a.y : b.y);
+            // A control inside another is a layer (an answer over the box that reads on), not a fault
+            if (across > 1 && down > 1 && !Inside(a, b, 1) && !Inside(b, a, 1)) {
+                audit.overlaps++;
+                if (audit.firstA < 0 || audit.firstB < 0) {
+                    audit.firstA = (int)i;
+                    audit.firstB = (int)j;
+                }
+            }
+        }
+    }
+    return audit;
+}
+
 PcUiRect PcUi_InsetRect(PcUiRect rect, float inset) {
     return (PcUiRect){ rect.x + inset, rect.y + inset, rect.width - 2 * inset, rect.height - 2 * inset };
 }

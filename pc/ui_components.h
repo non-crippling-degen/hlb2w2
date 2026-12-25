@@ -6,6 +6,12 @@
 #include "ui_widgets.h"
 #include "video.h"
 
+// Motion by the clock (pc/UI_DESIGN.md, section 17). Ease is how far along something is that began at since
+// (SDL_GetTicks) and takes the given milliseconds: 0 to 1, eased, and 1 at once with Reduced Motion on. Blink is
+// on for the first half of each period, and steadily on with Reduced Motion.
+bool PcUi_ReducedMotion(void);
+float PcUi_Ease(Uint64 since, unsigned milliseconds);
+bool PcUi_Blink(unsigned period);
 void PcUi_BeginControls(const void *owner, unsigned phase);
 void PcUi_Control(PcUiShape shape, PcUiAction action);
 PcUiAction PcUi_PointerAction(PcVideo *video, const SDL_Event *event, const void *owner, unsigned phase);
