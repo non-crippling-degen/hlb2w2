@@ -451,7 +451,9 @@ void PcBattleWorld_Compose(void) {
             float y = (ahead[0] * frame->view[0][1] + ahead[2] * frame->view[2][1]) / length;
             float w = (ahead[0] * frame->view[0][3] + ahead[2] * frame->view[2][3]) / length;
             if (w > 0.0001f)
-                frame->horizon = SDL_clamp((1 - y / w) / 2, 0.001f, 4.0f);
+                // The battle's camera often looks down so far that the horizon is over the picture's top. What is past
+                // the map would then be haze of one colour: it is kept in sight, for the sky to show over it.
+                frame->horizon = SDL_clamp((1 - y / w) / 2, 0.30f, 4.0f);
         }
     }
     if (light->fog) {
