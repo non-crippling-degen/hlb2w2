@@ -7,6 +7,8 @@ BOOL BmpMenuList_GetNativeCursor(u8 *bg, int rect[4]);
 // they are in the BG's pixels. FALSE as above.
 BOOL BmpMenuList_GetNativeRows(int *cursorRow, int *shown, int *stride);
 // The words of a row that shows (NULL for none), whether it is a label and not a choice, and the list's font
+// The list's first shown row and how many rows it has in all
+BOOL BmpMenuList_GetNativeScroll(int *top, int *total);
 const u16 *BmpMenuList_GetNativeOption(int row, BOOL *label, Font **font);
 // Keeps the list's own window and the frame round it off the screen, for a host that draws the list itself
 void BmpMenuList_HideNative(void);

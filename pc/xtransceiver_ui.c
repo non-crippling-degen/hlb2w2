@@ -51,10 +51,36 @@ Uint16 PcXtransceiverUi_FilterKeys(Uint16 keys) {
                 SDL_Log("Test aid: topic %d chosen of %u", pendingRow, (unsigned)topics.count);
             }
         }
+        static Uint16 heldKey;
+        static unsigned heldFrames;
+        if (heldFrames) {
+            heldFrames--;
+            keys |= heldKey;
+        }
+        // Until the party rows first come up, the call's own lines are confirmed every two seconds (while no list of
+        // the port's is up), so that no key of a clock-timed replay can land on the rows
+        static bool reached;
+        static unsigned idle;
+        LocalTvtMenuNativeState anyMenu;
+        LocalTvtCallSelectNativeState anyList;
+        reached |= LocalTvtPokeSelect_IsNativeActive();
+        if (script && topicDone && !reached && !LocalTvtMenu_GetNativeState(&anyMenu) && !LocalTvtCallSelect_GetNativeState(&anyList) &&
+            ++idle % 120 < 8)
+            keys |= PAD_BUTTON_A;
+        static bool wasUp;
+        if (script && wasUp != LocalTvtPokeSelect_IsNativeActive()) {
+            wasUp = !wasUp;
+            SDL_Log("Test aid: the party rows %s", wasUp ? "came up" : "went away");
+        }
         if (script && LocalTvtPokeSelect_IsNativeActive() && script[pickerStep] && ++pickerWait >= 40) {
             char press = script[pickerStep++];
             pickerWait = 0;
-            keys |= press == 'D' ? PAD_KEY_DOWN : press == 'U' ? PAD_KEY_UP : press == 'A' ? PAD_BUTTON_A : press == 'B' ? PAD_BUTTON_B : 0;
+            // Held for eight frames, as a finger holds it: the game reads its keys on its own beat
+            heldKey = press == 'D' ? PAD_KEY_DOWN : press == 'U' ? PAD_KEY_UP : press == 'A' ? PAD_BUTTON_A : press == 'B' ? PAD_BUTTON_B : 0;
+            heldFrames = 8;
+            // A digit is a click on that row
+            if (press >= '0' && press <= '5')
+                pendingRow = press - '0';
             PokeParty *testParty;
             int testCursor = -1;
             LocalTvtPokeSelect_GetNativeState(&testParty, &testCursor);

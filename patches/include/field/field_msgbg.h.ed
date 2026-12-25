@@ -1,7 +1,18 @@
 250a
 #ifdef POKEBW2_PC
 // Test only: a list of count answers (2 to 16), for the host's POKEBW2_TEST_CHOICES
-ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count);
+ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count, BOOL awkward);
+// The sign that is up: its whole text, the line its shown page starts at (two lines a page), how far it has slid
+// in (hiddenScroll when out of sight, 0 when in place) and whether it waits for a key to turn its page
+typedef struct {
+    const u16 *text;
+    u32 firstLine;
+    s32 scroll;
+    s32 hiddenScroll;
+    BOOL waiting;
+    BmpWin *window;
+} SignMsgWinNativeState;
+BOOL MsgBGPrinter_GetNativeSign(SignMsgWinNativeState *out);
 // The streams and windows of the system windows that are up and printing, for a host that draws them
 u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 max);
 #endif

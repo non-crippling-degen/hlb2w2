@@ -1,3 +1,4 @@
+#include "save/box.h"
 #include "app/local_tvt/local_tvt_common.h"
 #include "save/hollow_rival_savedata.h"
 #include "field/player_state.h"
@@ -472,6 +473,18 @@ static GameEventReturnCode TestSysMsgEvent(GameEvent *event, u32 *state, void *w
         text = GFL_StrBufCreate(512, HEAPID_USER);
         GFL_MsgDataLoadStrbuf(bank, 17, text);
         GFL_MsgDataFree(bank);
+        // POKEBW2_TEST_SYSMSG_COLOURS=1 adds words in the game's red and blue and one word wider than a line
+        if (SDL_getenv("POKEBW2_TEST_SYSMSG_COLOURS")) {
+            static const char *const parts[] = { " Red words", " then blue words", " then plain again " };
+            for (u16 part = 0; part < 3; part++) {
+                const u16 colour = part == 2 ? 0xff : part + 1;
+                GFL_StrCmdBuild(text, STRCMD_CATEGORY_COLOR, 0, 1, &colour);
+                for (const char *c = parts[part]; *c; c++)
+                    GFL_StrBufAppend(text, (u16)*c);
+            }
+            for (int i = 0; i < 90; i++)
+                GFL_StrBufAppend(text, (u16)('a' + i % 26));
+        }
         window = MsgBGPrinter_CreateBottomSysWin(messages, NULL);
         MsgBGPrinter_SysWinPrintStr(window, 0, 0, text);
         (*state)++;
@@ -481,6 +494,35 @@ static GameEventReturnCode TestSysMsgEvent(GameEvent *event, u32 *state, void *w
         return GAMEEVENT_DONE;
     }
     return GAMEEVENT_CONTINUE;
+}
+// Test aid: POKEBW2_TEST_SIGN=TICK puts up a sign in the field once that game tick has passed, with three lines, so
+// that it has a second page; the confirming key turns the page and closes it.
+static GameEventReturnCode TestSignEvent(GameEvent *event, u32 *state, void *work) {
+    static SignMsgWin *sign;
+    static StrBuf *text;
+    (void)work;
+    FieldMsgBG *messages = Field_GetMsgBGSys(GSYS_GetField(GameEvent_GetGameSystem(event)));
+    if (*state == 0) {
+        text = GFL_StrBufCreate(256, HEAPID_USER);
+        for (const char *c = "Aspertia City\nA town of new beginnings,\nwhere the far horizon can be seen."; *c; c++)
+            GFL_StrBufAppend(text, *c == '\n' ? 0xfffe : (u16)*c);
+        sign = MsgBGPrinter_CreateBgWin(messages, 0);
+        (*state)++;
+    } else if (MsgBGPrinter_BgWinMain(sign, text)) {
+        MsgBGPrinter_DeleteBgWin(sign);
+        GFL_StrBufFree(text);
+        return GAMEEVENT_DONE;
+    }
+    return GAMEEVENT_CONTINUE;
+}
+static void TestSign(void) {
+    static bool done;
+    const char *value = SDL_getenv("POKEBW2_TEST_SIGN");
+    if (done || !value || ticks < SDL_strtoull(value, NULL, 10) ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    GSYS_SetNowEvent(g_GameSystem, GameEvent_Create(g_GameSystem, NULL, TestSignEvent, 0));
+    done = true;
 }
 static void TestSysMsg(void) {
     static bool done;
@@ -494,15 +536,30 @@ static void TestSysMsg(void) {
 // Test aid: POKEBW2_TEST_YESNO=TICK asks a yes/no question in the field once that game tick has passed.
 static GameEventReturnCode TestYesNoEvent(GameEvent *event, u32 *state, void *work) {
     static ListMenuUI *menu;
+    static FieldMsgWin *window;
+    static StrBuf *text;
     (void)work;
     FieldMsgBG *messages = Field_GetMsgBGSys(GSYS_GetField(GameEvent_GetGameSystem(event)));
     if (*state == 0) {
+        // POKEBW2_TEST_CHOICES_SPEECH=1 asks over a message
+        if (SDL_getenv("POKEBW2_TEST_CHOICES_SPEECH")) {
+            MsgData *bank = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_ITEM_DESCRIPTIONS, HEAPID_USER);
+            text = GFL_MsgDataLoadStrbufNew(bank, 17);
+            GFL_MsgDataFree(bank);
+            window = MsgBGPrinter_CreateBottomSysWin(messages, NULL);
+            MsgBGPrinter_SysWinPrintStr(window, 0, 0, text);
+        }
         // POKEBW2_TEST_CHOICES=N asks with N answers in place of the two
         const char *choices = SDL_getenv("POKEBW2_TEST_CHOICES");
-        menu = choices ? MsgBGPrinter_CreateTestMenu(messages, (u32)SDL_atoi(choices)) : MsgBGPrinter_CreateYesNoMenu(messages, 0);
+        menu = choices ? MsgBGPrinter_CreateTestMenu(messages, (u32)SDL_atoi(choices), SDL_getenv("POKEBW2_TEST_CHOICES_AWKWARD") != NULL) : MsgBGPrinter_CreateYesNoMenu(messages, 0);
         (*state)++;
-    } else if (MsgBGPrinter_YesNoMenuMain(menu) != MSGBG_YES_NO_WAITING) {
+    } else if ((window ? (void)MsgBGPrinter_SysWinMain(window) : (void)0), MsgBGPrinter_YesNoMenuMain(menu) != MSGBG_YES_NO_WAITING) {
         MsgBGPrinter_DeleteMenuFunc(menu);
+        if (window) {
+            MsgBGPrinter_DeleteSysWin(window);
+            GFL_StrBufFree(text);
+            window = NULL;
+        }
         return GAMEEVENT_DONE;
     }
     return GAMEEVENT_CONTINUE;
@@ -523,6 +580,86 @@ static GameEventReturnCode TestShopEvent(GameEvent *event, u32 *state, void *wor
     (void)work;
     return ScrcmdShop_RunNativeTest(GameEvent_GetGameSystem(event)) ? GAMEEVENT_DONE : GAMEEVENT_CONTINUE;
 }
+// Test aid: POKEBW2_TEST_BOX_LEDGER=1 logs what the party and the boxes hold when the Box is opened by the test
+// aid and again once the field is back: how many, where, and a sum over every Pokémon's species, personality and
+// held item that does not depend on where each one is. Equal sums before and after mean nothing was lost, made or
+// changed by moving them.
+static void BoxLedger(const char *when) {
+    GameData *gameData = GSYS_GetGameData(g_GameSystem);
+    BoxSaveAccessor *boxes = GameData_GetBoxSaveAccessor(gameData);
+    PokeParty *party = GameData_GetParty(gameData);
+    Uint64 sum = 0;
+    u32 total = 0, items = 0;
+    char line[512];
+    int used = SDL_snprintf(line, sizeof(line), "party %u:", (unsigned)PokeParty_GetPkmCount(party));
+    for (u32 i = 0; i < (u32)PokeParty_GetPkmCount(party); i++) {
+        PartyPkm *pkm = PokeParty_GetPkm(party, i);
+        u32 species = PokeParty_GetParam(pkm, PKM_PARAM_SPECIES, NULL), item = PokeParty_GetParam(pkm, PKM_PARAM_ITEM, NULL);
+        sum += (Uint64)species * 1000003u + PokeParty_GetParam(pkm, PKM_PARAM_PID, NULL) + (Uint64)item * 7919u;
+        items += item != 0;
+        total++;
+        used += SDL_snprintf(line + used, sizeof(line) - (size_t)used, " %u", (unsigned)species);
+    }
+    SDL_Log("Box ledger (%s): %s", when, line);
+    for (u32 box = 0; box < BoxSaveAccessor_GetAvailableBoxCount(boxes); box++) {
+        u32 count = 0;
+        used = 0;
+        line[0] = 0;
+        for (u32 slot = 0; slot < 30; slot++) {
+            u32 species = BoxSaveAccessor_GetPkmParam(boxes, box, slot, PKM_PARAM_SPECIES, NULL);
+            if (!species)
+                continue;
+            u32 item = BoxSaveAccessor_GetPkmParam(boxes, box, slot, PKM_PARAM_ITEM, NULL);
+            sum += (Uint64)species * 1000003u + BoxSaveAccessor_GetPkmParam(boxes, box, slot, PKM_PARAM_PID, NULL) + (Uint64)item * 7919u;
+            items += item != 0;
+            count++;
+            total++;
+            used += SDL_snprintf(line + used, sizeof(line) - (size_t)used, " %u:%u", (unsigned)slot, (unsigned)species);
+        }
+        if (count)
+            SDL_Log("Box ledger (%s): box %u holds %u:%s", when, (unsigned)box + 1, (unsigned)count, line);
+    }
+    SDL_Log("Box ledger (%s): %u Pokemon in all, %u holding items, sum %llu", when, (unsigned)total, (unsigned)items,
+            (unsigned long long)sum);
+}
+// POKEBW2_TEST_BOX_FILL="30,30,4" puts that many Pokémon in the first boxes for the run (different species and
+// levels, every third holding an item)
+static void BoxFill(const char *value) {
+    static const u16 held[] = { 17, 50, 149, 234 };
+    GameData *gameData = GSYS_GetGameData(g_GameSystem);
+    BoxSaveAccessor *boxes = GameData_GetBoxSaveAccessor(gameData);
+    for (u32 box = 0; value && *value; box++) {
+        char *rest;
+        u32 count = (u32)SDL_strtoul(value, &rest, 10);
+        count = SDL_min(count, 30u);
+        value = rest;
+        if (*value == ',')
+            value++;
+        for (u32 slot = 0; slot < count; slot++) {
+            if (BoxSaveAccessor_GetPkmParam(boxes, box, slot, PKM_PARAM_SPECIES, NULL))
+                continue;
+            PartyPkm *pkm = GFL_HeapAllocate(HEAPID_USER, PokeParty_GetPkmRawSize(), TRUE, __FILE__, __LINE__);
+            PokeParty_CreateTempPkm(pkm, (u16)(1 + (box * 30 + slot) * 7 % 640), (u8)(5 + slot), 0);
+            PokeParty_SetDefaultMoves(pkm);
+            if (slot % 3 == 0)
+                PokeParty_SetParam(pkm, PKM_PARAM_ITEM, held[slot / 3 % SDL_arraysize(held)]);
+            BoxSaveAccessor_SetPkm(boxes, box, slot, PokeParty_GetBoxPkm(pkm));
+            GFL_HeapFree(pkm);
+        }
+    }
+}
+static bool testBoxOpened;
+static void TestBoxClosed(void) {
+    static bool seenOut;
+    if (!testBoxOpened || !g_GameSystem)
+        return;
+    bool field = GCTX_ProcMgrCurrentFunctions() == &FIELDMAP_PROC_FUNCS;
+    seenOut |= !field;
+    if (seenOut && field && !GSYS_CheckNowEvent(g_GameSystem)) {
+        BoxLedger("after");
+        testBoxOpened = false;
+    }
+}
 static void TestShop(void) {
     static bool done;
     const char *shop = SDL_getenv("POKEBW2_TEST_SHOP"), *box = SDL_getenv("POKEBW2_TEST_BOX");
@@ -537,13 +674,20 @@ static void TestShop(void) {
     }
     static Box2Param param;
     GameData *gameData = GSYS_GetGameData(g_GameSystem);
+    BoxFill(SDL_getenv("POKEBW2_TEST_BOX_FILL"));
+    if (SDL_getenv("POKEBW2_TEST_BOX_LEDGER")) {
+        BoxLedger("before");
+        testBoxOpened = true;
+    }
+    // POKEBW2_TEST_BOX_MODE=N opens it another way (0 deposit, 1 withdraw, 2 move, 3 items, 4 Battle Box)
+    const char *mode = SDL_getenv("POKEBW2_TEST_BOX_MODE");
     param = (Box2Param){ .gameData = gameData,
                          .boxes = GameData_GetBoxSaveAccessor(gameData),
                          .party = GameData_GetParty(gameData),
                          .bag = GameData_GetBag(gameData),
                          .playerInfo = GetGameDataPlayerInfo(gameData),
                          .trainerData = getTrainerDataBlkAddress(GameData_GetSaveControl(gameData)),
-                         .mode = BOX2_MODE_MOVE_POKEMON };
+                         .mode = mode ? (u32)SDL_atoi(mode) : BOX2_MODE_MOVE_POKEMON };
     Field *field = GSYS_GetField(g_GameSystem);
     GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(
                                        g_GameSystem, field, OVERLAY_BOX2, GAME_PROC_REFERENCE(BOX2_PROC_FUNCTIONS),
@@ -567,6 +711,15 @@ static void TestCallMap(void) {
         HollowRivalSave *contacts = getHollow_RivalBlk(GameData_GetSaveControl(GSYS_GetGameData(g_GameSystem)));
         for (u16 person = LOCAL_TVT_CALL_DOCTOR; person <= LOCAL_TVT_CALL_MOTHER; person++)
             HollowRivalSave_SetFlag(contacts, person, 1);
+        // POKEBW2_TEST_CALL_EGG=N makes the party's member N an Egg for the run; POKEBW2_TEST_CALL_PARTY=N keeps only
+        // the first N members
+        PokeParty *callParty = GameData_GetParty(GSYS_GetGameData(g_GameSystem));
+        const char *egg = SDL_getenv("POKEBW2_TEST_CALL_EGG"), *keep = SDL_getenv("POKEBW2_TEST_CALL_PARTY");
+        if (keep)
+            while (PokeParty_GetPkmCount(callParty) > SDL_max(SDL_atoi(keep), 1))
+                PokeParty_RemovePkm(callParty, PokeParty_GetPkmCount(callParty) - 1);
+        if (egg && SDL_atoi(egg) < PokeParty_GetPkmCount(callParty))
+            PokeParty_SetParam(PokeParty_GetPkm(callParty, SDL_atoi(egg)), PKM_PARAM_IS_EGG, 1);
         param = (LocalTvtParam){ .mode = LOCAL_TVT_MODE_CALL, .scriptId = 4, .gameData = GSYS_GetGameData(g_GameSystem),
                                  .gsys = g_GameSystem };
         GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(g_GameSystem, field, OVERLAY_ID(259),
@@ -693,8 +846,10 @@ void PcBoot_Update(void) {
     TestNickname();
     TestYesNo();
     TestSysMsg();
+    TestSign();
     TestCallMap();
     TestShop();
+    TestBoxClosed();
     TestGameClear();
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene ||

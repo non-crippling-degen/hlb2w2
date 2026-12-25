@@ -133,6 +133,9 @@ static void Icons(void) {
         Box2NativeActor actor;
         if (!Actor(id, &actor) || !actor.chars)
             continue;
+        // A box sliding away leaves by the tray's left edge: its Pokémon are not drawn past it, over the panel
+        if (actor.x < 10)
+            continue;
         const u16 *colors = iconColors + (actor.palette & 3) * 16;
         // The screen's own picture holds 64 of them; the game has 66 icons (two boxes' worth and the party), so the
         // last two go where the party's icons are kept on other screens
@@ -235,7 +238,7 @@ static void Fixed(Font *font, const Box2NativeState *state) {
     if (Actor(BOX2_ACTOR_ITEM_ICON, &actor) && actor.item)
         PcUi_ItemIcon(actor.item, 0, BoxX(actor.x) - 24, BoxY(actor.y) - 24, 48);
     // The cursor: a pointer over the place it is on, cut in steps
-    if (Actor(BOX2_ACTOR_CURSOR, &actor)) {
+    if (Actor(BOX2_ACTOR_CURSOR, &actor) && actor.y >= 36) {
         float x = BoxX(actor.x), y = BoxY(actor.y);
         for (int step = 0; step < 6; step++) {
             PcUi_Fill(x - 3 - step * 3, y - 30 + (5 - step) * 4 - 2, 6 + step * 6, 6, -0.475f, PC_UI_BORDER, 1);
@@ -335,7 +338,11 @@ static void BoxBar(Font *font, const Box2NativeState *state) {
         }
     }
     const float left = bar.x + 44 + PC_UI_SPACE_SM, right = bar.x + bar.width - 44 - PC_UI_SPACE_SM;
-    PcUi_CutPanel(left, y, right - left, bar.height, 6, PC_UI_PANEL_RAISED, 1, PC_UI_PANEL_LINE, 1, -0.40f);
+    // The game's cursor on the box's name (over its tray, where the port has this bar): the bar is lit
+    Box2NativeActor cursor;
+    bool named = Actor(BOX2_ACTOR_CURSOR, &cursor) && cursor.y < 36;
+    PcUi_CutPanel(left, y, right - left, bar.height, 6, PC_UI_PANEL_RAISED, 1, named ? PcUi_Category()->pale : PC_UI_PANEL_LINE,
+                  named ? 2 : 1, -0.40f);
     SDL_snprintf(text, sizeof(text), "%u / %u", state->tray + 1, state->trayMax);
     PcUi_LineLabel(font, text, left + 16, y + 9, left + 100, PcUi_Category()->accent, PC_UI_TEXT_LABEL);
     PcUi_LineText(font, GFL_StrBufGetStringPtr(boxName), left + 104, y + 6, right - 90, PC_UI_WHITE, PC_UI_TEXT_BODY);

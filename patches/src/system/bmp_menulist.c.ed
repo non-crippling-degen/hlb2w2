@@ -51,6 +51,17 @@ BOOL BmpMenuList_GetNativeRows(int *cursorRow, int *shown, int *stride) {
     return TRUE;
 }
 
+BOOL BmpMenuList_GetNativeScroll(int *top, int *total) {
+    BmpMenuList *list = sNativeList;
+
+    if (list == NULL || sNativeFrames == 0) {
+        return FALSE;
+    }
+    *top = list->listTop;
+    *total = list->header.count;
+    return TRUE;
+}
+
 const u16 *BmpMenuList_GetNativeOption(int row, BOOL *label, Font **font) {
     BmpMenuList *list = sNativeList;
     const ListMenuOption *option;

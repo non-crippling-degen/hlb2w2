@@ -728,6 +728,10 @@ typedef struct {
     GFLBitmap *bitmap;
     bool system, hasTarget, open;
     int targetX;
+    // A sign's page: where its words start and end, how far out of sight it is (0 in place, 1 hidden)
+    bool sign, waitingPage;
+    const u16 *from, *to;
+    float slide;
 } Speech;
 static u32 Speeches(Speech *out, u32 max) {
     u32 count = 0;
@@ -744,6 +748,23 @@ static u32 Speeches(Speech *out, u32 max) {
     u32 systems = MsgBGPrinter_GetNativeSysWins(streams, windows, 4);
     for (u32 i = 0; i < systems && count < max; i++)
         out[count++] = (Speech){ .stream = streams[i], .window = windows[i], .system = true, .open = true };
+    // A sign: two lines of its text a page, printed at once
+    SignMsgWinNativeState sign;
+    if (count < max && MsgBGPrinter_GetNativeSign(&sign)) {
+        Speech say = { .window = sign.window, .system = true, .sign = true, .open = sign.text != NULL, .waitingPage = sign.waiting != 0,
+                       .slide = (float)sign.scroll / (float)sign.hiddenScroll };
+        const u16 *p = sign.text;
+        for (u32 line = 0; p && *p != 0xffff && line < sign.firstLine + 2; p++) {
+            if (line == sign.firstLine && !say.from)
+                say.from = p;
+            if (*p == 0xfffe)
+                line++;
+            say.to = p + 1;
+        }
+        if (!say.from)
+            say.from = say.to;
+        out[count++] = say;
+    }
     return count;
 }
 static bool SpeechShown(void) {
@@ -752,60 +773,117 @@ static bool SpeechShown(void) {
 }
 
 // The words now in a stream's window, without its commands, on one line: the port breaks the lines itself
-static u32 SpeechWords(PrintStream *stream, u16 *out, u32 max, bool *waiting) {
-    PrintStreamNativeState state;
-    PrintStream_GetNativeState(stream, &state);
-    *waiting = state.state == PRINT_STREAM_PAUSED;
+static u32 SpeechWords(const u16 *from, const u16 *to, u16 *out, u8 *tint, u32 max, bool keepLines) {
     u32 length = 0;
+    u8 colour = 0;
     const u16 command = GFL_StrCmdGetIdentChar();
-    for (const u16 *p = state.page; p < state.cursor && *p != 0xffff && length + 1 < max;) {
+    for (const u16 *p = from; p < to && *p != 0xffff && length + 1 < max;) {
         if (*p == command) {
+            // The colour command: its number, or the window's own ink again (0, or 0xff)
+            if (GFL_StrCmdGetCommandCategory(p) == STRCMD_CATEGORY_COLOR && GFL_StrCmdGetCommandIndex(p) == 0) {
+                u16 wanted = GFL_WordSetGetCommandParameter(p, 0);
+                colour = wanted >= 0xff ? 0 : (u8)wanted;
+            }
             p = GFL_StrCmdSkipCommand(p);
             continue;
         }
-        if (*p == 0xfffe) {
-            if (length && out[length - 1] != ' ')
+        if (*p == 0xfffe && keepLines) {
+            // A sign's lines are its own: the break is kept
+            tint[length] = colour;
+            out[length++] = 0xfffe;
+        } else if (*p == 0xfffe) {
+            if (length && out[length - 1] != ' ') {
+                tint[length] = colour;
                 out[length++] = ' ';
-        } else
+            }
+        } else {
+            tint[length] = colour;
             out[length++] = *p;
+        }
         p++;
     }
     out[length] = 0xffff;
     return length;
 }
 
-// Breaks words into lines no wider than width, by measured widths; returns how many lines, each ended in place
+static float SpeechSpan(Font *font, u16 *words, u32 from, u32 to) {
+    u16 kept = words[to];
+    words[to] = 0xffff;
+    float width = PcUi_RoleTextWidth(font, words + from, PC_UI_TEXT_DIALOGUE);
+    words[to] = kept;
+    return width;
+}
+
+// Breaks words into lines no wider than width, by measured widths: at spaces, and inside a word only when the word
+// alone is wider than a line. Each line is where it starts and how long it is; returns how many lines
 enum { SPEECH_LINES = 8, SPEECH_SHOWN = 3 };
-static u32 SpeechWrap(Font *font, u16 *words, u32 length, float width, u16 *lines[SPEECH_LINES]) {
+typedef struct {
+    u32 start, length;
+} SpeechLine;
+static u32 SpeechWrap(Font *font, u16 *words, u32 length, float width, SpeechLine lines[SPEECH_LINES]) {
     u32 count = 0, start = 0;
     while (start < length && count < SPEECH_LINES) {
-        u32 end = start, lastSpace = 0;
-        // Grow the line a word at a time while it fits
+        u32 end = start, next = length;
+        bool found = false;
         for (u32 i = start; i <= length; i++) {
-            if (i == length || words[i] == ' ') {
-                u16 kept = words[i];
-                words[i] = 0xffff;
-                bool fits = PcUi_RoleTextWidth(font, words + start, PC_UI_TEXT_DIALOGUE) <= width;
-                words[i] = kept;
-                if (!fits && lastSpace)
-                    break;
-                end = i;
-                lastSpace = i;
-                if (!fits)
-                    break;
-            }
+            if (i != length && words[i] != ' ' && words[i] != 0xfffe)
+                continue;
+            if (SpeechSpan(font, words, start, i) > width)
+                break;
+            end = i;
+            next = i + 1;
+            found = true;
+            if (i != length && words[i] == 0xfffe)
+                break;
         }
-        if (end == start)
-            end = length;
-        words[end] = 0xffff;
-        lines[count++] = words + start;
-        start = end + 1;
+        if (!found) {
+            // One word wider than the line: as many of its characters as fit, at least one
+            end = start + 1;
+            while (end < length && words[end] != ' ' && words[end] != 0xfffe && SpeechSpan(font, words, start, end + 1) <= width)
+                end++;
+            next = end < length && (words[end] == ' ' || words[end] == 0xfffe) ? end + 1 : end;
+        }
+        lines[count++] = (SpeechLine){ start, end - start };
+        start = next;
     }
     return count;
 }
 
+// The words of a colour command keep their colour: red and blue as the game has them, one shade for the pale speech
+// window and one for the dark system panel; a number the game's messages do not use takes the accent
+static u32 SpeechInk(u8 colour, bool system) {
+    switch (colour) {
+    case 0:
+        return system ? PC_UI_WHITE : PC_UI_SPEECH_INK;
+    case 1:
+        return system ? 0xff7a70 : 0xc8322c;
+    case 2:
+        return system ? 0x78b4ff : 0x2a5fd0;
+    case 3:
+        return system ? 0x7ee08a : 0x23803a;
+    }
+    return PC_UI_ACCENT;
+}
+
+// One line, a run of one colour at a time
+static void SpeechLineText(Font *font, u16 *words, const u8 *tint, SpeechLine line, float x, float y, float right, bool system) {
+    u32 at = line.start, end = line.start + line.length;
+    while (at < end) {
+        u32 stop = at + 1;
+        while (stop < end && tint[stop] == tint[at])
+            stop++;
+        u16 kept = words[stop];
+        words[stop] = 0xffff;
+        PcUi_LineText(font, words + at, x, y, right, SpeechInk(tint[at], system), PC_UI_TEXT_DIALOGUE);
+        x += PcUi_RoleTextWidth(font, words + at, PC_UI_TEXT_DIALOGUE);
+        words[stop] = kept;
+        at = stop;
+    }
+}
+
 static void DrawSpeech(void) {
     static u16 words[4][600];
+    static u8 tint[4][600];
     Speech speech[4];
     u32 count = Speeches(speech, 4);
     FieldMsgBG *printer = Field_GetMsgBGSys(GSYS_GetField(g_GameSystem));
@@ -831,17 +909,28 @@ static void DrawSpeech(void) {
             GFL_BGSysFillScrArea(bg, 0, 0, (u8)y, 32, (u8)rows, 0);
             GFL_BGSysLoadScr(bg);
         }
-        u16 *lines[SPEECH_LINES];
+        SpeechLine lines[SPEECH_LINES];
         u32 lineCount = 0;
         bool waiting = false;
+        const u16 *from = say->from, *to = say->to;
+        waiting = say->waitingPage;
         if (say->stream) {
-            u32 length = SpeechWords(say->stream, words[i], SDL_arraysize(words[i]), &waiting);
+            PrintStreamNativeState state;
+            PrintStream_GetNativeState(say->stream, &state);
+            waiting = state.state == PRINT_STREAM_PAUSED;
+            from = state.page, to = state.cursor;
+        }
+        if (from) {
+            u32 length = SpeechWords(from, to, words[i], tint[i], SDL_arraysize(words[i]), say->sign);
             lineCount = SpeechWrap(font, words[i], length, width - 2 * SPEECH_PAD_X, lines);
         }
         // As tall as its lines need, the last three of them when there are more
         u32 first = lineCount > SPEECH_SHOWN ? lineCount - SPEECH_SHOWN : 0, shown = lineCount - first;
         const float height = SDL_max((float)SPEECH_MIN_HEIGHT, SDL_max(shown, 2u) * pitch + 2 * SPEECH_PAD_Y);
-        const float y = bottom - height;
+        // A sign slides up from under the frame as the game's did
+        const float y = bottom - height + say->slide * (height + SPEECH_BOTTOM_GAP + PC_UI_SPACE_LG);
+        if (say->sign)
+            PcUi_Fill(left + 6, y + 10, 5, height - 20, -0.46f, PC_UI_ACCENT, 1);
         if (say->system) {
             // System text: a dark panel
             PcUi_CutPanel(left, y, width, height, 12, PC_UI_PANEL_LINE, 1, PC_UI_BORDER, 3, -0.44f);
@@ -860,11 +949,10 @@ static void DrawSpeech(void) {
                     PcUi_Fill(tip - 11 + step * 2.5f, y - step * 3 + 3, 22 - step * 5, 3, -0.47f, PC_UI_SPEECH_PAPER, 1);
             }
         }
-        const u32 ink = say->system ? PC_UI_WHITE : PC_UI_SPEECH_INK;
         const float textTop = y + (height - SDL_max(shown, 2u) * pitch) / 2;
         for (u32 line = 0; say->open && line < shown; line++)
-            PcUi_LineText(font, lines[first + line], left + SPEECH_PAD_X, textTop + line * pitch, left + width - SPEECH_PAD_X, ink,
-                          PC_UI_TEXT_DIALOGUE);
+            SpeechLineText(font, words[i], tint[i], lines[first + line], left + SPEECH_PAD_X, textTop + line * pitch,
+                           left + width - SPEECH_PAD_X, say->system);
         // Waiting for the confirming key: a mark at the lower right, which blinks
         if (waiting && PcUi_Blink(500))
             for (int step = 0; step < 4; step++)
@@ -925,16 +1013,34 @@ static void DrawChoices(void) {
             PcUi_CutPanel(row.x, row.y + 2, row.width, row.height - 4, 6, PC_UI_ACCENT_PALE, 1, PC_UI_ACCENT_DEEP, 2, -0.46f);
             PcUi_Fill(row.x + 6, row.y + 12, 5, row.height - 24, -0.47f, PC_UI_ACCENT_DEEP, 1);
         }
-        // Words longer than the row are made to fit it, never to run past it
-        if (labels[i])
-            PcUi_BoxText(font, labels[i], (PcUiRect){ row.x + 10, row.y, row.width - 10, row.height }, PC_UI_SPACE_LG - 6,
+        // Words longer than the widest row are cut and end in three dots, at their full size
+        if (labels[i]) {
+            static u16 cut[96];
+            const u16 *words = labels[i];
+            const float room = row.width - 10 - 2 * (PC_UI_SPACE_LG - 6);
+            if (PcUi_RoleTextWidth(font, words, PC_UI_TEXT_BODY) > room) {
+                u32 length = 0;
+                while (words[length] != 0xffff && length < SDL_arraysize(cut) - 4)
+                    length++;
+                SDL_memcpy(cut, words, length * sizeof(u16));
+                do {
+                    length--;
+                    cut[length] = cut[length + 1] = cut[length + 2] = '.';
+                    cut[length + 3] = 0xffff;
+                } while (length > 1 && PcUi_RoleTextWidth(font, cut, PC_UI_TEXT_BODY) > room);
+                words = cut;
+            }
+            PcUi_BoxText(font, words, (PcUiRect){ row.x + 10, row.y, row.width - 10, row.height }, PC_UI_SPACE_LG - 6,
                          isLabel[i] ? PC_UI_SPEECH_EDGE : PC_UI_SPEECH_INK, PC_UI_TEXT_BODY);
+        }
         if (!isLabel[i])
             PcUi_Control(PcUi_CutShape(row, 6), (PcUiAction){ PC_UI_ACTION_ROW, i });
     }
-    // More above or below: a mark at that edge
+    // More above or below, in the port's rows or in the game's own list: a mark at that edge
+    int gameTop = 0, gameTotal = count;
+    BmpMenuList_GetNativeScroll(&gameTop, &gameTotal);
     for (int end = 0; end < 2; end++)
-        if (end ? first + fit < count : first > 0)
+        if (end ? first + fit < count || gameTop + count < gameTotal : first > 0 || gameTop > 0)
             for (int step = 0; step < 3; step++)
                 PcUi_Fill(x + width / 2 - 9 + step * 3, end ? y + height - 9 + step * 2 - 4 : y + 9 - step * 2, 18 - step * 6, 2, -0.47f,
                           PC_UI_ACCENT_DEEP, 1);

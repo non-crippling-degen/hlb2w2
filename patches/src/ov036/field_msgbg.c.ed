@@ -3,6 +3,47 @@
     PcTalkFrame_LoadList(MSGBG_BG, MSGBG_CHAR_LIST_FRAME);
 #endif
 .
+1643a
+#ifdef POKEBW2_PC
+        sNativeSignLine = win->lineNo;
+#endif
+.
+1590a
+#ifdef POKEBW2_PC
+    if (sNativeSign == win) {
+        sNativeSign = NULL;
+    }
+#endif
+.
+1586a
+#ifdef POKEBW2_PC
+    sNativeSign = win;
+    sNativeSignLine = 0;
+#endif
+.
+1560a
+#ifdef POKEBW2_PC
+// The sign that is up and the line its shown page starts at, for a host that draws it
+static SignMsgWin *sNativeSign;
+static u32 sNativeSignLine;
+
+BOOL MsgBGPrinter_GetNativeSign(SignMsgWinNativeState *out) {
+    SignMsgWin *win = sNativeSign;
+
+    if (win == NULL) {
+        return FALSE;
+    }
+    out->text = win->src != NULL ? GFL_StrBufGetStringPtr(win->src) : NULL;
+    out->firstLine = sNativeSignLine;
+    out->scroll = win->scroll;
+    out->hiddenScroll = SIGN_HIDDEN_Y;
+    out->waiting = win->state == SIGN_STATE_WAIT_PAGE;
+    out->window = win->window;
+    return TRUE;
+}
+#endif
+
+.
 992a
 #ifdef POKEBW2_PC
     {
@@ -55,9 +96,10 @@ u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 m
 .
 903a
 #ifdef POKEBW2_PC
-// Test only (the host's POKEBW2_TEST_CHOICES): a list of count answers, item names, as the yes/no list is made.
+// Test only (the host's POKEBW2_TEST_CHOICES): a list of count answers, item names, as the yes/no list is made;
+// with awkward, the second row is a label that cannot be chosen and the third an item's description, far too long.
 // Nothing in the game calls it.
-ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count) {
+ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count, BOOL awkward) {
     ListMenuRequest request = sYesNoMenuRequest;
     ListMenuRow rows[16];
     MsgData *msgData = MsgBGPrinter_CreateMsgData(sys, TEXT_BANK_ITEM_NAMES);
@@ -70,10 +112,16 @@ ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count) {
     shown = count > 8 ? 8 : count;
     for (i = 0; i < count; i++) {
         rows[i].messageId = 1 + i * 7;
-        rows[i].value = (sptr)i;
+        rows[i].value = awkward && i == 1 ? (sptr)BMPMENULIST_LABEL : (sptr)i;
     }
     options = MsgBGPrinter_CreateMenuItemsFromTable(rows, count, msgData, sys->heapId);
     GFL_MsgDataFree(msgData);
+    if (awkward && count > 2) {
+        msgData = MsgBGPrinter_CreateMsgData(sys, TEXT_BANK_ITEM_DESCRIPTIONS);
+        GFL_StrBufFree((StrBuf *)options[2].text);
+        options[2].text = GFL_MsgDataLoadStrbufNew(msgData, 17);
+        GFL_MsgDataFree(msgData);
+    }
     ListMenuRequest_Set(&request, count, 14, 18 - shown * 2, 16, shown * 2);
     menu = ListMenuUI_CreateCore(sys, &request, options, 0, 0, sys->palette, NULL, NULL, NULL);
     BmpMenuList_SetCancelDisabled(menu->list, FALSE);
