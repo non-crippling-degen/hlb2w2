@@ -22,9 +22,9 @@ bool PcSequence_Active(unsigned player) {
 void PcSequence_Volume(unsigned player, unsigned volume) {
     players[player].volume = volume;
 }
+static unsigned masks[16];
 void PcSequence_ChannelMask(unsigned player, unsigned mask) {
-    (void)player;
-    (void)mask;
+    masks[player] = mask;
 }
 void PcBgm_StartSequence(uint32_t sequence, unsigned player) {
     players[player].active = true;
@@ -116,6 +116,13 @@ int main(void) {
     CHECK(PcBgm_Id() == TOWN && players[0].sequence == TOWN && players[0].volume == 0);
     Ticks(11);
     CHECK(Heard(0, TOWN) && players[0].volume == 100);
+    // A change that asks for some channels only gets them when it fades through to its end, as when it is cut short
+    PcBgm_RequestChange(FIELD, 0x00ff, 4, 4);
+    Ticks(12);
+    CHECK(Heard(0, FIELD) && masks[0] == 0x00ff);
+    PcBgm_RequestChange(TOWN, 0xffff, 4, 4);
+    Ticks(12);
+    CHECK(Heard(0, TOWN));
     // A change cut short by a push happens at once, on the level it was asked for
     PcBgm_RequestChange(FIELD, 0xffff, 60, 60);
     Ticks(3);

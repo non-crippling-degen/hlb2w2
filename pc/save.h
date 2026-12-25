@@ -6,6 +6,9 @@
 // is played. A save named by POKEBW2_SAVE_FILE is the only one, and POKEBW2_SAVE_DIR moves all three elsewhere.
 enum { PC_SAVE_PROFILES = 3 };
 bool PcSave_Init(void);
+// Whether an environment (NAME=VALUE strings, NULL at the end) is a test run's that names no saves of its own. Such
+// a run is refused the player's directory: nothing a test does may reach the player's saves or settings.
+bool PcSave_ScriptedRun(const char *const *environment);
 void PcSave_Shutdown(void);
 // Whether there is more than the one save to choose from
 bool PcSave_HasProfiles(void);

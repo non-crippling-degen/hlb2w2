@@ -566,6 +566,7 @@ static void TestWarp(void) {
     } else {
         VecFx32 position = { (first * 16 + 8) * FX32_ONE, 0, (second * 16 + 8) * FX32_ONE };
         GSYS_SetNowEvent(g_GameSystem, EventMapChange_CreateGridDefault(g_GameSystem, field, (u16)zone, &position, 0));
+        arriving = true;
     }
     next = SDL_strchr(next, ',');
     if (next)
@@ -635,6 +636,8 @@ void PcBoot_Stop(void) {
     // Audio and save handles must close while their game-heap allocations still exist.
     PcAudio_Shutdown();
     PcSave_Shutdown();
+    // A battle left by quitting still has its map, and may still be placing it
+    PcBattleWorld_End();
     manager = NULL;
     completed = true;
     GameBeaconSys = NULL;

@@ -119,6 +119,20 @@ BOOL PcCard_ValidImage(const char *path) {
     return holds;
 }
 
+// A copy that is about to be moved into place is on the disk first, so that losing power cannot leave an empty file
+// under a save's or a kept copy's name
+static void Sync(const char *path) {
+#ifndef _WIN32
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        fsync(fd);
+        close(fd);
+    }
+#else
+    (void)path;
+#endif
+}
+
 // The copies move down one place, the oldest drops off, and the file given becomes the newest. It is copied beside
 // its place and moved in, so a copy is whole or absent.
 static BOOL KeepCopy(const char *save, const char *source) {
@@ -127,6 +141,7 @@ static BOOL KeepCopy(const char *save, const char *source) {
         return FALSE;
     if (!SDL_CopyFile(source, from))
         return FALSE;
+    Sync(from);
     for (unsigned number = PC_CARD_BACKUPS; number > 1; number--) {
         char older[1024], newer[1024];
         PcCard_BackupPath(save, number, older, sizeof(older));
@@ -182,6 +197,7 @@ BOOL PcCard_RestoreBackup(const char *save, unsigned number) {
     if (SDL_snprintf(staged, sizeof(staged), "%s.restore", save) >= (int)sizeof(staged) ||
         !SDL_CopyFile(chosen, staged))
         return FALSE;
+    Sync(staged);
     SDL_PathInfo info;
     if (SDL_GetPathInfo(save, &info) && PcCard_ValidImage(save) && !KeepCopy(save, save)) {
         SDL_RemovePath(staged);

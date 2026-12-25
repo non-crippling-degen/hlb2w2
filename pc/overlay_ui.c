@@ -374,7 +374,7 @@ static void DrawFieldMenu(void) {
     PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, PC_UI_FOOTER_HINT_CENTER);
     // Leaving for the title screen, or leaving altogether, is asked about first
     float leave = PcUiFrame_KeyHint(menu.font, "F10", "Title screen / Quit", 1252, PC_UI_FOOTER_HINT_CENTER, 44, 0);
-    PcUi_Control((PcUiShape){ .rect = { leave, 685, 1252 - leave, PC_UI_KEY_HEIGHT } },
+    PcUi_Control((PcUiShape){ .rect = { leave, PC_UI_FOOTER_HINT_CENTER - PC_UI_KEY_HEIGHT / 2, 1252 - leave, PC_UI_KEY_HEIGHT } },
                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
 }
 

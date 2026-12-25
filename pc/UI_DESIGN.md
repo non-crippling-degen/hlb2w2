@@ -241,7 +241,7 @@ Not met: in a triple or rotation battle the panel's top left corner reaches the 
 beside the narrower stacked HP panels only the right edges are shared.
 
 Battles on the map: world-space grounding, no floating grounded Pokémon, no scenery through combatants, no platform
-circles, no screen-space placement that ignores terrain, visible through every camera move. See `battle_backdrop.c`.
+circles, no screen-space placement that ignores terrain, visible through every camera move. See `BATTLE_WORLD.md`.
 
 ## 11. Naming keyboard
 
@@ -372,7 +372,7 @@ What meets the standard today, and what does not yet, with the reason.
 | Area | State |
 | --- | --- |
 | Spacing tokens, edge margin | In `ui_theme.h`. Older screens still carry literal numbers. |
-| Text centring | Key hints, shared buttons, the naming keys and the starter panel use the shared rule. About sixty other call sites still pass a top of their own. |
+| Text centring | Key hints, shared buttons, tabs, the naming keys and the starter panel use the shared rule. About sixty other call sites still pass a top of their own. |
 | Footer hints | Every screen: from x = 12, keys 24 high at y = 692, gaps 8 / 20 / 3. Right-aligned on purpose: the field bar's Menu and Item (top right), F10 in the field menu, Esc and Enter in Settings, whose Apply and Revert buttons hold the middle. |
 | Footer strip | The full-screen menus still draw their 74-high footer picture from y = 646; only the hints sit on the 32-high strip's line. Their bodies were laid out against 646 and have not been moved. |
 | Naming keyboard | Continuous grid of eleven, shared edges, centred labels, its own cursor. Its edges are 110 and 1170 and its keys 89 wide, set by the panel picture `assets/menu/naming.svg`, not yet the 116 to 1164 and 88 × 68 of section 11. |

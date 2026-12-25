@@ -115,6 +115,9 @@ static void UpdateChange(void) {
     changeGain = 0;
     change.counter = 0;
     Start(change.sequence, depth ? PC_BGM_STACK_PLAYER + depth - 1 : 0);
+    // The channels asked for with the change, as when it is finished at once (FinishChange)
+    if (change.mask != CHANNEL_MASK_ALL)
+        PcSequence_ChannelMask(player, change.mask);
 }
 
 void PcBgm_Reset(void) {

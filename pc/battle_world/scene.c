@@ -21,6 +21,9 @@ static struct {
     u32 vertexCount;
     PcBwDraw *draws;
     u32 drawCount, hidden;
+    // What was wrong with the search's own choice, and how many places were judged before one could be shown
+    PcBwVerdict verdict;
+    u32 tries;
     double placeMs;
     PcBwFrame frame;
     bool frameValid;
@@ -45,50 +48,12 @@ static bool SameEncounter(const PcBwEncounter *a, const PcBwEncounter *b) {
            a->season == b->season;
 }
 
-// The battle view's own places (btlv_mcss.c's default positions) and cameras (btlv_camera.c), in battle units
+// The battle view's measures for a rule; POKEBW2_BATTLE_WORLD_SCALE=K tries another scale
 static void Layout(PcBwLayout *layout, u32 rule, bool trainer) {
-    static const float single[2][3] = { { 0.5f, 0.4f, 7 }, { 0.3f, 0.4f, -10 } };
-    static const float doubles[4][3] = { { -1.6875f, 0.4f, 6.375f }, { 2.5f, 0.4f, 7.625f },
-                                         { 2.425f, 0.4f, -10.375f }, { -2.2f, 0.4f, -11.5625f } };
-    static const float triple[6][3] = { { -4, 0.4f, 7 },       { 0.75f, 0.4f, 4.75f }, { 5.1875f, 0.4f, 6.1875f },
-                                        { 4.5f, 0.4f, -12 },   { 0.7375f, 0.4f, -9 },  { -4.3875f, 0.4f, -12 } };
-    static const float rotation[6][3] = { { 0, 0.4f, 7 },  { -4.33f, 0.4f, 14.5f },  { 4.33f, 0.4f, 14.5f },
-                                          { 0, 0.4f, -8 }, { 4.33f, 0.4f, -15.5f }, { -4.33f, 0.4f, -15.5f } };
-    const float(*slots)[3] = rule == PC_BW_DOUBLE ? doubles : rule == PC_BW_TRIPLE ? triple : rule == PC_BW_ROTATION ? rotation : single;
-    SDL_zerop(layout);
-    layout->slotCount = rule == PC_BW_SINGLE ? 2 : rule == PC_BW_DOUBLE ? 4 : 6;
-    layout->ownCount = layout->slotCount / 2;
-    SDL_memcpy(layout->slots, slots, layout->slotCount * sizeof(layout->slots[0]));
-    // Eidos's measure for Black and White, whose maps and battle view these are: 0.18 battle units to a map unit,
-    // which makes a grid square 2.88 wide and puts the two sides of a single battle six squares apart.
-    layout->scale = 0.18f;
+    PcBwLayout_For(layout, rule, trainer);
     const char *scale = SDL_getenv("POKEBW2_BATTLE_WORLD_SCALE");
     if (scale && SDL_atof(scale) > 0.01)
         layout->scale = (float)SDL_atof(scale);
-    // The camera's way, read from the game's camera through whole battles (POKEBW2_BATTLE_WORLD_CAMERA=1): the
-    // command view; the view the opening pulls back to; where the opening starts, beside the wild Pokémon or before
-    // the trainer, who stands behind the foe's line; the close-up of the foe that moves use; and the views halfway
-    // along the opening's two legs.
-    static const float command[2][3] = { { 6.7f, 6.7f, 17.3f }, { 0, 2.6f, 0 } };
-    static const float pulledBack[2][3] = { { 16.7f, 7.7f, 33.3f }, { 6, 4.6f, 16 } };
-    static const float wildStart[2][3] = { { 16.8f, 7.2f, -2.9f }, { -0.1f, 2.9f, -10.4f } };
-    static const float trainerStart[2][3] = { { 10.8f, 5.5f, -24.2f }, { 0.3f, 3.5f, -24.8f } };
-    static const float foeZoom[2][3] = { { 6.6f, 6.9f, 6.9f }, { -0.1f, 2.9f, -10.4f } };
-    const float(*start)[3] = trainer ? trainerStart : wildStart;
-    SDL_memcpy(layout->eyes[0], command, sizeof(command));
-    SDL_memcpy(layout->eyes[1], pulledBack, sizeof(pulledBack));
-    SDL_memcpy(layout->eyes[2], start, sizeof(command));
-    SDL_memcpy(layout->eyes[3], foeZoom, sizeof(foeZoom));
-    for (int end = 0; end < 2; end++)
-        for (int i = 0; i < 3; i++) {
-            layout->eyes[4][end][i] = (start[end][i] + pulledBack[end][i]) / 2;
-            layout->eyes[5][end][i] = (pulledBack[end][i] + command[end][i]) / 2;
-        }
-    static const float weights[6] = { 1, 0.8f, 0.8f, 0.6f, 0.35f, 0.5f };
-    SDL_memcpy(layout->eyeWeights, weights, sizeof(weights));
-    layout->eyeCount = 6;
-    layout->bodyHeight = 3.2f;
-    layout->bodyHalfWidth = 1.5f;
 }
 
 static int Pipeline(const PcGxVertex *vertex) {
@@ -148,7 +113,7 @@ static int SDLCALL Work(void *unused) {
     PcBwSnapshot *snapshot = scene.snapshot;
     PcBwRepair_Run(snapshot);
     PcBwOverride fixed = PcBwOverride_Find(&snapshot->encounter);
-    bool cached = false;
+    bool cached = false, settled = false;
     for (u32 i = 0; i < CACHE && !cached; i++) {
         if (cache[i].used && SameEncounter(&cache[i].encounter, &snapshot->encounter)) {
             scene.place = cache[i].place;
@@ -163,7 +128,8 @@ static int SDLCALL Work(void *unused) {
         cacheHits++;
     } else {
         cacheMisses++;
-        PcBwPlace_Solve(snapshot, &scene.layout, &fixed, &scene.place);
+        PcBwValidate_Settle(snapshot, &scene.layout, &fixed, &scene.place, &scene.hidden, &scene.verdict, &scene.tries);
+        settled = true;
         u32 oldest = 0;
         for (u32 i = 1; i < CACHE; i++)
             if (cache[i].used < cache[oldest].used)
@@ -174,7 +140,9 @@ static int SDLCALL Work(void *unused) {
     }
     scene.standing = false;
     if (!scene.place.unfit) {
-        scene.hidden = PcBwVisibility_Decide(snapshot, &scene.layout, &scene.place);
+        // A place just settled has had its objects decided already
+        if (!settled)
+            scene.hidden = PcBwVisibility_Decide(snapshot, &scene.layout, &scene.place);
         scene.standing = PlaceMap();
     }
     scene.placeMs = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();
@@ -196,6 +164,19 @@ static void Join(void) {
             scene.place.solveMs, (unsigned)scene.place.searched, (unsigned)cacheHits, (unsigned)cacheMisses,
             scene.standing ? (scene.place.overridden ? "placed by hand" : "placed") : "the game's own background",
             scene.place.cost, (unsigned)scene.hidden);
+    if (scene.verdict.faults) {
+        char faults[160] = "";
+        for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
+            if (scene.verdict.faults & (1u << fault))
+                SDL_snprintf(faults + SDL_strlen(faults), sizeof(faults) - SDL_strlen(faults), " %s;", PcBwValidate_Name(fault));
+        SDL_Log("Battle world: the first place could not be shown (%s command view %.0f%% empty); %s after %u places",
+                faults, scene.verdict.empty[0] * 100, scene.standing ? "another was taken" : "none could",
+                (unsigned)scene.tries);
+    }
+    if (SDL_getenv("POKEBW2_BATTLE_WORLD_DEBUG") && scene.tries)
+        SDL_Log("Battle world: empty share of each view at the first place: %.2f %.2f %.2f %.2f %.2f %.2f",
+                scene.verdict.empty[0], scene.verdict.empty[1], scene.verdict.empty[2], scene.verdict.empty[3],
+                scene.verdict.empty[4], scene.verdict.empty[5]);
 }
 
 void PcBattleWorld_End(void) {
@@ -212,21 +193,32 @@ void PcBattleWorld_Shutdown(void) {
     PcBattleWorld_End();
 }
 
+// Test aid. Places a battle from every encounter square of the loaded map (every few open squares where it has none)
+// with each of the four facings, for every rule, wild and against a trainer, and judges each place apart from the
+// search (validate.c). A line for each rule and kind says how many squares were tried, how many the search itself
+// gave up on, how many of its choices could not be shown and why, by Pokémon and by camera, and how many of those
+// another place saved.
 void PcBattleWorld_Audit(void) {
     PcBwSnapshot *snapshot = PcBwCapture_Take(PC_BW_SINGLE, false);
     if (!snapshot)
         return;
     PcBwRepair_Run(snapshot);
     const PcBwGrid *grid = &snapshot->grid;
+    static const char *const rules[] = { "single", "double", "triple", "rotation" };
+    static const char *const grounds[] = { "land", "water", "cave", "indoor" };
+    u8 environment = snapshot->encounter.environment;
     u32 encounters = 0;
     for (int i = 0; i < grid->width * grid->depth; i++)
         encounters += (grid->tiles[i] & PC_BW_TILE_ENCOUNTER) != 0;
     int step = encounters ? 2 : 4;
-    for (u32 rule = PC_BW_SINGLE; rule <= PC_BW_DOUBLE; rule++) {
+    for (u32 variant = 0; variant < 8; variant++) {
+        u32 rule = variant / 2;
+        bool trainer = variant & 1;
         PcBwLayout layout;
-        Layout(&layout, rule, false);
-        u32 spots = 0, unfit = 0, hidden = 0;
-        double cost = 0, milliseconds = 0;
+        Layout(&layout, rule, trainer);
+        u32 spots = 0, unfit = 0, invalid = 0, saved = 0, hidden = 0, onWater = 0, lostOnLand = 0;
+        u32 byFault[PC_BW_FAULT_COUNT] = { 0 }, byEye[PC_BW_EYES] = { 0 }, bySlot[PC_BW_MAX_SLOTS] = { 0 };
+        double cost = 0, milliseconds = 0, slowest = 0;
         PcBwPlacement worst = { 0 };
         float worstAt[3] = { 0 };
         for (int row = 2; row < grid->depth - 2; row += step) {
@@ -240,21 +232,39 @@ void PcBattleWorld_Audit(void) {
                     snapshot->encounter.player[1] = grid->heights[row * grid->width + column];
                     snapshot->encounter.player[2] = grid->originZ + (row + 0.5f) * PC_BW_TILE;
                     snapshot->encounter.facing = facing * 1.5707963f;
-                    snapshot->encounter.environment = water ? PC_BW_SURF : PC_BW_LAND;
+                    snapshot->encounter.environment = water ? PC_BW_SURF : environment == PC_BW_SURF ? PC_BW_LAND : environment;
                     snapshot->encounter.rule = (u8)rule;
+                    snapshot->encounter.trainer = trainer;
                     PcBwPlacement place;
-                    PcBwPlace_Solve(snapshot, &layout, NULL, &place);
-                    spots++;
-                    milliseconds += place.solveMs;
-                    if (place.unfit) {
-                        unfit++;
-                        continue;
-                    }
-                    cost += place.cost;
-                    hidden += PcBwVisibility_Decide(snapshot, &layout, &place);
+                    PcBwVerdict first;
+                    u32 gone = 0, tries = 0;
+                    bool stands = PcBwValidate_Settle(snapshot, &layout, NULL, &place, &gone, &first, &tries);
                     for (u32 i = 0; i < snapshot->objectCount; i++)
                         snapshot->objects[i].flags &= ~PC_BW_OBJECT_HIDDEN;
                     PcBwRepair_Run(snapshot);
+                    spots++;
+                    onWater += water;
+                    milliseconds += place.solveMs;
+                    slowest = SDL_max(slowest, place.solveMs);
+                    lostOnLand += !stands && !water;
+                    if (!tries) {
+                        unfit++;
+                        continue;
+                    }
+                    if (first.faults) {
+                        invalid++;
+                        saved += stands;
+                        for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
+                            byFault[fault] += (first.faults >> fault) & 1;
+                        for (u32 eye = 0; eye < layout.eyeCount; eye++)
+                            byEye[eye] += first.eyes[eye] != 0;
+                        for (u32 slot = 0; slot < layout.slotCount; slot++)
+                            bySlot[slot] += first.slots[slot] != 0;
+                    }
+                    if (!stands)
+                        continue;
+                    cost += place.cost;
+                    hidden += gone;
                     if (place.cost > worst.cost) {
                         worst = place;
                         SDL_memcpy(worstAt, snapshot->encounter.player, sizeof(worstAt));
@@ -263,12 +273,32 @@ void PcBattleWorld_Audit(void) {
                 }
             }
         }
-        SDL_Log("Battle world audit: zone %u %s: %u places from %s squares, %u unfit, mean cost %.0f, %.2f objects left "
-                "out a battle, %.1f ms a search; worst %.0f from square (%d, %d) facing %.0f",
-                (unsigned)snapshot->encounter.zone, rule ? "double" : "single", (unsigned)spots,
-                encounters ? "encounter" : "open", (unsigned)unfit, spots > unfit ? cost / (spots - unfit) : 0,
-                spots > unfit ? (double)hidden / (spots - unfit) : 0, spots ? milliseconds / spots : 0, worst.cost,
+        u32 standing = spots - unfit - (invalid - saved);
+        SDL_Log("Battle world audit: zone %u %s %s %s: %u places from %s squares (%u on water), %u unfit, %u invalid "
+                "(%u saved by another place), %u on the game's background (%u of them from land), mean cost %.0f, %.2f objects left out a "
+                "battle, %.1f ms a search (slowest %.1f); worst %.0f from square (%d, %d) facing %.0f",
+                (unsigned)snapshot->encounter.zone, grounds[environment & 3], rules[rule], trainer ? "trainer" : "wild",
+                (unsigned)spots, encounters ? "encounter" : "open", (unsigned)onWater, (unsigned)unfit,
+                (unsigned)invalid, (unsigned)saved, (unsigned)(spots - standing), (unsigned)lostOnLand, standing ? cost / standing : 0,
+                standing ? (double)hidden / standing : 0, spots ? milliseconds / spots : 0, slowest, worst.cost,
                 (int)floorf(worstAt[0] / PC_BW_TILE), (int)floorf(worstAt[2] / PC_BW_TILE), worstAt[1]);
+        if (invalid) {
+            char line[512] = "";
+            for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
+                if (byFault[fault])
+                    SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " %s %u;",
+                                 PcBwValidate_Name(fault), (unsigned)byFault[fault]);
+            SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " by Pokemon");
+            for (u32 slot = 0; slot < layout.slotCount; slot++)
+                SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " %u", (unsigned)bySlot[slot]);
+            SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), "; by camera");
+            for (u32 eye = 0; eye < layout.eyeCount; eye++)
+                if (byEye[eye])
+                    SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " %s %u",
+                                 PcBwLayout_EyeName(&layout, eye, trainer), (unsigned)byEye[eye]);
+            SDL_Log("Battle world audit: zone %u %s %s invalid:%s", (unsigned)snapshot->encounter.zone, rules[rule],
+                    trainer ? "trainer" : "wild", line);
+        }
     }
     PcBwSnapshot_Free(snapshot);
 }

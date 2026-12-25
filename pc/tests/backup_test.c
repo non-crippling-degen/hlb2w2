@@ -5,6 +5,7 @@
 #include "gfl/backup_system.h"
 #include "gfl/ui.h"
 #include "nitro/host_card.h"
+#include "../save.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -194,7 +195,17 @@ int main(void) {
     for (unsigned i = 0; i <= PC_CARD_BACKUPS; i++)
         SDL_RemovePath(copies[i]);
     CHECK(SDL_RemovePath(path));
+    // A test's run that names no saves of its own is known for one, so that it can be refused the player's
+    const char *const play[] = { "HOME=/x", "POKEBW2_VSYNC=1", NULL };
+    const char *const test[] = { "HOME=/x", "POKEBW2_TEST_WILD_BATTLE=1500", NULL };
+    const char *const replay[] = { "POKEBW2_INPUT_REPLAY=/tmp/keys.txt", NULL };
+    const char *const testWithFile[] = { "POKEBW2_TEST_TURBO=4", "POKEBW2_SAVE_FILE=/tmp/a.sav", NULL };
+    const char *const testWithDirectory[] = { "POKEBW2_SAVE_DIR=/tmp/saves", "POKEBW2_TEST_SHOTS=/tmp/s:10", NULL };
+    CHECK(!PcSave_ScriptedRun(NULL) && !PcSave_ScriptedRun(play));
+    CHECK(PcSave_ScriptedRun(test) && PcSave_ScriptedRun(replay));
+    CHECK(!PcSave_ScriptedRun(testWithFile) && !PcSave_ScriptedRun(testWithDirectory));
     SDL_Quit();
-    puts("Original backup callbacks, 64-bit buffers, persistence, save bounds and kept copies passed");
+    puts("Original backup callbacks, 64-bit buffers, persistence, save bounds, kept copies and the test-run guard "
+         "passed");
     return EXIT_SUCCESS;
 }

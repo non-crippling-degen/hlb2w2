@@ -195,6 +195,123 @@ int main(void) {
     CHECK(snapshot->objects[1].kind == PC_BW_BUILDING && snapshot->objects[1].min[0] == 100 &&
           snapshot->objects[1].max[1] == 40 && snapshot->objects[1].firstVertex == 6);
     PcBwSnapshot_Free(snapshot);
-    puts("Battle placement, levels, trainers, fallback, whole-object visibility and chunk objects passed");
+
+    // Every rule on open ground, wild and against a trainer: placed, and nothing found wrong with the place
+    for (u32 variant = 0; variant < 8; variant++) {
+        PcBwLayout formation;
+        PcBwVerdict verdict;
+        PcBwLayout_For(&formation, variant / 2, variant & 1);
+        snapshot = Field();
+        snapshot->encounter.rule = (u8)(variant / 2);
+        snapshot->encounter.trainer = variant & 1;
+        u32 gone = 9, tries = 0;
+        CHECK(PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, &verdict, &tries));
+        CHECK(!place.unfit && !verdict.faults && tries == 1 && gone == 0 && SlotsOnFloor(snapshot, &formation, &place));
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // A wall under a Pokémon that is not its side's first: the search will not stand a battle there, whichever
+    // rule is played, and moves until all of them are on the floor
+    for (u32 rule = PC_BW_DOUBLE; rule <= PC_BW_ROTATION; rule++) {
+        PcBwLayout formation;
+        PcBwLayout_For(&formation, rule, false);
+        snapshot = Field();
+        snapshot->encounter.rule = (u8)rule;
+        PcBwPlacement here = { .x = snapshot->encounter.player[0], .z = snapshot->encounter.player[2] };
+        float later[3];
+        u32 last = formation.slotCount - 1;
+        PcBwPlace_ToMap(&formation, &here, formation.slots[last], later);
+        int column = (int)(later[0] / PC_BW_TILE), row = (int)(later[2] / PC_BW_TILE);
+        Tiles(snapshot, column, row, column, row, PC_BW_WALL, 0);
+        PcBwPlace_Evaluate(snapshot, &formation, &here);
+        CHECK(here.hard);
+        // The judge finds the same fault by itself, on that Pokémon and no other
+        PcBwVerdict verdict;
+        CHECK(PcBwValidate_Run(snapshot, &formation, &here, &verdict) == 1u << PC_BW_FAULT_SLOT_WALL);
+        CHECK(verdict.slots[last] && !verdict.slots[0] && !verdict.slots[formation.ownCount]);
+        PcBwPlace_Solve(snapshot, &formation, NULL, &place);
+        CHECK(!place.unfit && SlotsOnFloor(snapshot, &formation, &place));
+        // Water under it in a battle on land is no better
+        Tiles(snapshot, column, row, column, row, PC_BW_WATER, 0);
+        PcBwPlace_Evaluate(snapshot, &formation, &here);
+        CHECK(here.hard && PcBwValidate_Run(snapshot, &formation, &here, NULL) == 1u << PC_BW_FAULT_SLOT_GROUND);
+        // Nor another level
+        Tiles(snapshot, column, row, column, row, PC_BW_FLOOR, 48);
+        PcBwPlace_Evaluate(snapshot, &formation, &here);
+        CHECK(here.hard && (PcBwValidate_Run(snapshot, &formation, &here, NULL) & (1u << PC_BW_FAULT_SLOT_LEVEL)));
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // A camera under the ground anywhere on its way, not only where the commands are chosen: a rise under the
+    // place the opening starts from
+    {
+        PcBwLayout formation;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        snapshot = Field();
+        PcBwPlacement here = { .x = snapshot->encounter.player[0], .z = snapshot->encounter.player[2] };
+        float start[3];
+        PcBwPlace_ToMap(&formation, &here, formation.eyes[2][0], start);
+        int column = (int)(start[0] / PC_BW_TILE), row = (int)(start[2] / PC_BW_TILE);
+        Tiles(snapshot, column, row, column, row, PC_BW_WALL, 80);
+        PcBwPlace_Evaluate(snapshot, &formation, &here);
+        PcBwVerdict verdict;
+        CHECK(here.hard && (PcBwValidate_Run(snapshot, &formation, &here, &verdict) & (1u << PC_BW_FAULT_EYE_BURIED)));
+        CHECK(verdict.eyes[2] && !verdict.eyes[0]);
+        PcBwPlace_Solve(snapshot, &formation, NULL, &place);
+        CHECK(!place.unfit && !(PcBwValidate_Run(snapshot, &formation, &place, NULL) & (1u << PC_BW_FAULT_EYE_BURIED)));
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // A room: a floor of seven squares a side with nothing drawn round it. The walk grid says floor all the way,
+    // so the search is content; the judge sees that the views are mostly nothing and that Pokémon would stand
+    // where no ground is drawn, no other place is better, and the battle goes to the game's own background.
+    {
+        PcBwLayout formation;
+        PcBwVerdict verdict;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        snapshot = Field();
+        snapshot->encounter.environment = PC_BW_INDOOR;
+        float low = (middle - 3) * PC_BW_TILE, high = (middle + 4) * PC_BW_TILE;
+        PcGxVertex floor[6] = { { .clip = { low, 0, low, 1 } },   { .clip = { high, 0, low, 1 } },
+                                { .clip = { high, 0, high, 1 } }, { .clip = { low, 0, low, 1 } },
+                                { .clip = { high, 0, high, 1 } }, { .clip = { low, 0, high, 1 } } };
+        SDL_memcpy(snapshot->vertices, floor, sizeof(floor));
+        u32 gone, tries;
+        CHECK(!PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, &verdict, &tries));
+        CHECK(place.unfit && tries > 1 && (verdict.faults & (1u << PC_BW_FAULT_VOID)));
+        // The same floor out of doors, where the sky is something: the foe would still stand on nothing
+        snapshot->encounter.environment = PC_BW_LAND;
+        CHECK(!PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, &verdict, &tries));
+        CHECK(verdict.faults & (1u << PC_BW_FAULT_SLOT_FLOOR));
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // Ground between the command camera and the player's Pokémon: a place fixed there by hand stands, as fixed
+    // places do, and the judge still says what is wrong with it
+    {
+        PcBwLayout formation;
+        PcBwVerdict verdict;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        snapshot = Field();
+        PcBwOverride byHand = { .found = true, .hasSpot = true, .hasAngle = true, .x = snapshot->encounter.player[0],
+                                .z = snapshot->encounter.player[2] };
+        PcBwPlace_Solve(snapshot, &formation, &byHand, &place);
+        float camera[3], body[3], halfway[3];
+        PcBwPlace_ToMap(&formation, &place, formation.eyes[0][0], camera);
+        PcBwPlace_ToMap(&formation, &place, formation.slots[0], body);
+        for (int i = 0; i < 3; i++)
+            halfway[i] = (camera[i] + body[i]) / 2;
+        PcGxVertex ridge[6] = { { .clip = { halfway[0] - 30, 0, halfway[2], 1 } },  { .clip = { halfway[0] + 30, 0, halfway[2], 1 } },
+                                { .clip = { halfway[0] + 30, 90, halfway[2], 1 } }, { .clip = { halfway[0] - 30, 0, halfway[2], 1 } },
+                                { .clip = { halfway[0] + 30, 90, halfway[2], 1 } }, { .clip = { halfway[0] - 30, 90, halfway[2], 1 } } };
+        PcBwSnapshot_AddVertices(snapshot, ridge, 6);
+        snapshot->objects[0].vertexCount = 12;
+        u32 gone, tries;
+        CHECK(PcBwValidate_Settle(snapshot, &formation, &byHand, &place, &gone, &verdict, &tries));
+        CHECK(place.overridden && (verdict.slots[0] & (1u << PC_BW_FAULT_SLOT_UNSEEN)));
+        PcBwSnapshot_Free(snapshot);
+    }
+    puts("Battle placement, levels, trainers, fallback, whole-object visibility, chunk objects, every rule, later "
+         "Pokémon, the camera's whole way and the judge passed");
     return EXIT_SUCCESS;
 }

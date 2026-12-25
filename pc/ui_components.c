@@ -43,8 +43,8 @@ void PcUi_TabLabel(Font *font, const char *label, PcUiShape shape, bool selected
     // At half height, the two sloping edges define the tab's visible center.
     float left = shape.rect.x + (shape.topLeft + shape.bottomLeft) / 2;
     float right = shape.rect.x + shape.rect.width - (shape.topRight + shape.bottomRight) / 2;
-    PcUi_RoleCenteredLabel(font, label, left + PC_UI_SPACE_XS, shape.rect.y + PC_UI_SPACE_SM, right - PC_UI_SPACE_XS,
-                           shape.rect.y + shape.rect.height, selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_TAB);
+    PcUi_BoxLabel(font, label, (PcUiRect){ left, shape.rect.y, right - left, shape.rect.height }, PC_UI_SPACE_XS,
+                  selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_TAB);
 }
 
 void PcUi_Tab(Font *font, const char *label, PcUiRect rect, bool selected, PcUiAction action) {

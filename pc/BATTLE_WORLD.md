@@ -61,9 +61,25 @@ battle within an eighth of a turn of the player's facing). A place costs, in `pl
 - little open ground ahead of and behind the player's side;
 - distance from the encounter (6 a square) and turn from the player's facing (18 an eighth of a turn).
 
-A side's first Pokémon in a wall, another level, or the command camera under the ground are hard faults. When the best
-place has one, the battle uses the game's own background: that is the fallback, and it is the same every time. The
-last 32 placements are kept by encounter square, facing and rule.
+Any Pokémon in a wall, off the map, on the wrong kind of ground or on another level than its side, and a camera
+under the ground at any point of its way, are hard faults: in a double, triple or rotation battle every Pokémon is
+held to them, not only each side's first. The last 32 placements are kept by encounter square, facing and rule.
+
+## Whether the place can be shown
+
+The search weighs; `validate.c` judges, by tests of its own, the place the search took, after `visibility.c` has
+decided what goes: every Pokémon on open ground of the right kind and level, with ground drawn under it (the walk
+grid reaches further than the loaded chunks); each Pokémon in the command camera's view with no ground between; no
+camera under the ground; and no view that is mostly nothing. A view is sampled with twenty lines. In a room or a
+cave there is no sky, and the plain black faces that skirt a room count as nothing: more than 12 % of the command
+view empty, or 40 % of a view the camera passes through, and the place cannot be shown. In the open the nothing is
+sky past the edge of the loaded map, counted only where a line would have met the ground, and borne up to 30 % and
+60 %.
+
+A place that cannot be shown gives way to the next best of the search that has no hard fault, up to six times.
+When none can, the battle uses the game's own background, platforms and all: that is the fallback, and it is the
+same every time. A place fixed by hand is never overruled. Pokémon Centers and gyms seen from their doors fall
+back; the middle of a Pokémon Center stands.
 
 ## What goes, and what is mended
 
@@ -91,7 +107,12 @@ one-sided.
   chunk edges, candidates, the encounter, each Pokémon, the cameras and their views). `debug.c` has the key.
 - `POKEBW2_BATTLE_WORLD_SCALE=K`, `POKEBW2_TEST_SHADOWS=0..3`.
 - `POKEBW2_TEST_BATTLE_AUDIT=1` with `POKEBW2_TEST_WARP`: on each map arrived at, places a battle from every
-  encounter square (every other one, four facings, single and double) and logs how many could not be staged.
+  encounter square (every other one, four facings) for single, double, triple and rotation battles, wild and
+  against a trainer, and judges each place apart from the search. A line for each says how many the search gave
+  up on, how many of its choices could not be shown and why (by fault, by Pokémon and by camera), how many of
+  those another place saved, and how many battles go to the game's background, counting those from land squares
+  apart.
+- A battle whose first place could not be shown logs why and how many places were judged.
 - Every battle logs one line: objects, triangles, capture and placement times, cache hits.
 
 ## Game-side hooks
@@ -111,7 +132,16 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 ## Checked
 
 - `pc-battle-world` (CTest): open ground, a wall, a trainer's limit, nowhere to stand, levels, a hand-fixed place,
-  whole-object visibility, objects in a chunk's mesh.
+  whole-object visibility, objects in a chunk's mesh; every rule, wild and against a trainer, on open ground; a
+  wall, water or another level under a Pokémon that is not its side's first; a camera under the ground at the
+  opening's start; a room with nothing drawn round it; ground between the command camera and a Pokémon.
+- The wider audit over 9 zones (Routes 19 and 20, Floccesy Ranch, Virbank Complex, Relic Passage, Chargestone
+  Cave's town, a Pokémon Center, Virbank and Aspertia Gyms): wild single and double battles begun on land keep the
+  map in all but 4 of 1,536 places out of doors and in the cave; rooms fall back from 1 place in 48 (the Center)
+  to all of them (a small gym). Triple and rotation battles, which need more room, and battles on water fall back
+  far more often.
+- Seen after it: a Pokémon Center from its door and Virbank and Aspertia Gyms (the game's background), the middle
+  of a Pokémon Center (the room, whole), Routes 19 and 20, a trainer's triple battle on Route 19.
 - The audit over 15 zones (the player's house, Routes 1, 3, 4, 5, 19, 20 and 22, Floccesy Ranch, Virbank Complex,
   Relic Passage, Castelia Sewers, Pinwheel Forest, Lostlorn Forest, Reversal Mountain): 4,920 placements, 0 unfit.
   Again once the camera's whole way was tested, over 8 zones (Routes 6, 19 and 20, Floccesy Ranch, Virbank Complex,

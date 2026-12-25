@@ -47,7 +47,22 @@ struct PcBwIndex {
     u32 *cells, *entries;
     // The object of each triangle, and the query that last looked at it
     u32 *owner, *seen, query;
+    // Whether faces that are drawn plain black count as nothing
+    bool skipBlank;
 };
+
+// A room's map is skirted with plain black faces where the DS showed nothing: untextured, opaque and black
+static bool Blank(const PcGxVertex *v) {
+    for (int corner = 0; corner < 3; corner++)
+        if (((v[corner].texture >> 26) & 7) != 0 || v[corner].color[3] < 0.5f ||
+            v[corner].color[0] + v[corner].color[1] + v[corner].color[2] > 0.12f)
+            return false;
+    return true;
+}
+
+void PcBwIndex_SkipBlank(PcBwIndex *index, bool skip) {
+    index->skipBlank = skip;
+}
 enum { CELL = 2 * PC_BW_TILE };
 
 static void TriangleCells(const PcBwIndex *index, const PcGxVertex *v, int range[4]) {
@@ -187,6 +202,8 @@ bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32
                     u32 owner = index->owner[first / 3];
                     if (snapshot->objects[owner].flags & PC_BW_OBJECT_HIDDEN)
                         continue;
+                    if (index->skipBlank && Blank(&snapshot->vertices[first]))
+                        continue;
                     if (CrossesTriangle(a, b, &snapshot->vertices[first])) {
                         if (object)
                             *object = owner;
@@ -261,14 +278,17 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
         u8 tile = PcBwGrid_Tile(grid, slotMap[slot][0], slotMap[slot][2]);
         bool first = slot == 0 || slot == layout->ownCount;
         parts[PC_BW_COST_TILE] += TileCost(search, tile) * (first ? 1 : costLaterSlot);
-        if (first && ((tile & PC_BW_TILE_KIND) == PC_BW_OUTSIDE || (tile & PC_BW_TILE_KIND) == PC_BW_WALL))
+        // No Pokémon stands in a wall, off the map or on the wrong kind of ground, whichever of its side it is
+        if (!Open(tile, search))
             place->hard = true;
         float ground = PcBwGrid_Height(grid, slotMap[slot][0], slotMap[slot][2], place->ground);
         if (slot >= layout->ownCount) {
             foeGround += ground;
             foes++;
-        } else if (fabsf(ground - place->ground) > 1)
+        } else if (fabsf(ground - place->ground) > 1) {
             parts[PC_BW_COST_LEVEL] += costLevelUnit * fabsf(ground - place->ground) * layout->scale;
+            place->hard |= fabsf(ground - place->ground) > stepLimit;
+        }
     }
     if (foes) {
         foeGround /= foes;
@@ -281,6 +301,7 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
             float ground = PcBwGrid_Height(grid, slotMap[slot][0], slotMap[slot][2], foeGround);
             if (fabsf(ground - foeGround) > 1)
                 parts[PC_BW_COST_LEVEL] += costLevelUnit * fabsf(ground - foeGround) * layout->scale;
+            place->hard |= fabsf(ground - foeGround) > stepLimit;
         }
     }
 
@@ -347,7 +368,8 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
         u8 tile = PcBwGrid_Tile(grid, from[0], from[2]);
         float under = PcBwGrid_Height(grid, from[0], from[2], place->ground);
         if ((tile & PC_BW_TILE_KIND) != PC_BW_OUTSIDE && from[1] < under + 1 / layout->scale)
-            parts[PC_BW_COST_LENS] += costBuried * counts, place->hard |= eye == 0;
+            // Under the ground at any point of the camera's way, the picture is the ground's underside
+            parts[PC_BW_COST_LENS] += costBuried * counts, place->hard = true;
         for (u32 i = 0; i < snapshot->objectCount; i++) {
             const PcBwObject *object = &snapshot->objects[i];
             const float margin = 6;
@@ -409,6 +431,17 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
     for (int i = 0; i < PC_BW_COST_COUNT; i++)
         total += parts[i];
     return place->cost = total;
+}
+
+void PcBwPlace_Evaluate(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place) {
+    Search search = { snapshot, layout, PcBwIndex_Create(snapshot),
+                      PcBwGrid_Tile(&snapshot->grid, snapshot->encounter.player[0], snapshot->encounter.player[2]) };
+    place->hard = true;
+    place->cost = 1e30f;
+    if (!search.index)
+        return;
+    Cost(&search, place, 1e30f);
+    PcBwIndex_Destroy(search.index);
 }
 
 static void Remember(PcBwPlacement *best, const PcBwPlacement *tried) {

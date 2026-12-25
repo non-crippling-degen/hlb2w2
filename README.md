@@ -11,7 +11,7 @@ its PC port towards something you can play from start to credits on a single wid
 Only the port's own code:
 
 - `pc/` is the host layer (C99, SDL3 GPU): renderer, input, audio, save handling and the one-screen menus.
-- `patches/` holds line edits to 53 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
+- `patches/` holds line edits to 64 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
   nothing else.
 - `setup.sh` fetches the decompilation at the commit these edits were written against and lays the port over it.
 
@@ -91,7 +91,7 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_CLOCK=MONTH:HOUR`, `POKEBW2_TEST_SEASON=0..3` | The clock's month and hour, and the saved season before a test warp |
 | `POKEBW2_TEST_TEXTURE_GUARD=1` | Stops the game if drawing a frame changes the game's texture or palette memory |
 | `POKEBW2_BATTLE_WORLD_DEBUG=1`, `POKEBW2_BATTLE_WORLD_DUMP=DIR` | Logs each battle's placement; writes a picture of its map from above |
-| `POKEBW2_TEST_BATTLE_AUDIT=1` | With a test warp: places a battle from every encounter square of each map arrived at |
+| `POKEBW2_TEST_BATTLE_AUDIT=1` | With a test warp: places and judges a battle from every encounter square of each map arrived at, for every rule, wild and against a trainer |
 | `POKEBW2_TEST_BLACKOUT=TICK` | What follows a lost battle |
 | `POKEBW2_TEST_GAME_CLEAR=TICK` | The ending |
 | `POKEBW2_TEST_STARTER=TICK` | The first partner's choice |
@@ -105,6 +105,9 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_SHOP=TICK` | Opens the first Poké Mart's counter in the field once that tick has passed |
 | `POKEBW2_TEST_BOX=TICK` | Opens the PC Box, to move Pokémon, once that tick has passed |
 | `POKEBW2_TRACE_AUDIO=1` | Logs once a second the music's state and the peak of every sounding player, music and effects apart |
+
+A run with any `POKEBW2_TEST_` switch or a replayed input file must name saves of its own (`POKEBW2_SAVE_FILE` or
+`POKEBW2_SAVE_DIR`): it is refused the player's saves and settings otherwise.
 
 Not test aids, but useful with them: `POKEBW2_SAVE_FILE` names a single save (its host settings are then
 `<save>.host.cfg`), `POKEBW2_SAVE_DIR` moves the three saves and `host.cfg` to another directory, and

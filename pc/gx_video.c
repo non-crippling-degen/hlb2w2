@@ -375,8 +375,11 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
             SDL_CancelGPUCommandBuffer(commands);
             return false;
         }
-        if (!swapchain)
+        // No picture to draw into while the window is minimised: wait, as video.c does, and not in a tight loop
+        if (!swapchain) {
+            SDL_Delay(10);
             return SDL_SubmitGPUCommandBuffer(commands);
+        }
     }
     if (!Resize(video, width, height)) {
         SDL_SubmitGPUCommandBuffer(commands);

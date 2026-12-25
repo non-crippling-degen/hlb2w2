@@ -19,11 +19,30 @@ void DWC_Auth_GetId(DWCAuthWiFiId *id) {
     SDL_memset(id, 0, sizeof(*id));
 }
 
+// Whether this run is a test's (save_guard.c), asked once
+static bool Scripted(void) {
+    static int scripted = -1;
+    if (scripted < 0) {
+        char **variables = SDL_GetEnvironmentVariables(SDL_GetEnvironment());
+        scripted = PcSave_ScriptedRun((const char *const *)variables);
+        SDL_free(variables);
+    }
+    return scripted == 1;
+}
+
 // The directory of the saves and the host's settings, with its separator
 static bool Directory(char *path, size_t size) {
     const char *chosen = SDL_getenv("POKEBW2_SAVE_DIR");
     if (chosen)
         return SDL_snprintf(path, size, "%s/", chosen) < (int)size;
+    if (Scripted()) {
+        static bool said;
+        if (!said)
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "A test run needs saves of its own: set POKEBW2_SAVE_FILE or "
+                                                       "POKEBW2_SAVE_DIR. The player's saves are not opened.");
+        said = true;
+        return SDL_SetError("A test run may not open the player's saves");
+    }
     char *directory = SDL_GetPrefPath("pokebw2", "pokebw2-pc");
     bool fits = directory && SDL_strlcpy(path, directory, size) < size;
     SDL_free(directory);
