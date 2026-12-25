@@ -124,6 +124,17 @@
 // A touch held on the lower screen by the event script's d and u lines
 static bool testTouch;
 static unsigned testTouchX, testTouchY;
+// A press held at a place of the window, which goes the way the pointer's goes
+static bool testPress;
+static float testPressX, testPressY;
+
+bool PcBootTest_Press(float *x, float *y) {
+    if (testPress && x && y) {
+        *x = testPressX;
+        *y = testPressY;
+    }
+    return testPress;
+}
 
 bool PcBootTest_Touch(unsigned *x, unsigned *y) {
     if (testTouch && x && y) {
@@ -210,6 +221,10 @@ static void TestWildBattle(void) {
         PokeParty_AddPkm(party, pkm);
         GFL_HeapFree(pkm);
     }
+    // POKEBW2_TEST_MOVE=N gives the first Pokémon move N as its first
+    const char *move = SDL_getenv("POKEBW2_TEST_MOVE");
+    if (move)
+        PokeParty_SetMove(PokeParty_GetPkm(party, 0), (u16)SDL_atoi(move), 0);
     if (styleValue) {
         u32 style = SDL_strtoul(styleValue, NULL, 10), trainer = 1;
         u32 needed = style == BTL_STYLE_SINGLE ? 1 : style == BTL_STYLE_DOUBLE ? 2 : 3;
@@ -339,8 +354,11 @@ static void TestEvents(void) {
             // A touch held on the lower screen, in its own pixels, until a 'u'
             SDL_sscanf(text, "%u %u", &testTouchX, &testTouchY);
             testTouch = true;
+        } else if (kind == 'p') {
+            SDL_sscanf(text, "%f %f", &testPressX, &testPressY);
+            testPress = true;
         } else if (kind == 'u') {
-            testTouch = false;
+            testTouch = testPress = false;
         } else if (kind == 'h') {
             // The pointer moved to a place of the window, with no button
             event.type = SDL_EVENT_MOUSE_MOTION;
@@ -770,6 +788,13 @@ static void TestWarp(void) {
         arriving = true;
     } else {
         VecFx32 position = { (first * 16 + 8) * FX32_ONE, 0, (second * 16 + 8) * FX32_ONE };
+        // POKEBW2_TEST_SURF=1 has the player arrive surfing: give a square of water
+        if (SDL_getenv("POKEBW2_TEST_SURF")) {
+            GameData *data = GSYS_GetGameData(g_GameSystem);
+            PlayerState *state = GameData_GetPlayerState(data);
+            state->exState = FLD_PLAYER_EXSTATE_SURF;
+            FieldPlayerState_SetObjCode(state, FieldPlayer_GetObjCodeByExState(getTrainerGender(GetGameDataPlayerInfo(data)), FLD_PLAYER_EXSTATE_SURF));
+        }
         GSYS_SetNowEvent(g_GameSystem, EventMapChange_CreateGridDefault(g_GameSystem, field, (u16)zone, &position, 0));
         arriving = true;
     }

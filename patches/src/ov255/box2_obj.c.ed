@@ -43,6 +43,7 @@ static u16 sNativeItem;
 
 BOOL Box2Obj_GetNative(Box2AppWork *app, u32 id, Box2NativeActor *out) {
     ClActorPos pos;
+    u32 i;
 
     if (id >= BOX2_ACTOR_MAX || app->actors[id] == NULL || !ClActor_IsVisible(app->actors[id])) {
         return FALSE;
@@ -55,6 +56,12 @@ BOOL Box2Obj_GetNative(Box2AppWork *app, u32 id, Box2NativeActor *out) {
                                                                                  : ClActor_GetPalette(app->actors[id]);
     out->tray = id >= BOX2_ACTOR_TRAY_ICON && id < BOX2_ACTOR_TRAY_ICON + 6 ? sNativeTray[id - BOX2_ACTOR_TRAY_ICON] : 0;
     out->item = sNativeItem;
+    out->place = 0;
+    for (i = 0; i < NELEMS(app->pokeIconId); i++) {
+        if (app->pokeIconId[i] == id) {
+            out->place = (u8)i;
+        }
+    }
     out->chars = id >= BOX2_ACTOR_POKEICON && id < BOX2_ACTOR_POKEICON + 66 ? sNativeIconChar[id - BOX2_ACTOR_POKEICON] : NULL;
     return TRUE;
 }

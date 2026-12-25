@@ -16,5 +16,6 @@ void PcBootScene_Stop(void);
 // be NULL to ask only whether there is one)
 void PcBootTest_Update(void);
 bool PcBootTest_Touch(unsigned *x, unsigned *y);
+bool PcBootTest_Press(float *x, float *y);
 
 #endif

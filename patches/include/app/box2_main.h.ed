@@ -55,6 +55,10 @@ typedef struct {
     // The item the item icon shows
     u16 item;
     const u8 *chars;
+    // Of a Pokémon's icon: which place it is the icon of. The tray's thirty come first, then the party's from
+    // BOX2_PARTY_POS, then from BOX2_BOXLIST_POS what is held or the box that is coming in: the game changes the icons
+    // of two places over, so an icon's own number does not say.
+    u8 place;
 } Box2NativeActor;
 BOOL Box2Obj_GetNative(Box2AppWork *app, u32 id, Box2NativeActor *out);
 BOOL Box2Main_GetNativeActor(u32 id, Box2NativeActor *out);

@@ -200,6 +200,9 @@ u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex);
 void PcBwLight_Read(PcBwLight *light, float scale, float toTarget);
 
 // overrides.c
+// Stands the tall grass up for the place found (grass.c)
+void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
+
 PcBwOverride PcBwOverride_Find(const PcBwEncounter *encounter);
 void PcBwOverride_Free(void);
 

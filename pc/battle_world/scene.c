@@ -143,6 +143,7 @@ static int SDLCALL Work(void *unused) {
         // A place just settled has had its objects decided already
         if (!settled)
             scene.hidden = PcBwVisibility_Decide(snapshot, &scene.layout, &scene.place);
+        PcBwGrass_Stand(snapshot, &scene.layout, &scene.place);
         scene.standing = PlaceMap();
     }
     scene.placeMs = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();

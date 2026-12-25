@@ -113,6 +113,9 @@ void PcUi_BeginControls(const void *owner, unsigned phase) {
 // it out of mind until it moves again
 static float hoverX, hoverY;
 static bool hovering;
+// Where and when it was last pressed: what was under it is darker for 60 ms
+static float pressX, pressY;
+static Uint64 pressed;
 
 void PcUi_PointerMoved(PcVideo *video, const SDL_Event *event) {
     if (event->type == SDL_EVENT_MOUSE_MOTION)
@@ -120,6 +123,9 @@ void PcUi_PointerMoved(PcVideo *video, const SDL_Event *event) {
     else if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_WINDOW_MOUSE_LEAVE ||
              event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
         hovering = false;
+    else if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT &&
+             PcVideo_PointerLogical(video, event->button.x, event->button.y, PC_UI_ANCHOR_FRAME, &pressX, &pressY))
+        pressed = SDL_GetTicks();
 }
 
 void PcUi_Control(PcUiShape shape, PcUiAction action) {
@@ -153,6 +159,9 @@ void PcUi_Control(PcUiShape shape, PcUiAction action) {
         PcUi_Fill(drawn.x, drawn.y + line, line, drawn.height - 2 * line, depth, PC_UI_WHITE, alpha);
         PcUi_Fill(drawn.x + drawn.width - line, drawn.y + line, line, drawn.height - 2 * line, depth, PC_UI_WHITE, alpha);
     }
+    if (pressed && !PcUi_ReducedMotion() && SDL_GetTicks() - pressed < PC_UI_MOTION_PRESS && action.kind != PC_UI_ACTION_NONE &&
+        PcUi_Contains(shape, pressX, pressY))
+        PcUi_Fill(drawn.x + 2, drawn.y + 2, drawn.width - 4, drawn.height - 4, -0.615f, 0, 0.35f);
     PcUiControls_Add(&controls, shape, action);
 }
 
@@ -219,16 +228,43 @@ void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUi
         PcUi_Control(PcUi_SkinShape(asset, rect), action);
 }
 
+// Section 17: a control that comes to be the chosen one takes its colours over 80 ms. Which ones are lit is kept from
+// frame to frame by where they are; one that was not lit for a tenth of a second is newly chosen.
+static float Lit(PcMenuSkinAsset asset, PcUiRect rect) {
+    static struct {
+        PcMenuSkinAsset asset;
+        PcUiRect rect;
+        Uint64 since, seen;
+    } lit[8];
+    const Uint64 now = SDL_GetTicks();
+    rect.x += PcUi_OriginX();
+    rect.y += PcUi_OriginY();
+    u32 oldest = 0;
+    for (u32 i = 0; i < SDL_arraysize(lit); i++) {
+        if (lit[i].asset == asset && SDL_memcmp(&lit[i].rect, &rect, sizeof(rect)) == 0 && now - lit[i].seen <= 100) {
+            lit[i].seen = now;
+            return PcUi_Ease(lit[i].since, PC_UI_MOTION_SELECT);
+        }
+        if (lit[i].seen < lit[oldest].seen)
+            oldest = i;
+    }
+    lit[oldest].asset = asset;
+    lit[oldest].rect = rect;
+    lit[oldest].since = lit[oldest].seen = now;
+    return PcUi_Ease(now, PC_UI_MOTION_SELECT);
+}
+
 static void DrawNative(PcMenuSkinAsset asset, PcUiRect rect, bool selected, bool disabled) {
     {
         const PcUiCategoryColors *colors = PcUi_Category();
+        const float lit = selected ? Lit(asset, rect) : 0;
         float cut = NativeCut(asset);
         // Chosen: the category's colour darkened for the ground, its pale tone for an edge of 2, a slanted lighter
         // band and a leading stripe. Plain: the button's fill in two tones with a light inside its upper edge and a
         // small notch at the corner cut away. Neither changes the control's size or place.
         PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, cut,
-                      selected ? colors->deep : disabled ? PC_UI_PANEL : PC_UI_BUTTON, 1,
-                      selected ? colors->pale : disabled ? PC_UI_DIVIDER : PC_UI_PANEL_LINE, selected ? 2 : 1, -0.40f);
+                      selected ? PcUi_Mix(PC_UI_BUTTON, colors->deep, lit) : disabled ? PC_UI_PANEL : PC_UI_BUTTON, 1,
+                      selected ? PcUi_Mix(PC_UI_PANEL_LINE, colors->pale, lit) : disabled ? PC_UI_DIVIDER : PC_UI_PANEL_LINE, selected ? 2 : 1, -0.40f);
         float edge = selected ? 2 : 1;
         if (!disabled) {
             PcUi_Fill(rect.x + edge + cut, rect.y + edge, rect.width - 2 * edge - cut, (rect.height - 2 * edge) * 0.48f, -0.412f,
@@ -238,8 +274,8 @@ static void DrawNative(PcMenuSkinAsset asset, PcUiRect rect, bool selected, bool
         }
         if (selected) {
             PcUi_Slant(rect.x + rect.width * 0.18f, rect.y + 2, rect.width * 0.10f, rect.height - 4, rect.height * 0.45f, -0.414f,
-                       colors->second, 0.30f);
-            PcUi_Fill(rect.x + 2, rect.y + cut + 2, 4, rect.height - cut - 4, -0.42f, colors->accent, 1);
+                       colors->second, 0.30f * lit);
+            PcUi_Fill(rect.x + 2, rect.y + cut + 2, 4, rect.height - cut - 4, -0.42f, colors->accent, lit);
         } else if (!disabled && rect.height >= 28) {
             for (int i = 0; i < 3; i++)
                 PcUi_Fill(rect.x + rect.width - cut - 5 - i * 2.0f, rect.y + rect.height - 4 - i * 0.0f - 1, 2.0f * (i + 1), 1 + (i == 2),

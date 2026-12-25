@@ -20,6 +20,8 @@ typedef struct {
 
 static struct {
     SDL_GPUGraphicsPipeline *pipelines[3], *multisample[2][3];
+    SDL_GPUTransferBuffer *shotDownload;
+    Uint32 shotSize;
     SDL_GPUBuffer *vertices, *textures, *palettes, *backgrounds, *rearPlane, *wideCapture;
     // A battle's map: its triangles, sent once for each battle, and the textures and palettes of its encounter
     SDL_GPUBuffer *backdropTextures, *backdropPalettes, *worldVertices;
@@ -40,6 +42,11 @@ static struct {
     SDL_GPUTexture *captureColor, *captureDepth;
     SDL_GPUTransferBuffer *captureDownload;
     SDL_GPUTexture *captureWideColor;
+    Uint32 captureWideWidth, captureWideHeight;
+    SDL_GPUTexture *captureWideDepth;
+    Uint32 wideDepthWidth, wideDepthHeight;
+    // One bright pixel of the game's own copy of the capture, by which a change the game makes to that copy is seen
+    u32 probeAddress, probeValue;
     SDL_GPUTransferBuffer *captureWideDownload;
     CaptureBatch batches[PC_GX_MAX_VERTICES / 3 + 1];
     Uint32 batchCount;
@@ -48,6 +55,7 @@ static struct {
 } renderer;
 
 static void CaptureScreen(u32 control);
+static void FollowDimmedCapture(void);
 
 static const PcGxVertex rearVertices[6] = {
     { .clip = { -1, -1, 1, 1 }, .polygon = 1u << 22 }, { .clip = { 1, -1, 1, 1 }, .polygon = 1u << 22 },
@@ -69,11 +77,13 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
         Uint32 worldMode, shadowCount;
         float padding;
         float sky[4], shadowStyle[4], fog[4], fogRange[4], tint[4], shadows[8][4];
+        Uint32 captureSize[4];
     } state = { .rect = { viewport->x, viewport->y, viewport->w, viewport->h },
                 .depth = { viewport->min_depth, viewport->max_depth, scene ? 1 : 0, scene && PcGx.w_buffer ? 1 : 0 },
                 .captureMode = captureMode,
                 .spriteFilter = PcSettings_Get()->spriteFilter,
-                .wideCaptureActive = !captureMode && PcGx_WideCaptureActive() };
+                .wideCaptureActive = !captureMode && PcGx_WideCaptureActive(),
+                .captureSize = { PcGxWideCaptureWidth, PcGxWideCaptureHeight } };
     int wipeType;
     float wipeProgress;
     if (!captureMode && GFL_WipeGetHostState(&wipeType, &wipeProgress)) {
@@ -87,6 +97,7 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
         state.worldMode = worldMode;
         SDL_memcpy(state.sky, world->sky, sizeof(world->sky));
         state.sky[3] = world->horizon;
+        SDL_memcpy(state.fog, world->fog, sizeof(state.fog));
         SDL_memcpy(state.tint, world->tint, sizeof(state.tint));
         if (worldMode == 1) {
             SDL_memcpy(projection.world, world->view, sizeof(projection.world));
@@ -95,7 +106,6 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
             state.shadowCount = world->shadowCount;
             state.shadowStyle[0] = world->shadowSoftness;
             state.shadowStyle[1] = world->shadowStrength;
-            SDL_memcpy(state.fog, world->fog, sizeof(state.fog));
             state.fogRange[0] = world->fogRange[0];
             state.fogRange[1] = world->fogRange[1];
             SDL_memcpy(state.shadows, world->shadows, sizeof(state.shadows));
@@ -112,8 +122,7 @@ static void SetViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass,
 static int DrawLayer(const PcGxVertex *vertex, float sceneDepth) {
     if (vertex->polygon & PC_GX_POLYGON_UI)
         return 3;
-    if (vertex->polygon & PC_GX_POLYGON_WIDE_CAPTURE)
-        return 2;
+    // The wide capture among them: before the 3D layer where a door's fade shows it, behind it where a cut-in does
     if (vertex->polygon & 0xc0000000u) {
         // Compose the rear plane between the original layers behind and in front of BG0.
         float depth = (vertex->clip[2] / vertex->clip[3] + 1) * 0.5f;
@@ -285,6 +294,8 @@ void PcGxVideo_Destroy(PcVideo *video) {
         SDL_ReleaseGPUBuffer(video->device, renderer.rearPlane);
     if (renderer.wideCapture)
         SDL_ReleaseGPUBuffer(video->device, renderer.wideCapture);
+    if (renderer.shotDownload)
+        SDL_ReleaseGPUTransferBuffer(video->device, renderer.shotDownload);
     if (renderer.upload)
         SDL_ReleaseGPUTransferBuffer(video->device, renderer.upload);
     if (renderer.edge)
@@ -303,6 +314,8 @@ void PcGxVideo_Destroy(PcVideo *video) {
         SDL_ReleaseGPUTexture(video->device, renderer.captureWideColor);
     if (renderer.captureWideDownload)
         SDL_ReleaseGPUTransferBuffer(video->device, renderer.captureWideDownload);
+    if (renderer.captureWideDepth)
+        SDL_ReleaseGPUTexture(video->device, renderer.captureWideDepth);
     SDL_zero(renderer);
 }
 // The widest strip of the picture that is repeated into its margins, in pixels
@@ -485,6 +498,13 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
             return SDL_SubmitGPUCommandBuffer(commands);
         }
     }
+    // The frame was laid out for the size the window gave as it began. While a window goes in or out of full screen
+    // what is to be shown can be of another size for a frame: it is drawn as it was laid out and fitted at the end.
+    const Uint32 shownWidth = width, shownHeight = height;
+    if (PcUiSpace_Get()->pixelWidth && PcUiSpace_Get()->pixelHeight) {
+        width = PcUiSpace_Get()->pixelWidth;
+        height = PcUiSpace_Get()->pixelHeight;
+    }
     if (!Resize(video, width, height)) {
         SDL_SubmitGPUCommandBuffer(commands);
         return false;
@@ -500,6 +520,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     // The game's textures, their palettes and the wide capture go only when they have changed (their writers count:
     // gx_backend.h). Their places in the transfer stay where they were.
     const bool texturesChanged = renderer.textureVersion != PcGxTextureVersion, palettesChanged = renderer.paletteVersion != PcGxPaletteVersion;
+    FollowDimmedCapture();
     const bool captureChanged = renderer.captureVersion != PcGxWideCaptureVersion;
     CheckVersions(texturesChanged, palettesChanged, captureChanged);
     if (texturesChanged)
@@ -805,9 +826,9 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     }
     SDL_EndGPURenderPass(pass);
     SDL_GPUBlitInfo blit = { .source = { .texture = renderer.color, .w = width, .h = height },
-                             .destination = { .texture = swapchain, .w = width, .h = height },
+                             .destination = { .texture = swapchain, .w = shownWidth, .h = shownHeight },
                              .load_op = SDL_GPU_LOADOP_DONT_CARE,
-                             .filter = SDL_GPU_FILTER_NEAREST };
+                             .filter = width == shownWidth && height == shownHeight ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR };
     PcGxVideoCounters.frames++;
     PcGxVideoCounters.buildNanoseconds += SDL_GetTicksNS() - began;
     if (!offscreen) {
@@ -828,11 +849,26 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     return true;
 }
 
+// Some of the field's scenes halve the brightness of what they captured, in the console's memory: the wide copy
+// follows (src/ov036/fld3d_ci.c, EventFieldEffect_DimCaptureColor)
+static void FollowDimmedCapture(void) {
+    u32 value = renderer.probeValue, dimmed = (value & 0x8000) | ((value >> 1) & 0x3def);
+    if (!PcGxWideCaptureValid || (value & 31u) < 2 ||
+        (u32)(PcGxLcdc[renderer.probeAddress] | (PcGxLcdc[renderer.probeAddress + 1] << 8)) != dimmed)
+        return;
+    for (u32 i = 0; i < PcGxWideCaptureWidth * PcGxWideCaptureHeight; i++)
+        PcGxWideCapture[i] = (PcGxWideCapture[i] >> 1) & 0x7f7f7f;
+    renderer.probeValue = 0;
+    PcGxWideCaptureVersion++;
+}
+
 static void CaptureScreen(u32 control) {
     PcVideo *video = renderer.video;
     if (!video || !renderer.batchCount)
         return;
-    bool wideFieldCapture = ((control >> 16) & 3u) == 3u && !(control & (1u << 24)) && PcGx.wide_scene;
+    // Of the whole picture, which is on the screen already, or of the 3D layer by itself, which is drawn again
+    const bool sceneAlone = (control & (1u << 24)) != 0;
+    bool wideFieldCapture = ((control >> 16) & 3u) == 3u && PcGx.wide_scene;
     if (((control >> 16) & 3u) == 3u)
         PcGxWideCaptureValid = FALSE;
     if (!renderer.captureColor) {
@@ -852,35 +888,77 @@ static void CaptureScreen(u32 control) {
                                                      .size = 256 * 192 * 4 };
         renderer.captureDownload = SDL_CreateGPUTransferBuffer(video->device, &download);
     }
+    // As much of the scene as the window shows, a pixel of the canvas to a pixel
+    const PcUiSpace *space = PcUiSpace_Get();
+    Uint32 wideWidth = PC_CANVAS_WIDTH, wideHeight = PC_CANVAS_HEIGHT;
+    if (space->frame.width && space->frame.height) {
+        wideWidth = SDL_clamp((PC_CANVAS_WIDTH * space->scene.width / space->frame.width + 1) & ~1u, PC_CANVAS_WIDTH, PC_GX_CAPTURE_WIDEST);
+        wideHeight = SDL_clamp((PC_CANVAS_HEIGHT * space->scene.height / space->frame.height + 1) & ~1u, PC_CANVAS_HEIGHT, PC_GX_CAPTURE_TALLEST);
+    }
+    if (wideFieldCapture && renderer.captureWideColor && (renderer.captureWideWidth != wideWidth || renderer.captureWideHeight != wideHeight)) {
+        SDL_ReleaseGPUTexture(video->device, renderer.captureWideColor);
+        renderer.captureWideColor = NULL;
+    }
     if (wideFieldCapture && !renderer.captureWideColor) {
         SDL_GPUTextureCreateInfo info = { .type = SDL_GPU_TEXTURETYPE_2D,
                                           .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                           .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-                                          .width = PC_CANVAS_WIDTH,
-                                          .height = PC_CANVAS_HEIGHT,
+                                          .width = wideWidth,
+                                          .height = wideHeight,
                                           .layer_count_or_depth = 1,
                                           .num_levels = 1,
                                           .sample_count = SDL_GPU_SAMPLECOUNT_1 };
         renderer.captureWideColor = SDL_CreateGPUTexture(video->device, &info);
+        renderer.captureWideWidth = wideWidth;
+        renderer.captureWideHeight = wideHeight;
+    }
+    if (wideFieldCapture && sceneAlone &&
+        (!renderer.captureWideDepth || renderer.wideDepthWidth != wideWidth || renderer.wideDepthHeight != wideHeight)) {
+        if (renderer.captureWideDepth)
+            SDL_ReleaseGPUTexture(video->device, renderer.captureWideDepth);
+        SDL_GPUTextureCreateInfo info = { .type = SDL_GPU_TEXTURETYPE_2D,
+                                          .format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+                                          .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
+                                          .width = wideWidth,
+                                          .height = wideHeight,
+                                          .layer_count_or_depth = 1,
+                                          .num_levels = 1,
+                                          .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+        renderer.captureWideDepth = SDL_CreateGPUTexture(video->device, &info);
+        renderer.wideDepthWidth = wideWidth;
+        renderer.wideDepthHeight = wideHeight;
+    }
+    if (wideFieldCapture && !renderer.captureWideDownload) {
         SDL_GPUTransferBufferCreateInfo download = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
                                                      .size = sizeof(PcGxWideCapture) };
         renderer.captureWideDownload = SDL_CreateGPUTransferBuffer(video->device, &download);
     }
     if (!renderer.captureColor || !renderer.captureDepth || !renderer.captureDownload ||
-        (wideFieldCapture && (!renderer.captureWideColor || !renderer.captureWideDownload)))
+        (wideFieldCapture && (!renderer.captureWideColor || !renderer.captureWideDownload || (sceneAlone && !renderer.captureWideDepth))))
         goto fail;
     SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(video->device);
     if (!commands)
         goto fail;
-    if (wideFieldCapture) {
-        PcViewport fitted = PcSettings_Viewport(renderer.width, renderer.height);
+    if (wideFieldCapture && !sceneAlone) {
+        // Of a window wider or taller than the capture goes, its middle
+        PcViewport fitted = space->scene;
+        Uint32 widest = space->frame.width ? wideWidth * space->frame.width / PC_CANVAS_WIDTH : fitted.width;
+        Uint32 tallest = space->frame.height ? wideHeight * space->frame.height / PC_CANVAS_HEIGHT : fitted.height;
+        if (fitted.width > widest) {
+            fitted.x += (fitted.width - widest) / 2;
+            fitted.width = widest;
+        }
+        if (fitted.height > tallest) {
+            fitted.y += (fitted.height - tallest) / 2;
+            fitted.height = tallest;
+        }
         SDL_GPUBlitInfo blit = {
             .source = { .texture = renderer.color,
                         .x = fitted.x,
                         .y = fitted.y,
                         .w = fitted.width,
                         .h = fitted.height },
-            .destination = { .texture = renderer.captureWideColor, .w = PC_CANVAS_WIDTH, .h = PC_CANVAS_HEIGHT },
+            .destination = { .texture = renderer.captureWideColor, .w = wideWidth, .h = wideHeight },
             .load_op = SDL_GPU_LOADOP_DONT_CARE,
             .filter = SDL_GPU_FILTER_LINEAR
         };
@@ -918,14 +996,36 @@ static void CaptureScreen(u32 control) {
         PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, batch->count, 1, batch->first, 0);
     }
     SDL_EndGPURenderPass(pass);
+    if (wideFieldCapture && sceneAlone) {
+        color.texture = renderer.captureWideColor;
+        depth.texture = renderer.captureWideDepth;
+        pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
+        PcGxVideoCounters.passes++;
+        SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+        SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
+        // In the scene's own shape: the console's is what the scale takes it back to
+        const float scale = renderer.sceneProjectionScaleX;
+        renderer.sceneProjectionScaleX = 1;
+        for (Uint32 i = 0; i < renderer.batchCount; i++) {
+            const CaptureBatch *batch = &renderer.batches[i];
+            if (!batch->scene)
+                continue;
+            SDL_GPUViewport viewport = { .w = (float)wideWidth, .h = (float)wideHeight, .min_depth = renderer.sceneMinDepth, .max_depth = renderer.sceneMaxDepth };
+            SetViewport(commands, pass, &viewport, mode, true);
+            SDL_BindGPUGraphicsPipeline(pass, renderer.pipelines[batch->pipeline]);
+            PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, batch->count, 1, batch->first, 0);
+        }
+        renderer.sceneProjectionScaleX = scale;
+        SDL_EndGPURenderPass(pass);
+    }
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
     SDL_GPUTextureRegion source = { .texture = renderer.captureColor, .w = 256, .h = 192, .d = 1 };
     SDL_GPUTextureTransferInfo destination = { .transfer_buffer = renderer.captureDownload };
     SDL_DownloadFromGPUTexture(copy, &source, &destination);
     if (wideFieldCapture) {
         source.texture = renderer.captureWideColor;
-        source.w = PC_CANVAS_WIDTH;
-        source.h = PC_CANVAS_HEIGHT;
+        source.w = wideWidth;
+        source.h = wideHeight;
         destination.transfer_buffer = renderer.captureWideDownload;
         SDL_DownloadFromGPUTexture(copy, &source, &destination);
     }
@@ -938,12 +1038,18 @@ static void CaptureScreen(u32 control) {
         if (pixels) {
             u32 bank = (control >> 16) & 3;
             u32 offset = ((control >> 18) & 3) * 0x8000;
+            if (bank == 3)
+                renderer.probeValue = 0x8000;
             for (u32 i = 0; i < 256 * 192; i++) {
                 u16 pixel =
                     0x8000 | (pixels[i * 4] >> 3) | ((pixels[i * 4 + 1] >> 3) << 5) | ((pixels[i * 4 + 2] >> 3) << 10);
                 u32 address = bank * 0x20000 + ((offset + i * 2) & 0x1ffff);
                 PcGxLcdc[address] = pixel & 255;
                 PcGxLcdc[address + 1] = pixel >> 8;
+                if (bank == 3 && (pixel & 31u) > (renderer.probeValue & 31u)) {
+                    renderer.probeAddress = address;
+                    renderer.probeValue = pixel;
+                }
             }
             PcGxCapturedBanks |= 1u << bank;
             SDL_UnmapGPUTransferBuffer(video->device, renderer.captureDownload);
@@ -952,7 +1058,9 @@ static void CaptureScreen(u32 control) {
             const u8 *widePixels = SDL_MapGPUTransferBuffer(video->device, renderer.captureWideDownload, false);
             ok = widePixels != NULL;
             if (widePixels) {
-                for (u32 i = 0; i < PC_CANVAS_WIDTH * PC_CANVAS_HEIGHT; i++)
+                PcGxWideCaptureWidth = wideWidth;
+                PcGxWideCaptureHeight = wideHeight;
+                for (u32 i = 0; i < wideWidth * wideHeight; i++)
                     PcGxWideCapture[i] =
                         (u32)widePixels[i * 4] | ((u32)widePixels[i * 4 + 1] << 8) | ((u32)widePixels[i * 4 + 2] << 16);
                 SDL_UnmapGPUTransferBuffer(video->device, renderer.captureWideDownload);
@@ -973,16 +1081,23 @@ fail:
 bool PcGxVideo_Screenshot(PcVideo *video, const char *path) {
     if (!renderer.color)
         return SDL_SetError("No rendered frame to capture");
-    SDL_GPUTransferBufferCreateInfo info = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-                                             .size = renderer.width * renderer.height * 4 };
-    SDL_GPUTransferBuffer *download = SDL_CreateGPUTransferBuffer(video->device, &info);
+    // One buffer, kept: a new one for each picture was never given back to the system while the game ran
+    const Uint32 size = renderer.width * renderer.height * 4;
+    if (renderer.shotDownload && renderer.shotSize != size) {
+        SDL_ReleaseGPUTransferBuffer(video->device, renderer.shotDownload);
+        renderer.shotDownload = NULL;
+    }
+    if (!renderer.shotDownload) {
+        SDL_GPUTransferBufferCreateInfo info = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = size };
+        renderer.shotDownload = SDL_CreateGPUTransferBuffer(video->device, &info);
+        renderer.shotSize = size;
+    }
+    SDL_GPUTransferBuffer *download = renderer.shotDownload;
     if (!download)
         return false;
     SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(video->device);
-    if (!commands) {
-        SDL_ReleaseGPUTransferBuffer(video->device, download);
+    if (!commands)
         return false;
-    }
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
     SDL_GPUTextureRegion source = { .texture = renderer.color, .w = renderer.width, .h = renderer.height, .d = 1 };
     SDL_GPUTextureTransferInfo dest = { .transfer_buffer = download };
@@ -1003,6 +1118,5 @@ bool PcGxVideo_Screenshot(PcVideo *video, const char *path) {
     }
     if (fence)
         SDL_ReleaseGPUFence(video->device, fence);
-    SDL_ReleaseGPUTransferBuffer(video->device, download);
     return ok;
 }

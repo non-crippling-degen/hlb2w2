@@ -142,5 +142,17 @@ int main(void) {
     // The centred list: the cursor in the middle row (the fifth of nine) wherever rows remain on both sides
     CHECK(PcUi_ListCentered(0, 9, 100) == 0 && PcUi_ListCentered(4, 9, 100) == 0 && PcUi_ListCentered(5, 9, 100) == 1);
     CHECK(PcUi_ListCentered(50, 9, 100) == 46 && PcUi_ListCentered(99, 9, 100) == 91 && PcUi_ListCentered(3, 9, 5) == 0);
+    {
+        // A measure in pieces: each knot at its place, even between, on past the ends, and the same both ways
+        const PcUiKnot knots[] = { { 0, 0 }, { 6, 6 }, { 162, 474 }, { 168, 482 }, { 256, 624 } };
+        CHECK(PcUi_Along(knots, 5, 6, false) == 6 && PcUi_Along(knots, 5, 162, false) == 474 && PcUi_Along(knots, 5, 256, false) == 624);
+        CHECK(PcUi_Along(knots, 5, 84, false) == 240 && PcUi_Along(knots, 5, -4, false) == -4);
+        float last = -100;
+        for (float at = -20; at <= 280; at += 0.5f) {
+            float place = PcUi_Along(knots, 5, at, false), again = PcUi_Along(knots, 5, place, true);
+            CHECK(place > last && again - at < 0.01f && at - again < 0.01f);
+            last = place;
+        }
+    }
     return 0;
 }

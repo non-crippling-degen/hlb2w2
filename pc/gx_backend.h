@@ -54,7 +54,11 @@ extern PcGxFrame PcGx;
 // number has moved. A new writer must count, or its change is not seen; POKEBW2_TEST_TEXTURE_VERSIONS=1 compares the
 // memory with what was last sent every frame and stops the game with an error if one changed uncounted.
 extern u32 PcGxTextureVersion, PcGxPaletteVersion, PcGxWideCaptureVersion;
-extern u32 PcGxWideCapture[PC_CANVAS_WIDTH * PC_CANVAS_HEIGHT];
+// The field as it stood when the game captured it, over the whole scene and not the frame alone: the canvas's own
+// pixels, and as many again beside or above them as the window shows
+enum { PC_GX_CAPTURE_WIDEST = 2 * PC_CANVAS_WIDTH, PC_GX_CAPTURE_TALLEST = PC_CANVAS_HEIGHT * 4 / 3 };
+extern u32 PcGxWideCapture[PC_GX_CAPTURE_WIDEST * PC_GX_CAPTURE_TALLEST];
+extern u32 PcGxWideCaptureWidth, PcGxWideCaptureHeight;
 bool PcGx_WideCaptureActive(void);
 // Decoded rear-plane pixels are shared by the display and capture passes.
 typedef struct {

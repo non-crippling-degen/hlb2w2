@@ -43,6 +43,8 @@ layout(set=3, binding=0) uniform CaptureState {
     vec4 tintColor;
     // Where each Pokémon stands (x, the height of its ground, z) and its shadow's radius
     vec4 shadows[8];
+    // The wide capture's width and height
+    uvec4 captureSize;
 };
 // The port's own pictures are read from memory of their own, so that drawing them never touches the game's textures.
 bool uiTexture = false;
@@ -127,9 +129,11 @@ vec4 wideCapturedBackground(vec2 uv) {
     int y = int(backgrounds[0].registers[11] << 4u) >> 4;
     vec2 ds = (uv - vec2(48, 0)) / 1.125;
     vec2 source = vec2(x + a * ds.x + b * ds.y, y + c * ds.x + d * ds.y) * (1.125 / 256.0) + vec2(48, 0);
-    ivec2 p = ivec2(floor(source));
-    if (p.x < 0 || p.y < 0 || p.x >= 384 || p.y >= 216) return vec4(0);
-    uint pixel = widePixels[p.y * 384 + p.x];
+    // The capture has the canvas in its middle and what the window showed round it
+    ivec2 size = ivec2(captureSize.xy);
+    ivec2 p = ivec2(floor(source + vec2(size - ivec2(384, 216)) * 0.5));
+    if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) return vec4(0);
+    uint pixel = widePixels[p.y * size.x + p.x];
     return vec4(vec3(pixel & 255u, (pixel >> 8u) & 255u, (pixel >> 16u) & 255u) / 255.0, vertexColor.a);
 }
 vec4 backgroundPixel(uint engine, uint layer) {
@@ -219,6 +223,7 @@ vec3 applyBrightness(vec3 color, uint engine, uint plane) {
 }
 void main() {
     uint param = attributes.x, poly = attributes.z, format = (param >> 26u) & 7u;
+    vec2 pixelStep = fwidth(texcoord);
     gl_FragDepth = gl_FragCoord.z;
     if (worldMode == 2u) {
         // The sky is lighter toward the horizon
@@ -227,13 +232,14 @@ void main() {
         if (skyColor.a > 0.0) {
             // Out of doors: the sky pales down to the horizon (skyColor.a, as a share of the scene's height), and
             // under it the ground past the map lies in haze, a little darker the nearer it is
-            vec3 pale = mix(skyColor.rgb, vec3(1), 0.45);
+            // Where the field has fog the far ground goes into its colour, so the horizon is that colour too
+            vec3 pale = fogColor.a > 0.0 ? fogColor.rgb : mix(skyColor.rgb, vec3(1), 0.45);
             if (height < skyColor.a) {
                 float t = height / skyColor.a;
-                sky = mix(skyColor.rgb, pale, t * t * t);
+                sky = fogColor.a > 0.0 ? mix(mix(skyColor.rgb, pale, 0.45), pale, t) : mix(skyColor.rgb, pale, t * t * t);
             } else {
                 float t = clamp((height - skyColor.a) / max(1.0 - skyColor.a, 0.001), 0.0, 1.0);
-                sky = mix(pale * 0.90, pale * 0.66, sqrt(t));
+                sky = fogColor.a > 0.0 ? pale : mix(pale * 0.90, pale * 0.66, sqrt(t));
             }
         }
         outColor = vec4(applyBrightness(mix(sky, tintColor.rgb, tintColor.a), 0u, 0u), 1);
@@ -303,8 +309,12 @@ void main() {
     if ((poly & (gl_FrontFacing ? 128u : 64u)) == 0u) discard;
     uiTexture = (poly & 256u) != 0u;
     int width = 8 << ((param >> 20u) & 7u), height = 8 << ((param >> 23u) & 7u);
-    int x = coordinate(texcoord.x, width, (param & 65536u) != 0u, (param & 262144u) != 0u);
-    int y = coordinate(texcoord.y, height, (param & 131072u) != 0u, (param & 524288u) != 0u);
+    // A letter's row or column whose edge falls on the middle of a pixel is taken from the same side every time: left
+    // to the interpolation it depended on where in the atlas the letter had been put
+    // (by a fiftieth of a pixel, so that a plain panel, one texel drawn wide, keeps its last column)
+    vec2 at = uiTexture ? texcoord + 0.02 * pixelStep : texcoord;
+    int x = coordinate(at.x, width, (param & 65536u) != 0u, (param & 262144u) != 0u);
+    int y = coordinate(at.y, height, (param & 131072u) != 0u, (param & 524288u) != 0u);
     uint offset = uint(y * width + x), base = (param & 65535u) * 8u;
     uint palbase = attributes.y * (format == 2u ? 8u : 16u), index = 0u;
     vec4 tex = vec4(1);

@@ -313,5 +313,47 @@ int main(void) {
     }
     puts("Battle placement, levels, trainers, fallback, whole-object visibility, chunk objects, every rule, later "
          "Pokémon, the camera's whole way and the judge passed");
+    // Tall grass stands up inside its bed, whichever way the battle is turned: no corner past the bed's edge, and no
+    // part of the sheet's picture taken from past it, where it would begin again
+    for (int turn = 0; turn < 16; turn++) {
+        const float bed[4] = { (middle - 2) * PC_BW_TILE, (middle - 6) * PC_BW_TILE, (middle + 3) * PC_BW_TILE, (middle - 1) * PC_BW_TILE };
+        PcBwSnapshot *grassy = Field();
+        for (int row = middle - 6; row < middle - 1; row++)
+            for (int column = middle - 2; column < middle + 3; column++)
+                grassy->grid.tiles[row * SIZE + column] |= PC_BW_TILE_ENCOUNTER;
+        // A sheet 5 over the ground whose picture is as many pixels wide as the bed is units
+        const u32 leaves = (3u << 26) | (1u << 29);
+        const float size = 5 * PC_BW_TILE;
+        PcGxVertex sheet[6] = { { .clip = { bed[0], 5, bed[1], 1 }, .uv = { 0, 0 } },       { .clip = { bed[2], 5, bed[1], 1 }, .uv = { size, 0 } },
+                                { .clip = { bed[2], 5, bed[3], 1 }, .uv = { size, size } }, { .clip = { bed[0], 5, bed[1], 1 }, .uv = { 0, 0 } },
+                                { .clip = { bed[2], 5, bed[3], 1 }, .uv = { size, size } }, { .clip = { bed[0], 5, bed[3], 1 }, .uv = { 0, size } } };
+        for (int i = 0; i < 6; i++)
+            sheet[i].texture = leaves;
+        PcBwObject *object = PcBwSnapshot_AddObject(grassy, PC_BW_TERRAIN, 1);
+        SDL_memcpy(object->min, (float[3]){ bed[0], 5, bed[1] }, sizeof(object->min));
+        SDL_memcpy(object->max, (float[3]){ bed[2], 5, bed[3] }, sizeof(object->max));
+        PcBwSnapshot_AddVertices(grassy, sheet, 6);
+        object->vertexCount = 6;
+        const u32 before = grassy->vertexCount, objects = grassy->objectCount;
+        PcBwPlacement turned = { .x = grassy->encounter.player[0], .z = grassy->encounter.player[2], .angle = turn * pi / 8 };
+        PcBwLayout far = layout;
+        far.eyeCount = 0;
+        PcBwGrass_Stand(grassy, &far, &turned);
+        CHECK(grassy->objectCount == objects + 1 && grassy->vertexCount > before + 25 * 6);
+        const PcBwObject *added = &grassy->objects[objects];
+        CHECK(added->firstVertex == before && added->vertexCount == grassy->vertexCount - before && (added->flags & PC_BW_OBJECT_ADDED));
+        for (u32 i = before; i < grassy->vertexCount; i++) {
+            const PcGxVertex *v = &grassy->vertices[i];
+            CHECK(v->clip[0] >= bed[0] - 0.01f && v->clip[0] <= bed[2] + 0.01f && v->clip[2] >= bed[1] - 0.01f && v->clip[2] <= bed[3] + 0.01f);
+            CHECK(v->clip[1] >= 0 && v->clip[1] < PC_BW_TILE);
+            CHECK(v->uv[0] >= -0.01f && v->uv[0] <= size + 0.01f && v->uv[1] >= -0.01f && v->uv[1] <= size + 0.01f);
+        }
+        // In a room or on water nothing is stood up
+        const u32 standing = grassy->vertexCount;
+        grassy->encounter.environment = PC_BW_INDOOR;
+        PcBwGrass_Stand(grassy, &far, &turned);
+        CHECK(grassy->vertexCount == standing);
+        PcBwSnapshot_Free(grassy);
+    }
     return EXIT_SUCCESS;
 }

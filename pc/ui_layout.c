@@ -142,3 +142,12 @@ unsigned PcUi_ListCentered(unsigned cursor, unsigned shown, unsigned count) {
     const unsigned first = cursor > shown / 2 ? cursor - shown / 2 : 0;
     return first + shown > count ? count - shown : first;
 }
+
+float PcUi_Along(const PcUiKnot *knots, unsigned count, float at, bool back) {
+    unsigned i = 1;
+    while (i + 1 < count && at > (back ? knots[i].place : knots[i].value))
+        i++;
+    const PcUiKnot *a = &knots[i - 1], *b = &knots[i];
+    return back ? a->value + (at - a->place) * (b->value - a->value) / (b->place - a->place)
+                : a->place + (at - a->value) * (b->place - a->place) / (b->value - a->value);
+}

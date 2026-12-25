@@ -207,7 +207,8 @@ void PcBoot_Update(void) {
     // any window from 4:3 to 21:9
     PcGx.projection_scale_x = (4.0f / 3) / PcUiSpace_SceneAspect(PcUiSpace_Get()) * PcGx.projection_scale_y;
     bool mouseDown = !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
-                     ((SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0 || PcBootTest_Touch(NULL, NULL));
+                     ((SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0 || PcBootTest_Touch(NULL, NULL) ||
+                      PcBootTest_Press(NULL, NULL));
     touchPressed = mouseDown && !mouseHeld;
     mouseHeld = mouseDown;
     tapped = false;
@@ -461,7 +462,8 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
     float mouseX, mouseY, pixelX, pixelY, canvasX, canvasY;
     SDL_GetMouseState(&mouseX, &mouseY);
     // The same way to the game's picture as every other pointer takes (video.c, ui_space.c)
-    if (!PcVideo_PointerPixels(SDL_GetMouseFocus(), mouseX, mouseY, &pixelX, &pixelY) ||
+    if ((!PcBootTest_Press(&pixelX, &pixelY) &&
+         !PcVideo_PointerPixels(SDL_GetMouseFocus(), mouseX, mouseY, &pixelX, &pixelY)) ||
         !PcUiSpace_ToCanvas(PcUiSpace_Get(), pixelX, pixelY, &canvasX, &canvasY))
         return FALSE;
     if (GCTX_ProcMgrCurrentFunctions() == &NAME_ENTRY_PROC_FUNCTIONS)
@@ -477,12 +479,7 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
     if (PcBoxUi_SearchActive())
         return FALSE; // the port's panel: its clicks are taps it makes itself
     if (PcBoxUi_IsActive()) {
-        PcViewport box = PcBoxUi_Scene;
-        if (canvasX < box.x || canvasX >= box.x + box.width || canvasY < box.y || canvasY >= box.y + box.height)
-            return FALSE;
-        *x = (u32)((canvasX - box.x) * 256 / box.width);
-        *y = (u32)((canvasY - box.y) * 192 / box.height);
-        return TRUE;
+        return PcBoxUi_Touch(canvasX * PC_UI_WIDTH / PC_CANVAS_WIDTH, canvasY * PC_UI_HEIGHT / PC_CANVAS_HEIGHT, x, y);
     }
     if (canvasX < PC_PICTURE_X || canvasX >= PC_PICTURE_X + PC_PICTURE_WIDTH)
         return FALSE;

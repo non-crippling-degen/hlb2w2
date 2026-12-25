@@ -79,6 +79,12 @@ PcUiAudit PcUiControls_Audit(const PcUiControls *controls, PcUiRect visible);
 
 // Rectangles from rectangles (pc/UI_DESIGN.md, sections 3 and 18): one drawn inside another by a margin, one of a
 // size in the middle of another, and a cell of a grid of equal cells with one gap between them
+// A measure that changes from piece to piece: between two knots a value goes evenly from one's place to the other's,
+// and past the ends as in the end's piece. back asks the other way, for the value that stands at a place.
+typedef struct {
+    float value, place;
+} PcUiKnot;
+float PcUi_Along(const PcUiKnot *knots, unsigned count, float at, bool back);
 PcUiRect PcUi_InsetRect(PcUiRect rect, float inset);
 PcUiRect PcUi_CenterRect(PcUiRect parent, float width, float height);
 PcUiRect PcUi_GridRect(PcUiRect first, float gap, unsigned column, unsigned row);
