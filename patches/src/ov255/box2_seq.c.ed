@@ -1,0 +1,7 @@
+514a
+#ifdef POKEBW2_PC
+        syswk->app->yesNoMenu = NULL;
+#endif
+.
+w
+q

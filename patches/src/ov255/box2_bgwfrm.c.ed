@@ -1,0 +1,46 @@
+252a
+#ifdef POKEBW2_PC
+    sNativeButtons &= ~BOX2_NATIVE_BUTTON_BOX_LIST;
+#endif
+.
+248a
+#ifdef POKEBW2_PC
+    sNativeButtons = BOX2_NATIVE_BUTTON_BOX_LIST;
+#endif
+.
+244a
+#ifdef POKEBW2_PC
+    sNativeButtons &= ~BOX2_NATIVE_BUTTON_PARTY;
+#endif
+.
+240a
+#ifdef POKEBW2_PC
+    sNativeButtons = BOX2_NATIVE_BUTTON_PARTY;
+#endif
+.
+238a
+#ifdef POKEBW2_PC
+void Box2Frame_GetNative(BGWinFrame *frames, Box2NativeState *out) {
+    s8 y;
+
+    BGWinFrame_GetPos(frames, 0, &out->menuX, &y);
+    BGWinFrame_GetPos(frames, 8, &out->partyX, &out->partyY);
+    out->buttons = sNativeButtons;
+}
+#endif
+
+.
+24a
+#ifdef POKEBW2_PC
+    sNativeButtons = 0;
+#endif
+.
+20a
+#ifdef POKEBW2_PC
+// Which of the bottom row's wide buttons is up, for the port's own: one takes the place of the other
+static u8 sNativeButtons;
+#endif
+
+.
+w
+q

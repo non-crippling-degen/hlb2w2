@@ -30,8 +30,11 @@ src/ov168/btlv_effvm.c
 src/ov168/btlv_input.c
 src/ov215/mailview.c
 src/ov255/box2.c
+src/ov255/box2_bgwfrm.c
+src/ov255/box2_bmp.c
 src/ov255/box2_main.c
 src/ov255/box2_obj.c
+src/ov255/box2_seq.c
 src/ov259/local_tvt_callselect.c
 src/ov259/local_tvt_message.c
 src/ov259/local_tvt_person_mother.c

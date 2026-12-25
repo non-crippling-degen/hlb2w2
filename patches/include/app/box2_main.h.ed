@@ -15,7 +15,34 @@ typedef struct {
     u8 trayMax;
     u8 pickState;
     u8 moveMode;
+    // What the box has up on the lower screen, in its tiles. The menu's buttons are frames of three rows from row 2
+    // down, the last menuCount of six, at column menuX (32 when away); the party's frame is eleven by fifteen
+    s8 menuX;
+    u8 menuCount;
+    u8 menuArrow[6];
+    u16 menuMsg[6];
+    s8 partyX;
+    s8 partyY;
+    // BOX2_NATIVE_BUTTON_* of the wide buttons of the bottom row
+    u8 buttons;
+    // The message that is up, NULL when none is, and its window
+    const u16 *message;
+    u8 messageX;
+    u8 messageY;
+    u8 messageWidth;
+    u8 messageHeight;
+    // The messages the menu's are read from, and the answers of a question, NULL when none is asked
+    MsgData *msgData;
+    AppTaskMenu *yesNo;
 } Box2NativeState;
+enum {
+    BOX2_NATIVE_BUTTON_PARTY = 1,
+    BOX2_NATIVE_BUTTON_BOX_LIST = 2,
+};
+// The parts of it that the box's frames and its windows know
+void Box2Frame_GetNative(BGWinFrame *frames, Box2NativeState *out);
+void Box2Bmp_GetNative(Box2AppWork *app, Box2NativeState *out);
+void Box2Bmp_ResetNative(void);
 BOOL Box2Main_GetNativeState(Box2NativeState *out);
 #endif
 .

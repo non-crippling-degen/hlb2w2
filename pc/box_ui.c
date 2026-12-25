@@ -9,6 +9,8 @@
 #include "gfl/proc.h"
 #include "gfl/str.h"
 #include "save/box.h"
+#include "system/app_taskmenu.h"
+#include "text/system/btl_pokeparam_box_main_save_init.h"
 #include "gx_backend.h"
 #include "menu_skin.h"
 #include "ui_assets.h"
@@ -100,6 +102,76 @@ static void TrayFrame(void) {
     BoxFill(RIGHT + 6, NAME_TOP, RIGHT + 7, TRAY_BOTTOM, -0.41f, PC_UI_PANEL_LINE, 1);
 }
 
+// A panel of the port's over one of the game's on the lower screen, given in its pixels and kept inside it
+static void BoxPanel(float left, float top, float right, float bottom, u32 fill, u32 border, float depth) {
+    right = SDL_min(right, 256);
+    bottom = SDL_min(bottom, 192);
+    if (right - left < 8 || bottom - top < 8)
+        return;
+    PcUi_CutPanel(BoxX(left), BoxY(top), BoxX(right) - BoxX(left), BoxY(bottom) - BoxY(top), 6, fill, 1, border, 2,
+                  depth);
+}
+static void BoxText(Font *font, MsgData *messages, u32 id, float left, float top, float right, float bottom) {
+    u16 text[48];
+    if (right > 256 || bottom > 192)
+        return; // still sliding in
+    GFL_MsgDataLoadRawStr(messages, id, text, SDL_arraysize(text));
+    float y = (BoxY(top) + BoxY(bottom)) / 2 - 14;
+    PcUi_RoleCenteredText(font, text, BoxX(left), y, BoxX(right), y + 32, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
+}
+
+// What the game has up over the tray, drawn where it draws them so that its touches still land: the party's frame
+// with a place for each of the six, the menu's buttons, the wide button of the bottom row, the message and the
+// answers to a question. The game's own pictures of these lie underneath.
+static void BoxWindows(Font *font, const Box2NativeState *state) {
+    // Where the party's Pokémon sit in their frame, which is eleven tiles by fifteen
+    static const u8 places[6][2] = { { 24, 20 }, { 64, 28 }, { 24, 52 }, { 64, 60 }, { 24, 84 }, { 64, 92 } };
+    float x = state->partyX * 8.0f, y = state->partyY * 8.0f;
+    // The game keeps the frame between columns 2 and 21: at column 0 it has not been put anywhere yet
+    if (state->partyX >= 2 && y < 192 && x < 256) {
+        BoxPanel(x, y, x + 88, y + 120, PC_UI_PANEL, PC_UI_ACCENT, -0.46f);
+        for (unsigned i = 0; i < 6; i++) {
+            float left = x + places[i][0] - 16, top = y + places[i][1] - 13;
+            if (top + 26 <= 192 && left + 32 <= 256)
+                BoxFill(left, top, left + 32, top + 26, -0.47f, PC_UI_PANEL_RAISED, 1);
+        }
+    }
+    for (unsigned i = 0; i < state->menuCount && state->menuX < 32; i++) {
+        float top = (2 + 3 * (6 - state->menuCount + i)) * 8.0f;
+        x = state->menuX * 8.0f;
+        BoxPanel(x, top + 1, x + 88, top + 23, PC_UI_PANEL_RAISED, state->menuArrow[i] ? PC_UI_PANEL_LINE : PC_UI_ACCENT,
+                 -0.46f);
+        BoxText(font, state->msgData, state->menuMsg[i], x, top, x + 88, top + 24);
+    }
+    if (state->buttons && !state->message) {
+        u32 id = state->buttons & BOX2_NATIVE_BUTTON_BOX_LIST ? BtlPokeparamBoxMainSaveInit_Text_BoxList
+               : state->mode == BOX2_MODE_BATTLE_BOX          ? BtlPokeparamBoxMainSaveInit_Text_BattleBox
+                                                              : BtlPokeparamBoxMainSaveInit_Text_Party;
+        BoxPanel(0, 169, 96, 191, PC_UI_PANEL_RAISED, PC_UI_ACCENT, -0.46f);
+        BoxText(font, state->msgData, id, 0, 168, 96, 192);
+    }
+    if (state->message) {
+        float left = (state->messageX - 1) * 8.0f, top = (state->messageY - 1) * 8.0f;
+        float right = left + (state->messageWidth + 2) * 8.0f, bottom = top + (state->messageHeight + 2) * 8.0f;
+        BoxPanel(left, top, right, bottom, PC_UI_PANEL, PC_UI_PANEL_LINE, -0.48f);
+        PcUi_RoleParagraph(font, state->message, BoxX(left) + 18, BoxY(top) + 10, BoxX(SDL_min(right, 256)) - 18,
+                           BoxY(SDL_min(bottom, 192)), PC_UI_WHITE, PC_UI_TEXT_BODY);
+    }
+    AppTaskMenuNativeState answers;
+    if (state->yesNo && AppTaskMenu_GetNativeState(state->yesNo, &answers)) {
+        // The answers stand in rows of three tiles above the bottom right corner at (32, 18)
+        for (u32 i = 0; i < answers.count; i++) {
+            float top = (18 - 3 * (answers.count - i)) * 8.0f;
+            bool chosen = i == answers.cursor;
+            BoxPanel(192, top + 1, 256, top + 23, chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
+                     chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, -0.48f);
+            float line = (BoxY(top) + BoxY(top + 24)) / 2 - 14;
+            PcUi_RoleCenteredText(font, answers.labels[i], BoxX(192), line, BoxX(256), line + 32, PC_UI_WHITE,
+                                  PC_UI_TEXT_BUTTON);
+        }
+    }
+}
+
 // Which box, of how many, what it is called and how full it is, with arrows to the boxes beside it
 static void BoxBar(Font *font, const Box2NativeState *state) {
     static const char *const modes[] = { "DEPOSIT", "WITHDRAW", "MOVE POKéMON", "MOVE ITEMS", "BATTLE BOX", "DREAM WORLD" };
@@ -164,8 +236,10 @@ bool PcBoxUi_Draw(void) {
     PcUi_BeginControls(&owner, OWNER_BOX);
     TrayFrame();
     Box2NativeState state;
-    if (Box2Main_GetNativeState(&state))
+    if (Box2Main_GetNativeState(&state)) {
+        BoxWindows(font, &state);
         BoxBar(font, &state);
+    }
     // The game reads these keys itself, so the hints name the ones the player bound
     float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_B, "Back", 1252, 701) - PC_UI_KEY_GROUP_GAP;
     right = PcUiFrame_ButtonHint(font, PAD_BUTTON_A, "Select", right, 701) - PC_UI_KEY_GROUP_GAP;

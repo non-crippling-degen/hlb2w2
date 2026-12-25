@@ -20,6 +20,7 @@ static BOOL sNativeInfoShown;
 void Box2Main_SetNativeSys(Box2SysWork *syswk) {
     sNativeSys = syswk;
     sNativeInfoShown = FALSE;
+    Box2Bmp_ResetNative();
 }
 
 BOOL Box2Main_GetNativeInfo(Font **font, Box2NativeInfo *out) {
@@ -44,6 +45,10 @@ BOOL Box2Main_GetNativeState(Box2NativeState *out) {
     out->trayMax = syswk->trayMax;
     out->pickState = syswk->pickState;
     out->moveMode = syswk->moveMode;
+    out->msgData = syswk->app->msgData;
+    out->yesNo = syswk->app->yesNoMenu;
+    Box2Frame_GetNative(syswk->app->bgWinFrame, out);
+    Box2Bmp_GetNative(syswk->app, out);
     return TRUE;
 }
 #endif

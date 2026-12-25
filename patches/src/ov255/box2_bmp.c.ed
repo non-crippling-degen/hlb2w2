@@ -1,0 +1,78 @@
+580a
+#ifdef POKEBW2_PC
+    {
+        const u16 *text = GFL_StrBufGetStringPtr(syswk->app->expandBuf);
+        u32 i;
+
+        for (i = 0; i < 255 && text[i] != 0xffff; i++) {
+            sNativeMsg[i] = text[i];
+        }
+        sNativeMsg[i] = 0xffff;
+        sNativeMsgIndex = index;
+        sNativeMsgShown = TRUE;
+    }
+#endif
+.
+572a
+#ifdef POKEBW2_PC
+    if (index == sNativeMsgIndex) {
+        sNativeMsgShown = FALSE;
+    }
+#endif
+.
+568a
+#ifdef POKEBW2_PC
+    if (index == sNativeMsgIndex) {
+        sNativeMsgShown = FALSE;
+    }
+#endif
+.
+542a
+#ifdef POKEBW2_PC
+    sNativeMenuCount = count;
+    for (; i < count; i++) {
+        sNativeMenuMsg[i] = items[i].msgId;
+        sNativeMenuArrow[i] = items[i].type != 0;
+    }
+    i = 0;
+#endif
+.
+538a
+#ifdef POKEBW2_PC
+// The menu that was opened last and the message that is up, for the port's own drawing of them
+static u8 sNativeMenuCount;
+static u8 sNativeMenuArrow[6];
+static u16 sNativeMenuMsg[6];
+static u16 sNativeMsg[256];
+static u8 sNativeMsgIndex;
+static BOOL sNativeMsgShown;
+
+void Box2Bmp_GetNative(Box2AppWork *app, Box2NativeState *out) {
+    u32 i;
+
+    out->menuCount = sNativeMenuCount;
+    for (i = 0; i < 6; i++) {
+        out->menuArrow[i] = sNativeMenuArrow[i];
+        out->menuMsg[i] = sNativeMenuMsg[i];
+    }
+    out->message = NULL;
+    if (sNativeMsgShown) {
+        BmpWin *window = app->windows[sNativeMsgIndex].window;
+
+        out->message = sNativeMsg;
+        out->messageX = BmpWin_GetPosX(window);
+        out->messageY = BmpWin_GetPosY(window);
+        out->messageWidth = BmpWin_GetSizeX(window);
+        out->messageHeight = BmpWin_GetSizeY(window);
+    }
+}
+
+void Box2Bmp_ResetNative(void) {
+    sNativeMenuCount = 0;
+    sNativeMsgShown = FALSE;
+}
+#endif
+
+.
+w
+q

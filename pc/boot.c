@@ -682,10 +682,12 @@ static void DrawScene(void) {
             PcGx_DrawBannerObjects(0, scene);
         else
             PcGx_DrawObjects(0, scene);
-        // The box's sprites (its Pokémon, the hand, the arrows) go over the port's panels and under its text
+        // The box's sprites (its Pokémon, the hand, the arrows) go over the port's panels and their text, as they
+        // did over the game's, and under a question of the port's. They keep their order among themselves, which
+        // is what puts a picked Pokémon over its outline: their depths, from 0.495 back, are pressed into a thin band
         for (u32 i = first; PcBoxUi_IsActive() && i < PcGx.vertex_count; i++) {
             PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
-            PcGx.vertices[i].clip[2] = -0.50f;
+            PcGx.vertices[i].clip[2] = -0.629f + (PcGx.vertices[i].clip[2] - 0.495f) * 0.05f;
         }
     }
     if (GCTX_ProcMgrCurrentFunctions() == &CONFIG_PANEL_PROC_FUNCTIONS ||
