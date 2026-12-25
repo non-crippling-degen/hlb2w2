@@ -64,8 +64,7 @@ static PcUiRect Row(u32 row) {
 static void TextRow(Font *font, const u16 *text, u32 row, bool selected, u32 color, PcUiAction action) {
     PcUiRect rect = Row(row);
     PcUi_SkinControl(PC_MENU_BUTTON, rect, selected, action);
-    PcUi_RoleCenteredText(font, text, rect.x + 16, rect.y + 11, rect.x + rect.width - 16, rect.y + rect.height, color,
-                          PC_UI_TEXT_VALUE);
+    PcUi_BoxText(font, text, rect, 16, color, PC_UI_TEXT_VALUE);
 }
 
 bool PcXtransceiverUi_Draw(void) {
@@ -113,13 +112,12 @@ bool PcXtransceiverUi_Draw(void) {
                 (PcUiAction){ PC_UI_ACTION_ROW, (int)list.count });
     else {
         PcMenuSkin_Add(PC_BATTLE_ACTION, ROWS_X, Row(row).y, ROW_WIDTH, ROW_HEIGHT, 0);
-        PcUi_RoleCenteredText(list.font, list.prompt, ROWS_X, Row(row).y + 11, ROWS_X + ROW_WIDTH,
-                              Row(row).y + ROW_HEIGHT, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        PcUi_BoxText(list.font, list.prompt, (PcUiRect){ ROWS_X, Row(row).y, ROW_WIDTH, ROW_HEIGHT }, 16, PC_UI_WHITE,
+                     PC_UI_TEXT_VALUE);
     }
     row++;
     PcUiRect back = Row(row);
     PcUi_SkinControl(PC_MENU_BUTTON, back, false, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
-    PcUi_RoleCenteredLabel(list.font, "Back", back.x + 16, back.y + 11, back.x + back.width - 16, back.y + back.height,
-                           PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    PcUi_BoxLabel(list.font, "Back", back, 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
     return true;
 }

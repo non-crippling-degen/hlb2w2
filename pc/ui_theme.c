@@ -3,8 +3,8 @@
 // Roles are shared across screens; fitting to a component's bounds never increases these nominal sizes.
 // Calibrated to the game's own font as read at run time, whose capitals are 10 of its pixels high (the layout view
 // logs it): a role's visible height is 10 times its scale, set against pc/UI_DESIGN.md section 4. Screen title 24,
-// section 20, button and body 18, name 22, stat numbers 17, labels 16, captions and key hints 14. Lines: body 26,
-// labels and captions 20.
+// section 20, button and body 18, name 22, stat numbers 17, labels 16, captions and key hints 14, dialogue 23, a keyboard's character 34.
+// Lines: body 26, dialogue 32, labels and captions 20.
 static const PcUiTextStyle textStyles[PC_UI_TEXT_ROLE_COUNT] = {
     [PC_UI_TEXT_SCREEN_TITLE] = { PC_UI_FONT_HEADING, 2.4f, 17, PC_UI_WHITE },
     [PC_UI_TEXT_SECTION] = { PC_UI_FONT_BOLD, 2.0f, 17, PC_UI_INK },
@@ -21,6 +21,8 @@ static const PcUiTextStyle textStyles[PC_UI_TEXT_ROLE_COUNT] = {
     [PC_UI_TEXT_KEY_HINT] = { PC_UI_FONT_BOLD, 1.4f, 17, PC_UI_WHITE },
     [PC_UI_TEXT_STAT_LABEL] = { PC_UI_FONT_BOLD, 1.5f, 17, PC_UI_INK_MUTED },
     [PC_UI_TEXT_STAT_VALUE] = { PC_UI_FONT_BOLD, 1.7f, 17, PC_UI_INK },
+    [PC_UI_TEXT_DIALOGUE] = { PC_UI_FONT_BOLD, 2.3f, 13.9f, PC_UI_WHITE },
+    [PC_UI_TEXT_KEY] = { PC_UI_FONT_BOLD, 3.4f, 17, PC_UI_WHITE },
 };
 
 const PcUiRect PcUi_HeaderTitleBounds = { 118, 24, 251, 49 };

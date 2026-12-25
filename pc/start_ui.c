@@ -152,8 +152,7 @@ bool PcTitleUi_Draw(void) {
     const PcUiRect strip = { 400, 592, 480, 52 };
     PcUi_CutPanel(strip.x, strip.y, strip.width, strip.height, PC_UI_CUT, PC_UI_PANEL, 0.72f, PC_UI_ACCENT, 2, -0.41f);
     float glow = ReducedMotion() ? 1 : Pulse(1600);
-    PcUi_RoleCenteredLabel(titleFont, "PRESS ANY BUTTON", strip.x + 16, strip.y + 10, strip.x + strip.width - 16,
-                           strip.y + strip.height, Blend(PC_UI_ACCENT, 0xffffff, glow), PC_UI_TEXT_CARD_TITLE);
+    PcUi_BoxLabel(titleFont, "PRESS ANY BUTTON", strip, 16, Blend(PC_UI_ACCENT, PC_UI_PURE_WHITE, glow), PC_UI_TEXT_CARD_TITLE);
     return true;
 }
 
@@ -294,7 +293,7 @@ static void Row(Font *font, const char *label, const char *detail, float y, bool
     PcUiRect rect = { 190, y, 900, 46 };
     bool contrast = PcSettings_Get()->highContrast != 0;
     PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
-                  1, selected ? (contrast ? 0xffffff : PC_UI_ACCENT_PALE) : PC_UI_PANEL_LINE, 2, -0.42f);
+                  1, selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE) : PC_UI_PANEL_LINE, 2, -0.42f);
     PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), action);
     if (marked)
         PcUi_Fill(rect.x + 14, rect.y + 12, 6, rect.height - 24, -0.44f, PC_UI_ACCENT, 1);
@@ -338,22 +337,19 @@ static void DrawSaves(Font *font) {
     }
     if (saves.asking) {
         static const char *const answers[] = { "KEEP AS IT IS", "PUT IT BACK" };
-        PcUi_CutPanel(290, 236, 700, 250, PC_UI_CUT + 4, PC_UI_PANEL_RAISED, 1, PC_UI_WARNING, 4, -0.42f);
-        PcUi_RoleCenteredLabel(font, "Put this copy back as the save?", 310, 262, 970, 304, PC_UI_WARNING,
-                               PC_UI_TEXT_CARD_TITLE);
-        PcUi_RoleCenteredLabel(font, "The save in use now is kept as the newest copy,", 310, 316, 970, 346,
-                               PC_UI_WHITE, PC_UI_TEXT_LABEL);
-        PcUi_RoleCenteredLabel(font, "and the game starts again at this menu.", 310, 344, 970, 374, PC_UI_WHITE,
-                               PC_UI_TEXT_LABEL);
+        const PcUiModal modal = PcUi_ModalLayout(700, 2, 2);
+        PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, PC_UI_PANEL_RAISED, 1,
+                      PC_UI_WARNING, 2, -0.42f);
+        PcUi_BoxLabel(font, "Put this copy back as the save?", modal.title, 0, PC_UI_WARNING, PC_UI_TEXT_CARD_TITLE);
+        PcUi_BoxLabel(font, "The save in use now is kept as the newest copy,", modal.lines[0], 0, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        PcUi_BoxLabel(font, "and the game starts again at this menu.", modal.lines[1], 0, PC_UI_WHITE, PC_UI_TEXT_LABEL);
         for (unsigned i = 0; i < 2; i++) {
-            PcUiRect rect = { 330 + i * 320.0f, 404, 300, 50 };
+            PcUiRect rect = modal.buttons[i];
             bool chosen = saves.answer == i;
-            PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT,
-                          chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED, 1,
+            PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_BUTTON, 1,
                           chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, -0.44f);
-            PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
-            PcUi_RoleCenteredLabel(font, answers[i], rect.x + 8, rect.y + 11, rect.x + rect.width - 8,
-                                   rect.y + rect.height, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+            PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
+            PcUi_BoxLabel(font, answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
         }
     }
 }
@@ -458,7 +454,7 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
 // The mark beside the selected control: a pointer cut in steps, as the panels' corners are
 static void Marker(float x, float y) {
     for (unsigned i = 0; i < 4; i++)
-        PcUi_Fill(x + i * 4, y + i * 4, 4, 32 - i * 8, -0.44f, 0xffffff, 1);
+        PcUi_Fill(x + i * 4, y + i * 4, 4, 32 - i * 8, -0.44f, PC_UI_PURE_WHITE, 1);
 }
 
 // One of the column's commands. Selection is the accent, a brighter border, a marker and a step to the left, so it
@@ -468,9 +464,9 @@ static void Command(Font *font, const u16 *text, const char *label, float y, boo
     bool contrast = PcSettings_Get()->highContrast != 0;
     PcUiRect rect = { selected ? 688 : 708, y, selected ? 508 : 488, commandHeight };
     PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
-                  selected ? 1 : 0.92f, selected ? (contrast ? 0xffffff : PC_UI_ACCENT_PALE) : PC_UI_PANEL_LINE,
+                  selected ? 1 : 0.92f, selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE) : PC_UI_PANEL_LINE,
                   selected && contrast ? 4 : 2, -0.40f);
-    PcUi_Fill(rect.x + 14, rect.y + 12, 6, rect.height - 24, -0.43f, selected ? 0xffffff : PC_UI_PANEL_LINE, 1);
+    PcUi_Fill(rect.x + 14, rect.y + 12, 6, rect.height - 24, -0.43f, selected ? PC_UI_PURE_WHITE : PC_UI_PANEL_LINE, 1);
     PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), action);
     float left = rect.x + 38, top = rect.y + (rect.height - 32) / 2;
     if (selected)
@@ -489,8 +485,8 @@ static void Card(const StartMenuNativeState *menu, bool selected) {
     Font *font = menu->font;
     bool contrast = PcSettings_Get()->highContrast != 0;
     const PcUiRect card = { 76, 168, 560, 400 };
-    PcUi_CutPanel(card.x, card.y, card.width, card.height, PC_UI_CUT + 4, selected ? 0x0d2531 : PC_UI_PANEL, 0.96f,
-                  selected ? (contrast ? 0xffffff : PC_UI_ACCENT) : PC_UI_PANEL_LINE, selected ? 4 : 2, -0.40f);
+    PcUi_CutPanel(card.x, card.y, card.width, card.height, PC_UI_CUT + 4, selected ? PC_UI_ACCENT_DARK : PC_UI_PANEL, 0.96f,
+                  selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT) : PC_UI_PANEL_LINE, selected ? 4 : 2, -0.40f);
     // The heading band, in the accent while the card is the cursor's
     PcUi_CutPanel(card.x + 4, card.y + 4, card.width - 8, 50, PC_UI_CUT, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
                   1, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED, 0, -0.42f);
@@ -536,7 +532,7 @@ static void Card(const StartMenuNativeState *menu, bool selected) {
     PcUi_Fill(card.x + 24, card.y + 314, card.width - 48, 2, -0.42f, selected ? PC_UI_ACCENT : PC_UI_PANEL_LINE, 1);
     for (u32 i = 0; i < 6; i++) {
         float x = card.x + 30 + i * 85.0f, top = card.y + 326;
-        PcUi_CutPanel(x, top, 76, 60, 8, PC_UI_PANEL_RAISED, 0.9f, i < count ? PC_UI_PANEL_LINE : 0x22252c, 2, -0.42f);
+        PcUi_CutPanel(x, top, 76, 60, 8, PC_UI_PANEL_RAISED, 0.9f, i < count ? PC_UI_PANEL_LINE : PC_UI_SURFACE, 2, -0.42f);
         if (i < count)
             PcUi_PokemonIcon(PokeParty_GetPkm(party, i), i, x + 6, top - 4, 64);
     }
@@ -580,7 +576,7 @@ bool PcStartUi_Draw(void) {
         Card(&menu, card && hostFocus < 0 && menu.cursor == 0 && !covered);
     // The column fits whatever the game offers: its entries close up when there are many
     u32 entries = menu.count - (card ? 1 : 0) + HOST_ITEMS;
-    float stride = SDL_min(66.0f, (PC_UI_FOOTER_TOP + 30 - 168 - 10) / entries);
+    float stride = SDL_min(66.0f, (PC_UI_BODY_BOTTOM + 30 - 168 - 10) / entries);
     commandHeight = stride - 8;
     float y = 168;
     for (u32 i = card ? 1 : 0; i < menu.count && !alone; i++, y += stride) {
@@ -619,23 +615,23 @@ bool PcStartUi_Draw(void) {
         for (u32 i = 0; i < 2; i++) {
             PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ 848, 582 + i * 46, 400, 42 }, menu.answer == i ? 1 : 4,
                              (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
-            PcUi_RoleCenteredLabel(font, answers[i], 870, 588 + i * 46, 1226, 622 + i * 46,
-                                   menu.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+            PcUi_BoxLabel(font, answers[i], (PcUiRect){ 848, 582 + i * 46, 400, 42 }, 22,
+                          menu.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
     if (confirmExit) {
         static const char *const answers[] = { "EXIT", "STAY" };
-        PcUi_CutPanel(340, 240, 600, 220, PC_UI_CUT + 4, PC_UI_PANEL, 1, PC_UI_ACCENT, 4, -0.40f);
-        PcUi_RoleCenteredLabel(font, "Exit the game?", 360, 272, 920, 316, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+        const PcUiModal modal = PcUi_ModalLayout(PC_UI_MODAL_WIDTH, 0, 2);
+        PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, PC_UI_PANEL, 1, PC_UI_ACCENT, 2, -0.40f);
+        PcUi_BoxLabel(font, "Exit the game?", modal.title, 0, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
         for (unsigned i = 0; i < 2; i++) {
-            PcUiRect rect = { 380 + i * 270.0f, 380, 250, 50 };
-            PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, i ? PC_UI_PANEL_RAISED : PC_UI_ACCENT_DEEP,
-                          1, i ? PC_UI_PANEL_LINE : PC_UI_ACCENT_PALE, 2, -0.42f);
-            PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT),
+            PcUiRect rect = modal.buttons[i];
+            PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, i ? PC_UI_BUTTON : PC_UI_ACCENT_DEEP, 1,
+                          i ? PC_UI_PANEL_LINE : PC_UI_ACCENT_PALE, 2, -0.42f);
+            PcUi_Control(PcUi_CutShape(rect, 6),
                          i ? (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B }
                            : (PcUiAction){ PC_UI_ACTION_CUSTOM, HOST_EXIT });
-            PcUi_RoleCenteredLabel(font, answers[i], rect.x + 8, rect.y + 11, rect.x + rect.width - 8,
-                                   rect.y + rect.height, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+            PcUi_BoxLabel(font, answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
         }
     }
     // The game reads these keys itself, so the hints name the ones the player bound
@@ -645,6 +641,6 @@ bool PcStartUi_Draw(void) {
     // The title leaves through white, and the menu comes in from it
     Uint64 since = SDL_GetTicks() - menuOpened;
     if (!ReducedMotion() && since < 2 * PC_UI_TRANSITION_MS)
-        PcUi_Solid(0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0xffffff, 1 - (float)since / (2 * PC_UI_TRANSITION_MS));
+        PcUi_Solid(0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, PC_UI_PURE_WHITE, 1 - (float)since / (2 * PC_UI_TRANSITION_MS));
     return true;
 }

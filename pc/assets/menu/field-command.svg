@@ -1,24 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="364" height="176" viewBox="0 0 364 176">
  <defs>
   <pattern id="cells" patternUnits="userSpaceOnUse" width="42" height="24">
-   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="#b6f7ff" fill="none"/>
+   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="{accent-pale}" fill="none"/>
   </pattern>
   <path id="shape" d="M2 14L14 2H362V74L350 86H2Z"/>
   <path id="facet" d="M4 15L15 4H215L285 84H4Z"/>
  </defs>
  <g xmlns:xlink="http://www.w3.org/1999/xlink">
-  <use xlink:href="#shape" fill="#15161b" stroke="#040509" stroke-width="4"/>
-  <use xlink:href="#facet" fill="#303136"/>
-  <path d="M7 16L16 7H213L278 81" stroke="#515259" stroke-width="2" fill="none"/>
+  <use xlink:href="#shape" fill="{button}" stroke="#040509" stroke-width="4"/>
+  <use xlink:href="#facet" fill="{divider}"/>
+  <path d="M7 16L16 7H213L278 81" stroke="{line}" stroke-width="2" fill="none"/>
   <path d="M304 5H359V73L349 83H274Z" fill="url(#cells)" opacity=".06"/>
   <g transform="translate(0 88)">
-   <use xlink:href="#shape" fill="#005675" stroke="#050e1a" stroke-width="4"/>
-   <use xlink:href="#facet" fill="#008da9"/>
-   <path d="M5 16L16 5H93L57 83H5Z" fill="#00c7cf"/>
-   <path d="M63 83L99 5H129L83 61Z" fill="#53edff" opacity=".48"/>
-   <path d="M217 5L285 83H267Z" fill="#71edff"/>
+   <use xlink:href="#shape" fill="{accent-deep}" stroke="#050e1a" stroke-width="4"/>
+   <use xlink:href="#facet" fill="{accent-deep}"/>
+   <path d="M5 16L16 5H93L57 83H5Z" fill="{accent}"/>
+   <path d="M63 83L99 5H129L83 61Z" fill="{accent-pale}" opacity=".48"/>
+   <path d="M217 5L285 83H267Z" fill="{accent-pale}"/>
    <path d="M241 5H359V72L348 83H282Z" fill="url(#cells)" opacity=".17"/>
-   <path d="M4 15L15 4H360V73L349 84H4Z" fill="none" stroke="#78f3ff" stroke-width="3"/>
+   <path d="M4 15L15 4H360V73L349 84H4Z" fill="none" stroke="{accent-pale}" stroke-width="3"/>
    <path d="M336 33L347 44L336 55" stroke="white" stroke-width="4" fill="none"/>
   </g>
  </g>

@@ -438,8 +438,8 @@ static void DrawGreetings(PMSSelectNativeState *state) {
         for (u32 i = 0; i < menu.count; i++) {
             PcUi_SkinControl(PC_MENU_BUTTON, (PcUiRect){ 900, 352 + i * 48, 318, 40 }, i == menu.cursor,
                              (PcUiAction){ menu.ready ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, (int)i });
-            PcUi_RoleCenteredText(font, menu.labels[i], 912, 361 + i * 48, 1204, 396 + i * 48,
-                                  i == menu.cursor ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_BODY);
+            PcUi_BoxText(font, menu.labels[i], (PcUiRect){ 900, 352 + i * 48, 318, 40 }, 12,
+                         i == menu.cursor ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_BODY);
         }
     }
 }

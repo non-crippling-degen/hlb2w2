@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="192" viewBox="0 0 48 192">
- <g stroke="#12171b" stroke-width="2.5" stroke-linejoin="round">
+ <g stroke="{button}" stroke-width="2.5" stroke-linejoin="round">
   <path fill="#f95c51" d="M10 5H36L40 9V43H10Z"/>
-  <path fill="#94f3ff" d="M15 14H33V29H15Z"/>
+  <path fill="{accent-pale}" d="M15 14H33V29H15Z"/>
   <path d="M15 35H24M29 35H34M5 11V21M5 27V37"/>
   <g transform="translate(0 48)">
    <rect x="3" y="9" width="42" height="31" rx="4" fill="#ffdf9a"/>
@@ -18,7 +18,7 @@
   </g>
   <g transform="translate(0 144)">
    <path fill="#b4cacc" d="M19 4H29L31 11L38 9L44 18L38 24L44 30L38 39L31 37L29 44H19L17 37L10 39L4 30L10 24L4 18L10 9L17 11Z"/>
-   <circle cx="24" cy="24" r="8" fill="#40505a"/>
+   <circle cx="24" cy="24" r="8" fill="{line}"/>
   </g>
  </g>
 </svg>

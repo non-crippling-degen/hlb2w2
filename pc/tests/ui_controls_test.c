@@ -1,5 +1,6 @@
 #include "check.h"
 #include "ui_layout.h"
+#include "ui_theme.h"
 #include <stdio.h>
 
 int main(void) {
@@ -9,13 +10,31 @@ int main(void) {
     CHECK(child.y - parent.y == parent.y + parent.height - child.y - child.height);
     PcUiRect inner = PcUi_InsetRect(parent, 16);
     CHECK(inner.x == 116 && inner.width == 1048 && inner.y == 96 && inner.height == 496);
-    // The naming keyboard's grid of the standard: eleven keys of 88 with gaps of 8 fill 1048 exactly
-    PcUiRect key = { 116, 224, 88, 68 }, last = PcUi_GridRect(key, 8, 10, 3);
-    CHECK(last.x + last.width == 1164 && last.y + last.height == 224 + 296);
-    for (unsigned column = 1; column < 11; column++) {
-        PcUiRect a = PcUi_GridRect(key, 8, column - 1, 0), b = PcUi_GridRect(key, 8, column, 0);
+    // The naming keyboard, from the constants its screen draws with (section 11): eleven keys of 88 with gaps of 8
+    // fill 116 to 1164 exactly, four rows of 68 fill 224 to 520, the tabs end at the right edge, the three wide keys
+    // fill the width, and everything is inside the panel
+    PcUiRect key = { PC_UI_KEYBOARD_LEFT, PC_UI_KEYBOARD_GRID_TOP, PC_UI_KEYBOARD_KEY_WIDTH, PC_UI_KEYBOARD_KEY_HEIGHT };
+    PcUiRect last = PcUi_GridRect(key, PC_UI_KEYBOARD_GAP, PC_UI_KEYBOARD_COLUMNS - 1, PC_UI_KEYBOARD_ROWS - 1);
+    CHECK(key.x == 116 && key.y == 224 && key.width == 88 && key.height == 68 && PC_UI_KEYBOARD_GAP == 8);
+    CHECK(last.x + last.width == PC_UI_KEYBOARD_RIGHT && PC_UI_KEYBOARD_RIGHT == 1164);
+    CHECK(last.y + last.height == PC_UI_KEYBOARD_GRID_TOP + PC_UI_KEYBOARD_GRID_HEIGHT && last.y + last.height == 520);
+    for (unsigned column = 1; column < PC_UI_KEYBOARD_COLUMNS; column++) {
+        PcUiRect a = PcUi_GridRect(key, PC_UI_KEYBOARD_GAP, column - 1, 0), b = PcUi_GridRect(key, PC_UI_KEYBOARD_GAP, column, 0);
         CHECK(b.x - (a.x + a.width) == 8 && a.width == b.width && a.y == b.y);
     }
+    CHECK(PC_UI_KEYBOARD_PANEL_LEFT == 100 && PC_UI_KEYBOARD_PANEL_TOP == 80 && PC_UI_KEYBOARD_PANEL_WIDTH == 1080 &&
+          PC_UI_KEYBOARD_PANEL_HEIGHT == 528 && PC_UI_KEYBOARD_HEADER == 40);
+    CHECK(PC_UI_KEYBOARD_LEFT - PC_UI_KEYBOARD_PANEL_LEFT == 16 &&
+          PC_UI_KEYBOARD_PANEL_LEFT + PC_UI_KEYBOARD_PANEL_WIDTH - PC_UI_KEYBOARD_RIGHT == 16);
+    CHECK(PC_UI_KEYBOARD_TAB_TOP == 128 && PC_UI_KEYBOARD_TAB_WIDTH == 96 && PC_UI_KEYBOARD_TAB_HEIGHT == 32);
+    // UPPER, lower, Others, qwerty at 756, 860, 964, 1068
+    for (int tab = 0; tab < 4; tab++)
+        CHECK(PC_UI_KEYBOARD_RIGHT - (4 - tab) * (PC_UI_KEYBOARD_TAB_WIDTH + 8) + 8 == 756 + tab * 104);
+    CHECK(PC_UI_KEYBOARD_FIELD_TOP == 168 && PC_UI_KEYBOARD_FIELD_HEIGHT == 40);
+    CHECK(PC_UI_KEYBOARD_ACTION_TOP == 536 && PC_UI_KEYBOARD_ACTION_HEIGHT == 56);
+    CHECK(PC_UI_KEYBOARD_LEFT + PC_UI_KEYBOARD_DELETE_WIDTH + 8 == 436 && 436 + PC_UI_KEYBOARD_SPACE_WIDTH + 8 == 852 &&
+          852 + PC_UI_KEYBOARD_OK_WIDTH == PC_UI_KEYBOARD_RIGHT);
+    CHECK(PC_UI_KEYBOARD_ACTION_TOP + PC_UI_KEYBOARD_ACTION_HEIGHT + 16 == PC_UI_KEYBOARD_PANEL_TOP + PC_UI_KEYBOARD_PANEL_HEIGHT);
     // A panel cut at two corners takes a click on its face and none in the corners cut away
     PcUiShape cut = PcUi_CutShape((PcUiRect){ 100, 100, 200, 60 }, 12);
     CHECK(PcUi_Contains(cut, 200, 130) && PcUi_Contains(cut, 113, 101) && PcUi_Contains(cut, 101, 113));
@@ -79,6 +98,19 @@ int main(void) {
         PcUiControls_Add(&row, (PcUiShape){ .rect = { 1300, 600, 100, 40 } }, (PcUiAction){ PC_UI_ACTION_ROW, 1 });
         CHECK(PcUiControls_Audit(&row, visible).outside == 1);
         CHECK(PcUiControls_Audit(&row, (PcUiRect){ -213, 0, 1706, 720 }).outside == 0);
+    }
+    // Section 16's window: in the middle above the footer's strip, padding 24, equal buttons 48 high and 12 apart
+    {
+        PcUiModal two = PcUi_ModalLayout(0, 1, 2), three = PcUi_ModalLayout(780, 1, 3), wide = PcUi_ModalLayout(5000, 3, 1);
+        CHECK(two.panel.width == 560 && two.panel.x == 360 && two.panel.height >= 180);
+        CHECK(two.panel.y == (688 - two.panel.height) / 2 && two.title.x - two.panel.x == 24 && two.title.y - two.panel.y == 24);
+        CHECK(two.buttons[0].width == two.buttons[1].width && two.buttons[0].width == (560 - 48 - 12) / 2.0f);
+        CHECK(two.buttons[1].x - (two.buttons[0].x + two.buttons[0].width) == 12 && two.buttons[0].height == 48);
+        CHECK(two.buttons[0].y == two.buttons[1].y && two.panel.y + two.panel.height - (two.buttons[0].y + 48) == 24);
+        CHECK(two.lines[0].y - (two.title.y + two.title.height) == 16);
+        CHECK(two.buttons[0].y - (two.lines[0].y + two.lines[0].height) >= 24);
+        CHECK(three.panel.width == 780 && three.panel.x == 250 && three.buttons[2].x + three.buttons[2].width == 250 + 780 - 24);
+        CHECK(wide.panel.width == 960 && wide.buttons[0].width == 960 - 48);
     }
     puts("UI controls: bevels, gaps, scope transitions and overlay precedence pass");
     return 0;

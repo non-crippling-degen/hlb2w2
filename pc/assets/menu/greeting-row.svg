@@ -1,19 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="757" height="224" viewBox="0 0 757 224">
 <defs>
- <linearGradient id="plate" x2="0" y2="1"><stop stop-color="#303746"/><stop offset="1" stop-color="#191e29"/></linearGradient>
- <linearGradient id="hot" x2="0" y2="1"><stop stop-color="#b93b37"/><stop offset="1" stop-color="#7f1928"/></linearGradient>
- <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#f1f6ff"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
+ <linearGradient id="plate" x2="0" y2="1"><stop stop-color="{surface}"/><stop offset="1" stop-color="{button}"/></linearGradient>
+ <linearGradient id="hot" x2="0" y2="1"><stop stop-color="{accent-deep}"/><stop offset="1" stop-color="{accent-dark}"/></linearGradient>
+ <linearGradient id="rim" x2="0" y2="1"><stop stop-color="{line}"/><stop offset="1" stop-color="{line}"/></linearGradient>
 </defs>
  <g transform="translate(0 0)">
   <path d="M1 9L9 1H756V103L748 111H1Z" fill="url(#plate)" stroke="url(#rim)" stroke-width="2"/>
   <path d="M3 10L10 3H754V37H3Z" fill="white" opacity=".055"/>
-  <path d="M3 108H747L754 101" fill="none" stroke="#080c18" stroke-width="2" opacity=".45"/>
+  <path d="M3 108H747L754 101" fill="none" stroke="{border}" stroke-width="2" opacity=".45"/>
  </g>
  <g transform="translate(0 112)">
-  <path d="M1 9L9 1H756V103L748 111H1Z" fill="url(#hot)" stroke="#ffe777" stroke-width="2"/>
+  <path d="M1 9L9 1H756V103L748 111H1Z" fill="url(#hot)" stroke="{accent-pale}" stroke-width="2"/>
   <path d="M3 10L10 3H754V37H3Z" fill="white" opacity=".055"/>
-  <path d="M3 108H747L754 101" fill="none" stroke="#080c18" stroke-width="2" opacity=".45"/>
-  <path d="M4 11L9 6V106H4Z" fill="#fff6af"/>
-  <path d="M752 99L744 107H749L752 104Z" fill="#ffe777"/>
+  <path d="M3 108H747L754 101" fill="none" stroke="{border}" stroke-width="2" opacity=".45"/>
+  <path d="M4 11L9 6V106H4Z" fill="{accent}"/>
+  <path d="M752 99L744 107H749L752 104Z" fill="{accent-pale}"/>
  </g>
 </svg>

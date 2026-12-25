@@ -49,7 +49,7 @@ static void DrawSummaryPortrait(PStatusNativeState *state) {
             PcUi_CenteredTypeBadge(type2, 1, 6, 221, 453, 122, 34);
         SDL_snprintf(label, sizeof(label), "HP  %u / %u", Param(pkm, PKM_PARAM_HP), Param(pkm, PKM_PARAM_MAX_HP));
         PcUi_RoleCenteredLabel(font, label, 44, 500, 379, 530, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_Solid(72, 535, 278, 7, 0x30434e, 1);
+        PcUi_Solid(72, 535, 278, 7, PC_UI_DIVIDER, 1);
         u32 maxHp = Param(pkm, PKM_PARAM_MAX_HP);
         if (maxHp)
             PcUi_Solid(72, 535, 278.0f * Param(pkm, PKM_PARAM_HP) / maxHp, 7, PC_UI_CYAN, 1);

@@ -64,8 +64,8 @@ static void DrawPhrase(PMSInputNativeState *state) {
             bool enabled = PMSInput_GetNativeCategory(i, label);
             PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ x, y, width, 46 }, state->category == i,
                              (PcUiAction){ enabled ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
-            PcUi_RoleCenteredText(font, GFL_StrBufGetStringPtr(label), x + 5, y + 10, x + width - 12, y + 45,
-                                  enabled ? PC_UI_INK : 0x7a8994, PC_UI_TEXT_STAT_VALUE);
+            PcUi_BoxText(font, GFL_StrBufGetStringPtr(label), (PcUiRect){ x, y, width, 46 }, 8,
+                         enabled ? PC_UI_INK : PC_UI_DISABLED, PC_UI_TEXT_STAT_VALUE);
         }
         PcUi_LineLabel(font, state->categoryMode ? "SEARCH WORDS" : "WORD CATEGORIES", 905, 182, 1220, PC_UI_CYAN,
                        PC_UI_TEXT_BODY);

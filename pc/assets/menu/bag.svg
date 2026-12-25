@@ -12,7 +12,7 @@
  <path d="M52 117H642" fill="none" stroke="#537191" stroke-width="1.5"/>
  <path d="M690 83l14-14h550v243l-12 12H690z" fill="url(#panel)" stroke="url(#rim)" stroke-width="2"/>
  <path d="M690 352l14-14h550v210l-12 12H690z" fill="url(#panel)" stroke="url(#rim)" stroke-width="2"/>
- <path d="M695 88h6v215h-6zM695 356h6v184h-6z" fill="#62dfff"/>
+ <path d="M695 88h6v215h-6zM695 356h6v184h-6z" fill="{accent-pale}"/>
  <g fill="none" stroke="#5cb6ff" opacity=".12" stroke-width="12">
   <circle cx="346" cy="342" r="176"/>
   <circle cx="346" cy="342" r="54"/>

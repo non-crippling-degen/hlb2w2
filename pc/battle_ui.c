@@ -123,7 +123,8 @@ static PcUiRect ChoiceRect(const BtlvNativeState *state, const BtlvInputNativeSt
     (void)state;
     (void)input;
     if (choice < CHOICE_BAG)
-        return (PcUiRect){ 918 + (choice & 1) * 178, gridTop + (choice >> 1) * 64, 172, 60 };
+        // Section 10: four buttons of 176 by 52 with gutters of 8, sharing the player's panel's left and right edges
+        return (PcUiRect){ PLAYER_PANEL_LEFT + (choice & 1) * 184, gridTop + (choice >> 1) * 60, 176, 52 };
     // Shift and the two rotations stand in the footer, right of its hints
     return (PcUiRect){ choice == CHOICE_ROTATE_RIGHT ? 588 : 300, 684, 280, 34 };
 }
@@ -425,7 +426,7 @@ static void LevelUp(const BtlvNativeState *state) {
     for (u32 i = 0; i < SDL_arraysize(names); i++) {
         float rowY = y + LEVEL_UP_HEADER + LEVEL_UP_ROWS_TOP + i * LEVEL_UP_ROW;
         if (i & 1)
-            PcUi_Fill(x + 2, rowY, PLAYER_PANEL_WIDTH - 4, LEVEL_UP_ROW, -0.42f, 0xffffff, 0.04f);
+            PcUi_Fill(x + 2, rowY, PLAYER_PANEL_WIDTH - 4, LEVEL_UP_ROW, -0.42f, PC_UI_PURE_WHITE, 0.04f);
         // A gain lights its row for a moment, each row a little after the one above
         float since = (float)(now - staged) - i * LEVEL_UP_STAGGER_MS;
         if (!still && gains[i] && since >= 0 && since < LEVEL_UP_FLASH_MS)
@@ -436,7 +437,7 @@ static void LevelUp(const BtlvNativeState *state) {
         PcUi_RoleLabel(font, names[i], x + LEVEL_UP_PADDING, textY, x + 170, bottom, PC_UI_MUTED, PC_UI_TEXT_BODY);
         if (shown == 2) {
             SDL_snprintf(text, sizeof(text), "%u", values[i]);
-            PcUi_RightLabel(font, text, x + 170, textY, x + LEVEL_UP_TOTAL_RIGHT, bottom, 0xffffff, PC_UI_TEXT_BODY);
+            PcUi_RightLabel(font, text, x + 170, textY, x + LEVEL_UP_TOTAL_RIGHT, bottom, PC_UI_PURE_WHITE, PC_UI_TEXT_BODY);
         }
         SDL_snprintf(text, sizeof(text), "+%u", gains[i]);
         PcUi_RightLabel(font, text, x + LEVEL_UP_TOTAL_RIGHT + 8, textY, x + LEVEL_UP_GAIN_RIGHT, bottom,
@@ -478,15 +479,16 @@ static void Message(const BtlvNativeState *state, bool decision) {
     text[out] = 0xffff;
     // An answer is asked for in the wide box, which stands a little higher than the message box
     if (decision)
-        PcUi_RoleParagraph(state->font, text, 30, 592, sceneRight - 460, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+        PcUi_RoleParagraph(state->font, text, 30, 592, sceneRight - 460, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_DIALOGUE);
     else
-        PcUi_RoleParagraph(state->font, text, messageBox.x + 18, messageBox.y + 8, messageBox.x + messageBox.width - 18,
-                           messageBox.y + messageBox.height - 4, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+        // Padding 16 across and 10 down (section 10), in the dialogue role: 23 high on lines of 32
+        PcUi_RoleParagraph(state->font, text, messageBox.x + 16, messageBox.y + 10, messageBox.x + messageBox.width - 16,
+                           messageBox.y + messageBox.height - 4, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_DIALOGUE);
 }
 
 static void HealthBar(float x, float y, float width, float height, float fill) {
     u32 color = fill > .5f ? PC_UI_HP_HEALTHY : fill > .2f ? PC_UI_HP_MEDIUM : PC_UI_HP_CRITICAL;
-    u32 light = fill > .5f ? 0xb5ffba : fill > .2f ? 0xffec83 : 0xff9a75;
+    u32 light = PcUi_Mix(color, PC_UI_PURE_WHITE, 0.5f);
     if (fill > 0) {
         PcUi_Solid(x, y, width * fill, height, color, 1);
         PcUi_Solid(x, y, width * fill, 2, light, 1);
@@ -504,8 +506,9 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
     bool player = !(pos & 1);
     bool compact = count > 1 || triple;
     bool showExp = player && !compact;
-    float width = compact ? 304 : player ? PLAYER_PANEL_WIDTH : 340;
-    float height = showExp ? PLAYER_PANEL_HEIGHT : 60;
+    // Section 10: the foe's panel is (12, 12, 352, 56) and the player's (908, 608, 360, 68)
+    float width = compact ? 304 : player ? PLAYER_PANEL_WIDTH : 352;
+    float height = showExp ? PLAYER_PANEL_HEIGHT : compact ? 60 : 56;
     float x = player ? 1268 - width : 12;
     float y = showExp ? panelTop - height - 2 : player ? panelTop - height - 6 : 12;
     if (triple && player)
@@ -541,7 +544,7 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
                                 ? status[icon]
                                 : NULL;
     PcUi_LineLabel(state->font, condition ? condition : "HP", x + 18, row + 31, x + 60,
-                   condition ? PC_UI_WARNING : 0xbce95b, PC_UI_TEXT_LABEL);
+                   condition ? PC_UI_WARNING : PC_UI_POKEMON, PC_UI_TEXT_LABEL);
     float barRight = right;
     if (player) {
         SDL_snprintf(text, sizeof(text), "%d/%d", gauge.hp, gauge.maxHp);
@@ -553,13 +556,13 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
     }
     float barWidth = barRight - x - 64;
     float fill = gauge.maxHp ? SDL_clamp((float)gauge.hp / gauge.maxHp, 0, 1) : 0;
-    PcUi_Solid(x + 61, row + 37, barWidth + 6, 13, 0x060809, 1);
-    PcUi_Solid(x + 64, row + 40, barWidth, 7, 0x384147, 1);
+    PcUi_Solid(x + 61, row + 37, barWidth + 6, 13, PC_UI_BORDER, 1);
+    PcUi_Solid(x + 64, row + 40, barWidth, 7, PC_UI_DIVIDER, 1);
     HealthBar(x + 64, row + 40, barWidth, 7, fill);
     if (showExp) {
         float exp = gauge.expMax ? SDL_clamp((float)gauge.exp / gauge.expMax, 0, 1) : 0;
-        PcUi_LineLabel(state->font, "EXP", x + 18, y + 44, x + 60, 0x79d8ff, PC_UI_TEXT_CAPTION);
-        PcUi_Solid(x + 64, y + 53, width - 82, 4, 0x39434a, 1);
+        PcUi_LineLabel(state->font, "EXP", x + 18, y + 44, x + 60, PcUi_Mix(PC_UI_EXPERIENCE, PC_UI_PURE_WHITE, 0.4f), PC_UI_TEXT_CAPTION);
+        PcUi_Solid(x + 64, y + 53, width - 82, 4, PC_UI_DIVIDER, 1);
         PcUi_Solid(x + 64, y + 53, (width - 82) * exp, 4, PC_UI_EXPERIENCE, 1);
     }
     PcUiSpace_Anchor(before);
@@ -578,7 +581,8 @@ static void DrawGauges(const BtlvNativeState *state, float panelTop, bool triple
     }
     // The player's gauges: one with its experience bar, a row of three in a triple battle, or a stack
     float stack = triple ? 66 : counts[0] > 1 ? 66 + (counts[0] - 1) * 64.0f : counts[0] == 1 && !triple ? 86 : 66;
-    gridTop = panelTop - stack - 130;
+    // The grid is 112 high and ends 8 above the highest of the player's panels (488 in a single battle)
+    gridTop = panelTop - stack - 104;
     for (u32 side = 0; side < 2; side++)
         for (u32 i = 0; i < counts[side]; i++)
             // The opponent's positions run right to left as the player sees them.
@@ -601,8 +605,7 @@ static void DrawTargets(const BtlvNativeState *state, const BtlvInputNativeState
         PcUi_SkinControl(PC_BATTLE_MOVE, rect, aimed ? 1 : input->enabled[i] ? 0 : 2,
                          (PcUiAction){ input->enabled[i] ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
         if (!target->hp || !target->pkm) {
-            PcUi_RoleCenteredLabel(state->font, "—", rect.x + 12, rect.y + 15, rect.x + rect.width - 12, rect.y + 54,
-                                   PC_UI_INK_MUTED, PC_UI_TEXT_VALUE);
+            PcUi_BoxLabel(state->font, "—", rect, 12, PC_UI_INK_MUTED, PC_UI_TEXT_VALUE);
             continue;
         }
         u16 name[32];
@@ -610,14 +613,14 @@ static void DrawTargets(const BtlvNativeState *state, const BtlvInputNativeState
         PcUi_RoleText(state->font, name, rect.x + 11, rect.y + 5, rect.x + 164, rect.y + 33,
                       input->enabled[i] ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_BODY);
         float fill = target->maxHp > 0 ? SDL_clamp((float)target->hp / target->maxHp, 0, 1) : 0;
-        PcUi_Solid(rect.x + 12, rect.y + 40, 148, 9, 0x3c4050, 1);
+        PcUi_Solid(rect.x + 12, rect.y + 40, 148, 9, PC_UI_DIVIDER, 1);
         HealthBar(rect.x + 12, rect.y + 40, 148, 9, fill);
     }
     bool back = input->stopCount && targetCursor == input->stopCount - 1;
     PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ left, gridTop - 38, 1268 - left, 36 }, back ? 1 : 4,
                      (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
-    PcUi_RoleCenteredLabel(state->font, "BACK", left + 8, gridTop - 31, 1260, gridTop - 2, back ? PC_UI_INK : PC_UI_WHITE,
-                           PC_UI_TEXT_LABEL);
+    PcUi_BoxLabel(state->font, "BACK", (PcUiRect){ left, gridTop - 38, 1268 - left, 36 }, 8, back ? PC_UI_INK : PC_UI_WHITE,
+                  PC_UI_TEXT_LABEL);
 }
 
 static void MoveInfo(Font *font, u16 move) {
@@ -650,8 +653,8 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         bool selected = cursor == i;
         if (input->screen == 1) {
             PcUi_SkinControl(PC_BATTLE_COMMAND, rect, i * 2 + selected, action);
-            PcUi_RoleCenteredLabel(font, i == 3 && input->later ? "BACK" : labels[i], x + 12, y + 15, x + 166, y + 54,
-                                   selected ? PC_UI_WHITE : colors[i], PC_UI_TEXT_VALUE);
+            PcUi_BoxLabel(font, i == 3 && input->later ? "BACK" : labels[i], rect, 12, selected ? PC_UI_WHITE : colors[i],
+                          PC_UI_TEXT_VALUE);
             continue;
         }
         if (!ChoiceExists(state, input, i)) {
@@ -688,8 +691,7 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         }
         PcUiRect rect = ChoiceRect(state, input, choice);
         PcUi_SkinControl(PC_BATTLE_ACTION, rect, cursor == choice ? 1 : 4, (PcUiAction){ PC_UI_ACTION_MENU, choice });
-        PcUi_RoleCenteredLabel(font, label, rect.x + 8, rect.y + 4, rect.x + rect.width - 8, rect.y + rect.height,
-                               cursor == choice ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        PcUi_BoxLabel(font, label, rect, 8, cursor == choice ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_LABEL);
     }
     PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     float left = PcUiFrame_KeyHintAt(font, "Enter", input->screen == 1 ? "Select" : "Use", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER,
@@ -739,10 +741,10 @@ static bool Draw(void) {
         // the strip under the hints across the whole scene, and the box as wide as the scene leaves it.
         float boxRight = input.screen == 4 ? sceneRight - 12 : messageBox.x + messageBox.width;
         float boxTop = input.screen == 4 ? 583 : 595;
-        PcUi_Fill(bounds[0], 688, bounds[2] - bounds[0], 32, -0.40f, 0x14171b, 1);
-        PcUi_Fill(bounds[0], 688, bounds[2] - bounds[0], 2, -0.41f, 0x555b61, 1);
-        PcUi_CutPanel(messageBox.x, boxTop - 3, boxRight - messageBox.x, input.screen == 4 ? 92 : 84, PC_UI_CUT, 0x17191f,
-                      0.93f, 0x656d74, 2, -0.40f);
+        PcUi_Fill(bounds[0], 688, bounds[2] - bounds[0], 32, -0.40f, PC_UI_PANEL, 1);
+        PcUi_Fill(bounds[0], 688, bounds[2] - bounds[0], 2, -0.41f, PC_UI_PANEL_LINE, 1);
+        PcUi_CutPanel(messageBox.x, boxTop - 3, boxRight - messageBox.x, input.screen == 4 ? 92 : 84, PC_UI_CUT, PC_UI_BUTTON,
+                      0.93f, PC_UI_PANEL_LINE, 2, -0.40f);
     }
     DrawGauges(&state, beside ? 678 : 570, triple);
     Message(&state, input.screen == 4);
@@ -761,8 +763,8 @@ static bool Draw(void) {
             for (u32 i = 0; i < 2; i++) {
                 PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ 848, 582 + i * 46, 400, 42 }, input.cursor == i ? 1 : 4,
                                  (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
-                PcUi_RoleCenteredText(state.font, input.choices[i], 870, 588 + i * 46, 1226, 622 + i * 46,
-                                      input.cursor == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+                PcUi_BoxText(state.font, input.choices[i], (PcUiRect){ 848, 582 + i * 46, 400, 42 }, 22,
+                             input.cursor == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
             }
             Footer(state.font, true);
             return true;

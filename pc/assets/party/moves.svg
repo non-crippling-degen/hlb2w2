@@ -4,5 +4,5 @@
 </defs>
  <path d="M0 0h398v136H0z" fill="url(#panel)"/>
  <path d="M.5 .5H397.5V135.5H.5ZM292 .5V135.5M.5 34H397.5M.5 68H397.5M.5 102H397.5" fill="none" stroke="#48596b" stroke-width="1"/>
- <path d="M1 10V24M1 44V58M1 78V92M1 112V126" fill="none" stroke="#68d4db" stroke-width="2"/>
+ <path d="M1 10V24M1 44V58M1 78V92M1 112V126" fill="none" stroke="{accent}" stroke-width="2"/>
 </svg>

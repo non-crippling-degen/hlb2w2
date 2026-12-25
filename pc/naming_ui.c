@@ -237,46 +237,50 @@ bool PcNamingUi_Draw(void) {
     PcUi_BeginControls(&owner, 0);
     PcMenuSkin_Add(PC_MENU_NAMING, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
 
+    // Section 11's numbers, from pc/ui_theme.h: everything stands between the same two edges
+    enum { LEFT = PC_UI_KEYBOARD_LEFT, RIGHT = PC_UI_KEYBOARD_RIGHT, GAP = PC_UI_KEYBOARD_GAP };
+    const PcUiRect header = { PC_UI_KEYBOARD_LEFT, PC_UI_KEYBOARD_PANEL_TOP, RIGHT - LEFT, PC_UI_KEYBOARD_HEADER };
+    const PcUiRect field = { LEFT, PC_UI_KEYBOARD_FIELD_TOP, RIGHT - LEFT, PC_UI_KEYBOARD_FIELD_HEIGHT };
+    const float tabMiddle = PC_UI_KEYBOARD_TAB_TOP + PC_UI_KEYBOARD_TAB_HEIGHT / 2.0f;
     u32 mode = state.param->mode;
-    PcUi_RoleLabel(font, mode < SDL_arraysize(titles) ? titles[mode] : "NAME", 138, 108, 700, 150, PC_UI_WHITE,
-                   PC_UI_TEXT_CARD_TITLE);
+    // The header: what is being named 16 in from the panel's edge, how much of it is filled 16 from the other
+    float headerScale = PcUi_Style(PC_UI_TEXT_SECTION)->scale;
+    float headerTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SECTION, headerScale, header.y + header.height / 2);
+    PcUi_RoleLabel(font, mode < SDL_arraysize(titles) ? titles[mode] : "NAME", header.x, headerTop, 700,
+                   headerTop + 16 * headerScale + 1, PC_UI_WHITE, PC_UI_TEXT_SECTION);
     char filled[16];
     SDL_snprintf(filled, sizeof(filled), "%u / %u", (unsigned)state.length, (unsigned)state.maxLength);
-    PcUi_RightLabel(font, filled, 980, 110, 1166, 150, state.length == state.maxLength ? PC_UI_CYAN : PC_UI_WHITE,
-                    PC_UI_TEXT_VALUE);
+    PcUi_RightLabel(font, filled, 900, headerTop, RIGHT, headerTop + 16 * headerScale + 1,
+                    state.length == state.maxLength ? PC_UI_ACCENT : PC_UI_WHITE, PC_UI_TEXT_SECTION);
 
-    // Everything stands between the same two edges: the question and the keyboards' tabs, the name, the keys and
-    // the three wide ones under them
-    enum { LEFT = 110, RIGHT = 1170, GAP = 8 };
-    float left = LEFT;
-    if (state.param->pkm) {
-        PcMenuSkin_Add(PC_MENU_NAMING_KEY, LEFT, 160, 88, 88, 2);
-        PcPartyView_DrawIcon(state.param->pkm, LEFT + 12, 168);
-        left = LEFT + 88 + GAP;
-    }
+    // The Pokémon being named stands over the panel's corner, clear of everything in it
+    if (state.param->pkm)
+        PcPartyView_DrawIcon(state.param->pkm, LEFT, 8);
+    // The question shares the tabs' line, at the left
     const u16 *prompt;
     Font *promptFont;
     if (NameEntry_GetNativePrompt(&prompt, &promptFont) && prompt[0] != 0xffff) {
-        float scale = PcUi_Style(PC_UI_TEXT_VALUE)->scale;
-        float top = PcUi_RoleLineTop(font, PC_UI_TEXT_VALUE, scale, 178);
-        PcUi_RoleText(font, prompt, left, top, 660, top + 16 * scale + 1, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        float scale = PcUi_Style(PC_UI_TEXT_BODY)->scale;
+        float top = PcUi_RoleLineTop(font, PC_UI_TEXT_BODY, scale, tabMiddle);
+        PcUi_RoleText(font, prompt, LEFT, top, RIGHT - 5 * (PC_UI_KEYBOARD_TAB_WIDTH + GAP), top + 16 * scale + 1,
+                      PC_UI_WHITE, PC_UI_TEXT_BODY);
     }
 
-    // The name, the cursor after it and a mark for each place still free
+    // The name 12 in from the field's edge, the cursor after it and a mark for each place still free
     u16 name[16];
     u32 length = SDL_min(state.length, SDL_arraysize(name) - 1);
     SDL_memcpy(name, state.text, length * sizeof(u16));
     name[length] = 0xffff;
-    PcMenuSkin_Add(PC_MENU_NAMING_KEY, left, 204, RIGHT - left, 44, 3);
+    PcMenuSkin_Add(PC_MENU_NAMING_KEY, field.x, field.y, field.width, field.height, 3);
     float nameScale = PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale;
-    float nameTop = PcUi_RoleLineTop(font, PC_UI_TEXT_CARD_TITLE, nameScale, 226);
-    float x = left + 18 + PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE);
-    PcUi_RoleText(font, name, left + 18, nameTop, RIGHT - 18, nameTop + 16 * nameScale + 1, PC_UI_WHITE,
-                  PC_UI_TEXT_CARD_TITLE);
+    float nameTop = PcUi_RoleLineTop(font, PC_UI_TEXT_CARD_TITLE, nameScale, field.y + field.height / 2);
+    float x = field.x + PC_UI_SPACE_MD + PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE);
+    PcUi_RoleText(font, name, field.x + PC_UI_SPACE_MD, nameTop, RIGHT - PC_UI_SPACE_MD, nameTop + 16 * nameScale + 1,
+                  PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
     if (state.length < state.maxLength && PcUi_Blink(1000))
-        PcUi_Solid(x + 2, 212, 3, 28, PC_UI_CYAN, 1);
+        PcUi_Solid(x + 2, field.y + 8, 3, field.height - 16, PC_UI_ACCENT, 1);
     for (u32 i = state.length; i < state.maxLength; i++)
-        PcUi_Solid(x + 10 + (i - state.length) * 22, 238, 16, 2, PC_UI_MUTED, 1);
+        PcUi_Solid(x + 10 + (i - state.length) * 22, field.y + field.height - 8, 16, 2, PC_UI_MUTED, 1);
 
     // The keyboard's characters, in the order the console's has them. The keyboard laid out as a typewriter's keeps
     // its rows; the others run on from row to row, so that no place stands empty between two characters.
@@ -327,45 +331,54 @@ bool PcNamingUi_Draw(void) {
     unsigned old = cursor, oldCount = keyCount;
     keyCount = 0;
     unsigned row = 0;
+    // The tabs: 96 by 32 with gaps of 8, ending at the right edge
+    const float tabStep = PC_UI_KEYBOARD_TAB_WIDTH + GAP;
     if (shift)
-        Key(font, "Shift", NULL, (PcUiRect){ RIGHT - 5 * 95 - 4 * GAP, 160, 95, 36 }, 0,
-            PRESS_KIND + NAME_ENTRY_KEY_SWITCH_PAGE, PC_UI_TEXT_LABEL, row);
+        Key(font, "Shift", NULL,
+            (PcUiRect){ RIGHT - 5 * tabStep + GAP, PC_UI_KEYBOARD_TAB_TOP, PC_UI_KEYBOARD_TAB_WIDTH, PC_UI_KEYBOARD_TAB_HEIGHT },
+            0, PRESS_KIND + NAME_ENTRY_KEY_SWITCH_PAGE, PC_UI_TEXT_LABEL, row);
     for (int i = 0; i < 4; i++)
         if (tabs[i])
-            Key(font, keyboards[i], NULL, (PcUiRect){ RIGHT - (4 - i) * 95 - (3 - i) * GAP, 160, 95, 36 },
+            Key(font, keyboards[i], NULL,
+                (PcUiRect){ RIGHT - (4 - i) * tabStep + GAP, PC_UI_KEYBOARD_TAB_TOP, PC_UI_KEYBOARD_TAB_WIDTH, PC_UI_KEYBOARD_TAB_HEIGHT },
                 state.keyboard == (u32)i ? 3 : 0, PRESS_KIND + NAME_ENTRY_KEY_TYPE + i, PC_UI_TEXT_LABEL, row);
     if (keyCount)
         row++;
     unsigned firstCharacter = keyCount;
     if (fresh || old >= oldCount)
         cursor = firstCharacter;
-    const float top = 256, bottom = 564;
     if (count) {
-        float width = (RIGHT - LEFT - (columns - 1) * GAP) / (float)columns;
-        float height = SDL_min((bottom - top - (rows - 1) * GAP) / (float)rows, 100.0f);
+        // Keys of 88 by 68 with gaps of 8 from (116, 224). A page with more rows than four keeps the grid's height
+        // and makes its keys lower; one with more characters to a row than eleven makes them narrower. Whole
+        // pixels either way.
+        float width = columns <= PC_UI_KEYBOARD_COLUMNS
+                          ? PC_UI_KEYBOARD_KEY_WIDTH
+                          : SDL_floorf((RIGHT - LEFT - (columns - 1) * GAP) / (float)columns);
+        float height = rows <= PC_UI_KEYBOARD_ROWS
+                           ? PC_UI_KEYBOARD_KEY_HEIGHT
+                           : SDL_floorf((PC_UI_KEYBOARD_GRID_HEIGHT - (rows - 1) * GAP) / (float)rows);
         unsigned at = 0;
         for (unsigned i = 0; i < count; i++) {
             if (i && found[i].row != found[i - 1].row)
                 at = 0;
             u16 text[2] = { found[i].c, 0xffff };
-            Key(font, NULL, text, (PcUiRect){ LEFT + at * (width + GAP), top + found[i].row * (height + GAP), width, height },
-                0, found[i].y * 32 + found[i].x, height >= 70 ? PC_UI_TEXT_HERO_VALUE : PC_UI_TEXT_CARD_TITLE,
-                row + found[i].row);
+            Key(font, NULL, text,
+                (PcUiRect){ LEFT + at * (width + GAP), PC_UI_KEYBOARD_GRID_TOP + found[i].row * (height + GAP), width, height },
+                0, found[i].y * 32 + found[i].x, PC_UI_TEXT_KEY, row + found[i].row);
             at++;
         }
         row += rows;
     }
-    // Delete, the space where the name may have one, and OK share the width between them
+    // Delete, the space where the name may have one, and OK: 312, 408 and 312 wide. Without a space, two halves.
     bool space = NameEntry_HasNativeChar(' ');
-    float wide = (RIGHT - LEFT - 2 * GAP) * 0.31f, middle = RIGHT - LEFT - 2 * GAP - 2 * wide;
-    if (!space)
-        wide = (RIGHT - LEFT - GAP) / 2.0f;
-    Key(font, "DELETE", NULL, (PcUiRect){ LEFT, 572, wide, 56 }, 0, PRESS_KIND + NAME_ENTRY_KEY_BACKSPACE,
+    float wide = space ? PC_UI_KEYBOARD_DELETE_WIDTH : (RIGHT - LEFT - GAP) / 2.0f;
+    const float actionTop = PC_UI_KEYBOARD_ACTION_TOP, actionHeight = PC_UI_KEYBOARD_ACTION_HEIGHT;
+    Key(font, "DELETE", NULL, (PcUiRect){ LEFT, actionTop, wide, actionHeight }, 0, PRESS_KIND + NAME_ENTRY_KEY_BACKSPACE,
         PC_UI_TEXT_VALUE, row);
     if (space)
-        Key(font, "SPACE", NULL, (PcUiRect){ LEFT + wide + GAP, 572, middle, 56 }, 0, PRESS_CHAR + ' ',
-            PC_UI_TEXT_VALUE, row);
-    Key(font, "OK", NULL, (PcUiRect){ RIGHT - wide, 572, wide, 56 }, 0, PRESS_KIND + NAME_ENTRY_KEY_OK,
+        Key(font, "SPACE", NULL, (PcUiRect){ LEFT + wide + GAP, actionTop, PC_UI_KEYBOARD_SPACE_WIDTH, actionHeight }, 0,
+            PRESS_CHAR + ' ', PC_UI_TEXT_VALUE, row);
+    Key(font, "OK", NULL, (PcUiRect){ RIGHT - wide, actionTop, wide, actionHeight }, 0, PRESS_KIND + NAME_ENTRY_KEY_OK,
         PC_UI_TEXT_VALUE, row);
     cursor = SDL_min(cursor, keyCount - 1);
 

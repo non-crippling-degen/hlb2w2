@@ -1,28 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="192" height="432" viewBox="0 0 192 432">
- <path d="M3 15L15 3H189V57L177 69H3Z" stroke="#0b0f13" stroke-width="6" fill="#171c20"/>
+ <path d="M3 15L15 3H189V57L177 69H3Z" stroke="#0b0f13" stroke-width="6" fill="{raised}"/>
  <path d="M3 15L15 3H189V57L177 69H3Z" stroke="#cad1ce" stroke-width="2.5" fill="none"/>
  <g transform="translate(0 72)">
  <path d="M3 15L15 3H189V57L177 69H3Z" fill="#203f48" fill-opacity="0.96" stroke="#080b0e" stroke-width="6"/>
- <path d="M3 15L15 3H189V57L177 69H3Z" fill="none" stroke="#89f2fa" stroke-width="3"/>
- <path d="M7 17L13 11V65H7Z" fill="#adfaff"/>
+ <path d="M3 15L15 3H189V57L177 69H3Z" fill="none" stroke="{accent-pale}" stroke-width="3"/>
+ <path d="M7 17L13 11V65H7Z" fill="{accent-pale}"/>
  </g>
  <g transform="translate(0 144)">
- <path d="M3 15L15 3H189V57L177 69H3Z" fill="#17191f" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
+ <path d="M3 15L15 3H189V57L177 69H3Z" fill="{button}" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
  <path d="M3 15L15 3H189V57L177 69H3Z" fill="none" stroke="#656d74" stroke-width="1.6"/>
  <path d="M7 17L13 11V65H7Z" fill="#60d5a0"/>
  </g>
  <g transform="translate(0 216)">
- <path d="M3 15L15 3H189V57L177 69H3Z" fill="#17191f" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
+ <path d="M3 15L15 3H189V57L177 69H3Z" fill="{button}" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
  <path d="M3 15L15 3H189V57L177 69H3Z" fill="none" stroke="#656d74" stroke-width="1.6"/>
  <path d="M7 17L13 11V65H7Z" fill="#64bdff"/>
  </g>
  <g transform="translate(0 288)">
- <path d="M3 15L15 3H189V57L177 69H3Z" fill="#17191f" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
+ <path d="M3 15L15 3H189V57L177 69H3Z" fill="{button}" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
  <path d="M3 15L15 3H189V57L177 69H3Z" fill="none" stroke="#656d74" stroke-width="1.6"/>
  <path d="M7 17L13 11V65H7Z" fill="#a3acba"/>
  </g>
  <g transform="translate(0 360)">
- <path d="M3 15L15 3H189V57L177 69H3Z" fill="#17191f" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
+ <path d="M3 15L15 3H189V57L177 69H3Z" fill="{button}" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
  <path d="M3 15L15 3H189V57L177 69H3Z" fill="none" stroke="#656d74" stroke-width="1.6"/>
  <path d="M7 17L13 11V65H7Z" fill="#eeb866"/>
  </g>

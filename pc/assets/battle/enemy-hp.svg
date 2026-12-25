@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="340" height="60" viewBox="0 0 340 60">
- <path d="M3 3H325L337 15V57H15L3 45Z" fill="#17191f" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
+ <path d="M3 3H325L337 15V57H15L3 45Z" fill="{button}" fill-opacity="0.93" stroke="#080b0e" stroke-width="6"/>
  <path d="M3 3H325L337 15V57H15L3 45Z" fill="none" stroke="#656d74" stroke-width="1.6"/>
 </svg>

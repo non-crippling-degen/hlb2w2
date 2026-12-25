@@ -3,7 +3,7 @@
  <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#263346"/><stop offset="1" stop-color="#161b27"/></linearGradient>
  <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#f1f6ff"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-  <path d="M0 20V0H20" fill="none" stroke="#394654" stroke-opacity=".28" stroke-width="2"/>
+  <path d="M0 20V0H20" fill="none" stroke="{line}" stroke-opacity=".28" stroke-width="2"/>
  </pattern>
 </defs>
  <path d="M0 0h1280v565H0z" fill="#0b1220"/>

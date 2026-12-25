@@ -786,10 +786,10 @@ static void DrawHabitatMap(const PokedexNativeListState *state) {
                                      TownMapData_GetParam(townmap, i, TOWNMAP_PARAM_AREA_Y), color);
         PcUi_Solid(x - 2, y - 2, 4, 4, color, 1);
         if (i == mapPlace) {
-            PcUi_Solid(x - 7, y - 7, 14, 2, 0xffffff, 1);
-            PcUi_Solid(x - 7, y + 5, 14, 2, 0xffffff, 1);
-            PcUi_Solid(x - 7, y - 5, 2, 10, 0xffffff, 1);
-            PcUi_Solid(x + 5, y - 5, 2, 10, 0xffffff, 1);
+            PcUi_Solid(x - 7, y - 7, 14, 2, PC_UI_PURE_WHITE, 1);
+            PcUi_Solid(x - 7, y + 5, 14, 2, PC_UI_PURE_WHITE, 1);
+            PcUi_Solid(x - 7, y - 5, 2, 10, PC_UI_PURE_WHITE, 1);
+            PcUi_Solid(x + 5, y - 5, 2, 10, PC_UI_PURE_WHITE, 1);
         }
     }
     if (mapPlace != TOWNMAP_PLACE_NONE) {

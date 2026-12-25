@@ -44,16 +44,16 @@ static void DrawMap(TownMapNativeState *state) {
         float x = 128 + place.x * 2.4f, y = 215 + place.y * 2.4f;
         if (y > 623)
             continue;
-        u32 color = place.canFly ? 0x00cfe3 : 0x81919b;
+        u32 color = place.canFly ? PC_UI_ACCENT : PC_UI_MUTED;
         PcUi_Solid(x - 3, y - 3, 6, 6, color, 1);
         for (u32 row = 0; state->ready && row < mapCount; row++)
             if (mapPlaces[row] == i)
                 PcUi_Control((PcUiShape){ .rect = { x - 12, y - 12, 24, 24 } }, (PcUiAction){ PC_UI_ACTION_ROW, row });
         if (i == state->selected) {
-            PcUi_Solid(x - 8, y - 8, 16, 2, 0xffffff, 1);
-            PcUi_Solid(x - 8, y + 6, 16, 2, 0xffffff, 1);
-            PcUi_Solid(x - 8, y - 6, 2, 12, 0xffffff, 1);
-            PcUi_Solid(x + 6, y - 6, 2, 12, 0xffffff, 1);
+            PcUi_Solid(x - 8, y - 8, 16, 2, PC_UI_PURE_WHITE, 1);
+            PcUi_Solid(x - 8, y + 6, 16, 2, PC_UI_PURE_WHITE, 1);
+            PcUi_Solid(x - 8, y - 6, 2, 12, PC_UI_PURE_WHITE, 1);
+            PcUi_Solid(x + 6, y - 6, 2, 12, PC_UI_PURE_WHITE, 1);
         }
     }
     PcUi_LineLabel(font, state->mode == TOWNMAP_MODE_VIEW ? "LOCATIONS" : "AVAILABLE FLIGHTS", 905, 180, 1224,

@@ -1,3 +1,4 @@
+#include "ui_components.h"
 #include "audio.h"
 #include "battle_ui.h"
 #include "boot.h"
@@ -728,6 +729,7 @@ int main(int argc, char **argv) {
             if (boot) {
                 PcBoot_Update();
                 PcBoot_Draw();
+                PcUi_EndFrame();
             }
             if (model_path) {
                 if (animation_object && animation_frames)

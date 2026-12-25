@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="74" viewBox="0 0 1280 74">
- <path fill="#101119" d="M0 0H1280V74H0Z"/>
- <path fill="#191d25" d="M0 14H1280V74H0Z"/>
- <path fill="#616c7e" d="M0 14H1280V16H0Z"/>
- <path fill="#ee4941" d="M0 14H226L222 18H0Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="32" viewBox="0 0 1280 32">
+ <!-- The footer's strip, (0, 688, 1280, 32): the panel's colour at 95 percent under a divider of 2
+      (pc/UI_DESIGN.md, section 7). Colours in braces are the theme's tokens (dex_skin.c). -->
+ <path fill="{panel}" fill-opacity=".95" d="M0 0H1280V32H0Z"/>
+ <path fill="{divider}" d="M0 0H1280V2H0Z"/>
 </svg>

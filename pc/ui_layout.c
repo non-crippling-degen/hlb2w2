@@ -40,6 +40,30 @@ PcUiAction PcUiControls_Hit(const PcUiControls *controls, const void *owner, uns
     return (PcUiAction){ PC_UI_ACTION_NONE, 0 };
 }
 
+PcUiModal PcUi_ModalLayout(float width, unsigned lines, unsigned buttons) {
+    PcUiModal modal = { 0 };
+    lines = lines > 3 ? 3 : lines;
+    buttons = buttons > 3 ? 3 : buttons < 1 ? 1 : buttons;
+    width = width < PC_UI_MODAL_WIDTH ? PC_UI_MODAL_WIDTH : width > PC_UI_MODAL_MAX ? PC_UI_MODAL_MAX : width;
+    float body = lines * (float)PC_UI_MODAL_LINE;
+    float height = PC_UI_MODAL_PADDING + PC_UI_MODAL_TITLE + (lines ? 16 + body : 0) + 24 + PC_UI_MODAL_BUTTON + PC_UI_MODAL_PADDING;
+    // A short question keeps the least height, with the spare shared out above the buttons
+    float spare = height < PC_UI_MODAL_MIN_HEIGHT ? PC_UI_MODAL_MIN_HEIGHT - height : 0;
+    height += spare;
+    // 1280 by 688 is what stands above the footer's strip
+    modal.panel = (PcUiRect){ (1280 - width) / 2, (688 - height) / 2, width, height };
+    float inner = width - 2 * PC_UI_MODAL_PADDING, x = modal.panel.x + PC_UI_MODAL_PADDING, y = modal.panel.y + PC_UI_MODAL_PADDING;
+    modal.title = (PcUiRect){ x, y, inner, PC_UI_MODAL_TITLE };
+    y += PC_UI_MODAL_TITLE + (lines ? 16 : 0);
+    for (unsigned i = 0; i < lines; i++)
+        modal.lines[i] = (PcUiRect){ x, y + i * (float)PC_UI_MODAL_LINE, inner, PC_UI_MODAL_LINE };
+    float each = (inner - (buttons - 1) * (float)PC_UI_MODAL_BUTTON_GAP) / buttons;
+    for (unsigned i = 0; i < buttons; i++)
+        modal.buttons[i] = (PcUiRect){ x + i * (each + PC_UI_MODAL_BUTTON_GAP),
+                                       modal.panel.y + height - PC_UI_MODAL_PADDING - PC_UI_MODAL_BUTTON, each, PC_UI_MODAL_BUTTON };
+    return modal;
+}
+
 static bool Inside(PcUiRect inner, PcUiRect outer, float slack) {
     return inner.x >= outer.x - slack && inner.y >= outer.y - slack &&
            inner.x + inner.width <= outer.x + outer.width + slack &&

@@ -1,21 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="40" height="120" viewBox="0 0 40 120">
- <g>
-  <path d="M1 5L5 1H39V25L35 29H1Z" fill="#17191e" stroke="#020304" stroke-width="2"/>
-  <path d="M2.5 5.6L5.6 2.5H37.5V24.4L34.4 27.5H2.5Z" fill="none" stroke="#3d4149" stroke-width="1"/>
-  <path d="M37 21V24L34 27H31Z" fill="#5b616c"/>
+ <!-- A key of the naming keyboard in four states, 40 by 30 each: plain, chosen, unavailable, and the lit outline
+      of the name's field and the keyboard in use. The edge lies on the key's own rectangle, so what is drawn, what
+      is lit and what takes a click are one shape. Colours in braces are the theme's tokens (dex_skin.c). -->
+ <g transform="translate(0 0)">
+  <path d="M.25 4.25L4.25 .25H39.75V25.75L35.75 29.75H.25Z" fill="{button}" stroke="{border}" stroke-width=".5"/>
+  <path d="M0.725 4.625L4.625 0.725H39.275V25.375L35.375 29.275H0.725Z" fill="none" stroke="{line}" stroke-width="0.7"/>
+  <path d="M38.6 22V25.2L35.2 28.6H32Z" fill="{disabled}"/>
  </g>
  <g transform="translate(0 30)">
-  <path d="M1 5L5 1H39V25L35 29H1Z" fill="#007d9c" stroke="#020304" stroke-width="2"/>
-  <path d="M2.5 5.6L5.6 2.5H37.5V24.4L34.4 27.5H2.5Z" fill="none" stroke="#63e6ff" stroke-width="1.5"/>
-  <path d="M3 6L6 3H20L9 27H3Z" fill="#12b3d6" opacity=".55"/>
-  <path d="M37 21V24L34 27H31Z" fill="#c8f7ff"/>
+  <path d="M.25 4.25L4.25 .25H39.75V25.75L35.75 29.75H.25Z" fill="{accent-deep}" stroke="{border}" stroke-width=".5"/>
+  <path d="M0.95 4.8500000000000005L4.8500000000000005 0.95H39.05V25.150000000000002L35.15 29.05H0.95Z" fill="none" stroke="{accent-pale}" stroke-width="0.9"/>
+  <path d="M1.4 5L5 1.4H20L9 28.6H1.4Z" fill="{accent}" opacity=".45"/>
  </g>
  <g transform="translate(0 60)">
-  <path d="M1 5L5 1H39V25L35 29H1Z" fill="#0c0e11" stroke="#020304" stroke-width="2"/>
-  <path d="M2.5 5.6L5.6 2.5H37.5V24.4L34.4 27.5H2.5Z" fill="none" stroke="#22252b" stroke-width="1"/>
+  <path d="M.25 4.25L4.25 .25H39.75V25.75L35.75 29.75H.25Z" fill="{panel}" stroke="{border}" stroke-width=".5"/>
+  <path d="M0.725 4.625L4.625 0.725H39.275V25.375L35.375 29.275H0.725Z" fill="none" stroke="{surface}" stroke-width="0.45"/>
  </g>
  <g transform="translate(0 90)">
-  <path d="M1 5L5 1H39V25L35 29H1Z" fill="#06080b" stroke="#020304" stroke-width="2"/>
-  <path d="M2.5 5.6L5.6 2.5H37.5V24.4L34.4 27.5H2.5Z" fill="none" stroke="#17c6e6" stroke-width="1.5"/>
+  <path d="M.25 4.25L4.25 .25H39.75V25.75L35.75 29.75H.25Z" fill="{canvas}" stroke="{border}" stroke-width=".5"/>
+  <path d="M0.95 4.8500000000000005L4.8500000000000005 0.95H39.05V25.150000000000002L35.15 29.05H0.95Z" fill="none" stroke="{accent}" stroke-width="0.9"/>
  </g>
 </svg>

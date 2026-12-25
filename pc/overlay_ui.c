@@ -351,12 +351,17 @@ static void DrawFieldMenu(void) {
         opened = now;
     lastDrawn = now;
     float slide = (1 - PcUi_Ease(opened, PC_UI_MOTION_MENU_OPEN)) * PC_UI_MOTION_TRAVEL;
-    float y = 54;
+    // Section 9: a column 360 wide, 16 from the right edge, of buttons 80 high and 8 apart, its middle on the
+    // middle of what is above the footer's strip. Six commands start at 84. Selection changes no geometry.
+    enum { COMMAND_WIDTH = 360, COMMAND_HEIGHT = 80, COMMAND_GAP = 8, COMMAND_MARGIN = 16 };
+    unsigned commands = 0;
+    for (u32 slot = 0; slot < 6; slot++)
+        commands += menu.items[slot] != FIELD_MENU_ITEM_NONE;
+    float y = commands ? (PC_UI_FOOTER_BAR_TOP - (commands * COMMAND_HEIGHT + (commands - 1) * COMMAND_GAP)) / 2.0f : 0;
     for (u32 slot = 0; slot < 6; slot++) {
         if (menu.items[slot] == FIELD_MENU_ITEM_NONE)
             continue;
-        int extension = menu.cursor == slot ? 18 : 0;
-        PcUiRect rect = { 916 - extension + slide, y, 346 + extension, 88 };
+        PcUiRect rect = { PC_UI_WIDTH - COMMAND_MARGIN - COMMAND_WIDTH + slide, y, COMMAND_WIDTH, COMMAND_HEIGHT };
         PcUi_SkinControl(PC_MENU_FIELD_COMMAND, rect, menu.cursor == slot,
                          (PcUiAction){ PC_UI_ACTION_ROW, (int)slot });
         int item = menu.items[slot];
@@ -379,11 +384,15 @@ static void DrawFieldMenu(void) {
                              : item == FIELD_MENU_ITEM_TRAINER_CARD ? 1
                              : item == FIELD_MENU_ITEM_SAVE         ? 2
                                                                     : 3;
-            PcMenuSkin_Add(shared ? PC_BATTLE_ICON : PC_MENU_FIELD_ICON, rect.x + 16, rect.y + 16, 56, 56, index);
+            // 44 by 44, 20 from the button's left edge, centred down
+            PcMenuSkin_Add(shared ? PC_BATTLE_ICON : PC_MENU_FIELD_ICON, rect.x + 20, rect.y + (COMMAND_HEIGHT - 44) / 2.0f, 44, 44, index);
         }
-        PcUi_RoleText(menu.font, menu.names[slot], rect.x + (icon ? 92 : 28), y + 27, 1215, y + 75, PC_UI_WHITE,
-                      PC_UI_TEXT_CARD_TITLE);
-        y += 98;
+        // Every label starts 84 from its button's left edge, centred down on its capitals
+        float labelScale = PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale;
+        float labelTop = PcUi_RoleLineTop(menu.font, PC_UI_TEXT_CARD_TITLE, labelScale, rect.y + COMMAND_HEIGHT / 2.0f);
+        PcUi_RoleText(menu.font, menu.names[slot], rect.x + 84, labelTop, rect.x + COMMAND_WIDTH - 40,
+                      labelTop + 16 * labelScale + 1, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+        y += COMMAND_HEIGHT + COMMAND_GAP;
     }
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     float hints = PcUiFrame_DirectionHintAt(menu.font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
@@ -469,8 +478,8 @@ static void DrawShop(void) {
         for (u32 i = 0; i < 2; i++) {
             PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ 848, 582 + i * 46, 400, 42 }, shop.answer == i ? 1 : 4,
                              (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
-            PcUi_RoleCenteredLabel(font, answers[i], 870, 588 + i * 46, 1226, 622 + i * 46,
-                                   shop.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+            PcUi_BoxLabel(font, answers[i], (PcUiRect){ 848, 582 + i * 46, 400, 42 }, 22,
+                          shop.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
     float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) +
@@ -509,18 +518,24 @@ static void DrawBar(void) {
     float bounds[4];
     PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_TOP_LEFT);
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_TOP_LEFT, bounds);
-    PcUi_Fill(bounds[0], 0, bounds[2] - bounds[0], 38, -0.40f, PC_UI_PANEL, contrast ? 1 : 0.78f);
-    PcUi_Fill(bounds[0], 38, bounds[2] - bounds[0], 2, -0.40f, PC_UI_PANEL_LINE, 1);
-    // The pointer of the port's headings, cut in steps
+    // 36 high (section 8): the panel's colour over the scene, with a thin edge of the version's accent
+    enum { BAR = 36 };
+    PcUi_Fill(bounds[0], 0, bounds[2] - bounds[0], BAR - 2, -0.40f, PC_UI_PANEL, contrast ? 1 : 0.78f);
+    PcUi_Fill(bounds[0], BAR - 2, bounds[2] - bounds[0], 2, -0.40f, PC_UI_ACCENT_DEEP, 1);
+    // The pointer of the port's headings, cut in steps; the place's name from 12 in, centred on the bar
     for (unsigned i = 0; i < 4; i++)
-        PcUi_Fill(16 + i * 3.0f, 9 + i * 3.0f, 3, 20 - i * 6.0f, -0.42f, PC_UI_ACCENT, 1);
-    PcUi_RoleText(font, barPlace, 40, 5, 520, 38, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        PcUi_Fill(PC_UI_EDGE_MARGIN + i * 3.0f, 8 + i * 3.0f, 3, 20 - i * 6.0f, -0.42f, PC_UI_ACCENT, 1);
+    float placeScale = PcUi_Style(PC_UI_TEXT_VALUE)->scale;
+    float placeTop = PcUi_RoleLineTop(font, PC_UI_TEXT_VALUE, placeScale, BAR / 2.0f);
+    PcUi_RoleText(font, barPlace, PC_UI_EDGE_MARGIN + 24, placeTop, 520, placeTop + 16 * placeScale + 1, PC_UI_WHITE,
+                  PC_UI_TEXT_VALUE);
     PcUiSpace_Anchor(PC_UI_ANCHOR_TOP);
-    PcUi_CutPanel(576, 0, 128, 40, 8, PC_UI_PANEL_RAISED, 1, PC_UI_ACCENT, 2, -0.42f);
-    PcUi_RoleCenteredLabel(font, clock, 580, 5, 700, 38, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    // The clock, centred on the scene's middle whatever stands beside it
+    PcUi_CutPanel(576, 0, 128, BAR, 8, PC_UI_PANEL_RAISED, 1, PC_UI_ACCENT, 2, -0.42f);
+    PcUi_BoxLabel(font, clock, (PcUiRect){ 576, 0, 128, BAR }, 4, PC_UI_WHITE, PC_UI_TEXT_VALUE);
     PcUiSpace_Anchor(PC_UI_ANCHOR_TOP_RIGHT);
-    float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_X, "Menu", 1262, 19) - PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHint(font, PAD_BUTTON_Y, "Item", right, 19);
+    float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_X, "Menu", PC_UI_WIDTH - PC_UI_EDGE_MARGIN, BAR / 2.0f) - PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_ButtonHint(font, PAD_BUTTON_Y, "Item", right, BAR / 2.0f);
     PcUiSpace_Anchor(before);
 }
 
@@ -547,20 +562,21 @@ void PcOverlayUi_DrawHost(void) {
     PcUi_BeginControls(&pendingRow, LAYER_LEAVE);
     float scene[4];
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, scene);
-    PcUi_Solid(scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1], 0x000000, 0.62f);
+    PcUi_Solid(scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1], PC_UI_PURE_BLACK, 0.62f);
     // In front of everything, the text included, so these are drawn nearer than the text of what is underneath
-    PcUi_CutPanel(250, 232, 780, 256, PC_UI_CUT + 4, PC_UI_PANEL, 1, PC_UI_ACCENT, 4, -0.63f);
-    PcUi_AlignedLabel(font, "Leave the game?", 270, 258, 1010, 300, PC_UI_WHITE, 2.3f, PC_UI_FONT_BOLD, 0.5f);
-    PcUi_AlignedLabel(font, "Anything since the last save will be lost.", 270, 312, 1010, 342, PC_UI_MUTED, 1.6f,
-                      PC_UI_FONT_BOLD, 0.5f);
+    // Section 16's window (PcUi_ModalLayout); three answers need 780 across
+    const PcUiModal modal = PcUi_ModalLayout(780, 1, LEAVE_ANSWERS);
+    PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, PC_UI_PANEL, 1, PC_UI_ACCENT, 2, -0.63f);
+    PcUi_FrontText(true);
+    PcUi_BoxLabel(font, "Leave the game?", modal.title, 0, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+    PcUi_BoxLabel(font, "Anything since the last save will be lost.", modal.lines[0], 0, PC_UI_MUTED, PC_UI_TEXT_LABEL);
     for (unsigned i = 0; i < LEAVE_ANSWERS; i++) {
-        PcUiRect rect = { 282 + i * 244.0f, 392, 228, 52 };
+        PcUiRect rect = modal.buttons[i];
         bool chosen = leaveCursor == i;
-        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
-                      1, chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, chosen ? 3 : 2, -0.65f);
-        PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
-        PcUi_AlignedLabel(font, answers[i], rect.x + 8, rect.y + 13, rect.x + rect.width - 8, rect.y + rect.height,
-                          PC_UI_WHITE, 1.9f, PC_UI_FONT_BOLD, 0.5f);
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_BUTTON, 1,
+                      chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, -0.65f);
+        PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
+        PcUi_BoxLabel(font, answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
     }
 }
 
@@ -600,7 +616,7 @@ static int StarterChoice(const u16 *text) {
 static void DrawStarter(void) {
     static const u16 species[3] = { SPECIES_SNIVY, SPECIES_TEPIG, SPECIES_OSHAWOTT };
     static const u8 types[3] = { TYPE_GRASS, TYPE_FIRE, TYPE_WATER };
-    static const u32 accents[3] = { 0x58d04a, 0xf0603a, 0x3aa0f0 };
+    static const u32 accents[3] = { PC_UI_TYPE_GRASS, PC_UI_TYPE_FIRE, PC_UI_TYPE_WATER };
     // Where the three balls rest across the screen, in the middle part that the console showed
     static const float ballX[3] = { 330, 640, 950 };
     const PcUiRect panel = { 64, 552, 1152, 120 };
@@ -652,7 +668,7 @@ static void DrawStarter(void) {
         PcUi_BoxText(font, answers.labels[i], rect, 12, PC_UI_WHITE, PC_UI_TEXT_VALUE);
     }
     // The keys, as the player bound them
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, 680, PC_UI_WIDTH, 40, 0);
+    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
     float hints = PC_UI_FOOTER_HINT_LEFT;
     if (asking) {
         hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
@@ -732,11 +748,11 @@ bool PcOverlayUi_Draw(void) {
             PcUi_Control((PcUiShape){ .rect = { r.x, r.y + (i - choiceCursor) * choiceStride, r.width,
                                                 SDL_max(choiceStride, r.height) } },
                          (PcUiAction){ PC_UI_ACTION_ROW, i });
-        PcUi_Solid(r.x, r.y, r.width, r.height, 0x35c8ee, 0.28f);
-        PcUi_Solid(r.x, r.y, r.width, 4, 0x0fa9d8, 1);
-        PcUi_Solid(r.x, r.y + r.height - 4, r.width, 4, 0x0fa9d8, 1);
-        PcUi_Solid(r.x, r.y, 4, r.height, 0x0fa9d8, 1);
-        PcUi_Solid(r.x + r.width - 4, r.y, 4, r.height, 0x0fa9d8, 1);
+        PcUi_Solid(r.x, r.y, r.width, r.height, PC_UI_ACCENT, 0.28f);
+        PcUi_Solid(r.x, r.y, r.width, 4, PC_UI_ACCENT, 1);
+        PcUi_Solid(r.x, r.y + r.height - 4, r.width, 4, PC_UI_ACCENT, 1);
+        PcUi_Solid(r.x, r.y, 4, r.height, PC_UI_ACCENT, 1);
+        PcUi_Solid(r.x + r.width - 4, r.y, 4, r.height, PC_UI_ACCENT, 1);
     }
     return true;
 }

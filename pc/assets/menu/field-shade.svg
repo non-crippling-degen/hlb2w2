@@ -7,7 +7,7 @@
   </linearGradient>
  </defs>
  <path fill="url(#shade)" d="M0 0H640V360H0Z"/>
- <path fill="#101115" d="M0 339H640V360H0Z"/>
+ <path fill="{panel}" d="M0 339H640V360H0Z"/>
  <path fill="#53555b" d="M0 339H640V340H0Z"/>
- <path fill="#55d8fc" d="M0 339H80L79 340H0Z"/>
+ <path fill="{accent-pale}" d="M0 339H80L79 340H0Z"/>
 </svg>

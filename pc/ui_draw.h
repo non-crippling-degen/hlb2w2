@@ -37,6 +37,8 @@ void PcUi_Quad(float x, float y, float width, float height, float depth, float r
 void PcUi_Solid(float x, float y, float width, float height, u32 color, float alpha);
 // The layout view (pc/UI_DESIGN.md, section 19), asked for with POKEBW2_UI_DEBUG_LAYOUT: 0 off, 1 the rectangles of
 // controls and of centred text with their middle lines, 2 with the screen's margins and a grid of 16 as well
+// A colour part of the way from one to another, 0 to 1: a lit edge of a bar, a faded tone
+u32 PcUi_Mix(u32 from, u32 to, float amount);
 float PcUi_CapitalHeight(Font *font, PcUiFont style);
 int PcUi_DebugLayout(void);
 // A rectangle's outline, one logical pixel wide, in front of everything; with its middle line across if asked

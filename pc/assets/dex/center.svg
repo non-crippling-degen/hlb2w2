@@ -3,11 +3,11 @@
  <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#222b39"/><stop offset="1" stop-color="#141b25"/></linearGradient>
  <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#e1e6e5"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
 </defs>
- <path d="M0 0h421v565H0z" fill="#101119"/>
+ <path d="M0 0h421v565H0z" fill="{panel}"/>
  <path d="M4 31l14-14h399v532l-12 12H4z" fill="url(#panel)" stroke="url(#rim)" stroke-width="3"/>
  <defs>
   <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-   <path fill="none" stroke="#8bdce3" stroke-opacity=".12" d="M20 0H0V20"/>
+   <path fill="none" stroke="{accent-pale}" stroke-opacity=".12" d="M20 0H0V20"/>
   </pattern>
   <radialGradient id="glow"><stop stop-color="#337e92"/><stop offset="1" stop-color="#132638"/></radialGradient>
  </defs>

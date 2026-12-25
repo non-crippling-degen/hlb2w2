@@ -720,7 +720,7 @@ bool PcSettingsUi_Draw(void) {
     PcUi_BeginControls(font, Phase());
     PcMenuSkin_Add(PC_MENU_HEADER, 0, 0, 1280, 81, 0);
     PcMenuSkin_Add(PC_MENU_SETTINGS, 0, 81, 1280, 565, 0);
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, 646, 1280, 74, 0);
+    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
     PcUiFrame_Header(font, "SETTINGS", "OPTIONS");
     for (unsigned i = 0; i < CATEGORY_COUNT; i++) {
         PcUiRect rect = { 24, 112 + i * 70, 248, 60 };
@@ -857,11 +857,17 @@ bool PcSettingsUi_Draw(void) {
                                  : "All changes applied",
                    306, 621, 1238, PC_UI_INK, PC_UI_TEXT_CAPTION);
     const char *buttons[] = { "Apply", "Revert", "Restore defaults" };
-    for (unsigned i = 0; i < 3; i++)
-        PcUi_CenteredButtonLabel(font, buttons[i], (PcUiRect){ 284 + i * 182, 667, i == 2 ? 208 : 170, 40 },
+    // Compact buttons (36 high, 8 apart) in the band between the body and the footer's strip; the hints on the
+    // strip's own line, the screen's key at the left and its two answers held to the right
+    float buttonLeft = 284;
+    for (unsigned i = 0; i < 3; i++) {
+        float width = i == 2 ? 208 : 170;
+        PcUi_CenteredButtonLabel(font, buttons[i], (PcUiRect){ buttonLeft, PC_UI_BODY_BOTTOM + 2, width, 36 },
                                  !ui.sidebar && ui.row == RowCount() + i, true, (PcUiAction){ PC_UI_ACTION_CUSTOM, i });
-    PcUiFrame_KeyHint(font, "Esc", "Back", 1250, 686, 44, PAD_BUTTON_B);
-    PcUiFrame_KeyHint(font, "Enter", "Select", 1114, 686, 64, PAD_BUTTON_A);
-    PcUiFrame_KeyHintAt(font, "Tab", "Categories", PC_UI_FOOTER_HINT_LEFT, 686, 42, 0);
+        buttonLeft += width + PC_UI_SPACE_SM;
+    }
+    float hintRight = PcUiFrame_KeyHint(font, "Esc", "Back", PC_UI_WIDTH - PC_UI_EDGE_MARGIN, PC_UI_FOOTER_HINT_CENTER, 44, PAD_BUTTON_B) - PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_KeyHint(font, "Enter", "Select", hintRight, PC_UI_FOOTER_HINT_CENTER, 64, PAD_BUTTON_A);
+    PcUiFrame_KeyHintAt(font, "Tab", "Categories", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER, 42, 0);
     return true;
 }

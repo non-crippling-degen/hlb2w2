@@ -28,15 +28,16 @@ void PcUi_RoleText(Font *font, const u16 *text, float x, float y, float right, f
     const PcUiTextStyle *style = PcUi_Style(role);
     PcUi_FittedText(font, text, x, y, right, bottom, TextColor(style, color), style->scale, style->font);
 }
+// Centred text, by the one rule (pc/UI_DESIGN.md, section 3): across on its measured ink, and down on the middle of
+// its capitals in the box from y to bottom. Every centred label of every screen comes through here or through
+// PcUi_BoxText and PcUi_BoxLabel, which also keep the text inside a control's padding.
 void PcUi_RoleCenteredLabel(Font *font, const char *text, float left, float y, float right, float bottom, u32 color,
                             PcUiTextRole role) {
-    const PcUiTextStyle *style = PcUi_Style(role);
-    PcUi_AlignedLabel(font, text, left, y, right, bottom, TextColor(style, color), style->scale, style->font, 0.5f);
+    PcUi_BoxLabel(font, text, (PcUiRect){ left, y, right - left, bottom - y }, 0, color, role);
 }
 void PcUi_RoleCenteredText(Font *font, const u16 *text, float left, float y, float right, float bottom, u32 color,
                            PcUiTextRole role) {
-    const PcUiTextStyle *style = PcUi_Style(role);
-    PcUi_AlignedText(font, text, left, y, right, bottom, TextColor(style, color), style->scale, style->font, 0.5f);
+    PcUi_BoxText(font, text, (PcUiRect){ left, y, right - left, bottom - y }, 0, color, role);
 }
 float PcUi_RoleLineTop(Font *font, PcUiTextRole role, float scale, float centerY) {
     return SDL_roundf(centerY - PcUi_CapitalMiddle(font, PcUi_Style(role)->font) * scale);
@@ -44,9 +45,19 @@ float PcUi_RoleLineTop(Font *font, PcUiTextRole role, float scale, float centerY
 void PcUi_BoxText(Font *font, const u16 *text, PcUiRect rect, float padding, u32 color, PcUiTextRole role) {
     // The layout view: the box the text is centred in, and its middle line
     if (PcUi_DebugLayout())
-        PcUi_DebugRect(rect.x, rect.y, rect.width, rect.height, 0x40e0ff, true);
+        PcUi_DebugRect(rect.x, rect.y, rect.width, rect.height, PC_UI_DEBUG_TEXT, true);
     const PcUiTextStyle *style = PcUi_Style(role);
     float scale = SDL_min(PcUi_FitText(font, text, role, rect.width - 2 * padding).scale, rect.height / 16);
+    // The layout view's check that text keeps its size in its control: a label that had to be made much smaller
+    // to fit is logged, once for each box
+    if (PcUi_DebugLayout() && scale < style->scale * 0.75f) {
+        static float last[4];
+        if (last[0] != rect.x || last[1] != rect.y || last[2] != rect.width || last[3] != scale) {
+            SDL_Log("Layout check: text made %.0f%% of its size to fit a box of %.0f by %.0f at (%.0f, %.0f)",
+                    scale / style->scale * 100, rect.width, rect.height, rect.x, rect.y);
+            last[0] = rect.x, last[1] = rect.y, last[2] = rect.width, last[3] = scale;
+        }
+    }
     float top = PcUi_RoleLineTop(font, role, scale, rect.y + rect.height / 2);
     PcUi_AlignedText(font, text, rect.x + padding, top, rect.x + rect.width - padding, top + 16 * scale + 1,
                      TextColor(style, color), scale, style->font, 0.5f);
@@ -65,9 +76,19 @@ void PcUi_BoxLabel(Font *font, const char *text, PcUiRect rect, float padding, u
     }
     // The layout view: the box the text is centred in, and its middle line
     if (PcUi_DebugLayout())
-        PcUi_DebugRect(rect.x, rect.y, rect.width, rect.height, 0x40e0ff, true);
+        PcUi_DebugRect(rect.x, rect.y, rect.width, rect.height, PC_UI_DEBUG_TEXT, true);
     const PcUiTextStyle *style = PcUi_Style(role);
     float scale = SDL_min(PcUi_FitLabel(font, text, role, rect.width - 2 * padding).scale, rect.height / 16);
+    // The layout view's check that text keeps its size in its control: a label that had to be made much smaller
+    // to fit is logged, once for each box
+    if (PcUi_DebugLayout() && scale < style->scale * 0.75f) {
+        static float last[4];
+        if (last[0] != rect.x || last[1] != rect.y || last[2] != rect.width || last[3] != scale) {
+            SDL_Log("Layout check: text made %.0f%% of its size to fit a box of %.0f by %.0f at (%.0f, %.0f)",
+                    scale / style->scale * 100, rect.width, rect.height, rect.x, rect.y);
+            last[0] = rect.x, last[1] = rect.y, last[2] = rect.width, last[3] = scale;
+        }
+    }
     float top = PcUi_RoleLineTop(font, role, scale, rect.y + rect.height / 2);
     PcUi_AlignedLabel(font, text, rect.x + padding, top, rect.x + rect.width - padding, top + 16 * scale + 1,
                       TextColor(style, color), scale, style->font, 0.5f);
@@ -97,8 +118,9 @@ void PcUi_LineLabel(Font *font, const char *text, float x, float y, float right,
 void PcUi_LineText(Font *font, const u16 *text, float x, float y, float right, u32 color, PcUiTextRole role) {
     PcUi_RoleText(font, text, x, y, right, y + PcUi_Style(role)->scale * 18, color, role);
 }
+// A centred line: its box is the font's cell (16) at the role's scale, from y
 void PcUi_LineCenteredLabel(Font *font, const char *text, float x, float y, float right, u32 color, PcUiTextRole role) {
-    PcUi_RoleCenteredLabel(font, text, x, y, right, y + PcUi_Style(role)->scale * 18, color, role);
+    PcUi_RoleCenteredLabel(font, text, x, y, right, y + PcUi_Style(role)->scale * PC_UI_FONT_CELL, color, role);
 }
 void PcUi_StatRow(Font *font, const char *label, const char *value, PcUiRect rect, bool lightPanel) {
     float split = rect.x + rect.width * 0.65f;

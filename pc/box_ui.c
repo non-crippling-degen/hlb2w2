@@ -94,9 +94,9 @@ static void TrayFrame(void) {
     // Each place is where the game puts its Pokémon and takes its touch: 24 pixels square from (12, 40)
     for (unsigned i = 0; i < 30; i++) {
         float x = 12 + (i % 6) * 24.0f, y = 40 + (i / 6) * 24.0f;
-        BoxFill(x + 1, y + 1, x + 23, y + 23, -0.41f, 0x000000, 0.16f);
-        BoxFill(x + 1, y + 22, x + 23, y + 23, -0.42f, 0xffffff, 0.22f);
-        BoxFill(x + 22, y + 1, x + 23, y + 23, -0.42f, 0xffffff, 0.22f);
+        BoxFill(x + 1, y + 1, x + 23, y + 23, -0.41f, PC_UI_PURE_BLACK, 0.16f);
+        BoxFill(x + 1, y + 22, x + 23, y + 23, -0.42f, PC_UI_PURE_WHITE, 0.22f);
+        BoxFill(x + 22, y + 1, x + 23, y + 23, -0.42f, PC_UI_PURE_WHITE, 0.22f);
     }
     // The empty side of the frame, where the party and the menus come in
     BoxFill(RIGHT + 6, NAME_TOP, RIGHT + 7, TRAY_BOTTOM, -0.41f, PC_UI_PANEL_LINE, 1);
@@ -116,8 +116,8 @@ static void BoxText(Font *font, MsgData *messages, u32 id, float left, float top
     if (right > 256 || bottom > 192)
         return; // still sliding in
     GFL_MsgDataLoadRawStr(messages, id, text, SDL_arraysize(text));
-    float y = (BoxY(top) + BoxY(bottom)) / 2 - 14;
-    PcUi_RoleCenteredText(font, text, BoxX(left), y, BoxX(right), y + 32, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
+    PcUi_BoxText(font, text, (PcUiRect){ BoxX(left), BoxY(top), BoxX(right) - BoxX(left), BoxY(bottom) - BoxY(top) }, 0,
+                 PC_UI_WHITE, PC_UI_TEXT_BUTTON);
 }
 
 // What the game has up over the tray, drawn where it draws them so that its touches still land: the party's frame
@@ -165,9 +165,9 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
             bool chosen = i == answers.cursor;
             BoxPanel(192, top + 1, 256, top + 23, chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
                      chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, -0.48f);
-            float line = (BoxY(top) + BoxY(top + 24)) / 2 - 14;
-            PcUi_RoleCenteredText(font, answers.labels[i], BoxX(192), line, BoxX(256), line + 32, PC_UI_WHITE,
-                                  PC_UI_TEXT_BUTTON);
+            PcUi_BoxText(font, answers.labels[i],
+                         (PcUiRect){ BoxX(192), BoxY(top), BoxX(256) - BoxX(192), BoxY(top + 24) - BoxY(top) }, 0, PC_UI_WHITE,
+                         PC_UI_TEXT_BUTTON);
         }
     }
 }
@@ -232,7 +232,7 @@ bool PcBoxUi_Draw(void) {
     }
     PcMenuSkin_Add(PC_MENU_HEADER, 0, 0, PC_UI_WIDTH, PC_UI_HEADER_HEIGHT, 0);
     PcUiFrame_Header(font, "PC BOX", "STORAGE");
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_TOP, PC_UI_WIDTH, PC_UI_FOOTER_HEIGHT, 0);
+    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
     PcUi_BeginControls(&owner, OWNER_BOX);
     TrayFrame();
     Box2NativeState state;

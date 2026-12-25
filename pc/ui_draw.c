@@ -558,6 +558,16 @@ void PcUi_CenteredLabel(Font *font, const char *text, float left, float y, float
     PcUi_CenteredText(font, wide, left, y, right, bottom, color, scale);
 }
 
+u32 PcUi_Mix(u32 from, u32 to, float amount) {
+    u32 color = 0;
+    amount = SDL_clamp(amount, 0.0f, 1.0f);
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+        float a = (from >> shift) & 255, b = (to >> shift) & 255;
+        color |= (u32)(a + (b - a) * amount) << shift;
+    }
+    return color;
+}
+
 int PcUi_DebugLayout(void) {
     static int level = -1;
     if (level < 0) {

@@ -148,7 +148,7 @@ bool PcSaveUi_Draw(void) {
     }
     PcMenuSkin_Add(PC_MENU_HEADER, 0, 0, PC_UI_WIDTH, PC_UI_HEADER_HEIGHT, 0);
     PcMenuSkin_Add(PC_MENU_SAVE, 0, PC_UI_HEADER_HEIGHT, PC_UI_WIDTH, PC_UI_BODY_HEIGHT, 0);
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_TOP, PC_UI_WIDTH, PC_UI_FOOTER_HEIGHT, 0);
+    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
     PcUiFrame_Header(font, "SAVE", "ADVENTURE");
     PcUi_LineLabel(font, "SAVE YOUR PROGRESS", 443, 111, 1220, PC_UI_CYAN, PC_UI_TEXT_SECTION);
     bool writing = state.phase == REPORT_NATIVE_WRITING;
@@ -162,7 +162,7 @@ bool PcSaveUi_Draw(void) {
                           : saved                                ? "GAME SAVED"
                           : state.phase == REPORT_NATIVE_BLOCKED ? "SAVE UNAVAILABLE"
                                                                  : "COULDN'T SAVE";
-    u32 color = state.phase == REPORT_NATIVE_ERROR || state.phase == REPORT_NATIVE_BLOCKED ? 0xff4559 : PC_UI_CYAN;
+    u32 color = state.phase == REPORT_NATIVE_ERROR || state.phase == REPORT_NATIVE_BLOCKED ? PC_UI_DANGER : PC_UI_CYAN;
     PcUi_LineLabel(font, heading, 465, 455, 1218, color, PC_UI_TEXT_BODY);
     if (writing) {
         PcUi_LineLabel(font, "Please wait until saving is complete.", 465, 502, 1218, PC_UI_DEFAULT_COLOR,

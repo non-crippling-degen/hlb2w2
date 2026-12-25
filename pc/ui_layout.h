@@ -44,6 +44,16 @@ void PcUiControls_Begin(PcUiControls *controls, const void *owner, unsigned phas
 bool PcUiControls_Add(PcUiControls *controls, PcUiShape shape, PcUiAction action);
 PcUiAction PcUiControls_Hit(const PcUiControls *controls, const void *owner, unsigned phase, float x, float y);
 
+// A modal window (pc/UI_DESIGN.md, section 16): in the middle of the screen above the footer's strip, padding 24, a
+// title, 16 to the body's lines, 24 to a row of equal buttons 48 high and 12 apart. Width 560 unless more is asked
+// for, never over 960; at least 180 high.
+enum { PC_UI_MODAL_WIDTH = 560, PC_UI_MODAL_MAX = 960, PC_UI_MODAL_PADDING = 24, PC_UI_MODAL_TITLE = 36,
+       PC_UI_MODAL_LINE = 30, PC_UI_MODAL_BUTTON = 48, PC_UI_MODAL_BUTTON_GAP = 12, PC_UI_MODAL_MIN_HEIGHT = 180 };
+typedef struct {
+    PcUiRect panel, title, lines[3], buttons[3];
+} PcUiModal;
+PcUiModal PcUi_ModalLayout(float width, unsigned lines, unsigned buttons);
+
 // What is wrong with a screen's controls as they were laid out (pc/UI_DESIGN.md, section 19): two that overlap by
 // more than a pixel each way without one lying inside the other, one that reaches outside what is on the screen,
 // and one too small to hit. first names the first pair or control found, for a message.

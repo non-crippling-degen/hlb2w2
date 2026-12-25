@@ -102,7 +102,7 @@ static const char *Status(const PcPartyMember *member) {
 }
 
 static u32 HpColor(u32 hp, u32 maximum) {
-    return hp * 5 <= maximum ? PC_UI_DANGER : hp * 2 <= maximum ? PC_UI_WARNING : 0x58dc54;
+    return hp * 5 <= maximum ? PC_UI_DANGER : hp * 2 <= maximum ? PC_UI_WARNING : PC_UI_HP_HEALTHY;
 }
 
 void PcPartyView_DrawIcon(PartyPkm *pkm, float x, float y) {
@@ -116,40 +116,60 @@ void PcPartyView_DrawPreview(Font *font, PokeParty *party) {
         return;
     animationFrame++;
     char value[24];
-    PcMenuSkin_Add(PC_MENU_FIELD_HEADING, 18, 22, 372, 48, 0);
-    PcUi_RoleLabel(font, "PARTY", 55, 30, 265, 69, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+    // Section 9: from (16, 16), 360 wide; a header of 40, 8 to the rows, rows of 60 with gaps of 6. No empty rows.
+    enum { LEFT = 16, TOP = 16, WIDTH = 360, HEADER = 40, ROW = 60, ROW_GAP = 6 };
+    const PcUiRect header = { LEFT, TOP, WIDTH, HEADER };
+    PcMenuSkin_Add(PC_MENU_FIELD_HEADING, header.x, header.y, header.width, header.height, 0);
+    float titleScale = PcUi_Style(PC_UI_TEXT_SECTION)->scale;
+    float titleTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SECTION, titleScale, header.y + header.height / 2);
+    PcUi_RoleLabel(font, "PARTY", header.x + 36, titleTop, header.x + 240, titleTop + 16 * titleScale + 1, PC_UI_WHITE,
+                   PC_UI_TEXT_SECTION);
     SDL_snprintf(value, sizeof(value), "%u/%u", count, (unsigned)PARTY_SIZE);
-    PcUi_RightLabel(font, value, 316, 32, 372, 68, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    PcUi_RightLabel(font, value, header.x + 280, titleTop, header.x + header.width - 16, titleTop + 16 * titleScale + 1,
+                    PC_UI_WHITE, PC_UI_TEXT_SECTION);
     for (u32 slot = 0; slot < count; slot++) {
         PartyPkm *pkm = PokeParty_GetPkm(party, slot);
-        float y = 78 + slot * 82;
-        PcMenuSkin_Add(PC_MENU_FIELD_MEMBER, 18, y, 372, 76, 0);
+        float y = TOP + HEADER + 8 + slot * (ROW + ROW_GAP);
+        const float right = LEFT + WIDTH - 12;
+        PcMenuSkin_Add(PC_MENU_FIELD_MEMBER, LEFT, y, WIDTH, ROW, 0);
         SDL_snprintf(value, sizeof(value), "%u", slot + 1);
-        PcUi_RoleCenteredLabel(font, value, 23, y + 24, 49, y + 59, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        DrawIcon(pkm, slot, 48, y - 1, true);
+        PcUi_BoxLabel(font, value, (PcUiRect){ LEFT + 4, y, 26, ROW }, 0, PC_UI_WHITE, PC_UI_TEXT_BODY);
+        DrawIcon(pkm, slot, LEFT + 30, y - 4, true);
+        // Two lines: the name, its sign and the level on the first; the HP bar, the state and the numbers under
+        const float nameLeft = LEFT + 100, first = y + 18, second = y + 43;
+        float nameScale = PcUi_Style(PC_UI_TEXT_BODY)->scale, smallScale = PcUi_Style(PC_UI_TEXT_LABEL)->scale;
+        float nameTop = PcUi_RoleLineTop(font, PC_UI_TEXT_BODY, nameScale, first);
+        float smallTop = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, smallScale, second);
         if (PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL)) {
-            PcUi_RoleLabel(font, "Egg", 117, y + 10, 290, y + 44, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+            PcUi_RoleLabel(font, "Egg", nameLeft, nameTop, right, nameTop + 16 * nameScale + 1, PC_UI_WHITE, PC_UI_TEXT_BODY);
             continue;
         }
         u16 name[32];
         PokeParty_GetParam(pkm, PKM_PARAM_NICKNAME_RAW, name);
-        PcUi_RoleText(font, name, 117, y + 9, 267, y + 43, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        PcUi_BattleGender(PokeParty_GetParam(pkm, PKM_PARAM_SEX, NULL), 270, y + 13, 21);
+        PcUi_RoleText(font, name, nameLeft, nameTop, nameLeft + 140, nameTop + 16 * nameScale + 1, PC_UI_WHITE,
+                      PC_UI_TEXT_BODY);
+        PcUi_BattleGender(PokeParty_GetParam(pkm, PKM_PARAM_SEX, NULL), nameLeft + 146, first - 10, 20);
         SDL_snprintf(value, sizeof(value), "Lv.%u", PokeParty_GetParam(pkm, PKM_PARAM_LEVEL, NULL));
-        PcUi_RightLabel(font, value, 298, y + 10, 375, y + 41, PC_UI_WHITE, PC_UI_TEXT_BODY);
+        PcUi_RightLabel(font, value, nameLeft + 170, nameTop, right, nameTop + 16 * nameScale + 1, PC_UI_WHITE,
+                        PC_UI_TEXT_BODY);
         u32 hp = PokeParty_GetParam(pkm, PKM_PARAM_HP, NULL);
         u32 maxHp = PokeParty_GetParam(pkm, PKM_PARAM_MAX_HP, NULL);
-        if (hp && maxHp) {
-            float width = 144.0f * SDL_min(hp, maxHp) / maxHp;
-            PcUi_Solid(119, y + 50, SDL_max(2.0f, width), 8, HpColor(hp, maxHp), 1);
-        }
+        // The bar: 8 high in a border of 2
+        PcUi_Solid(nameLeft, second - 6, 132, 12, PC_UI_BORDER, 1);
+        PcUi_Solid(nameLeft + 2, second - 4, 128, 8, PC_UI_DIVIDER, 1);
+        if (hp && maxHp)
+            PcUi_Solid(nameLeft + 2, second - 4, SDL_max(2.0f, 128.0f * SDL_min(hp, maxHp) / maxHp), 8, HpColor(hp, maxHp), 1);
         u32 status = GetStatusCond(pkm);
         static const char *const conditions[] = { "", "PAR", "SLP", "FRZ", "BRN", "PSN" };
-        if (!hp || (status && status < SDL_arraysize(conditions)))
-            PcUi_RoleLabel(font, hp ? conditions[status] : "FNT", 270, y + 43, 302, y + 68,
-                           hp ? PC_UI_WARNING : PC_UI_DANGER, PC_UI_TEXT_CAPTION);
+        if (!hp || (status && status < SDL_arraysize(conditions))) {
+            float markScale = PcUi_Style(PC_UI_TEXT_CAPTION)->scale;
+            float markTop = PcUi_RoleLineTop(font, PC_UI_TEXT_CAPTION, markScale, second);
+            PcUi_RoleLabel(font, hp ? conditions[status] : "FNT", nameLeft + 140, markTop, nameLeft + 180,
+                           markTop + 16 * markScale + 1, hp ? PC_UI_WARNING : PC_UI_DANGER, PC_UI_TEXT_CAPTION);
+        }
         SDL_snprintf(value, sizeof(value), "%u/%u", hp, maxHp);
-        PcUi_RightLabel(font, value, 296, y + 43, 371, y + 68, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        PcUi_RightLabel(font, value, nameLeft + 170, smallTop, right, smallTop + 16 * smallScale + 1, PC_UI_WHITE,
+                        PC_UI_TEXT_LABEL);
     }
 }
 
@@ -244,7 +264,7 @@ void PcPartyView_DrawMoves(const PcPartyView *view) {
         float y = 479 + slot * 34;
         u32 move = member->moves[slot];
         if (!move) {
-            PcUi_RoleLabel(view->font, "—", 862, y, 1130, y + 30, 0x697982, PC_UI_TEXT_STAT_VALUE);
+            PcUi_RoleLabel(view->font, "—", 862, y, 1130, y + 30, PC_UI_DISABLED, PC_UI_TEXT_STAT_VALUE);
             continue;
         }
         u16 name[40];
@@ -310,7 +330,7 @@ void PcPartyView_DrawDetails(const PcPartyView *view) {
             PcUi_TypeBadge(type2, 1, 6, 1041, 297, 132, 40);
         u32 hp = member->hp;
         u32 maximum = member->maxHp;
-        PcUi_Solid(896, 354, 337, 13, 0x27353b, 1);
+        PcUi_Solid(896, 354, 337, 13, PC_UI_DIVIDER, 1);
         if (maximum && hp)
             PcUi_Solid(899, 357, 331 * SDL_min(hp, maximum) / (float)maximum, 7, HpColor(hp, maximum), 1);
         SDL_snprintf(text, sizeof(text), "%u / %u HP", hp, maximum);

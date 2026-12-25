@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="486" height="86" viewBox="0 0 486 86">
 <defs>
- <linearGradient id="plate" x2="0" y2="1"><stop stop-color="#303746"/><stop offset="1" stop-color="#191e29"/></linearGradient>
+ <linearGradient id="plate" x2="0" y2="1"><stop stop-color="{divider}"/><stop offset="1" stop-color="#191e29"/></linearGradient>
  <linearGradient id="hot" x2="0" y2="1"><stop stop-color="#1874ad"/><stop offset="1" stop-color="#234485"/></linearGradient>
  <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#e1e6e5"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
 </defs>
- <path d="M0 0h486v86H0z" fill="#101119"/>
- <path d="M2 1h172v32l-8 8H2z" fill="url(#hot)" stroke="#86f5ff" stroke-width="2"/><path d="M184 1h266v32l-8 8H184z" fill="url(#plate)" stroke="url(#rim)" stroke-width="2"/>
- <g transform="translate(0 43)"><path d="M2 1h172v32l-8 8H2z" fill="url(#plate)" stroke="url(#rim)" stroke-width="2"/><path d="M184 1h266v32l-8 8H184z" fill="url(#hot)" stroke="#86f5ff" stroke-width="2"/></g>
+ <path d="M0 0h486v86H0z" fill="{panel}"/>
+ <path d="M2 1h172v32l-8 8H2z" fill="url(#hot)" stroke="{accent-pale}" stroke-width="2"/><path d="M184 1h266v32l-8 8H184z" fill="url(#plate)" stroke="url(#rim)" stroke-width="2"/>
+ <g transform="translate(0 43)"><path d="M2 1h172v32l-8 8H2z" fill="url(#plate)" stroke="url(#rim)" stroke-width="2"/><path d="M184 1h266v32l-8 8H184z" fill="url(#hot)" stroke="{accent-pale}" stroke-width="2"/></g>
 </svg>

@@ -1,3 +1,4 @@
+#include "ui_theme.h"
 #include "ui_space.h"
 #include "dex_skin.h"
 #include "gx_backend.h"
@@ -113,8 +114,49 @@ static SDL_GPUTexture *LoadTexture(PcVideo *video, const char *name, Uint32 *wid
         SDL_SetError("Pokédex skin path is too long");
         return NULL;
     }
+    // A picture names the theme's colours in braces ({accent}, {panel}); they are put in here, so the skins follow
+    // pc/ui_theme.h and the version being built
+    static const struct {
+        const char *name;
+        u32 color;
+    } tokens[] = { { "{accent}", PC_UI_ACCENT },           { "{accent-secondary}", PC_UI_ACCENT_SECONDARY },
+                   { "{accent-deep}", PC_UI_ACCENT_DEEP }, { "{accent-dark}", PC_UI_ACCENT_DARK },
+                   { "{accent-pale}", PC_UI_ACCENT_PALE }, { "{canvas}", PC_UI_CANVAS },
+                   { "{panel}", PC_UI_PANEL },             { "{raised}", PC_UI_PANEL_RAISED },
+                   { "{button}", PC_UI_BUTTON },           { "{surface}", PC_UI_SURFACE },
+                   { "{border}", PC_UI_BORDER },           { "{line}", PC_UI_PANEL_LINE },
+                   { "{divider}", PC_UI_DIVIDER },         { "{ink}", PC_UI_INK },
+                   { "{secondary}", PC_UI_SECONDARY },     { "{muted}", PC_UI_MUTED },
+                   { "{disabled}", PC_UI_DISABLED },       { "{warning}", PC_UI_WARNING },
+                   { "{danger}", PC_UI_DANGER },           { "{success}", PC_UI_SUCCESS },
+                   { "{fight}", PC_UI_FIGHT },             { "{bag}", PC_UI_BAG },
+                   { "{pokemon}", PC_UI_POKEMON },         { "{run}", PC_UI_RUN },
+                   { "{pokedex}", PC_UI_POKEDEX },         { "{trainer-card}", PC_UI_TRAINER_CARD },
+                   { "{hp-healthy}", PC_UI_HP_HEALTHY },   { "{hp-medium}", PC_UI_HP_MEDIUM },
+                   { "{hp-critical}", PC_UI_HP_CRITICAL }, { "{experience}", PC_UI_EXPERIENCE } };
+    size_t length = 0;
+    char *text = SDL_LoadFile(path, &length);
+    if (!text) {
+        SDL_SetError("Cannot read %s", path);
+        return NULL;
+    }
+    for (char *brace = SDL_strchr(text, '{'); brace; brace = SDL_strchr(brace + 1, '{')) {
+        for (u32 i = 0; i < SDL_arraysize(tokens); i++) {
+            size_t named = SDL_strlen(tokens[i].name);
+            // A token is never shorter than the "#rrggbb" that takes its place: the rest is filled with spaces,
+            // which an attribute's value may end in
+            if (named < 8 || SDL_strncmp(brace, tokens[i].name, named))
+                continue;
+            char color[8];
+            SDL_snprintf(color, sizeof(color), "#%06x", (unsigned)tokens[i].color);
+            SDL_memcpy(brace, color, 7);
+            SDL_memset(brace + 7, ' ', named - 7);
+            break;
+        }
+    }
     GError *error = NULL;
-    RsvgHandle *document = rsvg_handle_new_from_file(path, &error);
+    RsvgHandle *document = rsvg_handle_new_from_data((const guint8 *)text, length, &error);
+    SDL_free(text);
     if (!document) {
         SDL_SetError("Cannot load %s: %s", path, error ? error->message : "invalid SVG");
         g_clear_error(&error);
@@ -284,7 +326,9 @@ static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, c
                        bool clear) {
     // SVG pixels are premultiplied by Cairo. Source-over preserves transparent overlays.
     SDL_GPUColorTargetInfo color = { .texture = target,
-                                     .clear_color = { 0x10 / 255.0f, 0x11 / 255.0f, 0x19 / 255.0f, 1 },
+                                     // The canvas under every full-screen menu (section 5)
+                                     .clear_color = { ((PC_UI_CANVAS >> 16) & 255) / 255.0f, ((PC_UI_CANVAS >> 8) & 255) / 255.0f,
+                                                      (PC_UI_CANVAS & 255) / 255.0f, 1 },
                                      .load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
                                      .store_op = SDL_GPU_STOREOP_STORE };
     SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
@@ -340,7 +384,7 @@ void PcDexSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, cons
     if (selectedRow < 9)
         Blit(commands, target, space, SKIN_SELECTION, 0, 90 + selectedRow * 61, 375, 61, false);
     Blit(commands, target, space, SKIN_TOP_JUNCTION, 356, 81, 44, 18, false);
-    Blit(commands, target, space, SKIN_FOOTER, 0, 646, 1280, 74, false);
+    Blit(commands, target, space, SKIN_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, false);
     BlitRegion(commands, target, space, SKIN_TABS, 0, (tab < 3 ? tab : 0) * 86, 972, 86, 794, 101, 486, 43, false);
     Blit(commands, target, space, SKIN_HEADER_CORNER, 1256, 81, 24, 24, false);
 }
@@ -367,7 +411,7 @@ void PcPartySkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, co
         BlitRegion(commands, target, space, SKIN_FILTER_ROW, 0, 64, 800, 64, 848, 447 + menuRow * 34, 400, 32,
                    false);
     Blit(commands, target, space, SKIN_TOP_JUNCTION, 356, 81, 44, 18, false);
-    Blit(commands, target, space, SKIN_FOOTER, 0, 646, 1280, 74, false);
+    Blit(commands, target, space, SKIN_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, false);
     BlitRegion(commands, target, space, SKIN_PARTY_HEADING, 0, overview ? 86 : 0, 972, 86, 794, 101, 486, 43, false);
     if (sex < 2)
         BlitRegion(commands, target, space, SKIN_PARTY_GENDER, sex * 64, 0, 64, 64, 1208, 254, 32, 32, false);

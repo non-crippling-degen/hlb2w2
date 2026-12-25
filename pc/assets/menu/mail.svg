@@ -3,12 +3,12 @@
  <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#1b3542"/><stop offset="1" stop-color="#111e2c"/></linearGradient>
  <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#f1f6ff"/><stop offset="1" stop-color="#8394ae"/></linearGradient>
  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-  <path d="M0 20V0H20" fill="none" stroke="#24828d" stroke-opacity=".28" stroke-width="2"/>
+  <path d="M0 20V0H20" fill="none" stroke="{accent-deep}" stroke-opacity=".28" stroke-width="2"/>
  </pattern>
 </defs>
  <path d="M0 0h1280v565H0z" fill="#0b1220"/>
  <path fill="url(#grid)" d="M0 0H1280V565H0Z"/>
  <path d="M28 83l14-14h810v469l-12 12H28z" fill="url(#panel)" stroke="url(#rim)" stroke-width="2"/>
  <path d="M878 83l14-14h362v469l-12 12H878z" fill="url(#panel)" stroke="url(#rim)" stroke-width="2"/>
- <path d="M883 88h6v442h-6z" fill="#67d2d5"/>
+ <path d="M883 88h6v442h-6z" fill="{accent}"/>
 </svg>

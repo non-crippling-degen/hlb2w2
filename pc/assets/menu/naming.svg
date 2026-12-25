@@ -1,22 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+ <!-- One unit is two logical pixels. The panel is (100, 80, 1080, 528) with a header of 40 and corners cut by 10;
+      the footer's strip is (0, 688, 1280, 32). pc/UI_DESIGN.md, sections 7 and 11. Colours in braces are the theme's
+      tokens, put in by dex_skin.c as the picture is loaded. -->
  <defs>
   <pattern id="cells" patternUnits="userSpaceOnUse" width="42" height="24">
-   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="#3fd0ee" fill="none"/>
+   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="{accent}" fill="none"/>
   </pattern>
  </defs>
- <path fill="#05070b" d="M0 0H640V360H0Z"/>
- <path fill="url(#cells)" opacity=".05" d="M0 0H640V340H0Z"/>
- <path fill="#0b1620" opacity=".8" d="M420 0H640V150Z"/>
- <path fill="#0b1620" opacity=".6" d="M0 210L170 340H0Z"/>
- <path d="M46 59L55 50H594V321L585 330H46Z" fill="#111317" stroke="#020304" stroke-width="4"/>
- <path d="M48 60L56 52H592V320L584 328H48Z" fill="none" stroke="#3b3f47" stroke-width="1"/>
- <path d="M48 60L56 52H592V75H48Z" fill="#191c22"/>
- <path d="M48 75H592V76H48Z" fill="#17c6e6"/>
- <path d="M48 76H170L166 78H48Z" fill="#17c6e6"/>
- <path d="M56 57L63 63.5L56 70Z" fill="#17c6e6"/>
- <path d="M560 52H592V75H545Z" fill="#17c6e6" opacity=".10"/>
- <path d="M592 300V320L584 328H564Z" fill="#17c6e6" opacity=".22"/>
- <path fill="#0d0f13" d="M0 340H640V360H0Z"/>
- <path fill="#3b3f47" d="M0 340H640V341H0Z"/>
- <path fill="#17c6e6" d="M0 340H92L91 341H0Z"/>
+ <path fill="{canvas}" d="M0 0H640V360H0Z"/>
+ <path fill="url(#cells)" opacity=".05" d="M0 0H640V344H0Z"/>
+ <path fill="{accent-dark}" opacity=".35" d="M420 0H640V150Z"/>
+ <path fill="{accent-dark}" opacity=".25" d="M0 210L170 344H0Z"/>
+ <path d="M50.5 45.5L55.5 40.5H589.5V298.5L584.5 303.5H50.5Z" fill="{panel}" stroke="{border}" stroke-width="1"/>
+ <path d="M51.25 45.8L55.8 41.25H588.75V298.2L584.2 302.75H51.25Z" fill="none" stroke="{line}" stroke-width=".5"/>
+ <path d="M51.5 46L56 41.5H588.5V60H51.5Z" fill="{raised}"/>
+ <path d="M51.5 59H588.5V60H51.5Z" fill="{accent}"/>
+ <path d="M51.5 60H112L110 61H51.5Z" fill="{accent}"/>
+ <path d="M588.5 288V298L584 302.5H574Z" fill="{accent}" opacity=".22"/>
+ <path fill="{panel}" fill-opacity=".95" d="M0 344H640V360H0Z"/>
+ <path fill="{divider}" d="M0 344H640V345H0Z"/>
 </svg>

@@ -12,6 +12,8 @@
 bool PcUi_ReducedMotion(void);
 float PcUi_Ease(Uint64 since, unsigned milliseconds);
 bool PcUi_Blink(unsigned period);
+// With the layout view on: logs a control's picture that was drawn this frame with no hit area over it
+void PcUi_EndFrame(void);
 void PcUi_BeginControls(const void *owner, unsigned phase);
 void PcUi_Control(PcUiShape shape, PcUiAction action);
 PcUiAction PcUi_PointerAction(PcVideo *video, const SDL_Event *event, const void *owner, unsigned phase);

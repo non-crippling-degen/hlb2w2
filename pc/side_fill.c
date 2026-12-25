@@ -57,7 +57,7 @@ void PcSideFill_Draw(Uint64 tick) {
             // Each rises slowly and comes round again, the nearer ones faster
             float speed = 1 + (float)(i % 3);
             float y = SDL_fmodf((float)((seed >> 4) % 900) - drift * speed * 900 + 2700, 900) - 90;
-            u32 tone = 0x121c2c + (i % 3) * 0x030508;
+            u32 tone = PcUi_Mix(PC_UI_PANEL, PC_UI_ACCENT_DARK, 0.25f + (i % 3) * 0.12f);
             Shard(x, y, halfWidth, halfHeight, left, right, tone, 0.4f);
         }
         // Black against the picture, so that its edge is the only edge there

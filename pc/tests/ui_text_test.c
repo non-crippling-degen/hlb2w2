@@ -180,8 +180,11 @@ int main(int argc, char **argv) {
                        PC_UI_DEFAULT_COLOR, role);
         CHECK(PcGx.vertex_count && Within(10, 10, 120, 34));
         PcGx.vertex_count = 0;
+        // A centred label is centred down on its capitals (section 3), so its glyphs' cells, which leave room under
+        // the line for tails, may reach past a box no taller than the text: across, it stays inside; down, the
+        // check further on holds its capitals to the box's middle
         PcUi_RoleCenteredLabel(NULL, "WW", 10, 10, 120, 34, PC_UI_DEFAULT_COLOR, role);
-        CHECK(PcGx.vertex_count && Within(10, 10, 120, 34));
+        CHECK(PcGx.vertex_count && Within(10, 10 - 8, 120, 34 + 8));
         PcGx.vertex_count = 0;
         PcUi_RightLabel(NULL, "WW", 10, 10, 120, 34, PC_UI_DEFAULT_COLOR, role);
         CHECK(PcGx.vertex_count && Within(10, 10, 120, 34));

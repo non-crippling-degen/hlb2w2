@@ -27,6 +27,17 @@ enum {
     PC_UI_HP_MEDIUM = 0xf4d934,
     PC_UI_HP_CRITICAL = 0xf0443e,
     PC_UI_EXPERIENCE = 0x25bef5,
+    // The first partners' types, on the choice screen
+    PC_UI_TYPE_GRASS = 0x58d04a,
+    PC_UI_TYPE_FIRE = 0xf0603a,
+    PC_UI_TYPE_WATER = 0x3aa0f0,
+    // The layout view's own marks: hit areas, text boxes, margins, the footer's strip
+    PC_UI_DEBUG_HIT = 0xff40ff,
+    PC_UI_DEBUG_TEXT = 0x40e0ff,
+    PC_UI_DEBUG_MARGIN = 0x60ff60,
+    PC_UI_DEBUG_FOOTER = 0xffd040,
+    PC_UI_PURE_WHITE = 0xffffff,
+    PC_UI_PURE_BLACK = 0x000000,
     // Spacing, on a grid of four (pc/UI_DESIGN.md, section 2)
     PC_UI_SPACE_XXS = 2,
     PC_UI_SPACE_XS = 4,
@@ -38,9 +49,9 @@ enum {
     PC_UI_SPACE_SECTION = 40,
     PC_UI_EDGE_MARGIN = 12,
     PC_UI_HEADER_HEIGHT = 81,
-    PC_UI_FOOTER_TOP = 646,
-    PC_UI_FOOTER_HEIGHT = PC_UI_HEIGHT - PC_UI_FOOTER_TOP,
-    PC_UI_BODY_HEIGHT = PC_UI_FOOTER_TOP - PC_UI_HEADER_HEIGHT,
+    // A full-screen menu's body ends at 646; the footer's strip is apart from it, at 688 (section 7)
+    PC_UI_BODY_BOTTOM = 646,
+    PC_UI_BODY_HEIGHT = PC_UI_BODY_BOTTOM - PC_UI_HEADER_HEIGHT,
     PC_UI_FONT_CELL = 16,
     PC_UI_FONT_BASELINE = 12,
     // The footer's strip of key hints (section 7): keys of 24 from 12 in, on the strip's middle line
@@ -52,7 +63,33 @@ enum {
     PC_UI_KEY_GROUP_GAP = 20,
     PC_UI_FOOTER_HINT_LEFT = PC_UI_EDGE_MARGIN,
     PC_UI_FOOTER_HINT_CENTER = PC_UI_FOOTER_BAR_TOP + PC_UI_FOOTER_BAR_HEIGHT / 2,
-    PC_UI_KEY_GAP = PC_UI_SPACE_SM
+    PC_UI_KEY_GAP = PC_UI_SPACE_SM,
+    // The naming keyboard (section 11). naming_ui.c draws from these, assets/menu/naming.svg is drawn to them, and
+    // ui_controls_test.c checks them.
+    PC_UI_KEYBOARD_PANEL_LEFT = 100,
+    PC_UI_KEYBOARD_PANEL_TOP = 80,
+    PC_UI_KEYBOARD_PANEL_WIDTH = 1080,
+    PC_UI_KEYBOARD_PANEL_HEIGHT = 528,
+    PC_UI_KEYBOARD_HEADER = 40,
+    PC_UI_KEYBOARD_LEFT = 116,
+    PC_UI_KEYBOARD_RIGHT = 1164,
+    PC_UI_KEYBOARD_TAB_TOP = 128,
+    PC_UI_KEYBOARD_TAB_WIDTH = 96,
+    PC_UI_KEYBOARD_TAB_HEIGHT = 32,
+    PC_UI_KEYBOARD_FIELD_TOP = 168,
+    PC_UI_KEYBOARD_FIELD_HEIGHT = 40,
+    PC_UI_KEYBOARD_GRID_TOP = 224,
+    PC_UI_KEYBOARD_COLUMNS = 11,
+    PC_UI_KEYBOARD_ROWS = 4,
+    PC_UI_KEYBOARD_KEY_WIDTH = 88,
+    PC_UI_KEYBOARD_KEY_HEIGHT = 68,
+    PC_UI_KEYBOARD_GAP = 8,
+    PC_UI_KEYBOARD_GRID_HEIGHT = PC_UI_KEYBOARD_ROWS * PC_UI_KEYBOARD_KEY_HEIGHT + (PC_UI_KEYBOARD_ROWS - 1) * PC_UI_KEYBOARD_GAP,
+    PC_UI_KEYBOARD_ACTION_TOP = 536,
+    PC_UI_KEYBOARD_ACTION_HEIGHT = 56,
+    PC_UI_KEYBOARD_DELETE_WIDTH = 312,
+    PC_UI_KEYBOARD_SPACE_WIDTH = 408,
+    PC_UI_KEYBOARD_OK_WIDTH = 312
 };
 #define PC_UI_DEFAULT_COLOR 0xffffffffu
 // Each version has its accent: electric blue and cyan for Black 2, warm orange and red for White 2. The port's own
@@ -117,6 +154,9 @@ typedef enum {
     PC_UI_TEXT_KEY_HINT,
     PC_UI_TEXT_STAT_LABEL,
     PC_UI_TEXT_STAT_VALUE,
+    // Speech and battle messages (22 to 24 high, lines of 32), and a character on the naming keyboard (32 to 36)
+    PC_UI_TEXT_DIALOGUE,
+    PC_UI_TEXT_KEY,
     PC_UI_TEXT_ROLE_COUNT
 } PcUiTextRole;
 

@@ -1,3 +1,4 @@
+#include "gx_backend.h"
 #include "settings.h"
 #include "ui_space.h"
 #include "ui_components.h"
@@ -24,6 +25,10 @@ bool PcUi_Blink(unsigned period) {
 
 // The layout view's checks run on the list a screen has finished: when the next list begins. A screen's faults
 // are logged once, until what is wrong changes.
+// How many skin pictures the frame held when the list of controls in force was begun: pictures before it belong to
+// a screen underneath (a menu under a question), which takes no clicks
+static u32 layersAtBegin;
+
 static void AuditFinished(void) {
     static unsigned lastSignature;
     static const void *lastOwner;
@@ -49,6 +54,39 @@ static void AuditFinished(void) {
             b ? b->width : 0, b ? b->height : 0);
 }
 
+void PcUi_EndFrame(void) {
+    static unsigned lastFaults;
+    if (!PcUi_DebugLayout() || !controls.owner)
+        return;
+    const PcUiSpace *space = PcUiSpace_Get();
+    unsigned faults = 0;
+    PcUiRect first = { 0 };
+    for (u32 i = SDL_min(layersAtBegin, PcGx.menu_layer_count); i < PcGx.menu_layer_count; i++) {
+        const PcMenuSkinLayer *layer = &PcGx.menu_layers[i];
+        // The pictures that are controls wherever they are drawn; a state past a control's own marks a picture
+        // used as a frame (the name's field, a prompt), which takes no click
+        bool control = layer->asset == PC_MENU_BUTTON || layer->asset == PC_MENU_TAB || layer->asset == PC_BATTLE_COMMAND ||
+                       layer->asset == PC_BATTLE_MOVE || layer->asset == PC_MENU_FIELD_COMMAND;
+        if (!control)
+            continue;
+        float x, y, pixelX, pixelY;
+        PcUiSpace_ToPixels(space, (PcUiAnchor)layer->anchor, layer->x + layer->width / 2, layer->y + layer->height / 2,
+                           &pixelX, &pixelY);
+        PcUiSpace_ToLogical(space, PC_UI_ANCHOR_FRAME, pixelX, pixelY, &x, &y);
+        bool hit = false;
+        for (size_t c = 0; c < controls.count && !hit; c++) {
+            const PcUiRect *rect = &controls.controls[c].shape.rect;
+            hit = x >= rect->x && x < rect->x + rect->width && y >= rect->y && y < rect->y + rect->height;
+        }
+        if (!hit && !faults++)
+            first = (PcUiRect){ layer->x, layer->y, layer->width, layer->height };
+    }
+    if (faults && faults != lastFaults)
+        SDL_Log("Layout check: %u control pictures drawn with no hit area; first (%.0f, %.0f, %.0f, %.0f)", faults,
+                first.x, first.y, first.width, first.height);
+    lastFaults = faults;
+}
+
 void PcUi_BeginControls(const void *owner, unsigned phase) {
     if (PcUi_DebugLayout()) {
         AuditFinished();
@@ -58,15 +96,16 @@ void PcUi_BeginControls(const void *owner, unsigned phase) {
             PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
             PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
             for (float x = 0; x <= PC_UI_WIDTH; x += 16)
-                PcUi_Fill(x, 0, 1, PC_UI_HEIGHT, -0.694f, 0xffffff, x == 640 ? 0.35f : 0.07f);
+                PcUi_Fill(x, 0, 1, PC_UI_HEIGHT, -0.694f, PC_UI_PURE_WHITE, x == 640 ? 0.35f : 0.07f);
             for (float y = 0; y <= PC_UI_HEIGHT; y += 16)
-                PcUi_Fill(0, y, PC_UI_WIDTH, 1, -0.694f, 0xffffff, y == 352 ? 0.2f : 0.07f);
+                PcUi_Fill(0, y, PC_UI_WIDTH, 1, -0.694f, PC_UI_PURE_WHITE, y == 352 ? 0.2f : 0.07f);
             PcUi_DebugRect(PC_UI_EDGE_MARGIN, PC_UI_EDGE_MARGIN, PC_UI_WIDTH - 2 * PC_UI_EDGE_MARGIN,
-                           PC_UI_HEIGHT - 2 * PC_UI_EDGE_MARGIN, 0x60ff60, false);
-            PcUi_DebugRect(bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, 0xffd040, true);
+                           PC_UI_HEIGHT - 2 * PC_UI_EDGE_MARGIN, PC_UI_DEBUG_MARGIN, false);
+            PcUi_DebugRect(bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, PC_UI_DEBUG_FOOTER, true);
             PcUiSpace_Anchor(before);
         }
     }
+    layersAtBegin = PcGx.menu_layer_count;
     PcUiControls_Begin(&controls, owner, phase);
 }
 
@@ -76,7 +115,7 @@ void PcUi_Control(PcUiShape shape, PcUiAction action) {
     PcUiAnchor anchor = PcUiSpace_Current();
     // The layout view: the hit area, where it is drawn
     if (PcUi_DebugLayout())
-        PcUi_DebugRect(shape.rect.x, shape.rect.y, shape.rect.width, shape.rect.height, 0xff40ff, false);
+        PcUi_DebugRect(shape.rect.x, shape.rect.y, shape.rect.width, shape.rect.height, PC_UI_DEBUG_HIT, false);
     if (anchor != PC_UI_ANCHOR_FRAME) {
         const PcUiSpace *space = PcUiSpace_Get();
         float pixelX, pixelY, grow = PcUiSpace_PixelsPerUnit(space, anchor) / PcUiSpace_PixelsPerUnit(space, PC_UI_ANCHOR_FRAME);
