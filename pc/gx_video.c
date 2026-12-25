@@ -119,6 +119,22 @@ static void SetViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass,
     SetWorldViewport(commands, pass, viewport, captureMode, scene, NULL, 0);
 }
 
+// Object descriptors carry dimensions in the texture field, not a 3D texture format.
+// Filtered texels and bitmap objects can have fractional alpha even with opaque vertices.
+// Keep them in the 2D pass with depth writes so nearer layers still occlude the scene.
+static int DrawPipeline(const PcGxVertex *v) {
+    if (v->polygon & 0x40000000u)
+        return 2;
+    unsigned format = (v->texture >> 26) & 7;
+    if (v->color[3] < 1 || format == 1 || format == 6)
+        return (v->polygon & 0x800) ? 2 : 1;
+    return 0;
+}
+
+static bool LateBlend(const PcGxVertex *v, int pipeline) {
+    return pipeline != 0 && !(v->polygon & 0x40000000u);
+}
+
 static int DrawLayer(const PcGxVertex *vertex, float sceneDepth) {
     if (vertex->polygon & PC_GX_POLYGON_UI)
         return 3;
@@ -339,14 +355,16 @@ static bool Resize(PcVideo *video, Uint32 width, Uint32 height) {
         return false;
     info.width = 2 * EDGE_STRIP;
     SDL_GPUTexture *edge = SDL_CreateGPUTexture(video->device, &info);
+    if (!edge) {
+        SDL_ReleaseGPUTexture(video->device, color);
+        return false;
+    }
     info.width = width;
-    if (renderer.edge)
-        SDL_ReleaseGPUTexture(video->device, renderer.edge);
-    renderer.edge = edge;
     info.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     SDL_GPUTexture *depth = SDL_CreateGPUTexture(video->device, &info);
     if (!depth) {
+        SDL_ReleaseGPUTexture(video->device, edge);
         SDL_ReleaseGPUTexture(video->device, color);
         return false;
     }
@@ -362,11 +380,16 @@ static bool Resize(PcVideo *video, Uint32 width, Uint32 height) {
                 SDL_ReleaseGPUTexture(video->device, msColor);
             if (msDepth)
                 SDL_ReleaseGPUTexture(video->device, msDepth);
+            SDL_ReleaseGPUTexture(video->device, edge);
             SDL_ReleaseGPUTexture(video->device, color);
             SDL_ReleaseGPUTexture(video->device, depth);
             return false;
         }
     }
+    // Publish the new target set only after every allocation has succeeded.
+    if (renderer.edge)
+        SDL_ReleaseGPUTexture(video->device, renderer.edge);
+    renderer.edge = edge;
     if (renderer.msColor)
         SDL_ReleaseGPUTexture(video->device, renderer.msColor);
     if (renderer.msDepth)
@@ -785,8 +808,8 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                     i += 3;
                     continue;
                 }
-                unsigned format = (v->texture >> 26) & 7;
-                bool blend = v->color[3] < 1 || format == 1 || format == 6;
+                int pipeline = DrawPipeline(v);
+                bool blend = LateBlend(v, pipeline);
                 if (blend != (translucent != 0)) {
                     i += 3;
                     continue;
@@ -798,7 +821,6 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                                 scene);
                     active_scene = target;
                 }
-                int pipeline = blend ? ((v->polygon & 0x800) ? 2 : 1) : 0;
                 if (pipeline != active_pipeline) {
                     SDL_BindGPUGraphicsPipeline(
                         pass, (samples ? renderer.multisample[samples - 1][pipeline] : renderer.pipelines[pipeline]));
@@ -807,10 +829,9 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                 u32 end = i + 3;
                 while (end < PcGx.vertex_count) {
                     const PcGxVertex *next = &PcGx.vertices[end];
-                    unsigned next_format = (next->texture >> 26) & 7;
-                    bool next_blend = next->color[3] < 1 || next_format == 1 || next_format == 6;
+                    int next_pipeline = DrawPipeline(next);
+                    bool next_blend = LateBlend(next, next_pipeline);
                     bool next_scene = PcGx.composite_scene && !(next->polygon & (0xc0000000u | PC_GX_POLYGON_UI));
-                    int next_pipeline = next_blend ? ((next->polygon & 0x800) ? 2 : 1) : 0;
                     bool next_ui = (next->polygon & (PC_GX_POLYGON_UI | PC_GX_POLYGON_SCENE_SPACE)) != 0;
                     if (next_blend != blend || next_scene != scene || next_ui != ui || next_pipeline != pipeline ||
                         DrawLayer(next, scene_viewport.max_depth) != layer)
