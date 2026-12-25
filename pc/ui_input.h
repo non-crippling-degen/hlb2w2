@@ -23,7 +23,10 @@ typedef struct {
 // has it now; back and forward are the keys that move it to a lower and a higher row.
 Uint16 PcUiWalk_Keys(PcUiWalk *walk, int cursor, Uint16 keys, Uint16 back, Uint16 forward);
 Uint16 PcUi_EventKey(const SDL_Event *event);
+// A key of a menu: the host's own keys, then the player's bindings, then the menu shortcuts for keys bound to
+// nothing (pc/ui_input.c says which). PcUi_MenuKeyLabel names the key that gives a button by the same rule, for hints.
 Uint16 PcUi_MenuEventKey(const SDL_Event *event);
+const char *PcUi_MenuKeyLabel(Uint16 button);
 Uint16 PcUi_KeyboardPad(bool menu);
 
 #endif

@@ -665,7 +665,7 @@ static void Help(Font *font) {
         lines[0] = "Select a binding, then press";
         lines[1] = "a key. Escape cancels.";
         lines[2] = "Conflicts ask before swapping.";
-        lines[3] = "Menu shortcuts stay unchanged.";
+        lines[3] = "Unbound Tab, T, A, D: shortcuts.";
         lines[4] = "Page Up / Down: more bindings.";
         if (ui.mousePage) {
             lines[0] = "Choose normal or reversed";

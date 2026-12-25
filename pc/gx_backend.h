@@ -9,6 +9,10 @@ enum { PC_GX_MAX_VERTICES = 262144, PC_GX_TEX_BYTES = 524288, PC_GX_PLTT_BYTES =
 // Native UI colors are independent of the original screen's brightness and blend registers.
 enum { PC_GX_POLYGON_WIDE_CAPTURE = 1u << 21, PC_GX_POLYGON_UI = 1u << 23 };
 enum { PC_GX_POLYGON_WIPE = PC_GX_POLYGON_WIDE_CAPTURE | PC_GX_POLYGON_UI };
+// Bit 22 is unused by the hardware as well: one of the game's 2D pictures, shaded as such (brightness, blending),
+// but placed in the scene's own rectangle rather than the 16:9 frame's: what carries a banner past the frame's
+// sides on a window wider than 16:9. Its positions are already the scene's (PcUiSpace_FrameClipToScene).
+enum { PC_GX_POLYGON_SCENE_SPACE = 1u << 22 };
 // Bit 8 is unused by the hardware too: the polygon's texture is read from the port's own pictures (PcUiTextures),
 // never from the console's texture memory, which belongs to the game alone.
 enum { PC_GX_POLYGON_UI_TEXTURE = 1u << 8 };

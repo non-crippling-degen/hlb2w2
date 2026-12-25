@@ -1,5 +1,6 @@
 #include "ui_space.h"
 #include "ui_draw.h"
+#include "glyph.h"
 #include "gfl/graphics.h"
 #include "gx_backend.h"
 #include "system/gf_font.h"
@@ -19,8 +20,10 @@ static struct {
     u8 top, bottom;
     u32 used;
     bool loaded;
-    // The game font the glyph was drawn from; NULL for the bundled fallback faces.
+    // The game font the glyph was drawn from, and which font that was (PcGlyph_Generation); NULL for the bundled
+    // fallback faces.
     Font *source;
+    u32 generation;
 } glyphs[PC_UI_FONT_COUNT][128];
 static u32 glyphFrame;
 
@@ -177,8 +180,10 @@ void PcUi_NewFrame(void) {
 
 static u32 Glyph(Font *font, u16 code, PcUiFont style) {
     u32 slot = 0;
+    const u32 generation = font ? PcGlyph_Generation(font) : 0;
     for (u32 i = 0; i < 128; i++) {
-        if (glyphs[style][i].loaded && glyphs[style][i].code == code && glyphs[style][i].source == font) {
+        if (glyphs[style][i].loaded && glyphs[style][i].code == code && glyphs[style][i].source == font &&
+            glyphs[style][i].generation == generation) {
             glyphs[style][i].used = glyphFrame;
             return i;
         }
@@ -192,28 +197,19 @@ static u32 Glyph(Font *font, u16 code, PcUiFont style) {
     u32 tx = (slot & 15) * 16 + (style ? 256 : 0);
     u32 ty = (slot >> 4) * 16 + (style == PC_UI_FONT_HEADING ? 128 : 0);
     u16 bitmap[16 * 16] = { 0 };
-    // Text is drawn in the game's own font. The bundled faces cover screens that have none loaded and the few
-    // characters the game's fonts lack, which they draw as their '?'.
+    // Text is drawn in the game's own font (pc/glyph.c), its letter without its shadow: menus, battle and labels
+    // are set plain, and only dialogue keeps the shadow (pc/dialogue_text.c). The bundled faces cover screens that
+    // have no font loaded and the few characters the game's fonts lack, which they draw as their '?'.
     FT_Face face = fontFaces[style];
     bool drawn = false;
     if (font) {
-        u8 tiles[128] = { 0 }, missing[128] = { 0 }, letter, shadow, background;
-        GlyphInfo info, missingInfo;
-        GFL_TextRndGetGlobalColors(&letter, &shadow, &background);
-        GFL_TextRndUpdateColorIndexLUT(1, 2, 0);
-        GFL_FontGetGlyph(font, code, tiles, &info);
-        GFL_FontGetGlyph(font, '?', missing, &missingInfo);
-        GFL_TextRndUpdateColorIndexLUT(letter, shadow, background);
-        drawn = code == '?' || SDL_memcmp(tiles, missing, sizeof(tiles));
-        for (u32 y = 0; drawn && y < 16; y++) {
-            for (u32 x = 0; x < 16; x++) {
-                u32 offset = ((y / 8) * 2 + x / 8) * 32 + (y & 7) * 4 + (x & 7) / 2;
-                if (((tiles[offset] >> ((x & 1) * 4)) & 15) == 1 && x + info.x < 16)
-                    bitmap[y * 16 + x + info.x] = 0xffff;
-            }
-        }
+        PcGlyph glyph;
+        PcGlyph_Extract(font, code, &glyph);
+        drawn = !glyph.missing;
+        for (u32 i = 0; drawn && i < 16 * 16; i++)
+            bitmap[i] = glyph.pixels[i] == PC_GLYPH_LETTER ? 0xffff : 0;
         if (drawn)
-            glyphs[style][slot].advance = info.advance;
+            glyphs[style][slot].advance = glyph.advance;
     }
     if (drawn) {
     } else if (FT_Get_Char_Index(face, code) && !FT_Load_Char(face, code, FT_LOAD_RENDER | FT_LOAD_TARGET_MONO)) {
@@ -234,6 +230,7 @@ static u32 Glyph(Font *font, u16 code, PcUiFont style) {
     GlyphBounds(style, slot, bitmap, 16);
     glyphs[style][slot].code = code;
     glyphs[style][slot].source = font;
+    glyphs[style][slot].generation = generation;
     glyphs[style][slot].loaded = true;
     glyphs[style][slot].used = glyphFrame;
     u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);

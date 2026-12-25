@@ -5,7 +5,7 @@
 #include "ui_theme.h"
 
 // The picture is 288 of the canvas's 384 pixels wide, in its middle: 160 of the port's on either side of it
-enum { SIDE = 160, SHARDS = 9, STEP = 4 };
+enum { SIDE = PC_PICTURE_X * PC_UI_WIDTH / PC_CANVAS_WIDTH, SHARDS = 9, STEP = 4 };
 
 // A colour as the console's master brightness leaves it: sixteen steps down to black, or up to white
 static u32 Faded(u32 color) {

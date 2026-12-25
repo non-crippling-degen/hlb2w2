@@ -49,7 +49,7 @@ bool PcMenuBag_Draw(void) {
     PcBagView view = { .font = font,
                        .itemNames = itemNames,
                        .section = wk->mode == 2 ? "GIVE ITEM" : "INVENTORY",
-                       .hint = "{L}/{R}: Pocket   T: Sort/filter   A: Move   D: Register",
+                       .hint = "{L}/{R}: Pocket   {START}: Sort/filter   {SELECT}: Move   {Y}: Register",
                        .heading = text,
                        .pockets = pockets,
                        .pocketCount = 6,

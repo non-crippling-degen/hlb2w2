@@ -10,6 +10,7 @@ include/battle/btlv_effect.h
 include/battle/btlv_field.h
 include/battle/btlv_input.h
 include/battle/btlv_mcss.h
+include/demo/intro.h
 include/field/field_menu.h
 include/field/field_msgbg.h
 include/field/field_weather.h
@@ -56,6 +57,7 @@ src/ov259/local_tvt_person_mother.c
 src/ov259/local_tvt_util.c
 src/ov265/hall_of_fame_demo_main.c
 src/ov280/name_input.c
+src/ov294/intro_msg.c
 src/ov307/egg_demo.c
 src/ov307/egg_demo_view.c
 src/ov316/psel.c

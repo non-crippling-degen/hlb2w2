@@ -425,8 +425,7 @@ Uint16 PcSettings_Key(SDL_Scancode code) {
             return buttons[i];
     return 0;
 }
-const char *PcSettings_KeyLabel(Uint16 padButton) {
-    TestRebind();
+const char *PcSettings_CodeLabel(SDL_Scancode code) {
     static const struct {
         SDL_Scancode code;
         const char *label;
@@ -435,16 +434,17 @@ const char *PcSettings_KeyLabel(Uint16 padButton) {
                   { SDL_SCANCODE_DOWN, "Down" },     { SDL_SCANCODE_LEFT, "Left" },      { SDL_SCANCODE_RIGHT, "Right" },
                   { SDL_SCANCODE_LSHIFT, "Shift" },  { SDL_SCANCODE_RSHIFT, "RShift" },  { SDL_SCANCODE_LCTRL, "Ctrl" },
                   { SDL_SCANCODE_RCTRL, "RCtrl" },   { SDL_SCANCODE_DELETE, "Del" } };
-    for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++) {
-        if (buttons[i] != padButton)
-            continue;
-        SDL_Scancode code = current.keys[i] ? current.keys[i] : current.alternate[i];
-        for (unsigned n = 0; n < SDL_arraysize(names); n++)
-            if (names[n].code == code)
-                return names[n].label;
-        const char *name = code ? SDL_GetScancodeName(code) : "";
-        return *name ? name : "-";
-    }
+    for (unsigned n = 0; n < SDL_arraysize(names); n++)
+        if (names[n].code == code)
+            return names[n].label;
+    const char *name = code ? SDL_GetScancodeName(code) : "";
+    return *name ? name : "-";
+}
+const char *PcSettings_KeyLabel(Uint16 padButton) {
+    TestRebind();
+    for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++)
+        if (buttons[i] == padButton)
+            return PcSettings_CodeLabel(current.keys[i] ? current.keys[i] : current.alternate[i]);
     return "-";
 }
 Uint16 PcSettings_Keyboard(void) {

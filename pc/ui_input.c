@@ -3,28 +3,58 @@
 #include "settings.h"
 #include "ui_components.h"
 
+// How a key becomes a button in a menu, in this order and nowhere else:
+//   1. the host's own keys, which no binding changes: Enter confirms, Escape goes back, the arrows move
+//      (PcUi_EventKey);
+//   2. what the player bound, first or second key (PcSettings_Key);
+//   3. the menu shortcuts below, for a key the player has bound to nothing: Tab, T, A and D stand for R, START,
+//      SELECT and Y, so that a menu can be worked with one hand whatever START and SELECT are bound to.
+// A key the player bound is never taken by a shortcut. Hints are named by the same rule (PcUi_MenuKeyLabel), so a
+// hint and the key that acts cannot disagree.
+static const struct {
+    SDL_Scancode key;
+    Uint16 button;
+} shortcuts[] = { { SDL_SCANCODE_TAB, PAD_BUTTON_R }, { SDL_SCANCODE_T, PAD_BUTTON_START }, { SDL_SCANCODE_A, PAD_BUTTON_SELECT },
+                  { SDL_SCANCODE_D, PAD_BUTTON_Y } };
+
+static bool HostKey(SDL_Scancode code) {
+    return code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_UP || code == SDL_SCANCODE_DOWN ||
+           code == SDL_SCANCODE_LEFT || code == SDL_SCANCODE_RIGHT;
+}
+
 static Uint16 MenuKey(SDL_Scancode code) {
-    switch (code) {
-    case SDL_SCANCODE_TAB:
-        return PAD_BUTTON_R;
-    case SDL_SCANCODE_T:
-        return PAD_BUTTON_START;
-    case SDL_SCANCODE_A:
-        return PAD_BUTTON_SELECT;
-    case SDL_SCANCODE_D:
-        return PAD_BUTTON_Y;
-    default:
-        return 0;
-    }
+    for (unsigned i = 0; i < SDL_arraysize(shortcuts); i++)
+        if (shortcuts[i].key == code)
+            return shortcuts[i].button;
+    return 0;
 }
 
 Uint16 PcUi_MenuEventKey(const SDL_Event *event) {
-    if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
-        Uint16 key = MenuKey(event->key.scancode);
-        if (key)
-            return key;
-    }
-    return PcUi_EventKey(event);
+    Uint16 key = PcUi_EventKey(event);
+    if (!key && event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat)
+        key = MenuKey(event->key.scancode);
+    return key;
+}
+
+const char *PcUi_MenuKeyLabel(Uint16 button) {
+    // A key bound to the button that a menu does not keep for itself
+    const PcSettings *settings = PcSettings_Get();
+    for (unsigned pass = 0; pass < 2; pass++)
+        for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++) {
+            SDL_Scancode code = (SDL_Scancode)(pass ? settings->alternate[i] : settings->keys[i]);
+            if (code && !HostKey(code) && PcSettings_Key(code) == button)
+                return PcSettings_CodeLabel(code);
+        }
+    // The host's own key for it
+    if (button == PAD_BUTTON_A)
+        return PcSettings_CodeLabel(SDL_SCANCODE_RETURN);
+    if (button == PAD_BUTTON_B)
+        return PcSettings_CodeLabel(SDL_SCANCODE_ESCAPE);
+    // Its shortcut, while that key is bound to nothing
+    for (unsigned i = 0; i < SDL_arraysize(shortcuts); i++)
+        if (shortcuts[i].button == button && !PcSettings_Key(shortcuts[i].key))
+            return PcSettings_CodeLabel(shortcuts[i].key);
+    return "-";
 }
 
 Uint16 PcUi_KeyboardPad(bool menu) {
@@ -47,14 +77,12 @@ Uint16 PcUi_KeyboardPad(bool menu) {
         event.key.scancode = held[i];
         keys |= PcUi_MenuEventKey(&event);
     }
-    if (menu) {
-        const SDL_Scancode extra[] = { SDL_SCANCODE_TAB, SDL_SCANCODE_T, SDL_SCANCODE_D, SDL_SCANCODE_ESCAPE };
-        for (unsigned i = 0; i < SDL_arraysize(extra); i++) {
-            SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN } };
-            event.key.scancode = extra[i];
-            if (pressed[extra[i]])
-                keys |= PcUi_MenuEventKey(&event);
-        }
+    // The shortcuts and Escape, which may be bound to nothing
+    for (unsigned i = 0; i <= SDL_arraysize(shortcuts); i++) {
+        SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN } };
+        event.key.scancode = i < SDL_arraysize(shortcuts) ? shortcuts[i].key : SDL_SCANCODE_ESCAPE;
+        if (pressed[event.key.scancode])
+            keys |= PcUi_MenuEventKey(&event);
     }
     return keys;
 }

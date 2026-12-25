@@ -1,8 +1,10 @@
 #include "../ui_components.h"
 #include "../ui_input.h"
+#include "../settings.h"
 #include "check.h"
 #include "gfl/key.h"
 #include <stdio.h>
+#include <string.h>
 
 static PcUiAction pointerAction;
 static const void *pointerOwner;
@@ -23,6 +25,8 @@ PcUiAction PcUi_PointerAction(PcVideo *video, const SDL_Event *event, const void
 }
 
 int main(void) {
+    // L on D and X on F for the whole run: bindings the shortcuts must give way to
+    SDL_setenv_unsafe("POKEBW2_TEST_REBIND", "8:D,6:F", 1);
     int owner = 0, nextOwner = 0;
     keyboard[SDL_SCANCODE_ESCAPE] = true;
     CHECK(PcUi_KeyboardPad(false) & PAD_BUTTON_B);
@@ -56,9 +60,23 @@ int main(void) {
         Uint16 button;
     } bindings[] = { { SDL_SCANCODE_RETURN, PAD_BUTTON_A }, { SDL_SCANCODE_Z, PAD_BUTTON_A },
                      { SDL_SCANCODE_ESCAPE, PAD_BUTTON_B }, { SDL_SCANCODE_X, PAD_BUTTON_B },
-                     { SDL_SCANCODE_A, PAD_BUTTON_SELECT }, { SDL_SCANCODE_D, PAD_BUTTON_Y },
-                     { SDL_SCANCODE_T, PAD_BUTTON_START },  { SDL_SCANCODE_Q, PAD_BUTTON_L },
-                     { SDL_SCANCODE_W, PAD_BUTTON_R },      { SDL_SCANCODE_TAB, PAD_BUTTON_R } };
+                     // A is the player's key for Y (the default): the shortcut for SELECT does not take it
+                     { SDL_SCANCODE_A, PAD_BUTTON_Y },      { SDL_SCANCODE_BACKSPACE, PAD_BUTTON_SELECT },
+                     // D was bound to L for this run (POKEBW2_TEST_REBIND): the shortcut for Y does not take it,
+                     // and Q, which L had, is bound to nothing now
+                     { SDL_SCANCODE_D, PAD_BUTTON_L },      { SDL_SCANCODE_Q, 0 },
+                     // T and Tab are bound to nothing: the shortcuts stand
+                     { SDL_SCANCODE_T, PAD_BUTTON_START },  { SDL_SCANCODE_W, PAD_BUTTON_R },
+                     { SDL_SCANCODE_TAB, PAD_BUTTON_R },    { SDL_SCANCODE_F, PAD_BUTTON_X },
+                     { SDL_SCANCODE_S, 0 } };
+    // Hints name the key that acts: a bound key the menu does not keep for itself, else the host's, else a shortcut
+    CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_Y), "A") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_L), "D"));
+    CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_X), "F") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_R), "W"));
+    CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_SELECT), "Bksp") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_A), "Z"));
+    // START is bound to Enter, which confirms in a menu: its hint is the shortcut that does give START there
+    CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_START), "T") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_B), "X"));
+    // Outside menus the binding is the binding
+    CHECK(PcSettings_Key(SDL_SCANCODE_RETURN) == PAD_BUTTON_START && !strcmp(PcSettings_KeyLabel(PAD_BUTTON_START), "Enter"));
     for (unsigned i = 0; i < SDL_arraysize(bindings); i++) {
         event.key.scancode = bindings[i].key;
         CHECK(PcUi_MenuEventKey(&event) == bindings[i].button);

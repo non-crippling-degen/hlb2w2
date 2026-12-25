@@ -53,6 +53,9 @@ typedef struct {
     PcUiRect panel, title, lines[3], buttons[3];
 } PcUiModal;
 PcUiModal PcUi_ModalLayout(float width, unsigned lines, unsigned buttons);
+// The two answers that stand at the right of the message bar along the bottom (battle, shop, start menu): the
+// first, and the second under it. What is drawn there and what is clicked there both come from this.
+PcUiRect PcUi_AnswerRect(unsigned index);
 
 // What is wrong with a screen's controls as they were laid out (pc/UI_DESIGN.md, section 19): two that overlap by
 // more than a pixel each way without one lying inside the other, one that reaches outside what is on the screen,

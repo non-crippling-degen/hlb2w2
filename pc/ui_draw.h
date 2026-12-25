@@ -8,14 +8,28 @@
 enum {
     PC_UI_WIDTH = 1280,
     PC_UI_HEIGHT = 720,
-    // The port's pictures have memory of their own, apart from the console's texture memory: the atlas of glyphs and
-    // icons, 512 by 256, then one picture of 256 by 256 for a screen's own use (the map, the Trainer Card).
+    // The port's pictures have memory of their own, apart from the console's texture memory, in three parts that
+    // never overlap (checked below). Who writes each:
+    //   atlas     512 by 256 at 0: three quadrants of glyph masks (pc/ui_draw.c) and one of icons (pc/ui_assets.c,
+    //             pc/party_view.c, pc/box_ui.c, pc/dex_ui.c: one screen's at a time, redrawn each frame)
+    //   picture   256 by 256 at 256K: one screen's own picture at a time (the map, the Trainer Card, the Pokédex,
+    //             the Box's wallpaper icons, the title)
+    //   dialogue  256 by 256 at 384K: the dialogue's glyph masks (pc/dialogue_text.c), nobody else's
     PC_UI_TEX_BYTES = 512 * 1024,
     PC_UI_ATLAS_BASE = 0,
     PC_UI_ATLAS_WIDTH = 512,
     PC_UI_ATLAS_HEIGHT = 256,
-    PC_UI_PICTURE_BASE = 256 * 1024
+    PC_UI_PICTURE_BASE = 256 * 1024,
+    PC_UI_PICTURE_SIDE = 256,
+    PC_UI_DIALOGUE_BASE = 384 * 1024,
+    PC_UI_DIALOGUE_SIDE = 256
 };
+// The three parts fit one after another (C99 has no static assertion: an array of -1 does not compile)
+typedef char PcUiTextureRangesFit[PC_UI_ATLAS_BASE + PC_UI_ATLAS_WIDTH * PC_UI_ATLAS_HEIGHT * 2 <= PC_UI_PICTURE_BASE &&
+                                  PC_UI_PICTURE_BASE + PC_UI_PICTURE_SIDE * PC_UI_PICTURE_SIDE * 2 <= PC_UI_DIALOGUE_BASE &&
+                                  PC_UI_DIALOGUE_BASE + PC_UI_DIALOGUE_SIDE * PC_UI_DIALOGUE_SIDE * 2 <= PC_UI_TEX_BYTES
+                                      ? 1
+                                      : -1];
 extern u8 PcUiTextures[PC_UI_TEX_BYTES];
 typedef enum { PC_UI_FONT_REGULAR, PC_UI_FONT_BOLD, PC_UI_FONT_HEADING, PC_UI_FONT_COUNT } PcUiFont;
 

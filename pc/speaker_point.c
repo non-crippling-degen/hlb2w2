@@ -26,10 +26,41 @@ static float Clamp(float value, float low, float high) {
     return value < low ? low : value > high ? high : value;
 }
 
-void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float visibleLeft,
+void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float rise, float visibleLeft,
                          float visibleRight, float *tipX, float *baseX) {
     *tipX = Clamp(speakerX, visibleLeft + 4, visibleRight - 4);
-    *baseX = speakerX < left + width / 2 ? left + inset + baseWidth / 2 : left + width - inset - baseWidth / 2;
+    const float reach = rise > 0 ? rise / 2 : 0;
+    const float lean = Clamp((left + width / 2 - *tipX) / 4, -reach, reach);
+    *baseX = Clamp(*tipX + lean, left + inset + baseWidth / 2, left + width - inset - baseWidth / 2);
+}
+
+static float Far(const float a[3], const float b[3]) {
+    float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return (dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz) + (dy < 0 ? -dy : dy) / 4;
+}
+
+int PcSpeakerPoint_Choose(const float target[3], const PcSpeakerCandidate *actors, int count, int held, const float heldOffset[3]) {
+    if (held >= 0 && held < count && heldOffset) {
+        const float expected[3] = { actors[held].position[0] + heldOffset[0], actors[held].position[1] + heldOffset[1],
+                                    actors[held].position[2] + heldOffset[2] };
+        if (Far(expected, target) <= PC_SPEAKER_HOLD)
+            return held;
+    }
+    int best = -1, player = -1;
+    float nearest = PC_SPEAKER_REACH, playerFar = PC_SPEAKER_REACH;
+    for (int i = 0; i < count; i++) {
+        const float far = Far(actors[i].position, target);
+        if (actors[i].player) {
+            if (far < playerFar) {
+                playerFar = far;
+                player = i;
+            }
+        } else if (far < nearest) {
+            nearest = far;
+            best = i;
+        }
+    }
+    return best >= 0 ? best : player;
 }
 
 bool PcSpeakerPoint_TailRow(float baseX, float baseWidth, float baseY, float tipX, float tipY, float y, float *from, float *to) {

@@ -29,6 +29,7 @@
 #include "system/printsys.h"
 #include "timing.h"
 #include "ui_draw.h"
+#include "dialogue_text.h"
 #include "video.h"
 #include "xtransceiver_ui.h"
 #include <SDL3/SDL_main.h>
@@ -845,6 +846,7 @@ cleanup:
     if (boot)
         PcBoot_Stop();
     PcUi_Shutdown();
+    PcDialogueText_Reset();
     if (boot || model_path || sprite_archive)
         PcGxVideo_Destroy(&video);
     GFL_HeapFree(model_file);

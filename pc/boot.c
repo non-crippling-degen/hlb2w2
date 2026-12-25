@@ -1,3 +1,4 @@
+#include "glyph.h"
 #include "dialogue_text.h"
 #include "save/box.h"
 #include "app/local_tvt/local_tvt_common.h"
@@ -950,6 +951,7 @@ static void GuardGameTextures(bool after) {
 }
 void PcBoot_Draw(void) {
     PcUi_NewFrame();
+    PcGlyph_NewFrame();
     PcDialogueText_NewFrame();
     PcBattleWorld_NewFrame();
     GuardGameTextures(false);
@@ -958,7 +960,7 @@ void PcBoot_Draw(void) {
     GuardGameTextures(true);
 }
 static void DrawScene(void) {
-    PcViewport scene = { 48, 0, 288, 216 };
+    PcViewport scene = { PC_PICTURE_X, 0, PC_PICTURE_WIDTH, PC_CANVAS_HEIGHT };
     // The name entry is drawn whole by the port, from the game's own keyboard
     if (PcNamingUi_Draw() || PcStartUi_Draw())
         return;
@@ -1075,11 +1077,27 @@ static void DrawScene(void) {
     if (seasonBanner || placeBanner) {
         // Repeat the location pattern into the margins; the season splash extends its plain edge pixels.
         float edgeWidth = seasonBanner ? 0 : scene.x * 256.0f / scene.width;
-        PcGx_DrawBackgroundRegion(0, (PcViewport){ 0, 0, scene.x, PC_CANVAS_HEIGHT },
-                                  (SDL_FRect){ seasonBanner ? 0 : 256 - edgeWidth, 0, edgeWidth, 192 }, 1u << 3);
-        unsigned right = scene.x + scene.width;
-        PcGx_DrawBackgroundRegion(0, (PcViewport){ right, 0, PC_CANVAS_WIDTH - right, PC_CANVAS_HEIGHT },
-                                  (SDL_FRect){ seasonBanner ? 255 : 0, 0, edgeWidth, 192 }, 1u << 3);
+        const SDL_FRect sources[2] = { { seasonBanner ? 0 : 256 - edgeWidth, 0, edgeWidth, 192 }, { seasonBanner ? 255 : 0, 0, edgeWidth, 192 } };
+        const unsigned right = scene.x + scene.width;
+        const PcViewport margins[2] = { { 0, 0, scene.x, PC_CANVAS_HEIGHT }, { right, 0, PC_CANVAS_WIDTH - right, PC_CANVAS_HEIGHT } };
+        for (int side = 0; side < 2; side++)
+            PcGx_DrawBackgroundRegion(0, margins[side], sources[side], 1u << 3);
+        // A window wider than 16:9 has more beside the frame: the same margin again and again out to the scene's
+        // edge (the splash's plain colour, the banner's pattern), still the game's picture and faded as it is, but
+        // placed in the scene's rectangle (PC_GX_POLYGON_SCENE_SPACE)
+        const PcUiSpace *space = PcUiSpace_Get();
+        const float beyond = space->frame.width ? ((float)space->scene.width - space->frame.width) / space->frame.width : 0;
+        const float margin = 2.0f * scene.x / PC_CANVAS_WIDTH;
+        for (int tile = 1; beyond > 0 && margin > 0 && (tile - 1) * margin < beyond; tile++)
+            for (int side = 0; side < 2; side++) {
+                u32 first = PcGx.vertex_count;
+                PcGx_DrawBackgroundRegion(0, margins[side], sources[side], 1u << 3);
+                for (u32 i = first; i < PcGx.vertex_count; i++) {
+                    PcGx.vertices[i].clip[0] += (side ? tile : -tile) * margin * PcGx.vertices[i].clip[3];
+                    PcUiSpace_FrameClipToScene(space, &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
+                    PcGx.vertices[i].polygon |= PC_GX_POLYGON_SCENE_SPACE;
+                }
+            }
     }
     // The starter's hand is a sprite, which the port's pointer stands in for
     if (!battleScene && !PcOverlayUi_ShopOpen() && GCTX_ProcMgrCurrentFunctions() != &PselProcFunctions && !PcBoxUi_IsActive()) {
@@ -1360,9 +1378,9 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
         *y = (u32)((canvasY - box.y) * 192 / box.height);
         return TRUE;
     }
-    if (canvasX < 48 || canvasX >= 336)
+    if (canvasX < PC_PICTURE_X || canvasX >= PC_PICTURE_X + PC_PICTURE_WIDTH)
         return FALSE;
-    *x = (u32)((canvasX - 48) * 256 / 288);
+    *x = (u32)((canvasX - PC_PICTURE_X) * 256 / PC_PICTURE_WIDTH);
     *y = (u32)(canvasY * 192 / 216);
     return TRUE;
 }

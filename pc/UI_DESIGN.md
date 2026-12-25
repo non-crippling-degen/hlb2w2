@@ -340,11 +340,16 @@ an earlier one, the reference decided.
   in the window, counted as two lines at least so that a first line stays where it is while a second is printed.
 - Colours in a message: letter and shadow pairs (red, blue, green) for the pale window; light letters over the dark
   shadow on the dark panel.
-- Speaker tail: the game's own shape. A triangle from a base on the window's top line, 16 font pixels wide (60) and
-  64 font pixels (240) in from the window's left end when the speaker stands in the window's left half, from its
-  right end otherwise, to a tip at the speaker. Border 3 and inner edge 2 measured across its slanted sides, of the
-  window's colours; drawn in rows of 4, a continuous stepped outline; where it leaves the window its paper and edge
-  replace the window's top line, so no line crosses its base.
+- Speaker tail: the game's own shape. A triangle from a base on the window's top line, 16 font pixels wide (60), to
+  a tip at the speaker. The base stands under the tip, leaning towards the window's middle by a quarter of the way
+  there and by no more than half the tail's rise, and never nearer a window end than its cut corner and frame (26):
+  one rule across the whole window, so the base moves evenly with the speaker, does not jump at the middle and is
+  never long and thin (revised in T014; before, the base stood 240 in from the end on the speaker's side). Border 3
+  and inner edge 2 measured across its slanted sides, of the window's colours; drawn in rows of 4, a continuous
+  stepped outline; where it leaves the window its paper and edge replace the window's top line, so no line crosses
+  its base.
+- Who speaks: the actor nearest the point the game attaches its balloon to (another actor before the player), kept
+  for as long as that point stays with them, so that a passer-by does not take the tail mid-sentence.
 - Where the tail points: the tip is the speaking actor's own middle across, within one logical pixel while it is
   not held at the edge of what can be seen, and 8 under where they stand, never lower than 16 over the window. The
   place comes from the actor's position through the field's camera and projection as they are that frame, the
@@ -353,8 +358,13 @@ an earlier one, the reference decided.
   attaches its balloon to a point beside the speaker; the port does not use that point for the tip.) It follows the
   speaker and the camera each frame.
 - No tail on system messages, signs or anything without a speaker.
-- `POKEBW2_UI_DEBUG_SPEAKER=1` draws the speaker's projected middle, the tip and the distance between them, and logs
-  them; `pc-speaker-point` tests the transformation.
+- `POKEBW2_UI_DEBUG_SPEAKER=1` draws the speaker's projected middle, the tip, the distance between them and, as a
+  second opinion, where the game's own projection puts the speaker, and logs them; `pc-speaker-point` tests the
+  transformation, the tail's rule and the choice of speaker.
+- The new game's introduction (Professor Juniper, the questions, the names) uses this same window and type, without
+  a tail: its own 4:3 window is not shown. It shows two lines, as the game's does, and fades with the screen.
+- One implementation: `pc/dialogue_window.c` draws every window and choice list of this section, with glyphs from
+  `pc/dialogue_text.c` and `pc/glyph.c`. No screen draws a text box of its own.
 - At a smaller space (a narrow window, a larger interface scale) the window narrows and the text is wrapped again
   before anything is made smaller; the type is never reduced.
 

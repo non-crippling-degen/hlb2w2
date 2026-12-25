@@ -115,13 +115,6 @@ float PcUiFrame_DirectionHintAt(Font *font, const char *label, float left, float
 float PcUiFrame_SidewaysHintAt(Font *font, const char *label, float left, float centerY) {
     return ArrowsHintAt(font, label, left, centerY, 2, 2);
 }
-float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float centerY) {
-    float groupWidth = PcSettings_UsingController() ? PC_UI_KEY_HEIGHT : 3 * PC_UI_KEY_STEP + PC_UI_KEY_WIDTH;
-    float left = right - groupWidth - PC_UI_KEY_GAP - PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
-    PcUiFrame_DirectionHintAt(font, label, left, centerY);
-    return left;
-}
-
 // The pad button a name in braces stands for, or 0. A hint names the game's buttons ("{A}", "{L}/{R}", "{START}");
 // what is shown is the key bound to each now, or the controller's own mark for it while a controller is in use.
 // A key written bare ("Tab", "V", "T") is one of the host's own, which no binding changes.
@@ -147,7 +140,8 @@ static const char *HintName(u16 button) {
             if (button == (1u << bit))
                 return names[bit];
     }
-    return PcSettings_KeyLabel(button);
+    // Footers and panel hints belong to menus: the key that gives the button there
+    return PcUi_MenuKeyLabel(button);
 }
 
 // Words with buttons in braces, as "{A}: Choose" or "{L}/{R}: Page", with what is bound now in their place. The result

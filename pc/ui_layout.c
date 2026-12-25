@@ -112,3 +112,7 @@ PcUiRect PcUi_GridRect(PcUiRect first, float gap, unsigned column, unsigned row)
     return (PcUiRect){ first.x + column * (first.width + gap), first.y + row * (first.height + gap), first.width,
                        first.height };
 }
+
+PcUiRect PcUi_AnswerRect(unsigned index) {
+    return (PcUiRect){ 848, 582 + index * 46.0f, 400, 42 };
+}

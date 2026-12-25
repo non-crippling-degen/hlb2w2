@@ -1,0 +1,21 @@
+102a
+#ifdef POKEBW2_PC
+// What the message window shows, for the port to draw it: read only. page to cursor is what has been printed of
+// the page the window shows; the pointers are the window's own text and stay good until the next message or the
+// window's end, when this returns FALSE.
+typedef struct {
+    const u16 *page, *cursor;
+    Font *font;
+    BmpWin *window;
+    // PRINT_STREAM_*; PRINT_STREAM_DONE once the stream is gone and the words still stand
+    u32 printState;
+    // Which of the window's two frames it was drawn with
+    BOOL frame;
+    // The wait icon turns in its corner
+    BOOL busy;
+} IntroMsgNativeState;
+BOOL IntroMsg_GetNativeState(IntroMsgNativeState *out);
+#endif
+.
+w
+q

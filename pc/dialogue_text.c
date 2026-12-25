@@ -2,98 +2,157 @@
 
 #include <SDL3/SDL.h>
 
-#include "system/gf_font.h"
-#include "system/printsys.h"
+#include "glyph.h"
 
-// The glyphs are kept in the last quarter of the port's texture memory, 256 by 256: 256 cells of 16 by 16, each a
-// glyph of one font in one pair of colours, the least lately used given up first.
-enum { CELLS = 256, CELL = 16, BASE = 384 * 1024, SIDE = 256 };
+// The dialogue's part of the port's texture memory (PC_UI_DIALOGUE_BASE, 256 by 256) holds two masks for each glyph,
+// its letter in the upper half and its shadow in the lower, white where the glyph has that pixel. They are tinted by
+// the quad's colour, so a glyph has one cell whatever colours it is drawn in, and measuring needs no colours at all.
+// A glyph is a font (and which font that was: PcGlyph_Generation) and a character. The least lately used is given
+// up first, never one that was asked for this frame.
+enum { CELL = PC_GLYPH_CELL, ACROSS = PC_UI_DIALOGUE_SIDE / CELL, SHADOW_ROW = PC_UI_DIALOGUE_SIDE / 2, LOOKUP = 256 };
+#define NONE 0xffffffffu
+typedef char GlyphsFit[PC_DIALOGUE_GLYPHS * 2 <= ACROSS * ACROSS ? 1 : -1];
 
 static struct {
     Font *font;
+    u32 generation;
     u16 code;
-    u16 ink, shadow;
     u8 advance, top, bottom;
-    bool loaded;
+    bool loaded, hasShadow;
     Uint32 used;
-} cells[CELLS];
+} cells[PC_DIALOGUE_GLYPHS];
+// Where a glyph was last found, by a hash of its character and font: checked before it is believed
+static u8 lookup[LOOKUP];
 static Uint32 frame = 1;
+static u32 refused;
+static bool refusalLogged;
 
 void PcDialogueText_NewFrame(void) {
     frame++;
 }
 
-static u16 Colour(u32 rgb) {
-    return (u16)(0x8000 | ((rgb >> 19) & 31) | (((rgb >> 11) & 31) << 5) | (((rgb >> 3) & 31) << 10));
+void PcDialogueText_Reset(void) {
+    SDL_memset(cells, 0, sizeof(cells));
+    SDL_memset(lookup, 0, sizeof(lookup));
+    refused = 0;
+    refusalLogged = false;
 }
 
-static u32 Cell(Font *font, u16 code, u16 ink, u16 shadow) {
-    u32 slot = 0;
-    for (u32 i = 0; i < CELLS; i++) {
-        // A measure (no colours asked) is answered by the glyph in any colours
-        if (cells[i].loaded && cells[i].font == font && cells[i].code == code && (!ink || (cells[i].ink == ink && cells[i].shadow == shadow))) {
+u32 PcDialogueText_Loaded(void) {
+    u32 count = 0;
+    for (u32 i = 0; i < PC_DIALOGUE_GLYPHS; i++)
+        count += cells[i].loaded;
+    return count;
+}
+
+u32 PcDialogueText_Refused(void) {
+    return refused;
+}
+
+static bool Is(u32 slot, Font *font, u32 generation, u16 code) {
+    return cells[slot].loaded && cells[slot].font == font && cells[slot].generation == generation && cells[slot].code == code;
+}
+
+// The glyph's cell, or NONE when every cell is in use this frame
+static u32 Cell(Font *font, u16 code) {
+    const u32 generation = PcGlyph_Generation(font), hash = (code * 31u + generation * 131u) % LOOKUP;
+    u32 slot = lookup[hash];
+    if (Is(slot, font, generation, code)) {
+        cells[slot].used = frame;
+        return slot;
+    }
+    slot = NONE;
+    for (u32 i = 0; i < PC_DIALOGUE_GLYPHS; i++) {
+        if (Is(i, font, generation, code)) {
             cells[i].used = frame;
+            lookup[hash] = (u8)i;
             return i;
         }
-        if (!cells[i].loaded || cells[i].used < cells[slot].used)
+        if (cells[i].loaded && cells[i].used == frame)
+            continue;
+        if (slot == NONE || !cells[i].loaded || (cells[slot].loaded && cells[i].used < cells[slot].used))
             slot = i;
     }
-    // The game's glyph, drawn with letter 1 and shadow 2 as its renderer would
-    u8 tiles[128] = { 0 }, letter, shade, background;
-    GlyphInfo info;
-    GFL_TextRndGetGlobalColors(&letter, &shade, &background);
-    GFL_TextRndUpdateColorIndexLUT(1, 2, 0);
-    GFL_FontGetGlyph(font, code, tiles, &info);
-    GFL_TextRndUpdateColorIndexLUT(letter, shade, background);
-    u16 *picture = (u16 *)(PcUiTextures + BASE);
-    const u32 tx = (slot % 16) * CELL, ty = (slot / 16) * CELL;
-    u32 top = CELL, bottom = 0;
-    for (u32 y = 0; y < CELL; y++)
-        SDL_memset(picture + (ty + y) * SIDE + tx, 0, CELL * sizeof(u16));
+    if (slot == NONE) {
+        refused++;
+        if (!refusalLogged)
+            SDL_Log("Dialogue text: more than %d different glyphs in one frame; the rest are not drawn", PC_DIALOGUE_GLYPHS);
+        refusalLogged = true;
+        return NONE;
+    }
+    PcGlyph glyph;
+    PcGlyph_Extract(font, code, &glyph);
+    u16 *picture = (u16 *)(PcUiTextures + PC_UI_DIALOGUE_BASE);
+    const u32 tx = (slot % ACROSS) * CELL, ty = (slot / ACROSS) * CELL;
+    bool hasShadow = false;
     for (u32 y = 0; y < CELL; y++)
         for (u32 x = 0; x < CELL; x++) {
-            u32 offset = ((y / 8) * 2 + x / 8) * 32 + (y & 7) * 4 + (x & 7) / 2;
-            u32 index = (tiles[offset] >> ((x & 1) * 4)) & 15;
-            if (x + info.x >= CELL)
-                continue;
-            picture[(ty + y) * SIDE + tx + x + info.x] = index == 1 ? ink : index == 2 ? shadow : 0;
-            if (index == 1) {
-                top = SDL_min(top, y);
-                bottom = SDL_max(bottom, y + 1);
-            }
+            u8 pixel = glyph.pixels[y * CELL + x];
+            picture[(ty + y) * PC_UI_DIALOGUE_SIDE + tx + x] = pixel == PC_GLYPH_LETTER ? 0xffff : 0;
+            picture[(SHADOW_ROW + ty + y) * PC_UI_DIALOGUE_SIDE + tx + x] = pixel == PC_GLYPH_SHADOW ? 0xffff : 0;
+            hasShadow |= pixel == PC_GLYPH_SHADOW;
         }
     cells[slot].font = font;
+    cells[slot].generation = generation;
     cells[slot].code = code;
-    cells[slot].ink = ink;
-    cells[slot].shadow = shadow;
-    cells[slot].advance = info.advance;
-    cells[slot].top = (u8)top;
-    cells[slot].bottom = (u8)bottom;
+    cells[slot].advance = glyph.advance;
+    cells[slot].top = glyph.top;
+    cells[slot].bottom = glyph.bottom;
+    cells[slot].hasShadow = hasShadow;
     cells[slot].loaded = true;
     cells[slot].used = frame;
+    lookup[hash] = (u8)slot;
     return slot;
+}
+
+// A glyph's advance, from its cell or, when it could not be given one, from the font itself: what is measured does
+// not depend on what is cached
+static float Advance(Font *font, u16 code, u32 slot) {
+    if (slot != NONE)
+        return cells[slot].advance * PC_DIALOGUE_SCALE;
+    PcGlyph glyph;
+    PcGlyph_Extract(font, code, &glyph);
+    return glyph.advance * PC_DIALOGUE_SCALE;
 }
 
 float PcDialogueText_Width(Font *font, const u16 *text, u32 count) {
     float width = 0;
     for (u32 i = 0; font && i < count && text[i] != 0xffff; i++)
-        width += cells[Cell(font, text[i], 0, 0)].advance * PC_DIALOGUE_SCALE;
+        width += Advance(font, text[i], Cell(font, text[i]));
     return width;
 }
 
+static void Mask(u32 slot, bool shadowMask, float x, float y, u32 colour, float depth) {
+    const u32 texture = (7u << 26) | (5u << 23) | (5u << 20) | (PC_UI_DIALOGUE_BASE / 8);
+    PcUi_Quad(x, y, CELL * PC_DIALOGUE_SCALE, CELL * PC_DIALOGUE_SCALE, depth, ((colour >> 16) & 255) / 255.0f, ((colour >> 8) & 255) / 255.0f,
+              (colour & 255) / 255.0f, texture, (float)((slot % ACROSS) * CELL), (float)((slot / ACROSS) * CELL + (shadowMask ? SHADOW_ROW : 0)), CELL,
+              CELL);
+}
+
 void PcDialogueText_Draw(Font *font, const u16 *text, u32 count, float x, float y, u32 ink, u32 shadow, float depth) {
-    const u32 texture = (7u << 26) | (5u << 23) | (5u << 20) | (BASE / 8);
+    // Every shadow of the run lies behind every letter of it, as in the game's window, where a letter printed later
+    // covers the shadow of the one before
     for (u32 i = 0; font && i < count && text[i] != 0xffff; i++) {
-        u32 slot = Cell(font, text[i], Colour(ink), Colour(shadow));
-        if (text[i] != ' ')
-            PcUi_Quad(x, y, CELL * PC_DIALOGUE_SCALE, CELL * PC_DIALOGUE_SCALE, depth, 1, 1, 1, texture, (float)((slot % 16) * CELL),
-                      (float)((slot / 16) * CELL), CELL, CELL);
-        x += cells[slot].advance * PC_DIALOGUE_SCALE;
+        u32 slot = Cell(font, text[i]);
+        if (slot != NONE && text[i] != ' ') {
+            if (cells[slot].hasShadow)
+                Mask(slot, true, x, y, shadow, depth);
+            if (cells[slot].bottom)
+                Mask(slot, false, x, y, ink, depth - 0.0005f);
+        }
+        x += Advance(font, text[i], slot);
     }
 }
 
 void PcDialogueText_Capital(Font *font, float *top, float *bottom) {
-    u32 slot = Cell(font, 'H', 0, 0);
-    *top = cells[slot].top;
-    *bottom = cells[slot].bottom;
+    u32 slot = Cell(font, 'H');
+    if (slot != NONE) {
+        *top = cells[slot].top;
+        *bottom = cells[slot].bottom;
+        return;
+    }
+    PcGlyph glyph;
+    PcGlyph_Extract(font, 'H', &glyph);
+    *top = glyph.top;
+    *bottom = glyph.bottom;
 }

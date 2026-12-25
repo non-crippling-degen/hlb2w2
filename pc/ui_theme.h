@@ -227,7 +227,5 @@ const PcUiCategoryColors *PcUi_CategoryColors(PcUiCategory category);
 // The category of the screen being drawn, which its controls take their selection's colours from
 void PcUi_SetCategory(PcUiCategory category);
 const PcUiCategoryColors *PcUi_Category(void);
-extern const PcUiRect PcUi_HeaderTitleBounds;
-extern const PcUiRect PcUi_HeaderSectionBounds;
 
 #endif

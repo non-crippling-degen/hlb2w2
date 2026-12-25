@@ -1,0 +1,105 @@
+286a
+
+#ifdef POKEBW2_PC
+BOOL IntroMsg_GetNativeState(IntroMsgNativeState *out) {
+    IntroMsg *msg = sNativeMsg;
+
+    if (msg == NULL || !msg->nativeShown) {
+        return FALSE;
+    }
+    out->font = msg->font;
+    out->window = msg->window;
+    out->frame = msg->nativeFrame;
+    out->busy = msg->nativeBusy;
+    out->page = msg->nativePage;
+    out->cursor = msg->nativeEnd;
+    out->printState = PRINT_STREAM_DONE;
+    if (msg->printStream != NULL) {
+        PrintStreamNativeState state;
+
+        PrintStream_GetNativeState(msg->printStream, &state);
+        out->printState = state.state;
+        if (*state.page != 0xffff) {
+            out->page = state.page;
+            out->cursor = state.cursor;
+        }
+    }
+    return TRUE;
+}
+#endif
+.
+281a
+#ifdef POKEBW2_PC
+    msg->nativeBusy = FALSE;
+#endif
+.
+277a
+#ifdef POKEBW2_PC
+    msg->nativeBusy = TRUE;
+#endif
+.
+155a
+#ifdef POKEBW2_PC
+        IntroMsg_TrackNativePage(msg);
+#endif
+.
+152a
+#ifdef POKEBW2_PC
+static void IntroMsg_TrackNativePage(IntroMsg *msg) {
+    PrintStreamNativeState state;
+
+    PrintStream_GetNativeState(msg->printStream, &state);
+    if (*state.page != 0xffff) {
+        msg->nativePage = state.page;
+        msg->nativeEnd = state.cursor;
+    }
+}
+#endif
+
+.
+142a
+#ifdef POKEBW2_PC
+    msg->nativeShown = FALSE;
+#endif
+.
+131a
+#ifdef POKEBW2_PC
+    msg->nativeShown = TRUE;
+    msg->nativeFrame = frame;
+    msg->nativePage = GFL_StrBufGetStringPtr(msg->expanded);
+    msg->nativeEnd = msg->nativePage;
+#endif
+.
+88a
+#ifdef POKEBW2_PC
+    if (sNativeMsg == msg) {
+        sNativeMsg = NULL;
+    }
+#endif
+.
+84a
+#ifdef POKEBW2_PC
+    sNativeMsg = msg;
+#endif
+.
+52a
+#ifdef POKEBW2_PC
+static IntroMsg *sNativeMsg;
+#endif
+
+.
+50a
+#ifdef POKEBW2_PC
+    // For IntroMsg_GetNativeState: whether the window is up, with which frame, whether the wait icon turns, and
+    // the page the window shows, from its start to where printing has reached. A page that is cleared with nothing
+    // after it is not sent to the screen, so the page before it goes on showing, and still does once the stream
+    // is gone
+    BOOL nativeShown;
+    BOOL nativeFrame;
+    BOOL nativeBusy;
+    const u16 *nativePage;
+    const u16 *nativeEnd;
+#endif
+.
+w
+q

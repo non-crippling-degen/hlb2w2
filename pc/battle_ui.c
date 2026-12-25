@@ -761,9 +761,9 @@ static bool Draw(void) {
     if (!choosing) {
         if (input.screen == 4) {
             for (u32 i = 0; i < 2; i++) {
-                PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ 848, 582 + i * 46, 400, 42 }, input.cursor == i ? 1 : 4,
+                PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), input.cursor == i ? 1 : 4,
                                  (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
-                PcUi_BoxText(state.font, input.choices[i], (PcUiRect){ 848, 582 + i * 46, 400, 42 }, 22,
+                PcUi_BoxText(state.font, input.choices[i], PcUi_AnswerRect(i), 22,
                              input.cursor == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
             }
             Footer(state.font, true);

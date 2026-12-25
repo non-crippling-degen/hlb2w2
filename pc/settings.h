@@ -48,6 +48,8 @@ Uint16 PcSettings_Key(SDL_Scancode code);
 Uint16 PcSettings_Keyboard(void);
 // A short name for the key that a DS button is bound to in play ("Z", "Enter", "Bksp"), or "-" for none.
 const char *PcSettings_KeyLabel(Uint16 padButton);
+// What a key is called on a hint: "Enter", "Bksp", or the key's own name; "-" for none
+const char *PcSettings_CodeLabel(SDL_Scancode code);
 Uint16 PcSettings_Gamepad(void);
 Uint16 PcSettings_MenuGamepad(void);
 SDL_Gamepad *PcSettings_Controller(void);

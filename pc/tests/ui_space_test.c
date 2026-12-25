@@ -112,6 +112,45 @@ int main(void) {
     // Nothing to draw into
     s = PcUiSpace_Make(0, 720, 1, false);
     CHECK(s.scene.width == 0 && s.frame.width == 0);
+    // Every supported window and interface scale, every anchor: a point goes to pixels and back to itself, the
+    // corners of what a group shows are the corners of the scene, a pointer over the frame lands in the game's
+    // picture, and the frame's sides in clip space are where the frame stands in the scene. High-density windows
+    // are these same sizes in pixels (the port only ever sees the drawable).
+    static const uint32_t matrix[][2] = { { 1024, 768 },  { 1280, 720 },  { 1280, 800 },  { 1920, 1080 }, { 2560, 1080 },
+                                          { 2048, 1536 }, { 2560, 1440 }, { 3840, 2160 }, { 5120, 2160 } };
+    for (unsigned m = 0; m < sizeof(matrix) / sizeof(matrix[0]); m++)
+        for (unsigned setting = 0; setting < PC_UI_SCALES; setting++) {
+            s = PcUiSpace_Make(matrix[m][0], matrix[m][1], PcUiSpace_ScaleOf(setting), false);
+            CHECK(s.frame.width * 9 == s.frame.height * 16 || s.frame.width * 9 / 16 == s.frame.height);
+            CHECK(s.frame.x >= s.scene.x && s.frame.x + s.frame.width <= s.scene.x + s.scene.width);
+            CHECK(s.frame.y >= s.scene.y && s.frame.y + s.frame.height <= s.scene.y + s.scene.height);
+            for (int anchor = 0; anchor < PC_UI_ANCHOR_COUNT; anchor++) {
+                static const float points[][2] = { { 0, 0 }, { 1280, 720 }, { 640, 360 }, { 112.5f, 696.25f } };
+                for (unsigned p = 0; p < 4; p++) {
+                    float px, py, bx, by;
+                    PcUiSpace_ToPixels(&s, (PcUiAnchor)anchor, points[p][0], points[p][1], &px, &py);
+                    PcUiSpace_ToLogical(&s, (PcUiAnchor)anchor, px, py, &bx, &by);
+                    CHECK(Near(bx, points[p][0]) && Near(by, points[p][1]));
+                }
+                float bounds[4], left, top, right, bottom;
+                PcUiSpace_Visible(&s, (PcUiAnchor)anchor, bounds);
+                PcUiSpace_ToPixels(&s, (PcUiAnchor)anchor, bounds[0], bounds[1], &left, &top);
+                PcUiSpace_ToPixels(&s, (PcUiAnchor)anchor, bounds[2], bounds[3], &right, &bottom);
+                CHECK(fabsf(left - s.scene.x) < 0.51f && fabsf(top - s.scene.y) < 0.51f);
+                CHECK(fabsf(right - (s.scene.x + s.scene.width)) < 0.51f && fabsf(bottom - (s.scene.y + s.scene.height)) < 0.51f);
+                CHECK(PcUiSpace_PixelsPerUnit(&s, (PcUiAnchor)anchor) > 0);
+            }
+            float cx, cy;
+            CHECK(PcUiSpace_ToCanvas(&s, s.frame.x + s.frame.width / 2.0f, s.frame.y + s.frame.height / 2.0f, &cx, &cy));
+            CHECK(Near(cx, PC_CANVAS_WIDTH / 2.0f) && Near(cy, PC_CANVAS_HEIGHT / 2.0f));
+            CHECK(!PcUiSpace_ToCanvas(&s, s.frame.x - 2.0f, s.frame.y + 1.0f, &cx, &cy) || s.frame.x == 0);
+            float fx = -1, fy = 1, sx, sy;
+            PcUiSpace_FrameClipToScene(&s, &fx, &fy);
+            PcUiSpace_ToClip(&s, PC_UI_ANCHOR_FRAME, 0, 0, &sx, &sy);
+            CHECK(Near(fx, sx) && Near(fy, sy));
+        }
+    // The game's 4:3 picture stands in the middle of the canvas
+    CHECK(PC_PICTURE_X * 2 + PC_PICTURE_WIDTH == PC_CANVAS_WIDTH && PC_PICTURE_WIDTH * 3 == PC_CANVAS_HEIGHT * 4);
     puts("UI space: sizes, anchors, scales, pointer and clipping round trips passed");
     return EXIT_SUCCESS;
 }

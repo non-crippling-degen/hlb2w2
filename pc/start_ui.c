@@ -103,15 +103,6 @@ static float Pulse(unsigned period) {
     return phase < 0.5f ? phase * 2 : 2 - phase * 2;
 }
 
-static u32 Blend(u32 from, u32 to, float amount) {
-    u32 color = 0;
-    for (unsigned shift = 0; shift < 24; shift += 8) {
-        float a = (from >> shift) & 255, b = (to >> shift) & 255;
-        color |= (u32)(a + (b - a) * amount) << shift;
-    }
-    return color;
-}
-
 // Small lights that rise through the scene: ice in Black 2, embers in White 2. Each has its own column, speed and
 // size, fixed by its number, so nothing is kept from frame to frame.
 static void Motes(float alpha) {
@@ -158,7 +149,7 @@ bool PcTitleUi_Draw(void) {
     const PcUiRect strip = { 400, 592, 480, 52 };
     PcUi_CutPanel(strip.x, strip.y, strip.width, strip.height, PC_UI_CUT, PC_UI_PANEL, 0.72f, PC_UI_ACCENT, 2, -0.41f);
     float glow = ReducedMotion() ? 1 : Pulse(1600);
-    PcUi_BoxLabel(titleFont, "PRESS ANY BUTTON", strip, 16, Blend(PC_UI_ACCENT, PC_UI_PURE_WHITE, glow), PC_UI_TEXT_CARD_TITLE);
+    PcUi_BoxLabel(titleFont, "PRESS ANY BUTTON", strip, 16, PcUi_Mix(PC_UI_ACCENT, PC_UI_PURE_WHITE, glow), PC_UI_TEXT_CARD_TITLE);
     return true;
 }
 
@@ -713,9 +704,9 @@ bool PcStartUi_Draw(void) {
     if (menu.asking) {
         static const char *const answers[] = { "Yes", "No" };
         for (u32 i = 0; i < 2; i++) {
-            PcUi_SkinControl(PC_BATTLE_ACTION, (PcUiRect){ 848, 582 + i * 46, 400, 42 }, menu.answer == i ? 1 : 4,
+            PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), menu.answer == i ? 1 : 4,
                              (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
-            PcUi_BoxLabel(font, answers[i], (PcUiRect){ 848, 582 + i * 46, 400, 42 }, 22,
+            PcUi_BoxLabel(font, answers[i], PcUi_AnswerRect(i), 22,
                           menu.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }

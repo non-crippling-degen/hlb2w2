@@ -26,22 +26,11 @@ static const PcUiTextStyle textStyles[PC_UI_TEXT_ROLE_COUNT] = {
     [PC_UI_TEXT_KEY] = { PC_UI_FONT_BOLD, 3.4f, 17, PC_UI_WHITE },
 };
 
-const PcUiRect PcUi_HeaderTitleBounds = { 118, 24, 251, 49 };
-const PcUiRect PcUi_HeaderSectionBounds = { 443, 32, 180, 41 };
 
 const PcUiTextStyle *PcUi_Style(PcUiTextRole role) {
     if ((unsigned)role >= PC_UI_TEXT_ROLE_COUNT)
         role = PC_UI_TEXT_BODY;
     return &textStyles[role];
-}
-
-static u32 Toward(u32 from, u32 to, float amount) {
-    u32 color = 0;
-    for (unsigned shift = 0; shift < 24; shift += 8) {
-        float a = (from >> shift) & 255, b = (to >> shift) & 255;
-        color |= (u32)(a + (b - a) * amount) << shift;
-    }
-    return color;
 }
 
 const PcUiCategoryColors *PcUi_CategoryColors(PcUiCategory category) {
@@ -57,9 +46,9 @@ const PcUiCategoryColors *PcUi_CategoryColors(PcUiCategory category) {
     if (!made) {
         made = true;
         for (int i = 0; i < PC_UI_CATEGORY_COUNT; i++)
-            colors[i] = (PcUiCategoryColors){ accents[i][0], accents[i][1], Toward(accents[i][0], PC_UI_PANEL, 0.62f),
-                                              Toward(accents[i][0], PC_UI_PANEL, 0.84f),
-                                              Toward(accents[i][0], PC_UI_PURE_WHITE, 0.55f) };
+            colors[i] = (PcUiCategoryColors){ accents[i][0], accents[i][1], PcUi_Mix(accents[i][0], PC_UI_PANEL, 0.62f),
+                                              PcUi_Mix(accents[i][0], PC_UI_PANEL, 0.84f),
+                                              PcUi_Mix(accents[i][0], PC_UI_PURE_WHITE, 0.55f) };
     }
     return &colors[category < PC_UI_CATEGORY_COUNT ? category : PC_UI_CATEGORY_VERSION];
 }

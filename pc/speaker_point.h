@@ -16,14 +16,31 @@ bool PcSpeakerPoint_Clip(const float camera[12], const float projection[16], con
 // That place in drawable pixels: from the middle of the scene, by the scaled half of the scene's width or height
 float PcSpeakerPoint_Pixel(float clipX, PcViewport scene, float projectionScaleX);
 float PcSpeakerPoint_PixelY(float clipY, PcViewport scene, float projectionScaleY);
-// The tail of a dialogue window from left to left + width, as the game draws it: its base, baseWidth wide, stands
-// inset from the window's left end when the speaker is in the window's left half and from its right end otherwise
-// (the game's 64 and 16 of its pixels), and its tip is the speaker, held inside what can be seen. Gives the tip and
-// the middle of the base.
-void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float visibleLeft,
+// The tail of a dialogue window from left to left + width. Its tip is the speaker, held inside what can be seen.
+// Its base, baseWidth wide on the window's upper edge, leans from under the tip towards the window's middle by a
+// quarter of the way there and by no more than half the tail's rise, and stays inset from the window's ends (clear
+// of the cut corners). One rule the whole way across: the base moves evenly as the speaker does, with no jump at
+// the middle, and the tail is never long and thin. Gives the tip and the middle of the base.
+void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float rise, float visibleLeft,
                          float visibleRight, float *tipX, float *baseX);
 // One row of the tail, a triangle from its base (baseX wide baseWidth at baseY) to its tip: where the row at y
 // starts and ends. False outside the tail.
 bool PcSpeakerPoint_TailRow(float baseX, float baseWidth, float baseY, float tipX, float tipY, float y, float *from, float *to);
+
+
+// Who speaks. The game hands its balloon a point beside the speaker (the actor's place plus an offset chosen by
+// where they stand on its screen), not the actor; nothing the port may read names the actor. So: the actor nearest
+// that point, counting height a quarter, no farther than PC_SPEAKER_REACH; another actor before the player, who
+// stands beside whoever they talk to; and, once chosen, the same actor for as long as the point stays where it was
+// from them (heldOffset, the point less the actor's place when chosen), give or take PC_SPEAKER_HOLD, so that a
+// passer-by does not take the tail mid-sentence. held is the index of the actor chosen before, or -1.
+// Returns the index, or -1 when nobody is near (the tail then goes to the point itself).
+#define PC_SPEAKER_REACH 40.0f
+#define PC_SPEAKER_HOLD 24.0f
+typedef struct {
+    float position[3];
+    bool player;
+} PcSpeakerCandidate;
+int PcSpeakerPoint_Choose(const float target[3], const PcSpeakerCandidate *actors, int count, int held, const float heldOffset[3]);
 
 #endif
