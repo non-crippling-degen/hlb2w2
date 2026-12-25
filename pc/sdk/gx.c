@@ -186,7 +186,11 @@ static void Triangle(PcGxVertex a, PcGxVertex b, PcGxVertex c) {
         return;
     }
     if (PcGx.vertex_count + 3 > PC_GX_MAX_VERTICES) {
-        Fail("Geometry capacity exceeded", PcGx.vertex_count);
+        // More than a frame can hold is left out and said once; the game goes on
+        static bool said;
+        if (!said)
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Geometry capacity exceeded: the rest of this frame's is not drawn");
+        said = true;
         return;
     }
     PcGx.vertices[PcGx.vertex_count++] = a;

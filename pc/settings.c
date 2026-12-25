@@ -259,7 +259,11 @@ static bool WriteHostFile(const PcSettings *settings) {
     char *temporary = NULL;
     if (SDL_asprintf(&temporary, "%s.tmp", hostPath) < 0)
         return false;
-    bool saved = SDL_SaveFile(temporary, text, length) && SDL_RenamePath(temporary, hostPath);
+    bool saved = SDL_SaveFile(temporary, text, length);
+    if (saved) {
+        PcCard_SyncFile(temporary);
+        saved = SDL_RenamePath(temporary, hostPath);
+    }
     if (!saved)
         SDL_RemovePath(temporary);
     SDL_free(temporary);

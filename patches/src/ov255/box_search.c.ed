@@ -1,3 +1,118 @@
+2571a
+
+#ifdef POKEBW2_PC
+static void NativeCopy(u16 *out, u32 size, const u16 *text) {
+    u32 length = 0;
+
+    while (text[length] != 0xffff && length + 1 < size) {
+        out[length] = text[length];
+        length++;
+    }
+    out[length] = 0xffff;
+}
+
+static void BoxSearch_NativePrint(BoxSearchWork *wk, PrintWindow *window, int y, const StrBuf *str) {
+    if (window >= wk->printWindows && window < wk->printWindows + BOX_SEARCH_WINDOW_COUNT) {
+        NativeCopy(sNativeText[window - wk->printWindows][y >= 24], NATIVE_TEXT_LENGTH, GFL_StrBufGetStringPtr(str));
+    }
+}
+
+static void BoxSearch_NativeFill(BoxSearchWork *wk, GFLBitmap *bitmap) {
+    u32 i;
+
+    for (i = 0; i < BOX_SEARCH_WINDOW_COUNT; i++) {
+        if (wk->windows[i] != NULL && BmpWin_GetBitmap(wk->windows[i]) == bitmap) {
+            sNativeText[i][0][0] = sNativeText[i][1][0] = 0xffff;
+        }
+    }
+}
+
+BOOL BoxSearch_GetNativeState(BoxSearchNativeState *out) {
+    BoxSearchWork *wk = sNativeWork;
+    u32 i;
+
+    if (wk == NULL) {
+        return FALSE;
+    }
+    out->font = wk->font;
+    out->seq = wk->seq;
+    out->menuPos = wk->seq == 1 && wk->cursorMove != NULL ? CursorMove_GetPos(wk->cursorMove) : wk->menuPos;
+    out->search = wk->param->syswk->search;
+    out->listMode = sNativeListMode;
+    out->listRows = wk->listRows;
+    out->listCount = wk->listCount;
+    out->cursor = sNativeListMode != 0 ? FrameList_GetCursor(wk->list) : 0;
+    out->scroll = sNativeListMode != 0 ? FrameList_GetScroll(wk->list) : 0;
+    for (i = 0; i < BOX_SEARCH_WINDOW_COUNT; i++) {
+        out->text[i][0] = sNativeText[i][0];
+        out->text[i][1] = sNativeText[i][1];
+    }
+    return TRUE;
+}
+
+BOOL BoxSearch_GetNativeRow(u32 index, u16 *text, u32 size, BOOL *gray, BOOL *current) {
+    BoxSearchWork *wk = sNativeWork;
+    Box2SearchParam *search;
+    MsgData *msgData;
+    u32 value;
+    u32 msgId;
+
+    if (wk == NULL || sNativeListMode == 0 || index >= wk->listCount) {
+        return FALSE;
+    }
+    search = &wk->param->syswk->search;
+    value = FrameList_GetValue(wk->list, index);
+    msgData = wk->msgData;
+    msgId = value;
+    *gray = FALSE;
+    *current = FALSE;
+    switch (sNativeListMode - 1) {
+    case LIST_SPECIES_LETTER:
+        *gray = index != 0 && GetCaughtGroupCount(wk, index - 1, 0) == 0;
+        *current = index == 0 && search->species == 0;
+        break;
+    case LIST_ABILITY_LETTER:
+        *gray = index != 0 && GetAbilityGroupSize(index - 1, 0) == 0;
+        *current = index == 0 && search->ability == 0;
+        break;
+    case LIST_SPECIES:
+        msgData = wk->speciesNames;
+        *current = search->species == value;
+        break;
+    case LIST_NATURE:
+        *current = search->nature == value;
+        if (value == 0) {
+            NativeCopy(text, size, GFL_StrBufGetStringPtr(wk->strings[6]));
+            return TRUE;
+        }
+        msgData = wk->natureNames;
+        msgId = value - 1;
+        break;
+    case LIST_ABILITY:
+        msgData = wk->abilityNames;
+        *current = search->ability == value;
+        break;
+    case LIST_SEX:
+        *current = search->sex == index;
+        break;
+    case LIST_ITEM:
+        *current = search->item == index;
+        break;
+    case LIST_MARKING:
+        *current = GetMark(wk, index);
+        NativeCopy(text, size, GFL_StrBufGetStringPtr(wk->strings[6]));
+        return TRUE;
+    }
+    GFL_MsgDataLoadRawStr(msgData, msgId, text, size);
+    return TRUE;
+}
+#endif
+.
+2226a
+#ifdef POKEBW2_PC
+    sNativeListMode = mode + 1;
+#endif
+.
 1710a
 #endif
 .
@@ -17,6 +132,35 @@
     // It shows when the button was chosen with the keys, which is what the game last noted of its input.
     if (GCTX_HIDIsUsingTouch() == FALSE) {
 #else
+.
+551a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+521a
+#ifdef POKEBW2_PC
+    MI_CpuFill8(sNativeText, 0, sizeof(sNativeText));
+    sNativeListMode = 0;
+    sNativeWork = wk;
+#endif
+.
+98a
+#ifdef POKEBW2_PC
+// The port draws the search itself (pc/box_search_ui.c): what each window says and which list is up are noted for it
+// as the search prints, clears and frees them. Each of these is called where a BoxSearchWork *wk is at hand.
+enum { NATIVE_TEXT_LENGTH = 192 };
+static BoxSearchWork *sNativeWork;
+static u8 sNativeListMode;
+static u16 sNativeText[BOX_SEARCH_WINDOW_COUNT][2][NATIVE_TEXT_LENGTH];
+static void BoxSearch_NativePrint(BoxSearchWork *wk, PrintWindow *window, int y, const StrBuf *str);
+static void BoxSearch_NativeFill(BoxSearchWork *wk, GFLBitmap *bitmap);
+#define PrintWindow_Print(window, queue, x, y, str, font, color) \
+    (BoxSearch_NativePrint(wk, window, y, str), PrintWindow_Print(window, queue, x, y, str, font, color))
+#define GFL_BitmapFill(bitmap, color) (BoxSearch_NativeFill(wk, bitmap), GFL_BitmapFill(bitmap, color))
+#define FrameList_Free(list) (sNativeListMode = 0, FrameList_Free(list))
+#endif
+
 .
 w
 q

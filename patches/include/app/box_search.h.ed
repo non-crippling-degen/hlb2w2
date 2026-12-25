@@ -1,0 +1,26 @@
+78a
+#ifdef POKEBW2_PC
+// What the port's own search panel shows, read from the search as it stands. Nothing here changes the search.
+typedef struct {
+    Font *font;
+    int seq;
+    // Where the main menu's cursor is: the six criteria, then RESET, ON and OFF
+    u32 menuPos;
+    Box2SearchParam search;
+    // 0 with no list up, else what the list is of, plus 1
+    u32 listMode;
+    u16 listRows;
+    u16 listCount;
+    s16 cursor;
+    int scroll;
+    // What each of the search's windows says, in up to two blocks (the info window's second starts lower down)
+    const u16 *text[BOX_SEARCH_WINDOW_COUNT][2];
+} BoxSearchNativeState;
+BOOL BoxSearch_GetNativeState(BoxSearchNativeState *out);
+// An item of the list that is up: its text, whether it is grayed out, and whether it is the criterion's present value
+BOOL BoxSearch_GetNativeRow(u32 index, u16 *text, u32 size, BOOL *gray, BOOL *current);
+#endif
+
+.
+w
+q

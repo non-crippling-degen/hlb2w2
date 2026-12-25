@@ -511,7 +511,9 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
     bool compact = count > 1 || triple;
     bool showExp = player && !compact;
     // Section 10: the foe's panel is (12, 12, 352, 56) and the player's (908, 608, 360, 68)
-    float width = compact ? 304 : player ? PLAYER_PANEL_WIDTH : 352;
+    // ...and where the player's panels stack (double, rotation) each keeps the grid's left and right edges; three
+    // side by side (triple) are compact, as the foe's always are
+    float width = player && !triple ? PLAYER_PANEL_WIDTH : compact ? 304 : 352;
     float height = showExp ? PLAYER_PANEL_HEIGHT : compact ? 60 : 56;
     float x = player ? 1268 - width : 12;
     float y = showExp ? panelTop - height - 2 : player ? panelTop - height - 6 : 12;

@@ -309,12 +309,19 @@ static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, c
     SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
 }
 
-void PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float height, Uint32 state) {
-    if ((unsigned)asset >= PC_MENU_SKIN_COUNT || width <= 0 || height <= 0 ||
-        PcGx.menu_layer_count >= SDL_arraysize(PcGx.menu_layers))
-        return;
+bool PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float height, Uint32 state) {
+    if ((unsigned)asset >= PC_MENU_SKIN_COUNT || width <= 0 || height <= 0)
+        return false;
+    if (PcGx.menu_layer_count >= SDL_arraysize(PcGx.menu_layers)) {
+        static bool said;
+        if (!said)
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "More menu pictures in a frame than it holds: the rest are not drawn");
+        said = true;
+        return false;
+    }
     PcGx.menu_layers[PcGx.menu_layer_count++] = (PcMenuSkinLayer){ asset, x + PcUi_OriginX(), y + PcUi_OriginY(), width,
                                                                    height, state, (Uint8)PcUiSpace_Current() };
+    return true;
 }
 
 void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space) {

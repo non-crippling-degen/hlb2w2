@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #ifndef _WIN32
 #include <sys/resource.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -75,6 +76,26 @@ int main(void) {
     CHECK(readFlashWaitSuccess(0, restored, 1, ReadError) && restored[0] == marker);
     PcCard_CloseBackup();
     CHECK(SDL_RemovePath(path));
+#endif
+#ifndef _WIN32
+    {
+        // One running game to a save: while this process has it open, another's open is refused
+        char lock[300];
+        CHECK(PcCard_OpenBackup(path));
+        pid_t other = fork();
+        if (other == 0)
+            _exit(PcCard_OpenBackup(path) ? 1 : 0);
+        int status = -1;
+        CHECK(other > 0 && waitpid(other, &status, 0) == other && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        PcCard_CloseBackup();
+        // ...and once it is closed, the other may have it
+        other = fork();
+        if (other == 0)
+            _exit(PcCard_OpenBackup(path) ? 0 : 1);
+        CHECK(other > 0 && waitpid(other, &status, 0) == other && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        SDL_snprintf(lock, sizeof(lock), "%s.lock", path);
+        SDL_RemovePath(lock);
+    }
 #endif
     // A save appearing after open must never be truncated or overwritten by initialization.
     CHECK(PcCard_OpenBackup(path));
@@ -207,5 +228,10 @@ int main(void) {
     SDL_Quit();
     puts("Original backup callbacks, 64-bit buffers, persistence, save bounds, kept copies and the test-run guard "
          "passed");
+    {
+        char lock[300];
+        SDL_snprintf(lock, sizeof(lock), "%s.lock", path);
+        SDL_RemovePath(lock);
+    }
     return EXIT_SUCCESS;
 }

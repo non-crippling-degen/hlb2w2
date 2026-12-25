@@ -106,8 +106,11 @@ void PcGx_DrawBackgroundRegion(unsigned engine, PcViewport viewport, SDL_FRect s
         if (layer < 4 && (!(display & (1u << (8 + layer))) || (!engine && layer == 0 && (display & 8))))
             continue;
         if (PcGx.vertex_count + 6 > PC_GX_MAX_VERTICES) {
-            PcGx.failed = true;
-            SDL_strlcpy(PcGx.error, "Background geometry capacity exceeded", sizeof(PcGx.error));
+            // More than a frame can hold is left out and said once; the game goes on
+            static bool said;
+            if (!said)
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Background geometry capacity exceeded: the rest of this frame's is not drawn");
+            said = true;
             return;
         }
         unsigned priority = layer == 4 ? 4 : PcGxRegisters[engine].halves[4 + layer] & 3;

@@ -35,6 +35,11 @@ static void SetFader(unsigned index, unsigned value) {
 }
 
 static void MoveFader(unsigned target, unsigned frames) {
+    // On the console each player's volume moves by itself in the sound driver, so a fade begun on the level below
+    // still ends where it was going. Here one record moves one fader, so the earlier fade is finished now: its
+    // level is held and not heard, and must not come back from Pop part of the way through.
+    if (fade.frames && fade.player != player)
+        SetFader(fade.player, fade.to);
     fade.player = player;
     fade.from = faders[player];
     fade.to = target;

@@ -92,9 +92,22 @@ static bool InArchive(size_t offset, size_t size) {
     return offset <= archive_size && size <= archive_size - offset;
 }
 
+// With no sound device to open (none fitted, or a driver named that is not there) the game is played without sound:
+// SDL's own silent device takes the streams and consumes them in real time, so everything that waits for a sound to
+// end still sees it end. A device that goes away while playing is SDL's to follow: its streams move to the new
+// default, or go on being consumed with nothing heard.
+static bool Silent(void) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "No sound device (%s): playing without sound", SDL_GetError());
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+    return SDL_InitSubSystem(SDL_INIT_AUDIO);
+}
+
 bool PcAudio_Init(const char *root) {
     char *path = NULL;
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO) || SDL_asprintf(&path, "%s/swan_sound_data.sdat", root) < 0)
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO) && !Silent())
+        return false;
+    if (SDL_asprintf(&path, "%s/swan_sound_data.sdat", root) < 0)
         return false;
     archive_data = SDL_LoadFile(path, &archive_size);
     if (!archive_data || archive_size < sizeof(archive.header) || SDL_memcmp(archive_data, "SDAT", 4) != 0) {
@@ -139,6 +152,8 @@ bool PcAudio_Init(const char *root) {
     NNS_SndArcSetCurrent(&archive);
     SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, 48000 };
     sequence_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+    if (!sequence_stream && Silent())
+        sequence_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     ApplyGains();
     if (!sequence_stream || !SDL_ResumeAudioStreamDevice(sequence_stream))
         goto fail;
@@ -576,6 +591,7 @@ void GFL_SndPlayerSetVolumeEx(u32 volume, u32 playerMask) {
             NNS_SndPlayerSetPlayerVolume(i, volume);
     }
 }
+// As the game's own (src/system/snd_sys.c): "on" is the sound on, at full volume; off is volume 0
 void GFL_SndPlayerSetMuteStateEx(BOOL on, u32 playerMask) {
     GFL_SndPlayerSetVolumeEx(on ? 127 : 0, playerMask);
 }

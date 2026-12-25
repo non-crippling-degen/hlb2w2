@@ -129,7 +129,55 @@ static void Sync(const char *path) {
         close(fd);
     }
 #else
-    (void)path;
+    wchar_t *wide = (wchar_t *)SDL_iconv_string("WCHAR_T", "UTF-8", path, SDL_strlen(path) + 1);
+    HANDLE file = wide ? CreateFileW(wide, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL)
+                       : INVALID_HANDLE_VALUE;
+    if (file != INVALID_HANDLE_VALUE) {
+        FlushFileBuffers(file);
+        CloseHandle(file);
+    }
+    SDL_free(wide);
+#endif
+}
+void PcCard_SyncFile(const char *path) {
+    Sync(path);
+}
+
+// One running game to a save: a second one would write its own stale picture of the save over the first's. The
+// lock is a file beside the save, held while the save is open and let go by the system if the game dies.
+#ifdef _WIN32
+static HANDLE save_lock = INVALID_HANDLE_VALUE;
+#else
+static int save_lock = -1;
+#endif
+static void Unlock(void) {
+#ifdef _WIN32
+    if (save_lock != INVALID_HANDLE_VALUE)
+        CloseHandle(save_lock);
+    save_lock = INVALID_HANDLE_VALUE;
+#else
+    if (save_lock >= 0)
+        close(save_lock);
+    save_lock = -1;
+#endif
+}
+static BOOL Lock(const char *save) {
+    char path[1024];
+    if (SDL_snprintf(path, sizeof(path), "%s.lock", save) >= (int)sizeof(path))
+        return FALSE;
+#ifdef _WIN32
+    wchar_t *wide = (wchar_t *)SDL_iconv_string("WCHAR_T", "UTF-8", path, SDL_strlen(path) + 1);
+    if (wide)
+        save_lock = CreateFileW(wide, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    SDL_free(wide);
+    return save_lock != INVALID_HANDLE_VALUE;
+#else
+    struct flock whole = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    save_lock = open(path, O_CREAT | O_RDWR, 0600);
+    if (save_lock >= 0 && fcntl(save_lock, F_SETLK, &whole) == 0)
+        return TRUE;
+    Unlock();
+    return FALSE;
 #endif
 }
 
@@ -221,6 +269,10 @@ BOOL PcCard_OpenBackup(const char *path) {
         PcCard_CloseBackup();
         return FALSE;
     }
+    if (!Lock(path)) {
+        PcCard_CloseBackup();
+        return SDL_SetError("This save is in use by another running copy of the game");
+    }
     if (SDL_GetPathInfo(path, &info)) {
         if (info.type != SDL_PATHTYPE_FILE || (info.size < BACKUP_SIZE || info.size > BACKUP_SIZE + 544)) {
             PcCard_CloseBackup();
@@ -244,6 +296,7 @@ void PcCard_CloseBackup(void) {
     if (backup_mutex)
         SDL_DestroyMutex(backup_mutex);
     SDL_free(backup_path);
+    Unlock();
     backup_path = NULL;
     backup_file = NULL;
     backup_mutex = NULL;

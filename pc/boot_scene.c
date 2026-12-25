@@ -174,7 +174,7 @@ void PcBoot_Draw(void) {
 static void DrawScene(void) {
     PcViewport scene = { PC_PICTURE_X, 0, PC_PICTURE_WIDTH, PC_CANVAS_HEIGHT };
     // The name entry is drawn whole by the port, from the game's own keyboard
-    if (PcNamingUi_Draw() || PcStartUi_Draw())
+    if (PcNamingUi_Draw() || PcStartUi_Draw() || PcBoxUi_DrawSearch())
         return;
     BOOL calling = PcXtransceiverUi_IsActive();
     if (PcBoxUi_IsActive())

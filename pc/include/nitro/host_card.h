@@ -16,4 +16,6 @@ BOOL PcCard_ValidImage(const char *path);
 // Puts a kept copy back as the save, which must not be open. The save it replaces becomes the newest copy first, so
 // nothing is lost by it.
 BOOL PcCard_RestoreBackup(const char *save, unsigned number);
+// Puts a file on the disk before it is moved over another, so that losing power leaves one of the two whole
+void PcCard_SyncFile(const char *path);
 #endif

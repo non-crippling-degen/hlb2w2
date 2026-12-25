@@ -42,6 +42,8 @@ static Uint16 titlePress;
 // Where the cursor is among the port's entries, or -1 while it is on one of the game's
 static int hostFocus = -1;
 static bool confirmExit, exitRequested;
+// The answer the cursor is on while the exit question is up: 0 EXIT, 1 STAY. It opens on STAY.
+static int exitAnswer;
 static PcUiInput input;
 static PcUiWalk walk = { .target = -1 };
 static Uint64 menuOpened;
@@ -389,7 +391,10 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
         return PcUiWalk_Keys(&walk, menu.answer, keys, PAD_KEY_UP, PAD_KEY_DOWN);
     }
     if (confirmExit) {
-        if ((pressed & PAD_BUTTON_A) || (action.kind == PC_UI_ACTION_CUSTOM && action.value == HOST_EXIT))
+        if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT | PAD_KEY_UP | PAD_KEY_DOWN))
+            exitAnswer ^= 1;
+        if (((pressed & PAD_BUTTON_A) && exitAnswer == 0) ||
+            (action.kind == PC_UI_ACTION_CUSTOM && action.value == HOST_EXIT))
             exitRequested = true;
         if ((pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) || action.kind != PC_UI_ACTION_NONE)
             confirmExit = false;
@@ -431,8 +436,10 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
             saves.asking = 0;
         } else if (hostFocus == HOST_SETTINGS)
             PcSettingsUi_OpenHost(menu.font);
-        else if (PcSettings_Get()->quitConfirm)
+        else if (PcSettings_Get()->quitConfirm) {
             confirmExit = true;
+            exitAnswer = 1;
+        }
         else
             exitRequested = true;
     }
@@ -710,7 +717,7 @@ bool PcStartUi_Draw(void) {
                                            .answers = { "EXIT", "STAY" },
                                            .actions = { { PC_UI_ACTION_CUSTOM, HOST_EXIT }, { PC_UI_ACTION_KEY, PAD_BUTTON_B } },
                                            .answerCount = 2,
-                                           .chosen = 0,
+                                           .chosen = exitAnswer,
                                            .depth = -0.40f });
     }
     // The game reads these keys itself, so the hints name the ones the player bound

@@ -19,6 +19,7 @@
 #include "ui_frame.h"
 #include "ui_space.h"
 #include "app/box2_obj.h"
+#include "app/box_search.h"
 #include "system/poke_icon.h"
 #include "gfl/arc_util.h"
 #include "ui_theme.h"
@@ -34,15 +35,20 @@ const PcViewport PcBoxUi_Scene = { 19, 45, 187, 140 };
 static MsgData *itemNames, *abilityNames, *natureNames, *moveNames;
 static StrBuf *boxName;
 // The box's own arrows on the lower screen, which a click on the port's or a turn of the wheel taps
-enum { ARROW_Y = 28, ARROW_LEFT_X = 16, ARROW_RIGHT_X = 151, OWNER_BOX = 1 };
+enum { ARROW_Y = 28, ARROW_LEFT_X = 16, ARROW_RIGHT_X = 151, OWNER_BOX = 1, OWNER_SEARCH };
 static int owner;
 // A tap asked for by an event, made when the game next reads its input: the arrow, and for how many ticks more
-static unsigned tapX, tapTicks;
+static unsigned tapX, tapY = ARROW_Y, tapTicks;
+// A click on one of the search's controls is a tap where the game has it: its place is the action's value
+enum { TAP_ACTION = 0x10000 };
+static PcUiAction TapAction(unsigned x, unsigned y) {
+    return (PcUiAction){ PC_UI_ACTION_CUSTOM, (int)(TAP_ACTION | x | y << 8) };
+}
 
 Uint16 PcBoxUi_FilterKeys(Uint16 keys) {
-    if (tapTicks && PcBoxUi_IsActive()) {
+    if (tapTicks && (PcBoxUi_IsActive() || PcBoxUi_SearchActive())) {
         tapTicks--;
-        PcBoot_Tap(tapX, ARROW_Y);
+        PcBoot_Tap(tapX, tapY);
     } else
         tapTicks = 0;
     return keys;
@@ -50,11 +56,27 @@ Uint16 PcBoxUi_FilterKeys(Uint16 keys) {
 
 bool PcBoxUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     Box2NativeState state;
+    BoxSearchNativeState search;
+    if (BoxSearch_GetNativeState(&search)) {
+        // The search is the port's own panel: a click is a tap on the game's control, and nothing else of the
+        // pointer reaches the game's screen, which is not what is shown
+        if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
+            PcUiAction action = PcUi_PointerAction(video, event, &owner, OWNER_SEARCH);
+            if (action.kind == PC_UI_ACTION_CUSTOM && (action.value & TAP_ACTION)) {
+                tapX = action.value & 0xff;
+                tapY = (action.value >> 8) & 0xff;
+                tapTicks = 3;
+            }
+        }
+        return event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP ||
+               event->type == SDL_EVENT_MOUSE_MOTION;
+    }
     if (!PcBoxUi_IsActive() || !Box2Main_GetNativeState(&state))
         return false;
     // Another box is one tap on the game's own arrow, so whatever it allows at the moment is what happens
     if (event->type == SDL_EVENT_MOUSE_WHEEL && event->wheel.y != 0) {
         tapX = event->wheel.y > 0 ? ARROW_LEFT_X : ARROW_RIGHT_X;
+        tapY = ARROW_Y;
         tapTicks = 3;
         return true;
     }
@@ -64,6 +86,7 @@ bool PcBoxUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (action.kind != PC_UI_ACTION_CUSTOM)
         return false; // the tray's own picture takes the click, as a touch
     tapX = action.value ? ARROW_RIGHT_X : ARROW_LEFT_X;
+    tapY = ARROW_Y;
     tapTicks = 3;
     return true;
 }
@@ -129,12 +152,24 @@ static void Icons(void) {
     u16 *picture = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
     u32 shown = 0;
     u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
+    // A box is changing while several of the tray's icons are between its columns (one alone is a Pokémon held)
+    u32 between = 0;
+    for (u32 id = BOX2_ACTOR_POKEICON; id < BOX2_ACTOR_POKEICON + 60; id++) {
+        Box2NativeActor actor;
+        if (Actor(id, &actor) && actor.chars && actor.y >= 36 && actor.y <= 164 && (actor.x - 24) % 24 != 0)
+            between++;
+    }
+    const bool sliding = between >= 3;
     for (u32 id = BOX2_ACTOR_POKEICON; id < BOX2_ACTOR_POKEICON + 66; id++) {
         Box2NativeActor actor;
         if (!Actor(id, &actor) || !actor.chars)
             continue;
         // A box sliding away leaves by the tray's left edge: its Pokémon are not drawn past it, over the panel
         if (actor.x < 10)
+            continue;
+        // ...and one sliding in comes by its right edge: a Pokémon of the tray (the first sixty icons) is not drawn
+        // past it either. The party's and a held one's are free to be anywhere.
+        if (id < BOX2_ACTOR_POKEICON + 60 && actor.x > 158 && actor.y >= 36 && actor.y <= 164 && sliding)
             continue;
         const u16 *colors = iconColors + (actor.palette & 3) * 16;
         // The screen's own picture holds 64 of them; the game has 66 icons (two boxes' worth and the party), so the
@@ -280,6 +315,9 @@ static void BoxWindows(Font *font, const Box2NativeState *state) {
     for (unsigned i = 0; i < state->menuCount && state->menuX < 32; i++) {
         float top = (2 + 3 * (6 - state->menuCount + i)) * 8.0f;
         x = state->menuX * 8.0f;
+        // Still sliding in: a row is drawn once all of it is on the screen, not as an empty piece of one
+        if (x + 88 > 256)
+            break;
         BoxPanel(x, top + 1, x + 88, top + 23, PC_UI_PANEL_RAISED, state->menuArrow[i] ? PC_UI_PANEL_LINE : PcUi_Category()->accent,
                  -0.50f);
         BoxText(font, state->msgData, state->menuMsg[i], x, top, x + 88, top + 24);
@@ -361,6 +399,104 @@ static void Name(Font *font, MsgData *names, u32 index, const char *label, float
     } else {
         PcUi_LineLabel(font, "None", 936, y, 1232, PC_UI_MUTED, PC_UI_TEXT_BODY);
     }
+}
+
+bool PcBoxUi_SearchActive(void) {
+    BoxSearchNativeState search;
+    return BoxSearch_GetNativeState(&search);
+}
+
+// The search (FIND): the game's own, which the keys drive as they did, drawn as the port's panel from what the game
+// says each of its windows holds. At the left the six things a Pokémon can be asked for, each with what is asked
+// now, and RESET, ON and OFF under them; at the right the list of the one being chosen, or what the game says about
+// the row the cursor is on.
+bool PcBoxUi_DrawSearch(void) {
+    static const char *const marks[] = { "●", "▲", "■", "♥", "★", "◆" };
+    BoxSearchNativeState search;
+    if (!BoxSearch_GetNativeState(&search) || !search.font || !PcUi_Begin())
+        return false;
+    Font *font = search.font;
+    PcGx.battle_ui = false;
+    PcUiMenuFrame frame = PcUiFrame_Panel(font, "PC BOX", "FIND POKÉMON", search.search.active ? "FILTER ON" : "FILTER OFF",
+                                          PC_UI_CATEGORY_BOX, NULL);
+    PcUi_BeginControls(&owner, OWNER_SEARCH);
+    const bool list = search.listMode != 0;
+    const float rowHeight = 48, stride = 56;
+    for (u32 i = 0; i < 6; i++) {
+        PcUiRect row = { frame.left.x, frame.left.y + i * stride, frame.left.width, rowHeight };
+        bool selected = search.menuPos == i;
+        PcUi_SkinControl(PC_MENU_ROW, row, selected, list ? (PcUiAction){ PC_UI_ACTION_NONE, 0 } : TapAction(188, 12 + 24 * i));
+        u32 ink = selected ? PC_UI_INK : PC_UI_WHITE;
+        PcUi_BoxText(font, search.text[1 + i][0], (PcUiRect){ row.x + PC_UI_SPACE_LG, row.y, 200, row.height }, 0,
+                     selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_LABEL);
+        if (i < 5) {
+            PcUi_BoxText(font, search.text[7 + i][0], (PcUiRect){ row.x + 240, row.y, row.width - 256, row.height }, 0, ink,
+                         PC_UI_TEXT_BODY);
+            continue;
+        }
+        for (u32 mark = 0; mark < 6; mark++) {
+            bool on = (search.search.marks >> mark) & 1;
+            PcUi_BoxLabel(font, marks[mark], (PcUiRect){ row.x + 240 + mark * 44.0f, row.y, 40, row.height }, 0,
+                          on ? (selected ? PC_UI_INK : PcUi_Category()->pale) : PC_UI_DISABLED, PC_UI_TEXT_BODY);
+        }
+    }
+    static const struct {
+        const char *label;
+        u8 x;
+    } buttons[] = { { "RESET", 48 }, { "ON", 128 }, { "OFF", 208 } };
+    const float buttonsTop = frame.left.y + 6 * stride + PC_UI_SPACE_MD, buttonWidth = (frame.left.width - 2 * PC_UI_SPACE_MD) / 3;
+    for (u32 i = 0; i < 3; i++) {
+        PcUiRect button = { frame.left.x + i * (buttonWidth + PC_UI_SPACE_MD), buttonsTop, buttonWidth, 44 };
+        bool lit = i == 1 ? search.search.active : i == 2 ? !search.search.active : false;
+        PcUi_CenteredButtonLabel(font, buttons[i].label, button, search.menuPos == 6 + i && !list, !list,
+                                 list ? (PcUiAction){ PC_UI_ACTION_NONE, 0 } : TapAction(buttons[i].x, 154));
+        if (lit)
+            PcUi_Fill(button.x + 12, button.y + button.height - 6, button.width - 24, 3, -0.45f, PcUi_Category()->pale, 1);
+    }
+    PcUiFrame_SubPanel(frame.right);
+    const float left = frame.right.x + PC_UI_SPACE_LG, right = frame.right.x + frame.right.width - PC_UI_SPACE_LG;
+    float y = frame.right.y + PC_UI_SPACE_MD;
+    if (list) {
+        char counter[24];
+        PcUi_LineText(font, search.text[15][0], left, y, right - 120, PcUi_Category()->accent, PC_UI_TEXT_LABEL);
+        SDL_snprintf(counter, sizeof(counter), "%d / %u", search.scroll + search.cursor + 1, search.listCount);
+        PcUi_RightLabel(font, counter, right - 120, y, right, y + 24, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+        y += 32;
+        for (u32 shown = 0; shown < search.listRows; shown++) {
+            u16 text[48];
+            BOOL gray, current;
+            u32 index = (u32)search.scroll + shown;
+            if (!BoxSearch_GetNativeRow(index, text, SDL_arraysize(text), &gray, &current))
+                break;
+            PcUiRect row = { left, y + shown * 46.0f, right - left, 42 };
+            bool selected = (int)shown == search.cursor;
+            PcUi_SkinControl(PC_MENU_ROW, row, selected, TapAction(148, 12 + 24 * shown));
+            u32 ink = gray ? PC_UI_DISABLED : selected ? PC_UI_INK : PC_UI_WHITE;
+            if (search.listMode - 1 == 5) {
+                // The markings: each row is one of the six, lit while it is asked for
+                PcUi_BoxLabel(font, marks[index % 6], (PcUiRect){ row.x + 44, row.y, 40, row.height }, 0,
+                              current ? (selected ? PC_UI_INK : PcUi_Category()->pale) : PC_UI_DISABLED, PC_UI_TEXT_BODY);
+                PcUi_BoxLabel(font, current ? "ON" : "OFF", (PcUiRect){ row.x + 110, row.y, 120, row.height }, 0, ink,
+                              PC_UI_TEXT_LABEL);
+            } else
+                PcUi_BoxText(font, text, (PcUiRect){ row.x + 44, row.y, row.width - 60, row.height }, 0, ink, PC_UI_TEXT_BODY);
+            // What is asked for now carries the category's mark at its left
+            if (current && search.listMode - 1 != 5)
+                PcUi_Fill(row.x + 16, row.y + 15, 12, 12, -0.45f, selected ? PC_UI_INK : PcUi_Category()->pale, 1);
+        }
+        y += 7 * 46.0f + PC_UI_SPACE_SM;
+    }
+    // What the game says about where the cursor is, in its two blocks
+    const float bottom = frame.right.y + frame.right.height - PC_UI_SPACE_MD;
+    PcUi_RoleParagraph(font, search.text[14][0], left, y, right, bottom, PC_UI_WHITE, PC_UI_TEXT_BODY);
+    if (search.text[14][1][0] != 0xffff)
+        PcUi_RoleParagraph(font, search.text[14][1], left, y + 84, right, bottom, PC_UI_MUTED, PC_UI_TEXT_BODY);
+    float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, list ? "Choose" : "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    if (list)
+        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_SELECT, "Clear", hints, PC_UI_FOOTER_HINT_CENTER);
+    return true;
 }
 
 bool PcBoxUi_Draw(void) {

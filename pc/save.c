@@ -33,8 +33,10 @@ static bool Scripted(void) {
 // The directory of the saves and the host's settings, with its separator
 static bool Directory(char *path, size_t size) {
     const char *chosen = SDL_getenv("POKEBW2_SAVE_DIR");
-    if (chosen)
+    if (chosen) {
+        SDL_CreateDirectory(chosen);
         return SDL_snprintf(path, size, "%s/", chosen) < (int)size;
+    }
     if (Scripted()) {
         static bool said;
         if (!said)
@@ -105,8 +107,19 @@ bool PcSave_Init(void) {
         // A save other than the first that cannot be opened must not keep the game from starting
         if (!PcSave_HasProfiles() || !PcSettings_Get()->profile)
             return false;
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Save %u cannot be opened (%s); playing save 1",
-                    PcSettings_Get()->profile + 1, SDL_GetError());
+        // ...nor may the player save over save 1 without knowing: they are asked, and a run nobody watches stops
+        char text[512];
+        SDL_snprintf(text, sizeof(text), "Save %u cannot be opened:\n%s\n\nPlay save 1 instead?",
+                     PcSettings_Get()->profile + 1, SDL_GetError());
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s", text);
+        const SDL_MessageBoxButtonData buttons[] = {
+            { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Quit" },
+            { 0, 1, "Play save 1" },
+        };
+        const SDL_MessageBoxData box = { SDL_MESSAGEBOX_WARNING, NULL, "Pokémon Black 2", text, 2, buttons, NULL };
+        int answer = 0;
+        if (Scripted() || !SDL_ShowMessageBox(&box, &answer) || answer != 1)
+            return SDL_SetError("Save %u cannot be opened", PcSettings_Get()->profile + 1);
         if (!PcSave_ProfilePath(0, path, sizeof(path)) || !PcCard_OpenBackup(path))
             return false;
     }

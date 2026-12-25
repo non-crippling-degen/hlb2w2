@@ -191,9 +191,10 @@ void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUi
         return;
     }
     // A control with nothing to do (a heading, or one that cannot be used now) is drawn as a frame: no hit area
-    PcMenuSkin_Add(asset, rect.x, rect.y, rect.width, rect.height,
-                   action.kind == PC_UI_ACTION_NONE ? state | PC_MENU_SKIN_FRAME : state);
-    PcUi_Control(PcUi_SkinShape(asset, rect), action);
+    // What could not be drawn takes no click
+    if (PcMenuSkin_Add(asset, rect.x, rect.y, rect.width, rect.height,
+                       action.kind == PC_UI_ACTION_NONE ? state | PC_MENU_SKIN_FRAME : state))
+        PcUi_Control(PcUi_SkinShape(asset, rect), action);
 }
 
 static void DrawNative(PcMenuSkinAsset asset, PcUiRect rect, bool selected, bool disabled) {

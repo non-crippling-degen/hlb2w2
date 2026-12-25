@@ -76,6 +76,22 @@ int main(void) {
     Ticks(20);
     CHECK(Heard(0, FIELD) && players[0].volume == 100 && players[0].starts == 1);
 
+    // A fade left unfinished below a pushed level ends where it was going: it is not frozen part of the way
+    PcBgm_FadeOut(30);
+    Ticks(10);
+    PcBgm_SetPaused(true);
+    PcBgm_Push();
+    PcBgm_Play(JINGLE, 0xffff);
+    PcBgm_FadeOut(10);
+    Ticks(10);
+    PcSequence_Stop(PC_BGM_STACK_PLAYER);
+    PcBgm_Pop();
+    PcBgm_SetPaused(false);
+    CHECK(PcBgm_Player() == 0 && players[0].volume == 0);
+    PcBgm_FadeIn(10);
+    Ticks(10);
+    CHECK(Heard(0, FIELD) && players[0].volume == 100);
+
     // A fade out over no frames is silence at once, still not a stop
     PcBgm_FadeOut(0);
     CHECK(!PcBgm_IsFading() && players[0].active && players[0].volume == 0);

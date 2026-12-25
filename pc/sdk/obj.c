@@ -11,8 +11,11 @@ void PcGx_DrawObjects(unsigned engine, PcViewport viewport) {
         if (oam.rsMode == 2 || oam.shape == 3 || oam.objMode == GX_OAM_MODE_OBJWND)
             continue;
         if (PcGx.vertex_count + 6 > PC_GX_MAX_VERTICES) {
-            PcGx.failed = true;
-            SDL_strlcpy(PcGx.error, "Object geometry capacity exceeded", sizeof(PcGx.error));
+            // More than a frame can hold is left out and said once; the game goes on
+            static bool said;
+            if (!said)
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Object geometry capacity exceeded: the rest of this frame's is not drawn");
+            said = true;
             return;
         }
         GXOamShape shape = (GXOamShape)(oam.attr01 & GX_OAM_ATTR01_SHAPE_MASK);

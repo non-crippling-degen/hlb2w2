@@ -474,6 +474,8 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
         // The port draws the call's rows and the party's itself; nothing of its lower screen takes a touch
         return FALSE;
     }
+    if (PcBoxUi_SearchActive())
+        return FALSE; // the port's panel: its clicks are taps it makes itself
     if (PcBoxUi_IsActive()) {
         PcViewport box = PcBoxUi_Scene;
         if (canvasX < box.x || canvasX >= box.x + box.width || canvasY < box.y || canvasY >= box.y + box.height)
