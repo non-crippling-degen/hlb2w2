@@ -662,7 +662,7 @@ static void DrawFilters(Font *font, PokeDexSave *pokedex) {
     PcUi_Control((PcUiShape){ .rect = { 850, 590, 180, 35 } }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_RESET_FILTERS });
     PcUi_Control((PcUiShape){ .rect = { 1105, 590, 135, 35 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     PcUi_RoleLabel(font, "R: Reset", 850, 593, 1030, 625, PC_UI_MUTED, PC_UI_TEXT_BODY);
-    PcUi_RoleLabel(font, "Z: Apply", 1105, 593, 1240, 625, PcUi_Category()->second, PC_UI_TEXT_BODY);
+    PcUi_RoleLabel(font, PcUi_Hint("{Z}: Apply"), 1105, 593, 1240, 625, PcUi_Category()->second, PC_UI_TEXT_BODY);
     if (!PokeDex_IsNationalObtained(pokedex))
         PcUi_RoleLabel(font, "National Dex locked", 463, 578, 773, 610, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
 }

@@ -1,8 +1,40 @@
+843a
+#ifdef POKEBW2_PC
+        stream->nativePage = StrCmd_Skip(stream->cursor);
+#endif
+.
+771a
+#ifdef POKEBW2_PC
+                stream->nativePage = stream->cursor;
+#endif
+.
+623a
+#ifdef POKEBW2_PC
+void PrintStream_GetNativeState(PrintStream *stream, PrintStreamNativeState *out) {
+    out->page = stream->nativePage;
+    out->cursor = stream->cursor;
+    out->state = stream->state;
+    out->window = stream->window;
+}
+#endif
+
+.
 594a
 #ifdef POKEBW2_PC
     if (PcSettings_InstantText()) {
         wait = -100;
     }
+#endif
+.
+572a
+#ifdef POKEBW2_PC
+    stream->nativePage = stream->cursor;
+#endif
+.
+131a
+#ifdef POKEBW2_PC
+    // Where the words now in the window begin: the string's start, or what follows the last clearing of the window
+    const u16 *nativePage;
 #endif
 .
 11a

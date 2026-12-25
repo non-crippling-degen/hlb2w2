@@ -1,3 +1,6 @@
+#include "system/printsys.h"
+#include "gfl/bg_sys.h"
+#include "gfl/bmpwin.h"
 #include "field/talkmsgwin.h"
 #include "gfl/bmp.h"
 #include "ui_space.h"
@@ -401,11 +404,10 @@ static void DrawFieldMenu(void) {
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     float hints = PcUiFrame_DirectionHintAt(menu.font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
     hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_A, "Open", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, PC_UI_FOOTER_HINT_CENTER);
-    // Leaving for the title screen, or leaving altogether, is asked about first
-    PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
-    float leave = PcUiFrame_KeyHint(menu.font, "F10", "Title screen / Quit", 1252, PC_UI_FOOTER_HINT_CENTER, 44, 0);
-    PcUi_Control((PcUiShape){ .rect = { leave, PC_UI_FOOTER_HINT_CENTER - PC_UI_KEY_HEIGHT / 2, 1252 - leave, PC_UI_KEY_HEIGHT } },
+    hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    // Leaving for the title screen, or leaving altogether, is asked about first; its group follows the others
+    float leave = PcUiFrame_KeyHintAt(menu.font, "F10", "Title screen / Quit", hints, PC_UI_FOOTER_HINT_CENTER, 44, 0);
+    PcUi_Control((PcUiShape){ .rect = { hints, PC_UI_FOOTER_HINT_CENTER - PC_UI_KEY_HEIGHT / 2, leave - hints, PC_UI_KEY_HEIGHT } },
                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
     PcUiSpace_Anchor(before);
 }
@@ -719,67 +721,159 @@ static void DrawCGear(void) {
 // at least 120 high, padding 24 across and 16 down, a border of 3 and an inner edge of 2, corners cut by 12, and a
 // pointer on its upper edge under whoever speaks.
 enum { SPEECH_LEFT = 112, SPEECH_WIDTH = 1056, SPEECH_BOTTOM_GAP = 24, SPEECH_MIN_HEIGHT = 120, SPEECH_PAD_X = 24, SPEECH_PAD_Y = 16 };
-static u16 SpeechColor(u32 index) {
-    // The game's letters are 1 with a shadow of 2; its red and blue pairs follow. 0 and 15 are the window's ground.
-    static const u32 colors[16] = { 0, PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW, PC_UI_DANGER, PC_UI_SPEECH_SHADOW, PC_UI_ACCENT_SECONDARY,
-                                    PC_UI_SPEECH_SHADOW, PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW, PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW,
-                                    PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW, PC_UI_SPEECH_INK, PC_UI_SPEECH_SHADOW, 0 };
-    u32 color = colors[index & 15];
-    if (!color)
+// What is to be said: the talk windows that are open, then the system windows that are printing
+typedef struct {
+    PrintStream *stream;
+    BmpWin *window;
+    GFLBitmap *bitmap;
+    bool system, hasTarget, open;
+    int targetX;
+} Speech;
+static u32 Speeches(Speech *out, u32 max) {
+    u32 count = 0;
+    if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS)
         return 0;
-    return (u16)(0x8000 | ((color >> 19) & 31) | (((color >> 11) & 31) << 5) | (((color >> 3) & 31) << 10));
+    for (u32 i = 0; i < 32 && count < max; i++) {
+        TalkMsgWinNativeState state;
+        if (TalkMsgWin_GetNativeState(i, &state))
+            out[count++] = (Speech){ .stream = state.stream, .bitmap = state.bitmap, .hasTarget = state.hasTarget != 0,
+                                     .open = state.opening >= 8, .targetX = state.targetX };
+    }
+    PrintStream *streams[4];
+    BmpWin *windows[4];
+    u32 systems = MsgBGPrinter_GetNativeSysWins(streams, windows, 4);
+    for (u32 i = 0; i < systems && count < max; i++)
+        out[count++] = (Speech){ .stream = streams[i], .window = windows[i], .system = true, .open = true };
+    return count;
 }
 static bool SpeechShown(void) {
-    TalkMsgWinNativeState state;
-    if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS)
-        return false;
-    for (u32 i = 0; i < 32; i++)
-        if (TalkMsgWin_GetNativeState(i, &state))
-            return true;
-    return false;
+    Speech speech[4];
+    return Speeches(speech, 4) != 0;
 }
-static void DrawSpeech(void) {
-    const float scale = PcUi_Style(PC_UI_TEXT_DIALOGUE)->scale;
-    float bottom = PC_UI_HEIGHT - SPEECH_BOTTOM_GAP;
-    u32 shown = 0;
-    u16 *picture = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
-    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM);
-    speechTop = PC_UI_HEIGHT;
-    for (u32 i = 0; i < 32 && shown < 3; i++) {
-        TalkMsgWinNativeState state;
-        if (!TalkMsgWin_GetNativeState(i, &state) || !state.bitmap)
+
+// The words now in a stream's window, without its commands, on one line: the port breaks the lines itself
+static u32 SpeechWords(PrintStream *stream, u16 *out, u32 max, bool *waiting) {
+    PrintStreamNativeState state;
+    PrintStream_GetNativeState(stream, &state);
+    *waiting = state.state == PRINT_STREAM_PAUSED;
+    u32 length = 0;
+    const u16 command = GFL_StrCmdGetIdentChar();
+    for (const u16 *p = state.page; p < state.cursor && *p != 0xffff && length + 1 < max;) {
+        if (*p == command) {
+            p = GFL_StrCmdSkipCommand(p);
             continue;
-        u32 width = SDL_min((u32)GFL_BitmapGetWidth(state.bitmap), 256u), height = SDL_min((u32)GFL_BitmapGetHeight(state.bitmap), 80u);
-        const u8 *pixels = GFL_BitmapGetPixelData(state.bitmap);
-        u32 tilesX = GFL_BitmapGetWidth(state.bitmap) / 8, top = shown * 84;
-        for (u32 y = 0; y < height; y++)
-            for (u32 x = 0; x < width; x++) {
-                u8 byte = pixels[((y / 8) * tilesX + x / 8) * 32 + (y & 7) * 4 + (x & 7) / 2];
-                picture[(top + y) * 256 + x] = SpeechColor(x & 1 ? byte >> 4 : byte & 15);
+        }
+        if (*p == 0xfffe) {
+            if (length && out[length - 1] != ' ')
+                out[length++] = ' ';
+        } else
+            out[length++] = *p;
+        p++;
+    }
+    out[length] = 0xffff;
+    return length;
+}
+
+// Breaks words into lines no wider than width, by measured widths; returns how many lines, each ended in place
+enum { SPEECH_LINES = 8, SPEECH_SHOWN = 3 };
+static u32 SpeechWrap(Font *font, u16 *words, u32 length, float width, u16 *lines[SPEECH_LINES]) {
+    u32 count = 0, start = 0;
+    while (start < length && count < SPEECH_LINES) {
+        u32 end = start, lastSpace = 0;
+        // Grow the line a word at a time while it fits
+        for (u32 i = start; i <= length; i++) {
+            if (i == length || words[i] == ' ') {
+                u16 kept = words[i];
+                words[i] = 0xffff;
+                bool fits = PcUi_RoleTextWidth(font, words + start, PC_UI_TEXT_DIALOGUE) <= width;
+                words[i] = kept;
+                if (!fits && lastSpace)
+                    break;
+                end = i;
+                lastSpace = i;
+                if (!fits)
+                    break;
             }
-        const float textHeight = height * scale;
-        const PcUiRect window = { SPEECH_LEFT, 0, SPEECH_WIDTH, SDL_max((float)SPEECH_MIN_HEIGHT, SDL_ceilf(textHeight) + 2 * SPEECH_PAD_Y) };
-        const float y = bottom - window.height;
-        PcUi_CutPanel(window.x, y, window.width, window.height, 12, PC_UI_SPEECH_EDGE, 1, PC_UI_SPEECH_BORDER, 3, -0.44f);
-        PcUi_CutPanel(window.x + 3, y + 3, window.width - 6, window.height - 6, 10, PC_UI_SPEECH_PAPER, 1, PC_UI_SPEECH_EDGE, 2, -0.45f);
+        }
+        if (end == start)
+            end = length;
+        words[end] = 0xffff;
+        lines[count++] = words + start;
+        start = end + 1;
+    }
+    return count;
+}
+
+static void DrawSpeech(void) {
+    static u16 words[4][600];
+    Speech speech[4];
+    u32 count = Speeches(speech, 4);
+    FieldMsgBG *printer = Field_GetMsgBGSys(GSYS_GetField(g_GameSystem));
+    Font *font = printer ? MsgBGPrinter_GetFont(printer) : NULL;
+    if (!font)
+        return;
+    const PcUiTextStyle *style = PcUi_Style(PC_UI_TEXT_DIALOGUE);
+    const float pitch = SDL_ceilf(style->lineHeight * style->scale);
+    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM);
+    // The window never passes what the group can show: at 125 % the frame is narrower than 1056 and its margins
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM, bounds);
+    const float width = SDL_min((float)SPEECH_WIDTH, bounds[2] - bounds[0] - 2 * PC_UI_SPACE_LG);
+    const float left = (bounds[0] + bounds[2] - width) / 2;
+    float bottom = PC_UI_HEIGHT - SPEECH_BOTTOM_GAP;
+    speechTop = PC_UI_HEIGHT;
+    for (u32 i = 0; i < count; i++) {
+        const Speech *say = &speech[i];
+        // The game's own picture of the window is kept off its screen
+        if (say->window) {
+            u8 bg = BmpWin_GetBGIndex(say->window);
+            int y = SDL_max(BmpWin_GetPosY(say->window) - 2, 0), rows = SDL_min(BmpWin_GetSizeY(say->window) + 4, 24 - y);
+            GFL_BGSysFillScrArea(bg, 0, 0, (u8)y, 32, (u8)rows, 0);
+            GFL_BGSysLoadScr(bg);
+        }
+        u16 *lines[SPEECH_LINES];
+        u32 lineCount = 0;
+        bool waiting = false;
+        if (say->stream) {
+            u32 length = SpeechWords(say->stream, words[i], SDL_arraysize(words[i]), &waiting);
+            lineCount = SpeechWrap(font, words[i], length, width - 2 * SPEECH_PAD_X, lines);
+        }
+        // As tall as its lines need, the last three of them when there are more
+        u32 first = lineCount > SPEECH_SHOWN ? lineCount - SPEECH_SHOWN : 0, shown = lineCount - first;
+        const float height = SDL_max((float)SPEECH_MIN_HEIGHT, SDL_max(shown, 2u) * pitch + 2 * SPEECH_PAD_Y);
+        const float y = bottom - height;
+        if (say->system) {
+            // System text: a dark panel
+            PcUi_CutPanel(left, y, width, height, 12, PC_UI_PANEL_LINE, 1, PC_UI_BORDER, 3, -0.44f);
+            PcUi_CutPanel(left + 3, y + 3, width - 6, height - 6, 10, PC_UI_PANEL, 1, PC_UI_PANEL_LINE, 2, -0.45f);
+        } else {
+            PcUi_CutPanel(left, y, width, height, 12, PC_UI_SPEECH_EDGE, 1, PC_UI_SPEECH_BORDER, 3, -0.44f);
+            PcUi_CutPanel(left + 3, y + 3, width - 6, height - 6, 10, PC_UI_SPEECH_PAPER, 1, PC_UI_SPEECH_EDGE, 2, -0.45f);
+        }
         // The pointer: under the speaker, kept inside the window's straight edge; the field's 4:3 picture is the
         // middle 960 of the frame
-        if (state.hasTarget) {
-            float tip = SDL_clamp(160 + state.targetX * 3.75f, window.x + 40, window.x + window.width - 40);
+        if (say->hasTarget) {
+            float tip = SDL_clamp(160 + say->targetX * 3.75f, left + 40, left + width - 40);
             for (int step = 0; step < 6; step++) {
                 PcUi_Fill(tip - 15 + step * 2.5f, y - (step + 1) * 3 + 3, 30 - step * 5, 3, -0.46f, PC_UI_SPEECH_BORDER, 1);
                 if (step < 5)
                     PcUi_Fill(tip - 11 + step * 2.5f, y - step * 3 + 3, 22 - step * 5, 3, -0.47f, PC_UI_SPEECH_PAPER, 1);
             }
         }
-        if (state.opening >= 8)
-            PcUi_Quad(window.x + SPEECH_PAD_X, y + (window.height - textHeight) / 2, width * scale, textHeight, -0.48f, 1, 1, 1,
-                      PcUi_PictureTexture(), 0, top, width, height);
+        const u32 ink = say->system ? PC_UI_WHITE : PC_UI_SPEECH_INK;
+        const float textTop = y + (height - SDL_max(shown, 2u) * pitch) / 2;
+        for (u32 line = 0; say->open && line < shown; line++)
+            PcUi_LineText(font, lines[first + line], left + SPEECH_PAD_X, textTop + line * pitch, left + width - SPEECH_PAD_X, ink,
+                          PC_UI_TEXT_DIALOGUE);
+        // Waiting for the confirming key: a mark at the lower right, which blinks
+        if (waiting && PcUi_Blink(500))
+            for (int step = 0; step < 4; step++)
+                PcUi_Fill(left + width - SPEECH_PAD_X - 18 + step * 3, y + height - SPEECH_PAD_Y - 14 + step * 3, 18 - step * 6, 3,
+                          -0.47f, say->system ? PC_UI_ACCENT : PC_UI_SPEECH_INK, 1);
         // A click on the window is the confirming key, as a tap on it was
-        PcUi_Control(PcUi_CutShape((PcUiRect){ window.x, y, window.width, window.height }, 12), (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        PcUi_Control(PcUi_CutShape((PcUiRect){ left, y, width, height }, 12), (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
         speechTop = y;
         bottom = y - PC_UI_SPACE_SM;
-        shown++;
     }
     PcUiSpace_Anchor(before);
 }
@@ -803,7 +897,11 @@ static void DrawChoices(void) {
     BmpMenuList_HideNative();
     PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM);
     const float width = SDL_clamp(longest + 2 * PC_UI_SPACE_LG + 20, 240.0f, 400.0f), height = count * 48.0f + 2 * PC_UI_SPACE_SM;
-    const float x = SPEECH_LEFT + SPEECH_WIDTH - width, bottom = SDL_min(speechTop, (float)PC_UI_HEIGHT) - PC_UI_SPACE_LG;
+    // Inside what the group shows at this interface scale, whether or not a speech window stands under it
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM, bounds);
+    const float span = SDL_min((float)SPEECH_WIDTH, bounds[2] - bounds[0] - 2 * PC_UI_SPACE_LG);
+    const float x = (bounds[0] + bounds[2] + span) / 2 - width, bottom = SDL_min(speechTop, (float)PC_UI_HEIGHT) - PC_UI_SPACE_LG;
     const float y = bottom - height;
     PcUi_CutPanel(x, y, width, height, 12, PC_UI_SPEECH_EDGE, 1, PC_UI_SPEECH_BORDER, 3, -0.44f);
     PcUi_CutPanel(x + 3, y + 3, width - 6, height - 6, 10, PC_UI_SPEECH_PAPER, 1, PC_UI_SPEECH_EDGE, 2, -0.45f);

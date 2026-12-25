@@ -82,7 +82,7 @@ static void DrawMap(TownMapNativeState *state) {
         TownMapNativePlace place;
         TownMap_GetNativePlace(state->selected, &place);
         PcUi_RoleParagraph(font, place.description, rx, 503, rr, 596, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
-        PcUi_LineLabel(font, place.canFly ? "Z: Fly here" : "Not available for Fly", rx, 603, rr,
+        PcUi_LineLabel(font, place.canFly ? PcUi_Hint("{Z}: Fly here") : "Not available for Fly", rx, 603, rr,
                        place.canFly ? PcUi_Category()->accent : PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
     }
     PcUi_Origin(0, 0);

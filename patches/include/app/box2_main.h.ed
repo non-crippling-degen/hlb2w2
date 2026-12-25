@@ -52,6 +52,8 @@ typedef struct {
     u16 sequence;
     u8 palette;
     u8 tray;
+    // The item the item icon shows
+    u16 item;
     const u8 *chars;
 } Box2NativeActor;
 BOOL Box2Obj_GetNative(Box2AppWork *app, u32 id, Box2NativeActor *out);

@@ -7,6 +7,7 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
+#include "ui_space.h"
 #include "ui_theme.h"
 #include "ui_widgets.h"
 
@@ -85,6 +86,19 @@ bool PcLinkUi_Draw(void) {
             if (height > 24)
                 PcUi_RoleParagraph(font, next->text, left, y, right, y + height, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
             y += height + PC_UI_SPACE_MD;
+        }
+    }
+    // The game's own sprites (the keys, the marks of a link under way) stand in the right column, in the shape of
+    // the screen they were drawn for, over the panel
+    {
+        const PcViewport sprites = { (int)((frame.right.x + 96) * PC_CANVAS_WIDTH / PC_UI_WIDTH), (int)(250 * PC_CANVAS_HEIGHT / PC_UI_HEIGHT),
+                                     96, 72 };
+        u32 first = PcGx.vertex_count;
+        PcGx_DrawObjects(0, sprites);
+        for (u32 i = first; i < PcGx.vertex_count; i++) {
+            PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
+            PcGx.vertices[i].clip[2] = -0.5f;
+            PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
         }
     }
     // A question's answers, at the foot of the right column

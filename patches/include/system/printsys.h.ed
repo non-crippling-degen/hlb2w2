@@ -1,0 +1,15 @@
+109a
+#ifdef POKEBW2_PC
+// For a host that sets the words itself: the words now in the stream's window, from page up to cursor (commands
+// among them), the stream's PRINT_STREAM_ state and its window
+typedef struct {
+    const u16 *page;
+    const u16 *cursor;
+    u32 state;
+    BmpWin *window;
+} PrintStreamNativeState;
+void PrintStream_GetNativeState(PrintStream *stream, PrintStreamNativeState *out);
+#endif
+.
+w
+q

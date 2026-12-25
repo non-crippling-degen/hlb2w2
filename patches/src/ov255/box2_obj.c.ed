@@ -5,6 +5,11 @@
     }
 #endif
 .
+1060a
+#ifdef POKEBW2_PC
+    sNativeItem = item;
+#endif
+.
 976a
 #ifdef POKEBW2_PC
     // The port draws the Pokémon itself, beside the box
@@ -25,6 +30,7 @@
 static u8 sNativeIconChar[66][0x200];
 static u8 sNativeIconPal[66];
 static u8 sNativeTray[6];
+static u16 sNativeItem;
 
 BOOL Box2Obj_GetNative(Box2AppWork *app, u32 id, Box2NativeActor *out) {
     ClActorPos pos;
@@ -39,6 +45,7 @@ BOOL Box2Obj_GetNative(Box2AppWork *app, u32 id, Box2NativeActor *out) {
     out->palette = id >= BOX2_ACTOR_POKEICON && id < BOX2_ACTOR_POKEICON + 66 ? sNativeIconPal[id - BOX2_ACTOR_POKEICON]
                                                                                  : ClActor_GetPalette(app->actors[id]);
     out->tray = id >= BOX2_ACTOR_TRAY_ICON && id < BOX2_ACTOR_TRAY_ICON + 6 ? sNativeTray[id - BOX2_ACTOR_TRAY_ICON] : 0;
+    out->item = sNativeItem;
     out->chars = id >= BOX2_ACTOR_POKEICON && id < BOX2_ACTOR_POKEICON + 66 ? sNativeIconChar[id - BOX2_ACTOR_POKEICON] : NULL;
     return TRUE;
 }

@@ -1,3 +1,8 @@
+#include "field/player_state.h"
+#include "constants/arc.h"
+#include "constants/text_banks.h"
+#include "gfl/msg.h"
+#include "gfl/str.h"
 #include "ui_space.h"
 #include "boot.h"
 #include "start_ui.h"
@@ -453,6 +458,37 @@ static void TestNickname(void) {
                                                                          OVERLAY_ID(280), &NAME_ENTRY_PROC_FUNCTIONS, param));
     done = true;
 }
+// Test aid: POKEBW2_TEST_SYSMSG=TICK puts up a system message in the field once that game tick has passed: an item's
+// description, long enough to wrap, which the confirming key closes.
+static GameEventReturnCode TestSysMsgEvent(GameEvent *event, u32 *state, void *work) {
+    static FieldMsgWin *window;
+    static StrBuf *text;
+    (void)work;
+    FieldMsgBG *messages = Field_GetMsgBGSys(GSYS_GetField(GameEvent_GetGameSystem(event)));
+    if (*state == 0) {
+        MsgData *bank = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_ITEM_DESCRIPTIONS, HEAPID_USER);
+        text = GFL_StrBufCreate(512, HEAPID_USER);
+        GFL_MsgDataLoadStrbuf(bank, 17, text);
+        GFL_MsgDataFree(bank);
+        window = MsgBGPrinter_CreateBottomSysWin(messages, NULL);
+        MsgBGPrinter_SysWinPrintStr(window, 0, 0, text);
+        (*state)++;
+    } else if (MsgBGPrinter_SysWinMain(window) && (GCTX_HIDGetPressedKeys() & PAD_BUTTON_A)) {
+        MsgBGPrinter_DeleteSysWin(window);
+        GFL_StrBufFree(text);
+        return GAMEEVENT_DONE;
+    }
+    return GAMEEVENT_CONTINUE;
+}
+static void TestSysMsg(void) {
+    static bool done;
+    const char *value = SDL_getenv("POKEBW2_TEST_SYSMSG");
+    if (done || !value || ticks < SDL_strtoull(value, NULL, 10) ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    GSYS_SetNowEvent(g_GameSystem, GameEvent_Create(g_GameSystem, NULL, TestSysMsgEvent, 0));
+    done = true;
+}
 // Test aid: POKEBW2_TEST_YESNO=TICK asks a yes/no question in the field once that game tick has passed.
 static GameEventReturnCode TestYesNoEvent(GameEvent *event, u32 *state, void *work) {
     static ListMenuUI *menu;
@@ -508,6 +544,32 @@ static void TestShop(void) {
     GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(
                                        g_GameSystem, field, OVERLAY_BOX2, GAME_PROC_REFERENCE(BOX2_PROC_FUNCTIONS),
                                        &param, NULL, NULL));
+}
+// Test aids: POKEBW2_TEST_CALL=TICK opens the Xtransceiver from the field as its menu entry does, and
+// POKEBW2_TEST_MAP=TICK the Town Map, to look at.
+static void TestCallMap(void) {
+    static bool done;
+    const char *call = SDL_getenv("POKEBW2_TEST_CALL"), *map = SDL_getenv("POKEBW2_TEST_MAP");
+    const char *value = call ? call : map;
+    if (done || !value || ticks < SDL_strtoull(value, NULL, 10) ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    done = true;
+    Field *field = GSYS_GetField(g_GameSystem);
+    if (call) {
+        static LocalTvtParam param;
+        param = (LocalTvtParam){ .mode = LOCAL_TVT_MODE_CALL, .scriptId = 4, .gameData = GSYS_GetGameData(g_GameSystem),
+                                 .gsys = g_GameSystem };
+        GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(g_GameSystem, field, OVERLAY_ID(259),
+                                                                                   GAME_PROC_REFERENCE(XTRANSCEIVER_PROC_FUNCTIONS),
+                                                                                   &param, NULL, NULL));
+    } else {
+        static TownMapParam param;
+        param = (TownMapParam){ .mode = TOWNMAP_MODE_VIEW, .zoneId = (u16)PlayerState_GetZoneID(GSYS_GetPlayerState(g_GameSystem)),
+                                .gsys = g_GameSystem };
+        GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(g_GameSystem, field, OVERLAY_ID(144),
+                                                                                   &TOWNMAP_PROC_FUNCTIONS, &param, NULL, NULL));
+    }
 }
 static void TestStarter(void) {
     static bool done;
@@ -621,6 +683,8 @@ void PcBoot_Update(void) {
     TestStarter();
     TestNickname();
     TestYesNo();
+    TestSysMsg();
+    TestCallMap();
     TestShop();
     TestGameClear();
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
@@ -816,7 +880,15 @@ static void DrawScene(void) {
     } else if (PcBoxUi_IsActive()) {
         // The box's wallpaper, then its frames and windows, join the port's own pass, each at a depth of its own,
         // so that the port's panels can lie between them. Its fixed frame (BG2) is the port's to draw.
-        // Nothing of the box's own screen is drawn: the port draws the box from the game's state (pc/box_ui.c)
+        // Of the box's own screen only its wallpaper is drawn, behind the port's cells: the port draws the rest
+        // from the game's state (pc/box_ui.c)
+        u32 first = PcGx.vertex_count;
+        PcGx_DrawBackgroundLayers(0, scene, 256, 192, 1u << 3);
+        for (u32 i = first; i < PcGx.vertex_count; i++) {
+            PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
+            PcGx.vertices[i].clip[2] = -0.38f;
+            PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
+        }
     } else {
         PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
         // The films and the 2D sequences keep the console's shape; the port fills the sides it leaves

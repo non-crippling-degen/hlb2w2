@@ -11,6 +11,7 @@ include/battle/btlv_field.h
 include/battle/btlv_input.h
 include/battle/btlv_mcss.h
 include/field/field_menu.h
+include/field/field_msgbg.h
 include/field/field_weather.h
 include/field/scrcmd_shop.h
 include/field/talkmsgwin.h
@@ -21,6 +22,7 @@ include/save/records.h
 include/save/timesig_savedata.h
 include/save/trainer_game_info.h
 include/system/bmp_menulist.h
+include/system/printsys.h
 lib/nitro/include/nitro/hw.h
 src/gfl/clact.c
 src/ov012/event_battle.c

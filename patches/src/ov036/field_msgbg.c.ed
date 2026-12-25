@@ -3,6 +3,56 @@
     PcTalkFrame_LoadList(MSGBG_BG, MSGBG_CHAR_LIST_FRAME);
 #endif
 .
+992a
+#ifdef POKEBW2_PC
+    {
+        u32 slot;
+
+        for (slot = 0; slot < NELEMS(sNativeSysWins); slot++) {
+            if (sNativeSysWins[slot] == win) {
+                sNativeSysWins[slot] = NULL;
+            }
+        }
+    }
+#endif
+.
+988a
+#ifdef POKEBW2_PC
+    {
+        u32 slot;
+
+        for (slot = 0; slot < NELEMS(sNativeSysWins); slot++) {
+            if (sNativeSysWins[slot] == NULL) {
+                sNativeSysWins[slot] = win;
+                break;
+            }
+        }
+    }
+#endif
+.
+975a
+#ifdef POKEBW2_PC
+// The system windows that are up, for a host that draws them
+static FieldMsgWin *sNativeSysWins[4];
+
+u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 max) {
+    u32 count = 0;
+    u32 i;
+
+    for (i = 0; i < NELEMS(sNativeSysWins) && count < max; i++) {
+        FieldMsgWin *win = sNativeSysWins[i];
+
+        if (win != NULL && win->stream != NULL && win->stream->stream != NULL) {
+            streams[count] = win->stream->stream;
+            windows[count] = win->window;
+            count++;
+        }
+    }
+    return count;
+}
+#endif
+
+.
 33a
 #ifdef POKEBW2_PC
 #include "talk_frame.h"

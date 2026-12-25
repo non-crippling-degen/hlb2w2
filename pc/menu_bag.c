@@ -1,3 +1,4 @@
+#include "ui_frame.h"
 #include "app/itemmenu.h"
 #include "bag_view.h"
 #include "constants/arc.h"
@@ -83,7 +84,7 @@ bool PcMenuBag_Draw(void) {
         PcUi_LineLabel(font, "Arrows: Adjust   Z: Confirm   X: Cancel", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 124, PC_BAG_ACTION_RIGHT, PC_UI_WHITE, PC_UI_TEXT_LABEL);
     } else if (phase == ITEMMENU_NATIVE_MESSAGE) {
         PcUi_RoleParagraph(font, wk->nativeMessage, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_BOTTOM - 30, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Z: Continue", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUi_LineLabel(font, PcUi_Hint("{Z}: Continue"), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
     } else {
         PcUi_LineLabel(font,
                        wk->movingItem  ? "MOVE ITEM"

@@ -177,10 +177,10 @@ static void DrawMoves(PStatusNativeState *state) {
                         PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
         }
         PcUi_LineLabel(font,
-                       state->confirming ? "Z: Forget it and learn the new move   X: Cancel"
+                       state->confirming ? PcUi_Hint("{Z}: Forget it and learn the new move   {X}: Cancel")
                        : state->swapping ? "Choose a destination, then Z to swap. X cancels."
-                       : forget          ? "Z: Choose move   X: Cancel learning"
-                                         : "Z: Pick up move to reorder   X: Return to stats",
+                       : forget          ? PcUi_Hint("{Z}: Choose move   {X}: Cancel learning")
+                                         : PcUi_Hint("{Z}: Pick up move to reorder   {X}: Return to stats"),
                        lx, ly + 600, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
     } else {
         static const u32 params[] = { PKM_PARAM_MAX_HP,    PKM_PARAM_ATTACK,     PKM_PARAM_DEFENSE,

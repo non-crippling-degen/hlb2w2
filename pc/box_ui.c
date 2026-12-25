@@ -82,7 +82,7 @@ static void BoxFill(float left, float top, float right, float bottom, float dept
 
 // One of the game's sprites, if it is shown and on the lower screen (the game parks some beside it)
 static bool Actor(u32 id, Box2NativeActor *actor) {
-    return Box2Main_GetNativeActor(id, actor) && actor->x > -24 && actor->x < 280 && actor->y > -24 && actor->y < 216;
+    return Box2Main_GetNativeActor(id, actor) && actor->x > -24 && actor->x < 280 && actor->y > -24 && actor->y < 200;
 }
 
 static PcUiRect BoxRect(float left, float top, float right, float bottom) {
@@ -92,11 +92,22 @@ static PcUiRect BoxRect(float left, float top, float right, float bottom) {
 // The tray: a panel with a cell for each of the thirty places, where the game puts its Pokémon and takes its touch:
 // 24 of its pixels square from (12, 40)
 static void TrayFrame(void) {
-    PcUiFrame_SubPanel(BoxRect(6, 36, 162, 164));
+    // The box's wallpaper is the game's own picture, drawn behind (pc/boot.c); the panel covers it everywhere but in
+    // the tray, and the cells lie over it
+    const float depth = -0.39f;
+    BoxFill(-8, -8, 264, 36, depth, PC_UI_PANEL, 1);
+    BoxFill(-8, 164, 264, 200, depth, PC_UI_PANEL, 1);
+    BoxFill(-8, 34, 6, 166, depth, PC_UI_PANEL, 1);
+    BoxFill(162, 34, 264, 166, depth, PC_UI_PANEL, 1);
+    PcUiRect tray = BoxRect(6, 36, 162, 164);
+    PcUi_Fill(tray.x, tray.y, tray.width, 2, -0.40f, PcUi_Category()->accent, 1);
+    PcUi_Fill(tray.x, tray.y + tray.height - 2, tray.width, 2, -0.40f, PcUi_Category()->accent, 1);
+    PcUi_Fill(tray.x, tray.y, 2, tray.height, -0.40f, PcUi_Category()->accent, 1);
+    PcUi_Fill(tray.x + tray.width - 2, tray.y, 2, tray.height, -0.40f, PcUi_Category()->accent, 1);
     for (unsigned i = 0; i < 30; i++) {
         float x = 12 + (i % 6) * 24.0f, y = 40 + (i / 6) * 24.0f;
         PcUiRect cell = BoxRect(x + 1, y + 1, x + 23, y + 23);
-        PcUi_CutPanel(cell.x, cell.y, cell.width, cell.height, 5, PC_UI_PANEL, 1, PC_UI_DIVIDER, 1, -0.40f);
+        PcUi_CutPanel(cell.x, cell.y, cell.width, cell.height, 5, PC_UI_PANEL, 0.45f, PC_UI_PANEL_LINE, 1, -0.40f);
     }
 }
 
@@ -117,22 +128,32 @@ static void Icons(void) {
     }
     u16 *picture = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
     u32 shown = 0;
-    for (u32 id = BOX2_ACTOR_POKEICON; id < BOX2_ACTOR_POKEICON + 66 && shown < 64; id++) {
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
+    for (u32 id = BOX2_ACTOR_POKEICON; id < BOX2_ACTOR_POKEICON + 66; id++) {
         Box2NativeActor actor;
         if (!Actor(id, &actor) || !actor.chars)
             continue;
         const u16 *colors = iconColors + (actor.palette & 3) * 16;
-        u32 tx = (shown % 8) * 32, ty = (shown / 8) * 32;
+        // The screen's own picture holds 64 of them; the game has 66 icons (two boxes' worth and the party), so the
+        // last two go where the party's icons are kept on other screens
+        bool spare = shown >= 64;
+        u32 tx = spare ? 32 + (shown - 64) * 32 : (shown % 8) * 32, ty = spare ? 160 : (shown / 8) * 32;
+        u16 *target = spare ? atlas : picture;
+        u32 stride = spare ? PC_UI_ATLAS_WIDTH : 256;
         for (u32 py = 0; py < 32; py++)
             for (u32 px = 0; px < 32; px++) {
                 u32 index = (actor.chars[((py / 8) * 4 + px / 8) * 32 + (py & 7) * 4 + (px & 7) / 2] >> ((px & 1) * 4)) & 15;
-                picture[(ty + py) * 256 + tx + px] = index ? colors[index] | 0x8000 : 0;
+                target[(ty + py) * stride + tx + px] = index ? colors[index] | 0x8000 : 0;
             }
         // The game's icon stands 4 of its pixels above its place's middle
-        PcUi_Quad(BoxX(actor.x) - 32, BoxY(actor.y + 4) - 36, 64, 64, -0.45f, 1, 1, 1, PcUi_PictureTexture(), tx, ty, 32, 32);
+        PcUi_Quad(BoxX(actor.x) - 32, BoxY(actor.y + 4) - 36, 64, 64, -0.45f, 1, 1, 1, spare ? PcUi_FontTexture() : PcUi_PictureTexture(),
+                  tx, ty, 32, 32);
         shown++;
     }
 }
+
+static void BoxPanel(float left, float top, float right, float bottom, u32 fill, u32 border, float depth);
+static void BoxText(Font *font, MsgData *messages, u32 id, float left, float top, float right, float bottom);
 
 // The game's fixed sprites, as the port's own controls where the game has them: the three ways of moving, the
 // buttons of the bottom row, the cursor, the dots round a range and the box list's small boxes
@@ -170,7 +191,7 @@ static void Fixed(Font *font, const Box2NativeState *state) {
             PcUi_BoxLabel(font, buttons[i].label, button, 2, PC_UI_WHITE, PC_UI_TEXT_KEY_HINT);
         }
     for (u32 i = 0; i < 6; i++)
-        if (Actor(BOX2_ACTOR_TRAY_ICON + i, &actor)) {
+        if (Actor(BOX2_ACTOR_TRAY_ICON + i, &actor) && actor.y >= 14 && actor.y <= 168) {
             char number[8];
             PcUiRect box = BoxRect(actor.x - 14, actor.y - 14, actor.x + 14, actor.y + 14);
             bool current = actor.tray == state->tray;
@@ -178,6 +199,12 @@ static void Fixed(Font *font, const Box2NativeState *state) {
                           current ? PcUi_Category()->pale : PC_UI_PANEL_LINE, 2, -0.50f);
             SDL_snprintf(number, sizeof(number), "%u", actor.tray + 1);
             PcUi_BoxLabel(font, number, box, 2, PC_UI_WHITE, PC_UI_TEXT_BODY);
+            // Its name, under it
+            if (!boxName)
+                boxName = GFL_StrBufCreate(24, HEAPID_SYSTEM);
+            loadBoxNameToStrbuf(state->boxes, actor.tray, boxName);
+            PcUi_BoxText(font, GFL_StrBufGetStringPtr(boxName), (PcUiRect){ box.x - 20, box.y + box.height - 2, box.width + 40, 18 }, 0,
+                         current ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_KEY_HINT);
         }
     // The six markings, when the game has them up: a panel behind them, each lit while it is set
     static const char *const marks[] = { "●", "▲", "■", "♥", "★", "◆" };
@@ -186,6 +213,14 @@ static void Fixed(Font *font, const Box2NativeState *state) {
         if (Actor(20, &last)) {
             PcUiRect panel = BoxRect(actor.x - 20, actor.y - 18, last.x + 20, last.y + 18);
             PcUi_CutPanel(panel.x, panel.y, panel.width, panel.height, 6, PC_UI_PANEL, 1, PcUi_Category()->accent, 2, -0.50f);
+        }
+        // The two answers the game keeps under them, 88 by 24 of its pixels each
+        const float answersTop = actor.y + 64;
+        if (answersTop + 48 <= 192) {
+            BoxPanel(168, answersTop + 1, 256, answersTop + 23, PC_UI_PANEL_RAISED, PcUi_Category()->accent, -0.50f);
+            BoxText(font, state->msgData, BtlPokeparamBoxMainSaveInit_Text_Confirm, 168, answersTop, 256, answersTop + 24);
+            BoxPanel(168, answersTop + 25, 256, answersTop + 47, PC_UI_PANEL_RAISED, PC_UI_PANEL_LINE, -0.50f);
+            BoxText(font, state->msgData, BtlPokeparamBoxMainSaveInit_Text_Cancel_3, 168, answersTop + 24, 256, answersTop + 48);
         }
         for (u32 i = 0; i < 6; i++)
             if (Actor(15 + i, &actor)) {
@@ -197,9 +232,8 @@ static void Fixed(Font *font, const Box2NativeState *state) {
     for (u32 i = 0; i < 16; i++)
         if (Actor(BOX2_ACTOR_RANGE_DOT + i, &actor))
             PcUi_Fill(BoxX(actor.x) - 3, BoxY(actor.y) - 3, 6, 6, -0.47f, PcUi_Category()->pale, 1);
-    if (Actor(BOX2_ACTOR_ITEM_ICON, &actor))
-        for (int step = 0; step < 4; step++)
-            PcUi_Fill(BoxX(actor.x) - 3 - step * 3, BoxY(actor.y) - 12 + step * 3, 6 + step * 6, 3, -0.47f, PC_UI_WARNING, 1);
+    if (Actor(BOX2_ACTOR_ITEM_ICON, &actor) && actor.item)
+        PcUi_ItemIcon(actor.item, 0, BoxX(actor.x) - 24, BoxY(actor.y) - 24, 48);
     // The cursor: a pointer over the place it is on, cut in steps
     if (Actor(BOX2_ACTOR_CURSOR, &actor)) {
         float x = BoxX(actor.x), y = BoxY(actor.y);

@@ -6,6 +6,8 @@
 #include "menu_skin.h"
 #include "ui_draw.h"
 
+// Words with default keys in braces ("{Z}: Choose"), with the keys bound now in their place
+const char *PcUi_Hint(const char *words);
 void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool browse, bool enabled);
 float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float right, float centerY, float keyWidth,
                         u16 button);

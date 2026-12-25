@@ -56,7 +56,7 @@ static void DrawMail(MailSysWork *wk) {
         if (wk->menu)
             PcMenu_Actions(font, wk->menu, &actionStart, (PcUiRect){ rx, 492, rw, 36 }, 2);
         else
-            PcUi_LineLabel(font, "Z: Continue", rx, 560, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, PcUi_Hint("{Z}: Continue"), rx, 560, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
     } else if (write) {
         PcUi_LineLabel(font, "YOUR MESSAGE", rx, 183, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
         PcUi_LineLabel(font, "Choose three phrases", rx, 235, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
@@ -73,7 +73,7 @@ static void DrawMail(MailSysWork *wk) {
         PcUi_LineLabel(font, "A message from", rx, 246, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         PcUi_LineText(font, GFL_StrBufGetStringPtr(wk->edit->name), rx, 282, rr, PC_UI_DEFAULT_COLOR,
                       PC_UI_TEXT_VALUE);
-        PcUi_LineLabel(font, "Z: Return", rx, 560, rr, PC_UI_MUTED, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, PcUi_Hint("{Z}: Return"), rx, 560, rr, PC_UI_MUTED, PC_UI_TEXT_BODY);
     }
     PcUi_Origin(0, 0);
 }

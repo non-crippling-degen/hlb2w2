@@ -1,3 +1,4 @@
+#include <string.h>
 #include "ui_space.h"
 #include "ui_frame.h"
 #include "settings.h"
@@ -121,22 +122,114 @@ float PcUiFrame_DirectionHint(Font *font, const char *label, float right, float 
     return left;
 }
 
+// The pad button a key of the default layout stands for in a hint's words, or 0: hints are written with the default
+// keys and shown with whatever is bound now, on whichever device is in use
+static u16 HintButton(const char *key, size_t length) {
+    static const struct {
+        const char *name;
+        u16 button;
+    } keys[] = { { "Z", PAD_BUTTON_A }, { "X", PAD_BUTTON_B }, { "S", PAD_BUTTON_X }, { "A", PAD_BUTTON_Y },
+                 { "Q", PAD_BUTTON_L }, { "W", PAD_BUTTON_R }, { "Enter", PAD_BUTTON_START }, { "Backspace", PAD_BUTTON_SELECT } };
+    for (u32 i = 0; i < SDL_arraysize(keys); i++)
+        if (SDL_strlen(keys[i].name) == length && !SDL_strncmp(keys[i].name, key, length))
+            return keys[i].button;
+    return 0;
+}
+
+// Words with keys in braces, as "{Z}: Choose" or "{Q}/{W}: Page", with the keys bound now in their place. The result
+// is good until four more have been asked for.
+const char *PcUi_Hint(const char *words) {
+    static char buffers[4][160];
+    static unsigned next;
+    char *out = buffers[next++ % 4];
+    size_t length = 0;
+    for (const char *p = words; *p && length + 1 < sizeof(buffers[0]);) {
+        const char *close = *p == '{' ? SDL_strchr(p, '}') : NULL;
+        u16 button = close ? HintButton(p + 1, (size_t)(close - p - 1)) : 0;
+        if (button) {
+            length += SDL_strlcpy(out + length, PcSettings_KeyLabel(button), sizeof(buffers[0]) - length);
+            length = SDL_min(length, sizeof(buffers[0]) - 1);
+            p = close + 1;
+        } else
+            out[length++] = *p++;
+    }
+    out[length] = 0;
+    return out;
+}
+
 void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool browse, bool enabled) {
-    // The keys stand at the left, as on every screen; what the screen says about itself is at the right
+    // Every group stands at the left, one after another: the arrows, the confirming key and the one that goes back,
+    // then what else the screen takes. The screen's own words name the default keys ("Q/W: Page   T: Sort"); each
+    // is shown with the key or button bound now. What only repeats the first groups is left out, and so is a key
+    // the controller in use has no button for.
     float x = PC_UI_FOOTER_HINT_LEFT;
-    const float center = PC_UI_FOOTER_HINT_CENTER;
+    const float center = PC_UI_FOOTER_HINT_CENTER, limit = PC_UI_WIDTH - PC_UI_FOOTER_HINT_LEFT;
     if (browse)
         x = PcUiFrame_DirectionHintAt(font, "Browse", x, center) + PC_UI_KEY_GROUP_GAP;
     if (enabled) {
         x = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, action, x, center) + PC_UI_KEY_GROUP_GAP;
         x = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", x, center) + PC_UI_KEY_GROUP_GAP;
     }
-    float scale = PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale;
-    float top = PcUi_RoleLineTop(font, PC_UI_TEXT_KEY_HINT, scale, center);
-    PcUi_RightLabel(font, hint, x, top, PC_UI_WIDTH - PC_UI_FOOTER_HINT_LEFT, top + 16 * scale + 1, PC_UI_MUTED,
-                    PC_UI_TEXT_KEY_HINT);
+    bool pad = PcSettings_UsingController();
+    for (const char *p = hint; p && *p;) {
+        // One entry: up to two spaces in a row, or the end
+        const char *end = SDL_strstr(p, "  ");
+        size_t size = end ? (size_t)(end - p) : SDL_strlen(p);
+        char entry[96], keys[48] = "";
+        SDL_strlcpy(entry, p, SDL_min(size + 1, sizeof(entry)));
+        p = end ? end + strspn(end, " ") : NULL;
+        char *colon = SDL_strstr(entry, ": ");
+        const char *label = colon ? colon + 2 : entry;
+        bool shown = true, bound = false;
+        u16 first = 0;
+        if (colon) {
+            *colon = 0;
+            // The keys, each replaced by what is bound; "or" and "/" kept between them
+            for (char *key = entry; *key;) {
+                size_t run = strcspn(key, "/ ");
+                u16 button = HintButton(key, run);
+                if (run == 2 && !SDL_strncmp(key, "or", 2)) {
+                    SDL_strlcat(keys, "/", sizeof(keys));
+                } else if (button) {
+                    SDL_strlcat(keys, PcSettings_KeyLabel(button), sizeof(keys));
+                    bound = true;
+                    first = first ? first : button;
+                    // The confirming key and the one that goes back are the first groups already
+                    if (enabled && (button == PAD_BUTTON_A || button == PAD_BUTTON_B))
+                        shown = false;
+                } else {
+                    char name[24];
+                    SDL_strlcpy(name, key, SDL_min(run + 1, sizeof(name)));
+                    SDL_strlcat(keys, name, sizeof(keys));
+                    if (browse && (!SDL_strcmp(name, "Arrows")))
+                        shown = false;
+                }
+                key += run;
+                if (*key == '/')
+                    SDL_strlcat(keys, "/", sizeof(keys));
+                key += strspn(key, "/ ");
+            }
+            // A key of the keyboard alone means nothing to a controller
+            if (pad && !bound && SDL_strcmp(keys, "Up/Down") && SDL_strcmp(keys, "Left/Right") && SDL_strcmp(keys, "Arrows"))
+                shown = false;
+        }
+        if (!shown)
+            continue;
+        if (colon) {
+            float keyWidth = SDL_max(PcUi_RoleLabelWidth(font, keys, PC_UI_TEXT_KEY_HINT) + 2 * PC_UI_SPACE_SM, (float)PC_UI_KEY_HEIGHT);
+            if (x + keyWidth + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT) > limit)
+                break;
+            x = PcUiFrame_KeyHintAt(font, keys, label, x, center, keyWidth, SDL_strchr(keys, '/') ? 0 : first) + PC_UI_KEY_GROUP_GAP;
+        } else {
+            float scale = PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_KEY_HINT, scale, center);
+            float width = PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
+            if (x + width > limit)
+                break;
+            PcUi_RoleLabel(font, label, x, top, limit, top + 16 * scale + 1, PC_UI_MUTED, PC_UI_TEXT_KEY_HINT);
+            x += width + PC_UI_KEY_GROUP_GAP;
+        }
+    }
 }
-
 
 PcUiMenuFrame PcUiFrame_MenuLayout(void) {
     PcUiMenuFrame frame;

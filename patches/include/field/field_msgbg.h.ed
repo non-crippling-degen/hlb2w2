@@ -1,0 +1,9 @@
+250a
+#ifdef POKEBW2_PC
+// The streams and windows of the system windows that are up and printing, for a host that draws them
+u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 max);
+#endif
+
+.
+w
+q

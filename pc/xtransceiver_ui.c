@@ -19,6 +19,7 @@ static Uint16 pendingKeys;
 static int pendingRow = -1;
 // The font of the rows last drawn, which the party's rows are drawn in too (the picker keeps none of its own)
 static Font *lastFont;
+static Uint16 previousKeys;
 
 bool PcXtransceiverUi_IsActive(void) {
     return GCTX_ProcMgrCurrentFunctions() == &XTRANSCEIVER_PROC_FUNCTIONS;
@@ -28,8 +29,27 @@ Uint16 PcXtransceiverUi_FilterKeys(Uint16 keys) {
     if (!PcXtransceiverUi_IsActive()) {
         pendingKeys = 0;
         pendingRow = -1;
+        // The font belongs to the call, which is over
+        lastFont = NULL;
+        previousKeys = keys;
         return keys;
     }
+    // The party's rows stand in one column, where the game's own panels stood in two: Up and Down go to the row
+    // above and below (round the ends), and the game is not given the arrows, which would move by its grid
+    PokeParty *party;
+    int partyCursor;
+    if (LocalTvtPokeSelect_GetNativeState(&party, &partyCursor)) {
+        Uint16 pressed = (Uint16)((keys | pendingKeys) & ~previousKeys);
+        int count = PokeParty_GetPkmCount(party);
+        if (count > 0 && (pressed & PAD_KEY_UP))
+            LocalTvtPokeSelect_SetNativeCursor((partyCursor + count - 1) % count);
+        else if (count > 0 && (pressed & PAD_KEY_DOWN))
+            LocalTvtPokeSelect_SetNativeCursor((partyCursor + 1) % count);
+        previousKeys = keys;
+        keys &= (Uint16)~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
+        pendingKeys &= (Uint16)~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
+    } else
+        previousKeys = keys;
     // Native rows always show their cursor. The live picker handles its own touch mode.
     GCTX_HIDSetUsingTouch(FALSE);
     keys |= pendingKeys;

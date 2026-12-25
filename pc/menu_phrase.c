@@ -87,7 +87,7 @@ static void DrawPhrase(PMSInputNativeState *state) {
             }
         } else {
             PcUi_LineLabel(font, "A: Search by letter", rx, 237, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-            PcUi_LineLabel(font, "X: Return to phrase", rx, 285, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, PcUi_Hint("{X}: Return to phrase"), rx, 285, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         }
     } else {
         if (state->cursor < state->count) {
@@ -108,9 +108,9 @@ static void DrawPhrase(PMSInputNativeState *state) {
         char count[64];
         SDL_snprintf(count, sizeof(count), "%u %s", state->count, state->count == 1 ? "WORD" : "WORDS");
         PcUi_LineLabel(font, count, rx, 182, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Z: Use selected word", rx, 246, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "X: Back to categories", rx, 286, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Q/W: Previous/next page", rx, 326, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
+        PcUi_LineLabel(font, PcUi_Hint("{Z}: Use selected word"), rx, 246, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, PcUi_Hint("{X}: Back to categories"), rx, 286, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, PcUi_Hint("{Q}/{W}: Previous/next page"), rx, 326, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
     }
     GFL_StrBufFree(label);
     PcUi_Origin(0, 0);
