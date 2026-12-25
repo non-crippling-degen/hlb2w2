@@ -179,6 +179,23 @@ int main(void) {
     CHECK(PcBwVisibility_Decide(snapshot, &layout, &place) == 0);
     PcBwSnapshot_Free(snapshot);
 
+    // Thin props can miss every centre line while cutting across a flank or a send-out.
+    for (u32 camera = 0; camera < 2; camera++) {
+        snapshot = Field();
+        PcBwPlace_Solve(snapshot, &layout, &fixed, &place);
+        PcBwPlace_ToMap(&layout, &place, layout.eyes[camera][0], eye);
+        float flank[3] = { layout.slots[0][0] - layout.bodyHalfWidth, 2, layout.slots[0][2] };
+        PcBwPlace_ToMap(&layout, &place, camera ? layout.slots[0] : flank, feet);
+        for (int i = 0; i < 3; i++)
+            between[i] = (eye[i] + feet[i]) / 2;
+        Box(snapshot, between[0] - 0.5f, between[2] - 0.5f, between[0] + 0.5f, between[2] + 0.5f, 80);
+        CHECK(PcBwVisibility_Decide(snapshot, &layout, &place) == 1);
+        CHECK(snapshot->objects[1].flags & PC_BW_OBJECT_HIDDEN);
+        CHECK(!(snapshot->objects[0].flags & PC_BW_OBJECT_HIDDEN));
+        CHECK(PcBwVisibility_Decide(snapshot, &layout, &place) == 0);
+        PcBwSnapshot_Free(snapshot);
+    }
+
     // A chunk's mesh with a post standing in it: the post becomes an object of its own, whole, and the ground stays
     snapshot = Field();
     u32 before = snapshot->vertexCount;
@@ -218,6 +235,10 @@ int main(void) {
         snapshot = Field();
         snapshot->encounter.rule = (u8)rule;
         PcBwPlacement here = { .x = snapshot->encounter.player[0], .z = snapshot->encounter.player[2] };
+        PcBwGroundSpan span = PcBwLayout_GroundSpan(&formation);
+        CHECK(span.ownZ > span.foeZ);
+        for (u32 slot = 0; slot < formation.slotCount; slot++)
+            CHECK(slot < formation.ownCount ? formation.slots[slot][2] >= span.ownZ : formation.slots[slot][2] <= span.foeZ);
         float later[3];
         u32 last = formation.slotCount - 1;
         PcBwPlace_ToMap(&formation, &here, formation.slots[last], later);
@@ -228,6 +249,9 @@ int main(void) {
         // The judge finds the same fault by itself, on that Pokémon and no other
         PcBwVerdict verdict;
         CHECK(PcBwValidate_Run(snapshot, &formation, &here, &verdict) == 1u << PC_BW_FAULT_SLOT_WALL);
+        u32 removed = 99;
+        CHECK(!PcBwValidate_Reuse(snapshot, &formation, &here, &removed, &verdict));
+        CHECK(!removed && (verdict.faults & (1u << PC_BW_FAULT_SLOT_WALL)));
         CHECK(verdict.slots[last] && !verdict.slots[0] && !verdict.slots[formation.ownCount]);
         PcBwPlace_Solve(snapshot, &formation, NULL, &place);
         CHECK(!place.unfit && SlotsOnFloor(snapshot, &formation, &place));

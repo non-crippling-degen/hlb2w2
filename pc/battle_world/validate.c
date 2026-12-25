@@ -9,7 +9,8 @@
 #include <math.h>
 
 static const char *const names[PC_BW_FAULT_COUNT] = { "in a wall",       "off the map", "wrong ground", "another level",
-                                                      "no ground drawn", "out of sight", "camera buried", "empty view" };
+                                                      "no ground drawn", "out of sight", "camera buried", "empty view",
+                                                      "index unavailable" };
 
 const char *PcBwValidate_Name(u32 fault) {
     return fault < PC_BW_FAULT_COUNT ? names[fault] : "?";
@@ -82,16 +83,14 @@ static float Empty(PcBwIndex *index, const PcBwSnapshot *snapshot, const PcBwLay
     return lines ? (float)empty / lines : 0;
 }
 
-u32 PcBwValidate_Run(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
-                     PcBwVerdict *verdict) {
-    PcBwVerdict local;
-    if (!verdict)
-        verdict = &local;
+static u32 Judge(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
+                 PcBwVerdict *verdict, PcBwIndex *index) {
     SDL_zerop(verdict);
     const PcBwGrid *grid = &snapshot->grid;
-    PcBwIndex *index = PcBwIndex_Create(snapshot);
-    if (!index)
-        return 0;
+    if (!index) {
+        verdict->faults = 1u << PC_BW_FAULT_INDEX;
+        return verdict->faults;
+    }
     PcBwIndex_SkipBlank(index, true);
     bool water = snapshot->encounter.environment == PC_BW_SURF;
     bool rotation = snapshot->encounter.rule == PC_BW_ROTATION;
@@ -151,14 +150,39 @@ u32 PcBwValidate_Run(const PcBwSnapshot *snapshot, const PcBwLayout *layout, con
         verdict->eyes[eye] = faults;
         verdict->faults |= faults;
     }
-    PcBwIndex_Destroy(index);
     return verdict->faults;
+}
+
+u32 PcBwValidate_Run(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
+                     PcBwVerdict *verdict) {
+    PcBwVerdict local;
+    PcBwIndex *index = PcBwIndex_Create(snapshot);
+    u32 faults = Judge(snapshot, layout, place, verdict ? verdict : &local, index);
+    if (index)
+        PcBwIndex_Destroy(index);
+    return faults;
 }
 
 static void ShowAll(PcBwSnapshot *snapshot) {
     for (u32 i = 0; i < snapshot->objectCount; i++)
         snapshot->objects[i].flags &= ~PC_BW_OBJECT_HIDDEN;
     PcBwRepair_Run(snapshot);
+}
+
+// Hidden flags are read at query time. One index serves both visibility and validation.
+bool PcBwValidate_Reuse(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
+                        u32 *hidden, PcBwVerdict *verdict) {
+    PcBwIndex *index = PcBwIndex_Create(snapshot);
+    *hidden = index ? PcBwVisibility_Clear(snapshot, layout, place, index) : 0;
+    u32 faults = Judge(snapshot, layout, place, verdict, index);
+    if (!index)
+        return false;
+    PcBwIndex_Destroy(index);
+    if (!faults || place->overridden)
+        return true;
+    ShowAll(snapshot);
+    *hidden = 0;
+    return false;
 }
 
 bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed,
@@ -178,19 +202,20 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
     if (found.unfit)
         return false;
     for (u32 next = 0; judged <= ALTERNATES; judged++) {
-        gone = PcBwVisibility_Decide(snapshot, layout, place);
-        u32 faults = PcBwValidate_Run(snapshot, layout, place, &verdict);
+        bool accepted = PcBwValidate_Reuse(snapshot, layout, place, &gone, &verdict);
         if (first && !judged)
             *first = verdict;
-        // A place fixed by hand stands as it was fixed
-        if (!faults || found.overridden) {
+        if (accepted) {
             if (hidden)
                 *hidden = gone;
             if (tries)
                 *tries = judged + 1;
             return true;
         }
-        ShowAll(snapshot);
+        if (verdict.faults & (1u << PC_BW_FAULT_INDEX)) {
+            judged++;
+            break;
+        }
         // The next best of what the search tried that has no hard fault of its own. The first of the list is the
         // place just judged.
         bool another = false;

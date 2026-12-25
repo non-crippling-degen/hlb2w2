@@ -50,3 +50,13 @@ const char *PcBwLayout_EyeName(const PcBwLayout *layout, u32 eye, bool trainer) 
     (void)layout;
     return eye == 2 ? (trainer ? "trainer" : "encounter") : eye < SDL_arraysize(names) ? names[eye] : "other";
 }
+
+// Keep the slope between the innermost slots. In triples the middle pair stand closer than the leads.
+PcBwGroundSpan PcBwLayout_GroundSpan(const PcBwLayout *layout) {
+    PcBwGroundSpan span = { layout->slots[0][2], layout->slots[layout->ownCount][2] };
+    for (u32 i = 0; i < layout->ownCount; i++)
+        span.ownZ = SDL_min(span.ownZ, layout->slots[i][2]);
+    for (u32 i = layout->ownCount; i < layout->slotCount; i++)
+        span.foeZ = SDL_max(span.foeZ, layout->slots[i][2]);
+    return span;
+}

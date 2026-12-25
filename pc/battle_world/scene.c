@@ -75,7 +75,7 @@ static bool PlaceMap(void) {
     scene.draws = SDL_malloc((count / 3 + 1) * sizeof(*scene.draws));
     if (!scene.vertices || !scene.draws)
         return false;
-    float ownZ = layout->slots[0][2], foeZ = layout->slots[layout->ownCount][2];
+    PcBwGroundSpan span = PcBwLayout_GroundSpan(layout);
     scene.vertexCount = scene.drawCount = 0;
     // Solid triangles first, then the ones that blend, each in the order the field drew them
     for (int blended = 0; blended < 2; blended++) {
@@ -91,7 +91,7 @@ static bool PlaceMap(void) {
                     PcGxVertex *out = &scene.vertices[scene.vertexCount + corner];
                     *out = snapshot->vertices[v + corner];
                     PcBwPlace_ToBattle(layout, &scene.place, snapshot->vertices[v + corner].clip, out->clip);
-                    float along = SDL_clamp((ownZ - out->clip[2]) / (ownZ - foeZ), 0.0f, 1.0f);
+                    float along = SDL_clamp((span.ownZ - out->clip[2]) / (span.ownZ - span.foeZ), 0.0f, 1.0f);
                     out->clip[1] -= scene.place.foeLift * along * along * (3 - 2 * along);
                     out->clip[3] = 1;
                 }
@@ -113,12 +113,16 @@ static int SDLCALL Work(void *unused) {
     PcBwSnapshot *snapshot = scene.snapshot;
     PcBwRepair_Run(snapshot);
     PcBwOverride fixed = PcBwOverride_Find(&snapshot->encounter);
-    bool cached = false, settled = false;
-    for (u32 i = 0; i < CACHE && !cached; i++) {
+    bool cached = false;
+    for (u32 i = 0; i < CACHE && !fixed.found; i++) {
         if (cache[i].used && SameEncounter(&cache[i].encounter, &snapshot->encounter)) {
             scene.place = cache[i].place;
-            cache[i].used = ++cacheClock;
-            cached = true;
+            // The tile can be the same while the loaded geometry has changed.
+            cached = PcBwValidate_Reuse(snapshot, &scene.layout, &scene.place, &scene.hidden, &scene.verdict);
+            cache[i].used = cached ? ++cacheClock : 0;
+            if (cached)
+                scene.tries = 1;
+            break;
         }
     }
     if (fixed.found && fixed.original) {
@@ -129,7 +133,8 @@ static int SDLCALL Work(void *unused) {
     } else {
         cacheMisses++;
         PcBwValidate_Settle(snapshot, &scene.layout, &fixed, &scene.place, &scene.hidden, &scene.verdict, &scene.tries);
-        settled = true;
+    }
+    if (!cached && !fixed.found && !scene.place.unfit) {
         u32 oldest = 0;
         for (u32 i = 1; i < CACHE; i++)
             if (cache[i].used < cache[oldest].used)
@@ -140,9 +145,6 @@ static int SDLCALL Work(void *unused) {
     }
     scene.standing = false;
     if (!scene.place.unfit) {
-        // A place just settled has had its objects decided already
-        if (!settled)
-            scene.hidden = PcBwVisibility_Decide(snapshot, &scene.layout, &scene.place);
         PcBwGrass_Stand(snapshot, &scene.layout, &scene.place);
         scene.standing = PlaceMap();
     }

@@ -94,7 +94,7 @@ enum {
 static PcUiRect messageBox = { 12, 592, 884, 84 };
 static float sceneRight = PC_UI_WIDTH;
 // The top of the highest of the player's HP panels this frame
-static float playerGaugeTop, playerGaugeLeft;
+static float playerGaugeTop;
 // The stage of the level-up panel on screen: 0 for none, 1 for the gains, 2 with the totals beside them
 static u32 shown;
 // When that stage came up
@@ -398,14 +398,9 @@ static void LevelUp(const BtlvNativeState *state) {
     float x = PLAYER_PANEL_LEFT;
     // Above whatever panels the player's side has up, and no lower than its place in a single battle
     float top = SDL_min(playerGaugeTop - LEVEL_UP_GAP - LEVEL_UP_HEIGHT, (float)LEVEL_UP_TOP);
-    // Where the player's panels stack (double, rotation) that would lift it into the foes at the upper right: it
-    // stands beside the stack instead, at the height it has in a single battle. Three panels side by side (triple)
-    // reach under that place, so there it stays above them.
-    if (top < LEVEL_UP_TOP && playerGaugeLeft >= PLAYER_PANEL_LEFT) {
-        x = PLAYER_PANEL_LEFT - PLAYER_PANEL_WIDTH - LEVEL_UP_GAP;
-        top = LEVEL_UP_TOP;
-    }
-    float y = top + (1 - in) * LEVEL_UP_SLIDE;
+    // Keep the stats in the gauge column even with a stack. The entry must clear the top gauge.
+    float travel = SDL_min((float)LEVEL_UP_SLIDE, playerGaugeTop - top - LEVEL_UP_HEIGHT - 2);
+    float y = top + (1 - in) * SDL_max(0.0f, travel);
     Font *font = state->font;
     u32 first = PcGx.vertex_count;
     PcUi_CutPanel(x, y, PLAYER_PANEL_WIDTH, LEVEL_UP_HEIGHT, PC_UI_CUT, PC_UI_PANEL_RAISED, 0.96f, PC_UI_ACCENT, 2,
@@ -533,8 +528,6 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
     PcMenuSkin_Add(showExp ? PC_BATTLE_PLAYER_HP : PC_BATTLE_ENEMY_HP, x, y, width, height, 0);
     if (player)
         playerGaugeTop = SDL_min(playerGaugeTop, y);
-    if (player)
-        playerGaugeLeft = SDL_min(playerGaugeLeft, x);
     // The panel with the experience bar holds three rows in the height the others give two
     float row = showExp ? y - 5 : y;
 
@@ -584,12 +577,11 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
 }
 
 static void DrawGauges(const BtlvNativeState *state, float panelTop, bool triple) {
+    playerGaugeTop = panelTop;
     if (!BtlvEffect_GetWork())
         return;
     u32 positions[2][4], counts[2] = { 0, 0 };
     BtlvGaugeNativeState gauge;
-    playerGaugeTop = panelTop;
-    playerGaugeLeft = PLAYER_PANEL_LEFT;
     for (u32 pos = 0; pos < 8; pos++) {
         if (counts[pos & 1] < 4 && BtlvGauge_GetNativeState(BtlvEffect_GetGauge(), pos, &gauge) &&
             BtlvCore_GetMonAtViewPos(state->core, pos))
