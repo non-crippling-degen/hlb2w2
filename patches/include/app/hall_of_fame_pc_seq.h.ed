@@ -1,0 +1,16 @@
+10a
+#ifdef POKEBW2_PC
+// What the screen shows, for the port's own panel: the page's team or one of its Pokémon, and BUSY while it moves
+enum {
+    HALL_OF_FAME_PC_NATIVE_TEAM,
+    HALL_OF_FAME_PC_NATIVE_TEAM_BUSY,
+    HALL_OF_FAME_PC_NATIVE_POKE,
+    HALL_OF_FAME_PC_NATIVE_POKE_BUSY,
+};
+
+// The screen's work and which of these it shows, or NULL while it is closed. Read only
+const HallOfFamePCWork *HallOfFamePCSeq_GetNativeWork(u32 *view);
+#endif
+.
+w
+q

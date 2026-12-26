@@ -1,0 +1,35 @@
+147a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+    sNativeState = NULL;
+#endif
+.
+114a
+#ifdef POKEBW2_PC
+    sNativeWork = work;
+    sNativeState = state;
+#endif
+.
+107a
+#ifdef POKEBW2_PC
+// The screen that is open and its process's state, for the PC port to draw
+static const DeleteSaveWork *sNativeWork;
+static const u32 *sNativeState;
+
+BOOL DeleteSave_GetNativeState(DeleteSaveNativeState *out) {
+    if (sNativeState == NULL) {
+        return FALSE;
+    }
+    out->warned = *sNativeState == STATE_PRINT_WARNING || *sNativeState == STATE_ASK_AGAIN;
+    out->asking = *sNativeState == STATE_ASK || *sNativeState == STATE_ASK_AGAIN;
+    out->deleting = *sNativeState == STATE_DELETE;
+    out->leaving = *sNativeState == STATE_WAIT_WIPE_OUT || *sNativeState == STATE_END;
+    out->paused = *sNativeState == STATE_PRINT_WARNING &&
+                  PrintStream_GetState(sNativeWork->printStream) == PRINT_STREAM_PAUSED;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

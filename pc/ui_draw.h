@@ -64,6 +64,9 @@ void PcUi_Origin(float x, float y);
 float PcUi_OriginX(void);
 float PcUi_OriginY(void);
 int PcUi_DebugLayout(void);
+// The layout view's check of what was written this tick: text cut by its box, made much smaller to fit, outside the
+// window or over other text is logged, each once
+void PcUi_AuditText(void);
 // A rectangle's outline, one logical pixel wide, in front of everything; with its middle line across if asked
 void PcUi_DebugRect(float x, float y, float width, float height, u32 color, bool middle);
 // A flat rectangle at a depth of its own: behind the text at -0.40 and nearer at lower values.

@@ -1,0 +1,26 @@
+155a
+#ifdef POKEBW2_PC
+// The open screen, for the PC port to draw
+typedef struct {
+    const FMissionApp *work;
+    // The parts of the result that have shown so far: the headings, then the players, the objective, the total, and the
+    // player's score with the rewards
+    BOOL headings;
+    BOOL players;
+    BOOL objective;
+    BOOL total;
+    BOOL ranking;
+    // The result's message: the first says how the mission ended, the others are in the work's stream
+    BOOL ended;
+    BOOL streaming;
+    // Set while the screen takes a button
+    BOOL waiting;
+} FMissionAppNativeState;
+
+// FALSE while the screen is not open
+BOOL FMissionApp_GetNativeState(FMissionAppNativeState *out);
+#endif
+
+.
+w
+q

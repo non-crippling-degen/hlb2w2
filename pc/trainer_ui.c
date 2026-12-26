@@ -1,4 +1,6 @@
 #include "trainer_ui.h"
+#include "cell_art.h"
+#include "medal_view.h"
 #include "app/pms_select.h"
 #include "app/trainer_card.h"
 #include "constants/arc.h"
@@ -22,15 +24,16 @@
 #include "ui_widgets.h"
 
 // The trainer card keeps its original process and save data. Only its presentation and pointer coordinates change.
-enum { PAGE_PROFILE, PAGE_RECORDS, PAGE_BADGES, PAGE_SIGNATURE, PAGE_COUNT };
+enum { PAGE_PROFILE, PAGE_RECORDS, PAGE_BADGES, PAGE_MEDALS, PAGE_SIGNATURE, PAGE_COUNT };
 enum { BADGE_WIDTH = 32, BADGE_HEIGHT = 64 };
+enum { MEDAL_LEFT = 96 }; // The favorite medal's picture, right of the portrait's in the picture page
 // The signature's box: three of the screen's pixels to each of its 192 by 64, inside the left column's upper panel
 static const PcUiRect signatureRect = { 88, 206, 576, 192 };
 // The columns under the tabs, and the two panels the left one is made of (set each frame by Columns)
 static PcUiRect upper, lower, side;
 static float lx, lw, lr;
 enum { ACTION_PROFILE = 1, ACTION_PEN, ACTION_ERASER, ACTION_CLEAR, ACTION_UNDO };
-static const char *const tabs[] = { "PROFILE", "RECORDS", "BADGES", "SIGNATURE" };
+static const char *const tabs[] = { "PROFILE", "RECORDS", "BADGES", "MEDALS", "SIGNATURE" };
 static const char *const badgeNames[] = { "BASIC", "TOXIC", "INSECT", "BOLT", "QUAKE", "JET", "LEGEND", "WAVE" };
 static TrainerCardWork *owner;
 static Font *font;
@@ -67,64 +70,13 @@ static void Button(const char *text, float x, float y, float width, bool selecte
 }
 
 static void LoadBadges(void) {
-    if (badgesLoaded)
+    PcCellArt art;
+    if (badgesLoaded || !PcCellArt_Open(&art, ARCID_TRAINER_CARD_GRA, 31, 4, 52, 54))
         return;
-    NNSG2dCharacterData *chars;
-    NNSG2dPaletteData *palette;
-    NNSG2dCellDataBank *cells;
-    NNSG2dAnimBankData *anims;
-    void *charFile = GFL_G2DIOReadOBJNCGR(ARCID_TRAINER_CARD_GRA, 31, FALSE, &chars, HEAPID_USER);
-    void *paletteFile = GFL_G2DIOReadNCLR(ARCID_TRAINER_CARD_GRA, 4, &palette, HEAPID_USER);
-    void *cellFile = GFL_G2DIOReadNCER(ARCID_TRAINER_CARD_GRA, 52, FALSE, &cells, HEAPID_USER);
-    void *animFile = GFL_G2DIOReadNANR(ARCID_TRAINER_CARD_GRA, 54, FALSE, &anims, HEAPID_USER);
-    if (charFile && paletteFile && cellFile && animFile) {
-        const u8 *tiles = chars->pRawData;
-        const u16 *colors = palette->pRawData;
-        for (u32 badge = 0; badge < 8; badge++) {
-            const NNSG2dAnimSequenceData *sequence = NNS_G2dGetAnimSequenceByIdx(anims, badge);
-            if (!sequence || !sequence->numFrames)
-                continue;
-            const NNSG2dCellData *cell =
-                NNS_G2dGetCellDataByIdx(cells, *(const u16 *)sequence->pAnmFrameArray[0].pContent);
-            for (u32 i = 0; cell && i < cell->numOAMAttrs; i++) {
-                GXOamAttr oam;
-                NNS_G2dCopyCellAsOamAttr(cell, i, &oam);
-                GXOamShape shape = (GXOamShape)(oam.attr0 | ((u32)oam.attr1 << 16));
-                int width = NNS_G2dGetOamSizeX(&shape), height = NNS_G2dGetOamSizeY(&shape);
-                int ox = oam.attr1 & 511, oy = oam.attr0 & 255;
-                if (ox >= 256)
-                    ox -= 512;
-                if (oy >= 128)
-                    oy -= 256;
-                u32 base = (oam.attr2 & 1023) * (32u << cells->mappingMode);
-                for (int y = 0; y < height; y++) {
-                    for (int x = 0; x < width; x++) {
-                        int dx = BADGE_WIDTH / 2 + ox + x, dy = BADGE_HEIGHT / 2 + oy + y;
-                        if (dx < 0 || dx >= BADGE_WIDTH || dy < 0 || dy >= BADGE_HEIGHT)
-                            continue;
-                        int sx = oam.attr1 & 0x1000 ? width - 1 - x : x;
-                        int sy = oam.attr1 & 0x2000 ? height - 1 - y : y;
-                        u32 offset = base + ((sy / 8) * (width / 8) + sx / 8) * 32 + (sy & 7) * 4 + (sx & 7) / 2;
-                        if (offset >= chars->szByte)
-                            continue;
-                        u32 index = (tiles[offset] >> ((sx & 1) * 4)) & 15;
-                        u32 color = (oam.attr2 >> 12) * 16 + index;
-                        if (index && color * 2 < palette->szByte)
-                            badgePixels[badge][dy * BADGE_WIDTH + dx] = colors[color] | 0x8000;
-                    }
-                }
-            }
-        }
-        badgesLoaded = true;
-    }
-    if (charFile)
-        GFL_HeapFree(charFile);
-    if (paletteFile)
-        GFL_HeapFree(paletteFile);
-    if (cellFile)
-        GFL_HeapFree(cellFile);
-    if (animFile)
-        GFL_HeapFree(animFile);
+    for (u32 badge = 0; badge < 8; badge++)
+        PcCellArt_Picture(&art, badge, badgePixels[badge], BADGE_WIDTH, BADGE_WIDTH, BADGE_HEIGHT);
+    PcCellArt_Close(&art);
+    badgesLoaded = true;
 }
 
 static void LoadPortrait(TrainerCardWork *wk) {
@@ -402,6 +354,44 @@ static void Badges(TrainerCardWork *wk) {
     }
 }
 
+// The Medal Rally: what the card's rank opens in the game (overlay 187), with the count of each kind for the player's own
+static void Medals(TrainerCardWork *wk) {
+    const TrainerCardData *data = wk->data;
+    const float half = SDL_floorf((lw - PC_UI_SPACE_LG) / 2), second = lx + half + PC_UI_SPACE_LG;
+    char text[80];
+    u16 words[256];
+    PcUi_LineLabel(font, "MEDAL RALLY", lx, upper.y + 14, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
+    SDL_snprintf(text, sizeof(text), "%u / %u", data->medalCount, MEDAL_COUNT);
+    PcUi_StatCard(font, "MEDALS RECEIVED", text, (PcUiRect){ lx, upper.y + 52, half, 68 });
+    PcMedal_Text(TEXT_BANK_MEDAL_RANKS, SDL_min(data->medalRank, MEDAL_RANK_MAX), words, SDL_arraysize(words));
+    PcUi_StatCard(font, "RANK", "", (PcUiRect){ second, upper.y + 52, half, 68 });
+    PcUi_LineText(font, words, second, upper.y + 78, lr, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
+    MedalBox *box = SaveControl_GetMedalBox(GameData_GetSaveControl(wk->param->gameData));
+    for (u32 i = 0; data->canEdit && i < PC_MEDAL_KINDS; i++) {
+        const float x = i % 2 ? second : lx, y = upper.y + 136 + i / 2 * 38;
+        PcUi_LineLabel(font, PcMedalKindNames[i], x, y + 2, x + half - 100, PC_UI_MUTED, PC_UI_TEXT_CAPTION);
+        SDL_snprintf(text, sizeof(text), "%u / %u", PcMedal_KindReceived(box, i), PcMedal_KindCount(i));
+        PcUi_RightLabel(font, text, x + half - 100, y, x + half, y + 24, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+    }
+    PcUi_LineLabel(font, "FAVORITE MEDAL", lx, lower.y + 14, lr, PcUi_Category()->accent, PC_UI_TEXT_SECTION);
+    if (data->lastMedal >= MEDAL_COUNT) {
+        PcUi_LineLabel(font, data->medalCount ? "None chosen." : "No medals yet.", lx, lower.y + 60, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, data->medalCount ? "Choose one in the Medal Box, in the Bag's Key Items." : "Mr. Medal hands them over in Pokémon Centers.",
+                       lx, lower.y + 110, lr, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
+        return;
+    }
+    const float left = lx + 3 * PC_MEDAL_WIDTH + PC_UI_SPACE_LG;
+    PcMedal_CopyPicture(PcMedal_Picture(data->lastMedal), pictures + MEDAL_LEFT, 256);
+    Picture(lx, lower.y + 48, 3 * PC_MEDAL_WIDTH, 3 * PC_MEDAL_HEIGHT, MEDAL_LEFT, 0, PC_MEDAL_WIDTH, PC_MEDAL_HEIGHT, 1);
+    PcMedal_Text(TEXT_BANK_MEDAL_NAMES, data->lastMedal, words, SDL_arraysize(words));
+    PcUi_LineText(font, words, left, lower.y + 52, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_CARD_TITLE);
+    SDL_snprintf(text, sizeof(text), "%s  ·  Received %04u-%02u-%02u", PcMedalKindNames[PcMedal_Kind(data->lastMedal)],
+                 data->medalYear + 2000, data->medalMonth, data->medalDay);
+    PcUi_LineLabel(font, text, left, lower.y + 86, lr, PC_UI_MUTED, PC_UI_TEXT_CAPTION);
+    PcMedal_Text(TEXT_BANK_TITLE_11, data->lastMedal, words, SDL_arraysize(words));
+    PcUi_RoleParagraph(font, words, left, lower.y + 112, lr, lower.y + 194, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+}
+
 static void Signature(TrainerCardWork *wk) {
     PcUi_LineLabel(font, "TRAINER SIGNATURE", lx, upper.y + 14, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
     // The paper: pale, so the ink shows
@@ -498,7 +488,7 @@ bool PcTrainerUi_Draw(void) {
     PcUi_BeginControls(wk, page);
     font = wk->font;
     RefreshText(wk);
-    // Section 13: the four pages are tabs across the content; the left column holds the page, in an upper and a
+    // Section 13: the five pages are tabs across the content; the left column holds the page, in an upper and a
     // lower panel, and the right the trainer. The Trainer Card is green.
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "TRAINER", "CARD", NULL, PC_UI_CATEGORY_TRAINER,
                                           page == PAGE_SIGNATURE ? "{L}/{R}: Tabs   E: Pen/Eraser   Mouse: Sign"
@@ -509,6 +499,8 @@ bool PcTrainerUi_Draw(void) {
     Columns(frame, frame.content.y + TAB_HEIGHT + PC_UI_SPACE_MD);
     PcUiFrame_SubPanel(upper);
     PcUiFrame_SubPanel(lower);
+    // The trainer in the right column stays while the page beside it turns
+    PcUiFrame_Page(page, (PcUiRect){ upper.x, upper.y, upper.width, lower.y + lower.height - upper.y });
     Sidebar(wk);
     if (page == PAGE_PROFILE)
         Profile(wk);
@@ -516,6 +508,8 @@ bool PcTrainerUi_Draw(void) {
         Records(wk);
     else if (page == PAGE_BADGES)
         Badges(wk);
+    else if (page == PAGE_MEDALS)
+        Medals(wk);
     else
         Signature(wk);
     SDL_memcpy(PcUiTextures + PC_UI_PICTURE_BASE, pictures, sizeof(pictures));

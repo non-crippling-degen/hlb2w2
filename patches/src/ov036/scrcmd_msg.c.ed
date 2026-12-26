@@ -1,3 +1,14 @@
+896a
+#ifdef POKEBW2_PC
+        MsgBGPrinter_EndNativeWait(ScriptWork_GetFieldWork(FieldScriptEnv_GetScriptWork(env))->msgBGSys);
+#endif
+.
+639a
+#ifdef POKEBW2_PC
+    sNativeSpeakerTarget = &actorWork->pos;
+    sNativeSpeakerId = actorId;
+#endif
+.
 494a
 #ifdef POKEBW2_PC
         sNativeSpeakerTarget = &actorWork->pos;
@@ -19,6 +30,11 @@ BOOL ActorMsgWin_GetNativeSpeaker(const VecFx32 *target, u16 *actorId) {
 }
 #endif
 
+.
+186a
+#ifdef POKEBW2_PC
+    MsgBGPrinter_SetNativeBusy(getMapDisplayInfoPtr(env), hide == 0);
+#endif
 .
 w
 q

@@ -4,7 +4,10 @@
 #include "nitro/gx.h"
 #include "video.h"
 
-enum { PC_GX_MAX_VERTICES = 262144, PC_GX_TEX_BYTES = 524288, PC_GX_PLTT_BYTES = 98304 };
+// Of a frame's vertices the last 32768 are kept from the geometry engine: the backgrounds, the sprites and the port's own
+// interface are drawn after the scene, and a scene that fills its share must not take the dialogue and menus with it.
+enum { PC_GX_MAX_VERTICES = 262144, PC_GX_SCENE_VERTICES = PC_GX_MAX_VERTICES - 32768 };
+enum { PC_GX_TEX_BYTES = 524288, PC_GX_PLTT_BYTES = 98304 };
 // Bits 24-29 belong to the DS polygon ID, including particle IDs. Bits 21 and 23 are unused by the hardware.
 // Native UI colors are independent of the original screen's brightness and blend registers.
 enum { PC_GX_POLYGON_WIDE_CAPTURE = 1u << 21, PC_GX_POLYGON_UI = 1u << 23 };
@@ -32,11 +35,17 @@ typedef struct {
     bool w_buffer;
     // The projection matrix the frame's first vertex was drawn with.
     float first_projection[4][4];
+    // Added to a vertex's palette word while scenery is drawn with its textures' enlarged copies, 0 otherwise
+    // (texture_detail.h)
+    u32 scenery_mark;
     bool wide_scene;
     // What stands farthest back in the 4:3 picture is carried straight out to the scene's edges (the introduction: a
     // gradient, flat ground and the rival's band, which run off the picture's sides), and the 3D layer in front of it
     // is drawn over the scene's whole width, at the picture's size
     bool edge_extend;
+    // The game's own picture, its 2D layers and its 3D together, is drawn this many times its size about the frame's
+    // middle (PcUiSpace_PictureScale); 0 counts as 1. Set by each drawing of the scene.
+    float picture_scale;
     float projection_scale_x;
     // A wide scene can also be drawn smaller and raised, to stand clear of panels along the bottom of the canvas.
     float projection_scale_y, projection_shift_y;
@@ -55,6 +64,8 @@ extern PcGxFrame PcGx;
 // number has moved. A new writer must count, or its change is not seen; POKEBW2_TEST_TEXTURE_VERSIONS=1 compares the
 // memory with what was last sent every frame and stops the game with an error if one changed uncounted.
 extern u32 PcGxTextureVersion, PcGxPaletteVersion, PcGxWideCaptureVersion;
+// The same for the rear plane's image (PcGx.clear_color, clear_depth), which only pc/sdk/gx.c writes.
+extern u32 PcGxClearImageVersion;
 // The field as it stood when the game captured it, over the whole scene and not the frame alone: the canvas's own
 // pixels, and as many again beside or above them as the window shows
 enum { PC_GX_CAPTURE_WIDEST = 2 * PC_CANVAS_WIDTH, PC_GX_CAPTURE_TALLEST = PC_CANVAS_HEIGHT * 4 / 3 };
@@ -78,6 +89,8 @@ typedef struct {
 } PcGxBackgroundState;
 extern PcGx2DMemory PcGx2D[2];
 void PcGx_BeginFrame(void);
+// Whether the frame holds so many vertices more; what does not fit is to be left out, and that is logged once
+bool PcGx_HasRoom(u32 count);
 void PcGx_DrawBackgrounds(unsigned engine);
 void PcGx_DrawObjects(unsigned engine, PcViewport viewport);
 void PcGx_DrawBannerObjects(unsigned engine, PcViewport viewport);

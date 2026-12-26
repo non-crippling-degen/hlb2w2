@@ -1,0 +1,20 @@
+130a
+#ifdef POKEBW2_PC
+    sNativeWork = *state == MAILBOX_STATE_DONE ? NULL : work;
+    sNativeState = *state;
+#endif
+.
+128a
+#ifdef POKEBW2_PC
+static const MailBoxWork *sNativeWork;
+static u32 sNativeState;
+
+const MailBoxWork *MailBox_GetNativeWork(u32 *state) {
+    *state = sNativeState;
+    return sNativeWork != NULL && sNativeWork->view != NULL ? sNativeWork : NULL;
+}
+#endif
+
+.
+w
+q

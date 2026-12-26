@@ -1,0 +1,7 @@
+29a
+#ifdef POKEBW2_PC
+u16 ManualTitle_GetNativeCursor(const ManualTitle *title);
+#endif
+.
+w
+q

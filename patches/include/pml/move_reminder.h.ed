@@ -1,0 +1,29 @@
+50a
+#ifdef POKEBW2_PC
+// The open screen as the PC port draws it
+typedef struct {
+    Font *font;
+    PartyPkm *pkm;
+    const u16 *moves;
+    u32 count;
+    // The cursor's place in the whole list
+    u32 index;
+    u8 mode;
+    // The list takes the keys
+    BOOL ready;
+    // What is being said: the words printed so far, from the page's start, and whether they wait for a key. While a
+    // question's answers are up (or about to be), textEnd is NULL and text is the whole message, all pages of it
+    const u16 *text;
+    const u16 *textEnd;
+    BOOL waiting;
+    // The question's answers, or NULL
+    AppTaskMenu *answers;
+    // The slot of the move being forgotten, 4 if there is none
+    u8 slot;
+} MoveTutorNativeState;
+BOOL MoveTutor_GetNativeState(MoveTutorNativeState *state);
+#endif
+
+.
+w
+q

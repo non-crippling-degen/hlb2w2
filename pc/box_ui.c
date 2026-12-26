@@ -943,7 +943,7 @@ static void Details(Font *font, const Box2NativeInfo *shown, bool moves) {
             continue;
         u16 move[64];
         GFL_MsgDataLoadRawStr(moveNames, info->moveId[i], move, SDL_arraysize(move));
-        PcUi_TypeBadge(PML_MoveGetType(info->moveId[i]), 2 + i, 6, row.x + 12, row.y + 18, 80, 24);
+        PcUi_TypeBadge(PcUi_MoveParam(info->moveId[i], MOVE_PARAM_TYPE), 2 + i, 6, row.x + 12, row.y + 18, 80, 24);
         PcUi_LineText(font, move, row.x + 108, row.y + 19, row.x + row.width - 8, PC_UI_WHITE, PC_UI_TEXT_BODY);
     }
 }

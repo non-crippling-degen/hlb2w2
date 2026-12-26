@@ -1,0 +1,49 @@
+38a
+#ifdef POKEBW2_PC
+typedef struct {
+    // The work, which stands for the screen while it is open
+    const void *owner;
+    Font *font;
+    PlayerInfo *playerInfo;
+    // The menu that is up, or NULL, and the question over it, or NULL
+    AppTaskMenu *menu;
+    const u16 *question;
+    BOOL details;
+    // The list takes the keys now
+    BOOL ready;
+    u32 mode;
+    u32 page;
+    // The row of the page, or -1 before a key is used
+    s32 cursor;
+} PkwdSelectScreenNativeState;
+BOOL PkwdSelectScreen_GetNativeState(PkwdSelectScreenNativeState *state);
+// The movie on a screen of the theater, in the order they are listed; FALSE for one with none
+typedef struct {
+    u32 movie;
+    // In tenths of a billion
+    s32 gross;
+    u32 rank;
+    // The bytes of PokewoodBlock's
+    u32 date;
+    u32 time;
+    const u16 *cast;
+    // Its first species, for the movie's line
+    WordSet *wordSet;
+    BOOL watched;
+} PkwdSelectScreenNativeMovie;
+BOOL PkwdSelectScreen_GetNativeMovie(u32 screen, PkwdSelectScreenNativeMovie *movie);
+// What a movie looks like here: its series, the files of its poster in ARCID_PKWD_COUNT, and its line for a boy and
+// a girl. For any of the studio's screens
+typedef struct {
+    u32 series;
+    u32 palette;
+    u32 chars;
+    u32 screen;
+    u32 lines[2];
+} PkwdNativePoster;
+void PkwdSelectScreen_GetNativePoster(u32 movie, PkwdNativePoster *poster);
+#endif
+
+.
+w
+q

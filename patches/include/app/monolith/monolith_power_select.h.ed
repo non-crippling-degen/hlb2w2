@@ -1,0 +1,24 @@
+11a
+
+#ifdef POKEBW2_PC
+// For a host that draws the list itself: the pass powers listed and whether each can't be received, the cursor's row
+// (-1 for none), the message shown or NULL, and the choices under it or NULL
+typedef struct {
+    int count;
+    int cursor;
+    u8 ids[64];
+    u8 locked[64];
+    PrintStream *message;
+    AppTaskMenu *menu;
+} MonolithPowerNativeState;
+// FALSE while the list isn't open
+BOOL MonolithPower_GetNativeState(MonolithPowerNativeState *state);
+#endif
+.
+6a
+#ifdef POKEBW2_PC
+#include "system/printsys.h"
+#endif
+.
+w
+q

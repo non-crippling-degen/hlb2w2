@@ -1,0 +1,32 @@
+503a
+
+#ifdef POKEBW2_PC
+BOOL RegionalPokedexAward_GetNativeState(PokedexAwardNativeState *state) {
+    if (sNativeWork == NULL) {
+        return FALSE;
+    }
+    state->font = sNativeWork->font;
+    state->msgData = sNativeWork->msgData;
+    state->param = sNativeWork->param;
+    return TRUE;
+}
+#endif
+.
+193a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+186a
+#ifdef POKEBW2_PC
+    sNativeWork = wk;
+#endif
+.
+96a
+#ifdef POKEBW2_PC
+static RegionalPokedexAwardWork *sNativeWork;
+#endif
+
+.
+w
+q

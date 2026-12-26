@@ -20,6 +20,23 @@ void PcGx_InitVRAM(u32 preservedBanks) {
         MIi_CpuClear32(0xc0, PcGx2D[engine].oam, sizeof(PcGx2D[engine].oam));
 }
 
+void PcGx_ClearVRAM(void) {
+    memset(PcGxBackground, 0, sizeof(PcGxBackground));
+    memset(PcGxLcdc, 0, sizeof(PcGxLcdc));
+    PcGxCapturedBanks = 0;
+    PcGxWideCaptureValid = FALSE;
+    for (unsigned engine = 0; engine < 2; engine++) {
+        PcGx2DMemory *memory = &PcGx2D[engine];
+        memset(memory->object, 0, sizeof(memory->object));
+        memset(memory->object_extended_palette, 0, sizeof(memory->object_extended_palette));
+        memset(memory->background_extended_palette, 0, sizeof(memory->background_extended_palette));
+    }
+    memset(PcGx.textures, 0, sizeof(PcGx.textures));
+    memset(PcGx.palettes, 0, sizeof(PcGx.palettes));
+    PcGxTextureVersion++;
+    PcGxPaletteVersion++;
+}
+
 // Preserve the SDK's register-selected VRAM destinations. The original BG address calculations run on the host.
 static void Upload(unsigned engine, void *destination, const void *source, u32 offset, u32 size) {
     uptr address = (uptr)destination, base = (uptr)PcGxBackground[engine];

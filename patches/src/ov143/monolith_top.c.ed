@@ -1,0 +1,32 @@
+216a
+#ifdef POKEBW2_PC
+    sNativeTop = NULL;
+#endif
+.
+160a
+#ifdef POKEBW2_PC
+    sNativeTop = mtw;
+#endif
+.
+147a
+#ifdef POKEBW2_PC
+static MonolithTopWork *sNativeTop;
+
+BOOL MonolithTop_GetNativeState(MonolithTopNativeState *state) {
+    int i;
+
+    if (sNativeTop == NULL) {
+        return FALSE;
+    }
+    state->cursor = sNativeTop->cursor;
+    state->hidden = sNativeTop->touching;
+    for (i = 0; i < MONOLITH_TOP_ITEM_COUNT; i++) {
+        state->enabled[i] = sMonolithTopEnabled[sNativeTop->mode * MONOLITH_TOP_ENABLED_ROW + i];
+    }
+    return TRUE;
+}
+#endif
+
+.
+w
+q

@@ -49,6 +49,8 @@
 #include "constants/items.h"
 #include "constants/pokemon.h"
 #include "constants/species.h"
+#include "demo/egg_demo.h"
+#include "scene_speech.h"
 #include "demo/evolution_demo.h"
 #include "demo/intro.h"
 #include "dex_ui.h"
@@ -81,6 +83,8 @@
 #include "gfl/touchpanel.h"
 #include "gfl/ui.h"
 #include "gx_backend.h"
+#include "heap.h"
+#include "menu_apps.h"
 #include "menu_ui.h"
 #include "naming_ui.h"
 #include "overlay_ui.h"
@@ -99,6 +103,7 @@
 #include "save/high_link.h"
 #include "save/player_info.h"
 #include "save/pokedex_savedata.h"
+#include "screens/pokestar_set.h"
 #include "settings.h"
 #include "system/season.h"
 #include "field/event_mapchange.h"
@@ -140,6 +145,7 @@ static unsigned replayKeys, replayNextKeys;
 static TCBManager *vblank, *hblank;
 static NNSGfdVramTransferTask vramTransfers[48];
 static u16 pendingBackKeys;
+static unsigned waitsInTick;
 
 bool PcBoot_Start(const char *root, PcBootEntry entry) {
     ticks = 0;
@@ -150,6 +156,7 @@ bool PcBoot_Start(const char *root, PcBootEntry entry) {
     input.frameCount = 0;
     PcFs_SetRoot(root);
     NNS_GfdInitVramTransferManager(vramTransfers, SDL_arraysize(vramTransfers));
+    PcHeap_SetUploads(vramTransfers, SDL_arraysize(vramTransfers));
     const char *replayPath = SDL_getenv("POKEBW2_INPUT_REPLAY");
     if (replayPath) {
         replayData = SDL_LoadFile(replayPath, NULL);
@@ -200,13 +207,15 @@ void PcBoot_Update(void) {
     const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
     PcBootTest_Update();
     // The console drew a frame of the field in two halves, and with every piece of ground in view one of them in the
-    // first. The port draws the second half's list alone: all the ground belongs in it.
+    // first. The port draws the second half's list alone: all the ground belongs in it. Not once the field closes: it
+    // frees its ground a tick or more before it is gone itself.
     Field *field = current == &FIELDMAP_PROC_FUNCS && g_GameSystem ? GSYS_GetField(g_GameSystem) : NULL;
-    if (field && Field_GetG3DMapper(field))
+    if (field && Field_CheckMapLoadFinished(field))
         Field_GetG3DMapper(field)->phase1MaxChunkCount = 0;
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene ||
-                      current == &TITLE_PROC_FUNCTIONS || current == &PselProcFunctions;
+                      current == &TITLE_PROC_FUNCTIONS || current == &PselProcFunctions || current == &EVOLUTION_DEMO_PROC_FUNCTIONS ||
+                      current == &EGG_DEMO_PROC_FUNCTIONS;
     // The new game's introduction keeps its 4:3 picture, and what stands at the picture's sides (the gradient, the
     // ground, the checked bands behind the choice of a boy or a girl and behind the rival) goes on to the frame's
     // edges (pc/gx_video.c)
@@ -217,11 +226,11 @@ void PcBoot_Update(void) {
     // The game's 3D is made for 4:3; a wide scene fills the scene's own shape, so that nothing is stretched at
     // any window from 4:3 to 21:9
     PcGx.projection_scale_x = (4.0f / 3) / PcUiSpace_SceneAspect(PcUiSpace_Get()) * PcGx.projection_scale_y;
-    // The introduction's figures keep the size of its picture, which goes by the frame's height
+    // The introduction's figures keep the size of its picture
     const PcUiSpace *space = PcUiSpace_Get();
     if (PcGx.edge_extend && space->scene.height)
-        PcGx.projection_scale_x *= (float)space->frame.height / space->scene.height;
-    bool mouseDown = !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
+        PcGx.projection_scale_x *= PcUiSpace_PictureScale(space) * space->frame.height / space->scene.height;
+    bool mouseDown = !PcSceneSpeech_IsActive() && !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
                      ((SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0 || PcBootTest_Touch(NULL, NULL) ||
                       PcBootTest_Press(NULL, NULL));
     touchPressed = mouseDown && !mouseHeld;
@@ -230,6 +239,7 @@ void PcBoot_Update(void) {
     GCTX_HIDUpdateKeypad();
     input.frameCount++;
     ticks++;
+    waitsInTick = 0;
     PcOsVBlankCount++;
     PcAudio_Update();
     RTCCache_Update();
@@ -244,12 +254,18 @@ void PcBoot_Update(void) {
     reg_GX_DISPSTAT |= REG_GX_DISPSTAT_VBLK_MASK;
     GFL_VBlankExecCallback();
     NNS_GfdDoVramTransfer();
+    PcHeap_Uploaded();
     GFL_TCBMgrUpdate(vblank);
     GFL_BGSysUpdate();
     reg_GX_DISPSTAT &= ~REG_GX_DISPSTAT_VBLK_MASK;
     PC_GX_REG16(0x04000006) = 0;
-    if (!completed)
-        completed = GFL_ProcMgrUpdate(manager) == 0;
+    if (!completed && GFL_ProcMgrUpdate(manager) == 0) {
+        // Started at its menu, the game has nothing under it: a screen that took the menu's place and ended, as one that
+        // is not here yet does, would leave a black window. The menu comes back.
+        completed = GCTX_ProcMgrIsStopping();
+        if (!completed)
+            QueueGameProc(manager, OVERLAY_NONE, &START_MENU_PROC_FUNCTIONS, NULL);
+    }
 }
 void PcBoot_Stop(void) {
     // Closing the host session is not a game event. Never run scripts or synthesize input during teardown.
@@ -374,7 +390,11 @@ void OS_WaitIrq(BOOL clear, OSIrqMask interrupts) {
     (void)clear;
     if (interrupts != OS_IE_V_BLANK)
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Unsupported native interrupt wait %u", interrupts);
-    SDL_Delay(16);
+    // As a door is entered, a trainer card opened or a map's people loaded, the game waits for a frame or two within its
+    // tick. Nothing here has to pass meanwhile, and time slept is only a picture that stands still. A loop that goes on
+    // waiting, for a key or for the other console, still goes at the console's pace.
+    if (++waitsInTick > 8)
+        SDL_Delay(16);
     PcOsVBlankCount++;
     PC_GX_REG16(0x04000006) = 192;
     reg_GX_DISPSTAT |= REG_GX_DISPSTAT_VBLK_MASK;
@@ -382,6 +402,7 @@ void OS_WaitIrq(BOOL clear, OSIrqMask interrupts) {
     PcGx_Capture();
     GFL_VBlankExecCallback();
     NNS_GfdDoVramTransfer();
+    PcHeap_Uploaded();
     GFL_TCBMgrUpdate(vblank);
     GFL_BGSysUpdate();
     reg_GX_DISPSTAT &= ~REG_GX_DISPSTAT_VBLK_MASK;
@@ -496,10 +517,11 @@ BOOL GFL_HIDGetTouchHeldPoint(u32 *x, u32 *y) {
     if (PcBoxUi_IsActive()) {
         return PcBoxUi_Touch(canvasX * PC_UI_WIDTH / PC_CANVAS_WIDTH, canvasY * PC_UI_HEIGHT / PC_CANVAS_HEIGHT, x, y);
     }
-    if (canvasX < PC_PICTURE_X || canvasX >= PC_PICTURE_X + PC_PICTURE_WIDTH)
+    const PcViewport picture = PcMenu_TouchScreen();
+    if (canvasX < picture.x || canvasX >= picture.x + picture.width || canvasY < picture.y || canvasY >= picture.y + picture.height)
         return FALSE;
-    *x = (u32)((canvasX - PC_PICTURE_X) * 256 / PC_PICTURE_WIDTH);
-    *y = (u32)(canvasY * 192 / 216);
+    *x = (u32)((canvasX - picture.x) * 256 / picture.width);
+    *y = (u32)((canvasY - picture.y) * 192 / picture.height);
     return TRUE;
 }
 s32 GFL_HIDGetTouchRectAt(const TouchRect *rects, u32 x, u32 y) {
@@ -555,10 +577,23 @@ extern const GameProcFunctions MARINE_TUBE_BOARD_PROC_FUNCTIONS;
 extern const GameProcFunctions NATIONAL_POKEDEX_AWARD_PROC_FUNCTIONS;
 extern const GameProcFunctions REGIONAL_POKEDEX_AWARD_PROC_FUNCTIONS;
 extern const GameProcFunctions TH_AWARD_PROC_FUNCTIONS;
+extern const GameProcFunctions DELETE_SAVE_PROC_FUNCTIONS;
+extern GameProcFunctions MEDALBOX_PROC_FUNCTIONS, MedalInfo_ProcFunctions, MedalInfoBeacon_ProcFunctions;
+extern const GameProcFunctions WBT_LIST_PROC_FUNCTIONS;
+extern const GameProcFunctions WIN_RECORD_PROC_FUNCTIONS;
+extern const GameProcFunctions FMISSION_APP_PROC_FUNCTIONS, GPOWER_APP_PROC_FUNCTIONS;
 // A screen the port does not have. It opens, says so and closes at once, so that the game goes on from where it asked for
 // it; stopping lost the player what they had not saved. Most callers clear the answer first and take that for "nothing
 // chosen". The three in AbsentAnswer do not, and are given the answer of a player who left.
 static const char *absent;
+// The main menu's entries of those stay up instead, for the port to say why they cannot be used (pc/screens/extras.c)
+static const char *const absentEntries[] = { "MYSTERY_GIFT_PROC_FUNCTIONS",       "WIFIBATTLEMATCH_PROC_FUNCTIONS",
+                                             "GAME_SYNC_SETTINGS_PROC_FUNCTIONS", "DWC_UTILITY_RESET_PROC_FUNCTIONS",
+                                             "MIC_TEST_PROC_FUNCTIONS",           "MB_PARENT_PROC_FUNCTIONS" };
+static bool absentShown;
+const char *PcBoot_Absent(void) {
+    return absentShown ? absent : NULL;
+}
 static BOOL AbsentStep(GameProc *process, u32 *state, void *param, void *work) {
     (void)process;
     (void)state;
@@ -576,6 +611,11 @@ static void AbsentAnswer(void *param) {
 }
 static BOOL AbsentMain(GameProc *process, u32 *state, void *param, void *work) {
     char text[256];
+    for (u32 i = 0; i < SDL_arraysize(absentEntries); i++)
+        if (SDL_strcmp(absent, absentEntries[i]) == 0) {
+            absentShown = !GCTX_ProcMgrIsStopping() && !(GCTX_HIDGetPressedKeys() & (PAD_BUTTON_A | PAD_BUTTON_B));
+            return !absentShown;
+        }
     AbsentAnswer(param);
     SDL_snprintf(text, sizeof(text), "This part of the game is not in this version yet, so it was skipped.\n\n(%s)", absent);
     PcLog_Tell("Not here yet", text);
@@ -583,7 +623,32 @@ static BOOL AbsentMain(GameProc *process, u32 *state, void *param, void *work) {
 }
 static const GameProcFunctions absentFunctions = { AbsentStep, AbsentMain, AbsentStep };
 
+static const GameProcFunctions *FindProcess(const char *name);
+// The processes the game has asked for and their names, for PcBoot_ProcessName; four are begun without asking
+static struct {
+    const char *name;
+    const GameProcFunctions *functions;
+} known[80] = { { "FIELDMAP_PROC_FUNCS", &FIELDMAP_PROC_FUNCS },
+                { "START_MENU_PROC_FUNCTIONS", &START_MENU_PROC_FUNCTIONS },
+                { "TITLE_PROC_FUNCTIONS", &TITLE_PROC_FUNCTIONS },
+                { "BATTLE_PROC_FUNCTIONS", &BATTLE_PROC_FUNCTIONS } };
 const GameProcFunctions *PcProc_Find(const char *name) {
+    const GameProcFunctions *functions = FindProcess(name);
+    u32 i = 0;
+    while (i < SDL_arraysize(known) - 1 && known[i].functions && known[i].functions != functions)
+        i++;
+    known[i].name = name;
+    known[i].functions = functions;
+    return functions;
+}
+const char *PcBoot_ProcessName(void) {
+    const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
+    for (u32 i = 0; i < SDL_arraysize(known) && known[i].functions; i++)
+        if (known[i].functions == current)
+            return known[i].name;
+    return "a process of another's own";
+}
+static const GameProcFunctions *FindProcess(const char *name) {
     SDL_Log("Starting original application %s at tick %llu", name, (unsigned long long)ticks);
     if (SDL_strcmp(name, "gDemo3DProcFunctions") == 0)
         return &gDemo3DProcFunctions;
@@ -653,6 +718,13 @@ const GameProcFunctions *PcProc_Find(const char *name) {
         { "NATIONAL_POKEDEX_AWARD_PROC_FUNCTIONS", &NATIONAL_POKEDEX_AWARD_PROC_FUNCTIONS },
         { "REGIONAL_POKEDEX_AWARD_PROC_FUNCTIONS", &REGIONAL_POKEDEX_AWARD_PROC_FUNCTIONS },
         { "TH_AWARD_PROC_FUNCTIONS", &TH_AWARD_PROC_FUNCTIONS },
+        { "MEDALBOX_PROC_FUNCTIONS", &MEDALBOX_PROC_FUNCTIONS },
+        { "MedalInfo_ProcFunctions", &MedalInfo_ProcFunctions },
+        { "MedalInfoBeacon_ProcFunctions", &MedalInfoBeacon_ProcFunctions },
+        { "WBT_LIST_PROC_FUNCTIONS", &WBT_LIST_PROC_FUNCTIONS },
+        { "WIN_RECORD_PROC_FUNCTIONS", &WIN_RECORD_PROC_FUNCTIONS },
+        { "FMISSION_APP_PROC_FUNCTIONS", &FMISSION_APP_PROC_FUNCTIONS },
+        { "GPOWER_APP_PROC_FUNCTIONS", &GPOWER_APP_PROC_FUNCTIONS },
     };
     for (u32 i = 0; i < SDL_arraysize(others); i++)
         if (SDL_strcmp(name, others[i].name) == 0)
@@ -670,10 +742,11 @@ const GameProcFunctions *PcProc_Find(const char *name) {
         }
         return &POKEDEX_PROC_FUNCTIONS;
     }
-    if (SDL_strcmp(name, "START_MENU_PROC_FUNCTIONS") == 0) {
+    const bool deleting = SDL_strcmp(name, "DELETE_SAVE_PROC_FUNCTIONS") == 0;
+    if (deleting || SDL_strcmp(name, "START_MENU_PROC_FUNCTIONS") == 0) {
         if (!PcSave_Init())
             GFL_DebugAssertFailEx(__FILE__, __LINE__, "Opening native save: %s", SDL_GetError());
-        return &START_MENU_PROC_FUNCTIONS;
+        return deleting ? &DELETE_SAVE_PROC_FUNCTIONS : &START_MENU_PROC_FUNCTIONS;
     }
     if (SDL_strcmp(name, "TITLE_PROC_FUNCTIONS") == 0)
         return &TITLE_PROC_FUNCTIONS;
@@ -691,11 +764,11 @@ const GameProcFunctions *PcProc_Find(const char *name) {
 BOOL GFL_OvlLoad(u32 overlayId) {
     // Native function references are resolved by the linker; overlay code stays resident.
     // Application entry points are checked separately by PcProc_Find.
-    (void)overlayId;
+    PcPokestar_OverlayLoaded(overlayId, true);
     return TRUE;
 }
 void GFL_OvlUnload(u32 overlayId) {
-    (void)overlayId;
+    PcPokestar_OverlayLoaded(overlayId, false);
 }
 void OS_Halt(void) {
     GFL_DebugAssertFailEx(__FILE__, __LINE__, "Unexpected halt in native process manager");

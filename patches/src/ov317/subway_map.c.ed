@@ -1,0 +1,26 @@
+196a
+
+#ifdef POKEBW2_PC
+Font *SubwayMap_GetNativeFont(void) {
+    return sNativeWork != NULL ? sNativeWork->font : NULL;
+}
+#endif
+.
+121a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+114a
+#ifdef POKEBW2_PC
+    sNativeWork = wk;
+#endif
+.
+53a
+#ifdef POKEBW2_PC
+static SubwayMapWork *sNativeWork;
+#endif
+
+.
+w
+q

@@ -1,0 +1,58 @@
+521a
+#ifdef POKEBW2_PC
+    sNativeTutor = NULL;
+#endif
+.
+456a
+#ifdef POKEBW2_PC
+    sNativeSeq = state;
+    sNativeTutor = wk;
+#endif
+.
+355a
+#ifdef POKEBW2_PC
+// The open screen and its process's sequence, for MoveTutor_GetNativeState
+static MoveTutorWork *sNativeTutor;
+static const u32 *sNativeSeq;
+
+BOOL MoveTutor_GetNativeState(MoveTutorNativeState *state) {
+    MoveTutorWork *work = sNativeTutor;
+    PrintStreamNativeState printed;
+
+    // The graphics and the texts are gone while the summary screen is up
+    if (work == NULL || *sNativeSeq == SEQ_STATUS_RETURN) {
+        return FALSE;
+    }
+    state->font = work->font;
+    state->pkm = work->param->pkm;
+    state->moves = work->param->moves;
+    state->count = work->moveCount;
+    state->index = work->param->scroll + work->param->cursorPos;
+    state->mode = work->param->mode;
+    state->ready = *sNativeSeq == SEQ_SELECT;
+    state->text = NULL;
+    state->textEnd = NULL;
+    state->waiting = FALSE;
+    state->answers = NULL;
+    state->slot = 4;
+    if (*sNativeSeq == SEQ_MESSAGE) {
+        PrintStream_GetNativeState(work->stream, &printed);
+        state->text = printed.page;
+        state->textEnd = printed.cursor;
+        state->waiting = printed.state == PRINT_STREAM_PAUSED;
+    } else if (*sNativeSeq == SEQ_YES_NO_INIT || *sNativeSeq == SEQ_YES_NO) {
+        state->text = GFL_StrBufGetStringPtr(work->strbuf);
+        if (*sNativeSeq == SEQ_YES_NO) {
+            state->answers = work->menu;
+        }
+    }
+    if (work->yesNo == YES_NO_FORGET && !state->ready) {
+        state->slot = work->param->slot;
+    }
+    return TRUE;
+}
+#endif
+
+.
+w
+q

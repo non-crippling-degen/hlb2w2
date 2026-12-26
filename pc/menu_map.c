@@ -9,6 +9,8 @@
 static Font *font;
 static PcUiInput input;
 static u32 mapPlaces[85], mapCount, mapCursor, mapStart;
+// Where each of them is on the map, in the game's pixels
+static SDL_FPoint mapPoints[85];
 static void RefreshMapPlaces(const TownMapNativeState *state) {
     mapCount = 0;
     for (u32 i = 0; i < state->count; i++) {
@@ -16,12 +18,26 @@ static void RefreshMapPlaces(const TownMapNativeState *state) {
         if (TownMap_GetNativePlace(i, &place) && place.visible && (state->mode == TOWNMAP_MODE_VIEW || place.canFly)) {
             if (i == state->selected)
                 mapCursor = mapCount;
-            if (mapCount < SDL_arraysize(mapPlaces))
+            if (mapCount < SDL_arraysize(mapPlaces)) {
+                mapPoints[mapCount] = (SDL_FPoint){ place.x, place.y };
                 mapPlaces[mapCount++] = i;
+            }
         }
     }
     if (mapCursor >= mapCount)
         mapCursor = 0;
+}
+
+// Half the side of a place's hit area, in the frame's pixels: 12, or less where another place stands so near that the
+// two would overlap; each then has its half of the way between them
+static float MapReach(u32 row, float scale) {
+    float reach = 12;
+    for (u32 i = 0; i < mapCount; i++) {
+        const float apart = SDL_max(SDL_fabsf(mapPoints[i].x - mapPoints[row].x), SDL_fabsf(mapPoints[i].y - mapPoints[row].y));
+        if (i != row && apart > 0)
+            reach = SDL_min(reach, apart * scale / 2);
+    }
+    return SDL_max(reach, 4);
 }
 
 static void DrawMap(TownMapNativeState *state) {
@@ -56,8 +72,10 @@ static void DrawMap(TownMapNativeState *state) {
         u32 color = place.canFly ? PC_UI_ACCENT : PC_UI_MUTED;
         PcUi_Solid(x - 3, y - 3, 6, 6, color, 1);
         for (u32 row = 0; state->ready && row < mapCount; row++)
-            if (mapPlaces[row] == i)
-                PcUi_Control((PcUiShape){ .rect = { x - 12, y - 12, 24, 24 } }, (PcUiAction){ PC_UI_ACTION_ROW, row });
+            if (mapPlaces[row] == i) {
+                const float reach = MapReach(row, mapScale);
+                PcUi_Control((PcUiShape){ .rect = { x - reach, y - reach, 2 * reach, 2 * reach } }, (PcUiAction){ PC_UI_ACTION_ROW, row });
+            }
         if (i == state->selected) {
             PcUi_Solid(x - 8, y - 8, 16, 2, PC_UI_PURE_WHITE, 1);
             PcUi_Solid(x - 8, y + 6, 16, 2, PC_UI_PURE_WHITE, 1);

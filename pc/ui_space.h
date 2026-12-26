@@ -64,6 +64,9 @@ PcViewport PcUiSpace_ClipRect(const PcUiSpace *space, PcUiAnchor anchor, float x
 void PcUiSpace_ToClip(const PcUiSpace *space, PcUiAnchor anchor, float x, float y, float *clipX, float *clipY);
 // The scene's width over its height
 float PcUiSpace_SceneAspect(const PcUiSpace *space);
+// How many times its place in the frame the game's own 4:3 picture can be drawn at where a scene is that picture alone:
+// to the scene's height in a window less wide than 16:9, whose 4:3 it fills. 1 in a wider one.
+float PcUiSpace_PictureScale(const PcUiSpace *space);
 // A point of the drawable in the game's own picture (384 x 216, the frame). False outside it.
 bool PcUiSpace_ToCanvas(const PcUiSpace *space, float pixelX, float pixelY, float *canvasX, float *canvasY);
 // A position in clip space of the frame, as the game's 2D layers are drawn, in clip space of the scene

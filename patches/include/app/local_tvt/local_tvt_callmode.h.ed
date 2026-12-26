@@ -1,0 +1,9 @@
+31a
+#ifdef POKEBW2_PC
+// The words of the window that shows while the Xtransceiver rings, and how long its ring has lasted in frames. NULL
+// while it doesn't
+const u16 *LocalTvtCallMode_GetNativeCalling(u32 *ringTime);
+#endif
+.
+w
+q

@@ -1,0 +1,36 @@
+230a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+222a
+#ifdef POKEBW2_PC
+    sNativeWork = work;
+#endif
+.
+186a
+#ifdef POKEBW2_PC
+static const FMissionApp *sNativeWork;
+
+BOOL FMissionApp_GetNativeState(FMissionAppNativeState *out) {
+    const FMissionApp *work = sNativeWork;
+
+    if (work == NULL) {
+        return FALSE;
+    }
+    out->work = work;
+    out->headings = work->step >= 1;
+    out->players = work->step >= 2;
+    out->objective = work->step >= 3;
+    out->total = work->step >= 4;
+    out->ranking = work->step >= 5;
+    out->ended = (work->flags & FLAG_MESSAGE_RESULT) != 0;
+    out->streaming = work->stream != NULL;
+    out->waiting = work->seq != SEQ_JINGLE && (work->flags & FLAG_KEY_WAIT) != 0;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

@@ -1,14 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
  <defs>
-  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#020305"/><stop offset=".55" stop-color="#070a10"/><stop offset="1" stop-color="#0c1018"/></linearGradient>
-  <linearGradient id="fade" x2="0" y2="1"><stop stop-color="#0c1018" stop-opacity="1"/><stop offset="1" stop-color="#0c1018" stop-opacity="0"/></linearGradient>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="{#020305|#050302}"/><stop offset=".55" stop-color="{#070a10|#100a07}"/><stop offset="1" stop-color="{#0c1018|#18100c}"/></linearGradient>
+  <linearGradient id="fade" x2="0" y2="1"><stop stop-color="{#0c1018|#18100c}" stop-opacity="1"/><stop offset="1" stop-color="{#0c1018|#18100c}" stop-opacity="0"/></linearGradient>
   <pattern id="cells" patternUnits="userSpaceOnUse" width="42" height="24">
-   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="#8fa3b8" fill="none"/>
+   <path d="M0 0H7L14 12L7 24H0M14 12H28L35 0H42M28 12L35 24H42" stroke="{#8fa3b8|#b8a08f}" fill="none"/>
   </pattern>
  </defs>
  <path fill="url(#sky)" d="M0 0H640V360H0Z"/>
  <!-- A checkerboard floor going back to the horizon: each row nearer is taller, each column spreads from the centre -->
- <g fill="#141922">
+ <g fill="{#141922|#221914}">
   <path d="M0 188H640V190H0Z" opacity=".6"/>
   <path d="M293 190H320L320 198H288Z M347 190H374L384 198H352Z M239 190H266L256 198H224Z M401 190H428L448 198H416Z M185 190H212L192 198H160Z M455 190H482L512 198H480Z M131 190H158L128 198H96Z M509 190H536L576 198H544Z M77 190H104L64 198H32Z M563 190H590L640 198H608Z"/>
   <path d="M320 198H352L360 212H320Z M256 198H288L280 212H240Z M384 198H416L440 212H400Z M192 198H224L200 212H160Z M448 198H480L520 212H480Z M128 198H160L120 212H80Z M512 198H544L600 212H560Z M64 198H96L40 212H0Z M576 198H608L640 207V212Z"/>
@@ -18,11 +18,11 @@
  </g>
  <path fill="url(#fade)" d="M0 186H640V250H0Z" opacity=".85"/>
  <!-- Crystalline facets, as of ice seen through dark glass -->
- <path fill="#101622" opacity=".9" d="M420 0H640V150L540 60Z"/>
- <path fill="#161e2c" opacity=".7" d="M540 60L640 150V40Z"/>
- <path fill="#0d121b" opacity=".9" d="M0 0H150L60 70L0 120Z"/>
- <path fill="#141b28" opacity=".6" d="M150 0H210L60 70Z"/>
- <path fill="#8fa3b8" opacity=".05" d="M330 186L420 0H450L352 186Z"/>
- <path fill="#8fa3b8" opacity=".03" d="M366 186L462 0H472L376 186Z"/>
+ <path fill="{#101622|#221510}" opacity=".9" d="M420 0H640V150L540 60Z"/>
+ <path fill="{#161e2c|#2c1d16}" opacity=".7" d="M540 60L640 150V40Z"/>
+ <path fill="{#0d121b|#1b120d}" opacity=".9" d="M0 0H150L60 70L0 120Z"/>
+ <path fill="{#141b28|#281b14}" opacity=".6" d="M150 0H210L60 70Z"/>
+ <path fill="{#8fa3b8|#b8a08f}" opacity=".05" d="M330 186L420 0H450L352 186Z"/>
+ <path fill="{#8fa3b8|#b8a08f}" opacity=".03" d="M366 186L462 0H472L376 186Z"/>
  <path fill="url(#cells)" opacity=".045" d="M0 0H640V186H0Z"/>
 </svg>

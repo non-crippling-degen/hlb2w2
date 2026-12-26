@@ -1,0 +1,10 @@
+106a
+#ifdef POKEBW2_PC
+u16 ManualTitle_GetNativeCursor(const ManualTitle *title) {
+    return title->listParam.cursor;
+}
+#endif
+
+.
+w
+q

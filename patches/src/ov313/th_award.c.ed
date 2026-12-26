@@ -1,0 +1,33 @@
+638a
+
+#ifdef POKEBW2_PC
+BOOL ThAward_GetNativeState(ThAwardNativeState *state) {
+    if (sNativeWork == NULL) {
+        return FALSE;
+    }
+    state->font = sNativeWork->font;
+    state->msgData = sNativeWork->msgData;
+    state->param = sNativeWork->param;
+    state->rankMessage = sNativeWork->rankIdx != RANK_NONE ? sThAwardRankInfos[sNativeWork->rankIdx].msgId : 0;
+    return TRUE;
+}
+#endif
+.
+252a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+245a
+#ifdef POKEBW2_PC
+    sNativeWork = wk;
+#endif
+.
+121a
+#ifdef POKEBW2_PC
+static ThAwardWork *sNativeWork;
+#endif
+
+.
+w
+q

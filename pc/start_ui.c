@@ -296,8 +296,9 @@ static void Row(Font *font, const char *label, const char *detail, float y, bool
                 PcUiAction action) {
     PcUiRect rect = { 190, y, 900, 46 };
     bool contrast = PcSettings_Get()->highContrast != 0;
-    PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED,
-                  1, selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE) : PC_UI_PANEL_LINE, 2, -0.42f);
+    const float lit = selected ? PcUi_Lit(rect) : 0;
+    PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, PcUi_Mix(PC_UI_PANEL_RAISED, PC_UI_ACCENT_DEEP, lit), 1,
+                  PcUi_Mix(PC_UI_PANEL_LINE, contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE, lit), 2, -0.42f);
     PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), action);
     if (marked)
         PcUi_Fill(rect.x + 14, rect.y + 12, 6, rect.height - 24, -0.44f, PC_UI_ACCENT, 1);
@@ -488,10 +489,11 @@ static PcUiRect CommandRect(u32 index, u32 count) {
 // colour alone, and it moves nothing.
 static void Command(Font *font, const u16 *text, const char *label, PcUiRect rect, bool selected, PcUiAction action) {
     bool contrast = PcSettings_Get()->highContrast != 0;
-    PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, selected ? PC_UI_ACCENT_DEEP : PC_UI_BUTTON,
-                  selected ? 1 : 0.92f, selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE) : PC_UI_PANEL_LINE,
+    const float lit = selected ? PcUi_Lit(rect) : 0;
+    PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PcUi_Mix(PC_UI_BUTTON, PC_UI_ACCENT_DEEP, lit),
+                  selected ? 1 : 0.92f, PcUi_Mix(PC_UI_PANEL_LINE, contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE, lit),
                   selected && contrast ? 4 : 2, -0.40f);
-    PcUi_Fill(rect.x + 2, rect.y + 6, 4, rect.height - 12, -0.43f, selected ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 1);
+    PcUi_Fill(rect.x + 2, rect.y + 6, 4, rect.height - 12, -0.43f, PcUi_Mix(PC_UI_PANEL_LINE, PC_UI_ACCENT_PALE, lit), 1);
     PcUi_Control(PcUi_CutShape(rect, 6), action);
     // The label starts 16 in, after the marker's place whether the marker is shown or not, on the button's middle
     PcUiTextRole role = rect.height >= 40 ? PC_UI_TEXT_CARD_TITLE : PC_UI_TEXT_BODY;
@@ -556,11 +558,13 @@ static void Card(const StartMenuNativeState *menu, bool selected) {
     bool contrast = PcSettings_Get()->highContrast != 0;
     const PcUiRect card = { CARD_LEFT, MENU_TOP, CARD_WIDTH, MENU_HEIGHT };
     const float left = card.x + CARD_PADDING, right = card.x + card.width - CARD_PADDING;
-    PcUi_CutPanel(card.x, card.y, card.width, card.height, 10, selected ? PC_UI_ACCENT_DARK : PC_UI_PANEL, 0.96f,
-                  selected ? (contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT) : PC_UI_PANEL_LINE, 2, -0.40f);
+    const float lit = selected ? PcUi_Lit(card) : 0;
+    PcUi_CutPanel(card.x, card.y, card.width, card.height, 10, PcUi_Mix(PC_UI_PANEL, PC_UI_ACCENT_DARK, lit), 0.96f,
+                  PcUi_Mix(PC_UI_PANEL_LINE, contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT, lit), 2, -0.40f);
     // The header, 44 high, in the accent while the card is the cursor's
-    PcUi_Fill(card.x + 2, card.y + 2, card.width - 4, CARD_HEADER - 2, -0.42f, selected ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED, 1);
-    PcUi_Fill(card.x + 2, card.y + CARD_HEADER - 2, card.width - 4, 2, -0.43f, selected ? PC_UI_ACCENT : PC_UI_DIVIDER, 1);
+    PcUi_Fill(card.x + 2, card.y + 2, card.width - 4, CARD_HEADER - 2, -0.42f,
+              PcUi_Mix(PC_UI_PANEL_RAISED, PC_UI_ACCENT_DEEP, lit), 1);
+    PcUi_Fill(card.x + 2, card.y + CARD_HEADER - 2, card.width - 4, 2, -0.43f, PcUi_Mix(PC_UI_DIVIDER, PC_UI_ACCENT, lit), 1);
     float titleScale = PcUi_Style(PC_UI_TEXT_SECTION)->scale;
     float titleTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SECTION, titleScale, card.y + CARD_HEADER / 2.0f);
     if (HasContinue(menu)) {
@@ -654,21 +658,23 @@ bool PcStartUi_Draw(void) {
         PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PcUiFrame_FooterCenter());
         return true;
     }
-    // The version's heading, in the space above the card
-    PcUi_Fill(CARD_LEFT, 152, 8, 40, -0.40f, PC_UI_ACCENT, 1);
-    float headingScale = PcUi_Style(PC_UI_TEXT_SCREEN_TITLE)->scale;
-    float headingTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SCREEN_TITLE, headingScale, 172);
+    // The version's heading, in the space above the card, which a notice takes for itself
+    if (!menu.notice) {
+        PcUi_Fill(CARD_LEFT, 152, 8, 40, -0.40f, PC_UI_ACCENT, 1);
+        float headingScale = PcUi_Style(PC_UI_TEXT_SCREEN_TITLE)->scale;
+        float headingTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SCREEN_TITLE, headingScale, 172);
 #ifdef WHITE2
-    PcUi_RoleLabel(font, "WHITE VERSION 2", CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
-                   PC_UI_TEXT_SCREEN_TITLE);
+        PcUi_RoleLabel(font, "WHITE VERSION 2", CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
+                       PC_UI_TEXT_SCREEN_TITLE);
 #else
-    PcUi_RoleLabel(font, "BLACK VERSION 2", CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
-                   PC_UI_TEXT_SCREEN_TITLE);
+        PcUi_RoleLabel(font, "BLACK VERSION 2", CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
+                       PC_UI_TEXT_SCREEN_TITLE);
 #endif
-    float sectionScale = PcUi_Style(PC_UI_TEXT_LABEL)->scale;
-    float sectionTop = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, sectionScale, 196);
-    PcUi_RoleLabel(font, "MAIN MENU", COLUMN_LEFT, sectionTop, COLUMN_LEFT + COLUMN_WIDTH, sectionTop + 16 * sectionScale + 1,
-                   PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+        float sectionScale = PcUi_Style(PC_UI_TEXT_LABEL)->scale;
+        float sectionTop = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, sectionScale, 196);
+        PcUi_RoleLabel(font, "MAIN MENU", COLUMN_LEFT, sectionTop, COLUMN_LEFT + COLUMN_WIDTH, sectionTop + 16 * sectionScale + 1,
+                       PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    }
 
     bool covered = Covered(&menu);
     bool card = HasContinue(&menu);
@@ -690,14 +696,14 @@ bool PcStartUi_Draw(void) {
 
     if (menu.notice == START_MENU_NOTICE_NEW_GAME || menu.notice == START_MENU_NOTICE_CGEAR) {
         bool newGame = menu.notice == START_MENU_NOTICE_NEW_GAME;
-        PcUi_CutPanel(160, 140, 960, newGame ? 450 : 390, PC_UI_CUT + 4, PC_UI_PANEL, 1,
+        PcUi_CutPanel(160, 140, 960, newGame ? 450 : 290, PC_UI_CUT + 4, PC_UI_PANEL, 1,
                       newGame ? PC_UI_DANGER : PC_UI_WARNING, 4, -0.40f);
         Message(&menu, newGame ? StartmenuFieldmapCtrlHybrid_Text_Warning_2 : StartmenuFieldmapCtrlHybrid_Text_Warning,
                 200, 166, 1080, 206, newGame ? PC_UI_DANGER : PC_UI_WARNING, PC_UI_TEXT_CARD_TITLE);
         Message(&menu,
                 newGame ? StartmenuFieldmapCtrlHybrid_Text_TheresAlreadySavedGame
                         : StartmenuFieldmapCtrlHybrid_Text_CanEnjoyGameIts,
-                200, 222, 1080, newGame ? 460 : 500, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+                200, 222, 1080, newGame ? 460 : 414, PC_UI_WHITE, PC_UI_TEXT_VALUE);
         if (newGame) {
             Message(&menu, StartmenuFieldmapCtrlHybrid_Text_ButtonBeginAdventure, 200, 476, 1080, 514, PC_UI_ACCENT,
                     PC_UI_TEXT_BODY);

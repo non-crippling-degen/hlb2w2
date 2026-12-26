@@ -1,0 +1,13 @@
+59a
+#ifdef POKEBW2_PC
+// The board while it is open: its font, and what prints its message (NULL before the message and after its end)
+typedef struct {
+    Font *font;
+    PrintStream *stream;
+} MarineTubeBoardNativeState;
+BOOL MarineTubeBoard_GetNativeState(MarineTubeBoardNativeState *state);
+#endif
+
+.
+w
+q

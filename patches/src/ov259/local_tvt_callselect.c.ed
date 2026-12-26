@@ -23,7 +23,7 @@ BOOL LocalTvtCallSelect_GetNativeState(LocalTvtCallSelectNativeState *state) {
     LocalTvtCallSelect *select = sNativeSelect;
     int i;
 
-    if (select == NULL || select->seq != SEQ_SELECT || select->setup.count == 0) {
+    if (select == NULL || (select->seq != SEQ_SELECT && select->seq != SEQ_CALL)) {
         return FALSE;
     }
     state->count = select->list.count;

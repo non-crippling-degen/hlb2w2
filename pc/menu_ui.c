@@ -9,6 +9,7 @@
 #include "gx_backend.h"
 #include "menu_apps.h"
 #include "save_ui.h"
+#include "screens/screens.h"
 #include "settings_ui.h"
 #include "trainer_ui.h"
 #include "ui_widgets.h"
@@ -23,22 +24,34 @@ typedef enum {
     MENU_MAIL,
     MENU_PHRASE,
     MENU_MAP,
-    MENU_SETTINGS
+    MENU_SETTINGS,
+    MENU_SCREEN // One of pc/screens
 } MenuKind;
-typedef struct {
-    void (*reset)(void);
-    bool (*draw)(void);
-    Uint16 (*filter)(Uint16 keys);
-    bool (*event)(PcVideo *video, const SDL_Event *event);
-} MenuController;
-static const MenuController controllers[] = {
-    [MENU_SETTINGS] = { PcSettingsUi_Reset, PcSettingsUi_Draw, PcSettingsUi_FilterKeys, PcSettingsUi_HandleEvent },
-    [MENU_BAG] = { PcMenuBag_Reset, PcMenuBag_Draw, PcMenuBag_FilterKeys, PcMenuBag_HandleEvent },
-    [MENU_SUMMARY] = { PcMenuSummary_Reset, PcMenuSummary_Draw, PcMenuSummary_FilterKeys, PcMenuSummary_HandleEvent },
-    [MENU_MAIL] = { PcMenuMail_Reset, PcMenuMail_Draw, PcMenuMail_FilterKeys, PcMenuMail_HandleEvent },
-    [MENU_PHRASE] = { PcMenuPhrase_Reset, PcMenuPhrase_Draw, PcMenuPhrase_FilterKeys, PcMenuPhrase_HandleEvent },
-    [MENU_MAP] = { PcMenuMap_Reset, PcMenuMap_Draw, PcMenuMap_FilterKeys, PcMenuMap_HandleEvent }
+static const PcScreen controllers[] = {
+    [MENU_SETTINGS] = { NULL, PcSettingsUi_Reset, PcSettingsUi_Draw, PcSettingsUi_FilterKeys, PcSettingsUi_HandleEvent },
+    [MENU_BAG] = { NULL, PcMenuBag_Reset, PcMenuBag_Draw, PcMenuBag_FilterKeys, PcMenuBag_HandleEvent },
+    [MENU_SUMMARY] = { NULL, PcMenuSummary_Reset, PcMenuSummary_Draw, PcMenuSummary_FilterKeys, PcMenuSummary_HandleEvent },
+    [MENU_MAIL] = { NULL, PcMenuMail_Reset, PcMenuMail_Draw, PcMenuMail_FilterKeys, PcMenuMail_HandleEvent },
+    [MENU_PHRASE] = { NULL, PcMenuPhrase_Reset, PcMenuPhrase_Draw, PcMenuPhrase_FilterKeys, PcMenuPhrase_HandleEvent },
+    [MENU_MAP] = { NULL, PcMenuMap_Reset, PcMenuMap_Draw, PcMenuMap_FilterKeys, PcMenuMap_HandleEvent }
 };
+static const PcScreen *const screens[] = {
+    &PcScreenTutor,
+    &PcScreenMailbox,
+    &PcScreenHallOfFame,
+    &PcScreenManual,
+    &PcScreenMonolith,
+    &PcScreenPassPower,
+    &PcScreenMission,
+    &PcScreenPalPad,
+    &PcScreenBoards,
+    &PcScreenDiplomas,
+    &PcScreenPokestar,
+    &PcScreenFacilities,
+    &PcScreenMedals,
+    &PcScreenExtras,
+};
+static const PcScreen *screen;
 static MenuKind active;
 static const void *owner;
 
@@ -68,15 +81,26 @@ static MenuKind Current(const void **current) {
         *current = map.font;
         return MENU_MAP;
     }
+    for (u32 i = 0; i < SDL_arraysize(screens); i++)
+        if ((*current = screens[i]->owner())) {
+            screen = screens[i];
+            return MENU_SCREEN;
+        }
     return MENU_NONE;
+}
+
+static const PcScreen *Controller(MenuKind kind) {
+    return kind == MENU_SCREEN ? screen : &controllers[kind];
 }
 
 static MenuKind Sync(void) {
     const void *current;
     MenuKind kind = Current(&current);
     if (active != kind || owner != current) {
-        if (controllers[active].reset)
-            controllers[active].reset();
+        if (Controller(active)->reset)
+            Controller(active)->reset();
+        if (kind == MENU_SCREEN && screen->reset)
+            screen->reset();
         active = kind;
         owner = current;
     }
@@ -98,7 +122,7 @@ Uint16 PcMenuUi_FilterKeys(Uint16 keys) {
     if (kind == MENU_LINK)
         return PcLinkUi_FilterKeys(keys);
     PcLinkUi_FilterKeys(0);
-    return controllers[kind].filter ? controllers[kind].filter(keys) : keys;
+    return Controller(kind)->filter ? Controller(kind)->filter(keys) : keys;
 }
 bool PcMenuUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     MenuKind kind = Sync();
@@ -108,7 +132,7 @@ bool PcMenuUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         return PcTrainerUi_HandleEvent(video, event);
     if (kind == MENU_LINK)
         return PcLinkUi_HandleEvent(video, event);
-    return controllers[kind].event && controllers[kind].event(video, event);
+    return Controller(kind)->event && Controller(kind)->event(video, event);
 }
 bool PcMenuUi_Draw(void) {
     MenuKind kind = Sync();
@@ -127,5 +151,5 @@ bool PcMenuUi_Draw(void) {
         SDL_strlcpy(PcGx.error, "Unable to load the bundled menu font", sizeof(PcGx.error));
         return true;
     }
-    return controllers[kind].draw();
+    return Controller(kind)->draw();
 }

@@ -102,6 +102,28 @@ PcUiAudit PcUiControls_Audit(const PcUiControls *controls, PcUiRect visible) {
     return audit;
 }
 
+unsigned PcUiControls_Moved(const PcUiControls *before, const PcUiControls *after) {
+    unsigned moved = 0;
+    PcUiRect first = { 0 };
+    bool together = true;
+    if (before->owner != after->owner || before->phase != after->phase || before->count != after->count)
+        return 0;
+    for (size_t i = 0; i < after->count; i++) {
+        const PcUiControl *a = &before->controls[i], *b = &after->controls[i];
+        if (a->action.kind != b->action.kind || a->action.value != b->action.value)
+            return 0;
+        const PcUiRect by = { b->shape.rect.x - a->shape.rect.x, b->shape.rect.y - a->shape.rect.y,
+                              b->shape.rect.width - a->shape.rect.width, b->shape.rect.height - a->shape.rect.height };
+        if (by.x == 0 && by.y == 0 && by.width == 0 && by.height == 0)
+            continue;
+        if (!moved++)
+            first = by;
+        together = together && by.width == 0 && by.height == 0 && by.x - first.x < 0.01f && first.x - by.x < 0.01f &&
+                   by.y - first.y < 0.01f && first.y - by.y < 0.01f;
+    }
+    return moved > 1 && together ? 0 : moved;
+}
+
 PcUiRect PcUi_InsetRect(PcUiRect rect, float inset) {
     return (PcUiRect){ rect.x + inset, rect.y + inset, rect.width - 2 * inset, rect.height - 2 * inset };
 }

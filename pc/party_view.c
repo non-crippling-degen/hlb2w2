@@ -26,10 +26,23 @@ static struct {
     u16 pixels[32 * 64];
 } icons[PARTY_SIZE];
 
+// Asked every tick for every member, and read from the game's files for each move: kept for as long as every byte of
+// the Pokémon is the same, which is all that it follows from
+static struct {
+    PartyPkm pkm;
+    PcPartyMember member;
+} known[8];
+static u32 nextKnown;
 void PcPartyView_ReadMember(PcPartyMember *member, PartyPkm *pkm) {
     *member = (PcPartyMember){ .pkm = pkm };
     if (!pkm)
         return;
+    for (u32 i = 0; i < SDL_arraysize(known); i++)
+        if (known[i].member.pkm && !SDL_memcmp(&known[i].pkm, pkm, sizeof(*pkm))) {
+            *member = known[i].member;
+            member->pkm = pkm;
+            return;
+        }
     member->hp = PokeParty_GetParam(pkm, PKM_PARAM_HP, NULL);
     member->maxHp = PokeParty_GetParam(pkm, PKM_PARAM_MAX_HP, NULL);
     member->level = PokeParty_GetParam(pkm, PKM_PARAM_LEVEL, NULL);
@@ -48,11 +61,14 @@ void PcPartyView_ReadMember(PcPartyMember *member, PartyPkm *pkm) {
         member->pp[i] = PokeParty_GetParam(pkm, PKM_PARAM_MOVE1_PP + i, NULL);
         member->maxPp[i] = PokeParty_GetParam(pkm, PKM_PARAM_MOVE1_MAX_PP + i, NULL);
     }
+    known[nextKnown].pkm = *pkm;
+    known[nextKnown].member = *member;
+    nextKnown = (nextKnown + 1) % SDL_arraysize(known);
 }
 
 static void DrawIcon(PartyPkm *pkm, u32 slot, float x, float y, bool selected) {
-    u32 file = PokeIcon_GetFileOfPkm(PokeParty_GetBoxPkm(pkm));
-    u32 paletteIndex = PokeIcon_GetPaletteOfPkm(PokeParty_GetBoxPkm(pkm));
+    const PcUiPokemonFacts facts = PcUi_PokemonFacts(PokeParty_GetBoxPkm(pkm));
+    const u32 file = facts.icon, paletteIndex = facts.palette;
     if (!icons[slot].loaded || icons[slot].file != file || icons[slot].palette != paletteIndex) {
         NNSG2dCharacterData *chars;
         NNSG2dPaletteData *palette;
@@ -138,7 +154,7 @@ void PcPartyView_DrawPreview(Font *font, PokeParty *party) {
         PokeParty_GetParam(pkm, PKM_PARAM_NICKNAME_RAW, name);
         PcUi_RoleText(font, name, nameLeft, nameTop, nameLeft + 140, nameTop + 16 * nameScale + 1, PC_UI_WHITE,
                       PC_UI_TEXT_BODY);
-        PcUi_BattleGender(PokeParty_GetParam(pkm, PKM_PARAM_SEX, NULL), nameLeft + 146, first - 10, 20);
+        PcUi_BattleGender(PcUi_PokemonFacts(PokeParty_GetBoxPkm(pkm)).sex, nameLeft + 146, first - 10, 20);
         SDL_snprintf(value, sizeof(value), "Lv.%u", PokeParty_GetParam(pkm, PKM_PARAM_LEVEL, NULL));
         PcUi_RightLabel(font, value, nameLeft + 170, nameTop, right, nameTop + 16 * nameScale + 1, PC_UI_WHITE,
                         PC_UI_TEXT_BODY);
@@ -209,6 +225,11 @@ static void DrawRoster(const PcPartyView *view, PcUiRect column) {
         if (!egg) {
             SDL_snprintf(number, sizeof(number), "Lv.%u", member->level);
             PcUi_RightLabel(font, number, x + 420, y + 10, right, y + 35, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        }
+        if (view->learns[slot].text[0]) {
+            PcUi_RoleText(font, view->learns[slot].text, nameLeft, y + 43, x + 400, y + 72,
+                          view->learns[slot].able ? PC_UI_SUCCESS : PC_UI_MUTED, PC_UI_TEXT_BODY);
+        } else if (!egg) {
             u32 hp = member->hp;
             u32 maxHp = member->maxHp;
             // The bar: 7 high in a border of 2
@@ -292,8 +313,8 @@ void PcPartyView_DrawMoves(const PcPartyView *view) {
     PcUi_RoleCenteredLabel(view->font, text, PC_PARTY_NOTE_X, PC_PARTY_NOTE_Y, PC_PARTY_NOTE_R, PC_PARTY_NOTE_Y + 24, PC_UI_MUTED,
                            PC_UI_TEXT_CAPTION);
     if (level < 100) {
-        u32 next = PML_UtilGetPkmLvExp(PokeParty_GetParam(pkm, PKM_PARAM_SPECIES, NULL),
-                                       PokeParty_GetParam(pkm, PKM_PARAM_FORM, NULL), level + 1);
+        u32 next = PcUi_LevelExp(PokeParty_GetParam(pkm, PKM_PARAM_SPECIES, NULL),
+                                 PokeParty_GetParam(pkm, PKM_PARAM_FORM, NULL), level + 1);
         SDL_snprintf(text, sizeof(text), "Next: %u EXP", next > exp ? next - exp : 0);
     } else
         SDL_strlcpy(text, "Maximum level", sizeof(text));
@@ -332,7 +353,7 @@ void PcPartyView_DrawDetails(const PcPartyView *view) {
         }
         SDL_snprintf(text, sizeof(text), "LEVEL %u", member->level);
         PcUi_RoleLabel(font, text, PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 89, PC_PARTY_INFO_X + 170, PC_PARTY_INFO_Y + 122, PC_UI_INK, PC_UI_TEXT_BODY);
-        PcUi_BattleGender(PokeParty_GetParam(pkm, PKM_PARAM_SEX, NULL), PC_PARTY_INFO_R - 24, PC_PARTY_INFO_Y + 93, 20);
+        PcUi_BattleGender(PcUi_PokemonFacts(PokeParty_GetBoxPkm(pkm)).sex, PC_PARTY_INFO_R - 24, PC_PARTY_INFO_Y + 93, 20);
         u32 type = member->type1;
         u32 type2 = member->type2;
         PcUi_TypeBadge(type, 0, 6, PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 129, 132, 40);
@@ -404,6 +425,8 @@ bool PcPartyView_Draw(const PcPartyView *view) {
         PcUi_PlateControl(PC_MENU_TAB, tab, on, view->interactiveTabs ? (PcUiAction){ PC_UI_ACTION_TAB, (int)i } : (PcUiAction){ 0 });
         PcUi_BoxLabel(view->font, tabNames[i], tab, PC_UI_SPACE_SM, on ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_TAB);
     }
+    PcUiFrame_Page(view->overview, (PcUiRect){ PC_PARTY_RIGHT_X, PC_PARTY_INFO_TOP, PC_PARTY_RIGHT_WIDTH,
+                                               PC_PARTY_DETAIL_TOP + PC_PARTY_DETAIL_HEIGHT - PC_PARTY_INFO_TOP });
     PcUiFrame_SubPanel((PcUiRect){ PC_PARTY_RIGHT_X, PC_PARTY_INFO_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_INFO_HEIGHT });
     PcUiFrame_SubPanel((PcUiRect){ PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT });
     DrawRoster(view, frame.left);

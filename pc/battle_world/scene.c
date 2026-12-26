@@ -25,6 +25,8 @@ static struct {
     PcBwVerdict verdict;
     u32 tries;
     double placeMs;
+    bool seaward[PC_BW_BEARINGS];
+    float seaLevel;
     PcBwFrame frame;
     bool frameValid;
     u32 generation;
@@ -107,10 +109,25 @@ static bool PlaceMap(void) {
     return scene.vertexCount != 0;
 }
 
+// How much of what lies far off along a bearing of the map is sea, 0 to 1, weighed over what a view takes in
+static float Seaward(float bearing) {
+    const float width = 0.45f;
+    float sea = 0, all = 0;
+    for (int i = 0; i < PC_BW_BEARINGS; i++) {
+        float off = fabsf(remainderf(bearing - (float)i / PC_BW_BEARINGS * 2 * SDL_PI_F, 2 * SDL_PI_F));
+        float weight = SDL_max(1 - off / width, 0.0f);
+        all += weight;
+        sea += scene.seaward[i] ? weight : 0;
+    }
+    return sea / all;
+}
+
 static int SDLCALL Work(void *unused) {
     (void)unused;
     Uint64 start = SDL_GetPerformanceCounter();
     PcBwSnapshot *snapshot = scene.snapshot;
+    if (snapshot->encounter.environment == PC_BW_SURF)
+        PcBwSea_Level(snapshot);
     PcBwRepair_Run(snapshot);
     PcBwOverride fixed = PcBwOverride_Find(&snapshot->encounter);
     bool cached = false;
@@ -145,6 +162,7 @@ static int SDLCALL Work(void *unused) {
     }
     scene.standing = false;
     if (!scene.place.unfit) {
+        PcBwSea_Extend(snapshot, &scene.place, scene.seaward, &scene.seaLevel);
         PcBwGrass_Stand(snapshot, &scene.layout, &scene.place);
         scene.standing = PlaceMap();
     }
@@ -452,10 +470,35 @@ void PcBattleWorld_Compose(void) {
         if (length > 0.001f) {
             float y = (ahead[0] * frame->view[0][1] + ahead[2] * frame->view[2][1]) / length;
             float w = (ahead[0] * frame->view[0][3] + ahead[2] * frame->view[2][3]) / length;
+            // The heading on the map itself, so that the sky keeps still however the battle is turned
+            // (and measured from the foe's side, which the camera swings about, so that it never jumps a full turn)
+            float bearing = SDL_PI_F + atan2f(-ahead[0], -ahead[2]) + scene.place.angle;
+            float sea = Seaward(bearing), top = 0;
+            if (sea > 0) {
+                // Where the sea ends: at its own distance or where the camera sees no further
+                float map[3] = { scene.place.x, scene.seaLevel, scene.place.z }, end[4] = { 0, 0, 0, 1 }, at[4] = { 0 };
+                PcBwPlace_ToBattle(&scene.layout, &scene.place, map, end);
+                float far = projection[3][2] / (projection[2][2] + 1);
+                far = SDL_min(fabsf(far), PC_BW_SEA_ENDS * scene.layout.scale);
+                for (int axis = 0; axis < 3; axis += 2) {
+                    float eye = 0;
+                    for (int i = 0; i < 3; i++)
+                        eye -= cameraMatrix[3][i] * cameraMatrix[axis][i];
+                    end[axis] = eye + ahead[axis] / length * far;
+                }
+                end[1] -= scene.place.foeLift;
+                for (int i = 0; i < 4; i++)
+                    for (int j = 0; j < 4; j++)
+                        at[j] += end[i] * frame->view[i][j];
+                top = at[3] > 0.0001f ? (1 - at[1] / at[3]) / 2 : 0;
+            }
             if (w > 0.0001f)
                 // The battle's camera often looks down so far that the horizon is over the picture's top. What is past
-                // the map would then be haze of one colour: it is kept in sight, for the sky to show over it.
-                frame->horizon = SDL_clamp((1 - y / w) / 2, 0.30f, 4.0f);
+                // the map would then be haze of one colour: it is kept in sight, for the sky to show over it. Where
+                // the sea lies the sky begins at its end.
+                frame->horizon = SDL_clamp((1 - y / w) / 2, 0.30f, 4.0f) * (1 - sea) + top * sea;
+            frame->clouds[0] = -bearing * projection[1][1] * PcGx.projection_scale_y / 2 + scene.snapshot->encounter.zone * 0.37f;
+            frame->clouds[1] = clouded ? 0 : 1;
         }
     }
     if (light->fog) {

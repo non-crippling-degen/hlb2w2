@@ -5,6 +5,7 @@
 #include "nitro/host_card.h"
 #include "save/join_avenue.h"
 #include "save/save_control.h"
+#include "save/save_table.h"
 #include "settings.h"
 #include "system/text_speed.h"
 #include <SDL3/SDL.h>
@@ -29,6 +30,15 @@ static bool Scripted(void) {
     }
     return scripted == 1;
 }
+
+// Each version has saves of its own name: they lie in one directory, and neither may open the other's
+#ifdef WHITE2
+#define SAVE_NAME "white2"
+#define GAME_TITLE "Pokémon White 2"
+#else
+#define SAVE_NAME "black2"
+#define GAME_TITLE "Pokémon Black 2"
+#endif
 
 // The directory of the saves and the host's settings, with its separator
 static bool Directory(char *path, size_t size) {
@@ -62,8 +72,8 @@ bool PcSave_ProfilePath(unsigned profile, char *path, size_t size) {
         return false;
     // The first is the save the port always had, under the name it always had
     if (!profile)
-        return SDL_snprintf(path, size, "%sblack2.sav", directory) < (int)size;
-    return SDL_snprintf(path, size, "%sblack2-%u.sav", directory, profile + 1) < (int)size;
+        return SDL_snprintf(path, size, "%s" SAVE_NAME ".sav", directory) < (int)size;
+    return SDL_snprintf(path, size, "%s" SAVE_NAME "-%u.sav", directory, profile + 1) < (int)size;
 }
 bool PcSave_Path(char *path, size_t size) {
     return PcSave_ProfilePath(PcSave_HasProfiles() ? PcSettings_Get()->profile : 0, path, size);
@@ -104,33 +114,56 @@ bool PcSave_ScreenshotPath(char *path, size_t size) {
                         date.day, date.hour, date.minute, date.second) < (int)size;
 }
 
+// The save could not be opened. The player is asked what to do, and a run nobody watches stops: save 1 is not played
+// in another's place without their knowing, and a save of a size no save has can be replaced by its newest kept copy.
+static bool OpenAnyway(char *path, size_t size, bool *first) {
+    enum { QUIT, PLAY_FIRST, PUT_BACK };
+    char error[256], text[768];
+    SDL_strlcpy(error, SDL_GetError(), sizeof(error));
+    const unsigned profile = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0, copy = PcCard_CopyFor(path, &save_block_data);
+    int answer = QUIT;
+    if (!Scripted() && PcSave_HasProfiles() && (profile || copy)) {
+        SDL_MessageBoxButtonData buttons[3] = {
+            { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, QUIT, "Quit" },
+        };
+        int count = 1;
+        if (profile)
+            buttons[count++] = (SDL_MessageBoxButtonData){ 0, PLAY_FIRST, "Play save 1" };
+        if (copy)
+            buttons[count++] = (SDL_MessageBoxButtonData){ 0, PUT_BACK, "Use the kept copy" };
+        SDL_snprintf(text, sizeof(text), "Save %u cannot be opened:\n%s\n\n%s%s", profile + 1, error,
+                     profile ? "You can play save 1 instead. " : "",
+                     copy ? "The newest good copy the game kept can be put back. The damaged file stays beside it." : "");
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s", text);
+        const SDL_MessageBoxData box = { SDL_MESSAGEBOX_WARNING, NULL, GAME_TITLE, text, count, buttons, NULL };
+        if (!SDL_ShowMessageBox(&box, &answer))
+            answer = QUIT;
+    }
+    if (answer == PUT_BACK)
+        return PcCard_RestoreBackup(path, copy, &save_block_data) && PcCard_OpenBackup(path);
+    *first = answer == PLAY_FIRST;
+    if (*first)
+        return PcSave_ProfilePath(0, path, size) && PcCard_OpenBackup(path);
+    return SDL_SetError("Save %u cannot be opened: %s", profile + 1, error);
+}
+
 bool PcSave_Init(void) {
     if (initialized)
         return true;
     char path[1024];
     if (!PcSave_Path(path, sizeof(path)))
         return false;
-    if (!PcCard_OpenBackup(path)) {
-        // A save other than the first that cannot be opened must not keep the game from starting
-        if (!PcSave_HasProfiles() || !PcSettings_Get()->profile)
-            return false;
-        // ...nor may the player save over save 1 without knowing: they are asked, and a run nobody watches stops
-        char text[512];
-        SDL_snprintf(text, sizeof(text), "Save %u cannot be opened:\n%s\n\nPlay save 1 instead?",
-                     PcSettings_Get()->profile + 1, SDL_GetError());
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s", text);
-        const SDL_MessageBoxButtonData buttons[] = {
-            { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Quit" },
-            { 0, 1, "Play save 1" },
-        };
-        const SDL_MessageBoxData box = { SDL_MESSAGEBOX_WARNING, NULL, "Pokémon Black 2", text, 2, buttons, NULL };
-        int answer = 0;
-        if (Scripted() || !SDL_ShowMessageBox(&box, &answer) || answer != 1)
-            return SDL_SetError("Save %u cannot be opened", PcSettings_Get()->profile + 1);
-        if (!PcSave_ProfilePath(0, path, sizeof(path)) || !PcCard_OpenBackup(path))
+    bool first = false;
+    if (!PcCard_OpenBackup(path) && !OpenAnyway(path, sizeof(path), &first))
+        return false;
+    PcSettings_Load();
+    // Save 1 is the one being played from here on, and every screen that names the save says so
+    if (first) {
+        PcSettings chosen = *PcSettings_Get();
+        chosen.profile = 0;
+        if (!PcSettings_Save(&chosen))
             return false;
     }
-    PcSettings_Load();
     mainBackupSystemInit(HEAPID_USER, NULL, NULL);
     saveMainSaveAreaAddress(SaveControl_Create(HEAPID_USER));
     setImportantJABlockAddresses(SaveControl_GetInstance());

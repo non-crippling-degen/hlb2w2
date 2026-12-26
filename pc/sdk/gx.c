@@ -18,7 +18,7 @@ u32 PcGxCapturedBanks;
 u32 PcGxWideCapture[PC_GX_CAPTURE_WIDEST * PC_GX_CAPTURE_TALLEST];
 u32 PcGxWideCaptureWidth = PC_CANVAS_WIDTH, PcGxWideCaptureHeight = PC_CANVAS_HEIGHT;
 BOOL PcGxWideCaptureValid;
-u32 PcGxTextureVersion = 1, PcGxPaletteVersion = 1, PcGxWideCaptureVersion = 1;
+u32 PcGxTextureVersion = 1, PcGxPaletteVersion = 1, PcGxWideCaptureVersion = 1, PcGxClearImageVersion = 1;
 static PcGxCaptureCallback captureCallback;
 static GXVRamClearImage clearImageBanks;
 static void Fail(const char *reason, u32 value);
@@ -181,17 +181,25 @@ static void Color(u32 packed, float out[3]) {
 static float Signed10(u32 word) {
     return (float)((s32)(word << 22) >> 22);
 }
+static void SayFull(void) {
+    static bool said;
+    if (!said)
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Geometry capacity exceeded: the rest of this frame's is not drawn");
+    said = true;
+}
+bool PcGx_HasRoom(u32 count) {
+    if (PcGx.vertex_count + count <= PC_GX_MAX_VERTICES)
+        return true;
+    SayFull();
+    return false;
+}
 static void Triangle(PcGxVertex a, PcGxVertex b, PcGxVertex c) {
-    if (PcGx.vertex_count + 3 > PC_GX_MAX_VERTICES && PcGx.eye_capture) {
-        PcGx.eye_capture_full = true;
-        return;
-    }
-    if (PcGx.vertex_count + 3 > PC_GX_MAX_VERTICES) {
+    if (PcGx.vertex_count + 3 > (PcGx.eye_capture ? PC_GX_MAX_VERTICES : PC_GX_SCENE_VERTICES)) {
         // More than a frame can hold is left out and said once; the game goes on
-        static bool said;
-        if (!said)
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Geometry capacity exceeded: the rest of this frame's is not drawn");
-        said = true;
+        if (PcGx.eye_capture)
+            PcGx.eye_capture_full = true;
+        else
+            SayFull();
         return;
     }
     PcGx.vertices[PcGx.vertex_count++] = a;
@@ -222,7 +230,7 @@ static void ReachSceneEdge(const float local[4], PcGxVertex *v) {
         v->uv[0] += shift / scale * 75.05f;
 }
 static void Vertex(void) {
-    PcGxVertex v = { .texture = gx.texparam, .palette = gx.palette, .polygon = gx.polygon };
+    PcGxVertex v = { .texture = gx.texparam, .palette = gx.palette | PcGx.scenery_mark, .polygon = gx.polygon };
     float local[4] = { gx.position_xyz[0], gx.position_xyz[1], gx.position_xyz[2], 1 }, eye[4];
     Transform(local, gx.position, eye);
     Transform(eye, gx.projection, v.clip);
@@ -696,6 +704,7 @@ void GX_LoadClearImageColor(const void *src, u32 size) {
         return;
     }
     memcpy(PcGx.clear_color, src, size);
+    PcGxClearImageVersion++;
 }
 void GX_LoadClearImageDepth(const void *src, u32 size) {
     if (size > sizeof(PcGx.clear_depth)) {
@@ -703,6 +712,7 @@ void GX_LoadClearImageDepth(const void *src, u32 size) {
         return;
     }
     memcpy(PcGx.clear_depth, src, size);
+    PcGxClearImageVersion++;
 }
 void GX_EndLoadClearImage(void) {
     // Uploads are synchronous on the game thread.

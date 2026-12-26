@@ -1,0 +1,9 @@
+141a
+#ifdef POKEBW2_PC
+// For a host that draws the monolith itself: its work, or NULL while it isn't open
+MonolithWork *Monolith_GetNativeWork(void);
+#endif
+
+.
+w
+q

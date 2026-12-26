@@ -1,0 +1,9 @@
+41a
+#ifdef POKEBW2_PC
+// The screen's font once it has its pictures up, and whether the B Button skips it; NULL while it is not open
+Font *PkwdBriefing_GetNativeState(BOOL *canSkip);
+#endif
+
+.
+w
+q

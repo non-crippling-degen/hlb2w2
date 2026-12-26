@@ -1,0 +1,11 @@
+19a
+#endif
+.
+18a
+#ifdef POKEBW2_PC
+// The object's pointers are twice as wide: this has room for as many materials as the console's
+#define FIELD_TERRAIN_SRT_ANMOBJ_SIZE 0x90
+#else
+.
+w
+q

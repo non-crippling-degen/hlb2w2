@@ -7,6 +7,7 @@
 #include "system/printsys.h"
 #include "speaker_point.h"
 #include "system/wordset.h"
+#include "glyph.h"
 #include "ui_frame.h"
 #include "ui_space.h"
 #include "ui_theme.h"
@@ -47,17 +48,26 @@ float PcDialogue_Edge(bool atTop) {
 static float Span(void) {
     return SDL_min((float)WINDOW_WIDTH, bounds[2] - bounds[0] - 2 * PC_UI_SPACE_LG);
 }
+float PcDialogue_Right(void) {
+    return (bounds[0] + bounds[2] + Span()) / 2;
+}
 
 u32 PcDialogue_Words(const u16 *from, const u16 *to, u16 *out, u8 *tint, u32 max) {
     u32 length = 0;
-    u8 colour = 0;
+    u8 colour = 0, chosen = 0;
     const u16 command = GFL_StrCmdGetIdentChar();
     for (const u16 *p = from; p < to && *p != 0xffff && length + 1 < max;) {
         if (*p == command) {
-            // The colour command: its number, or the window's own ink again (0, or 0xff)
-            if (GFL_StrCmdGetCommandCategory(p) == STRCMD_CATEGORY_COLOR && GFL_StrCmdGetCommandIndex(p) == 0) {
+            // The colour command: its number (0 is the window's own ink), or 0xff for the last number again after the
+            // command that goes back to the window's ink: "found a Potion" has only the Potion coloured
+            const u32 category = GFL_StrCmdGetCommandCategory(p), index = GFL_StrCmdGetCommandIndex(p);
+            if (category == STRCMD_CATEGORY_COLOR && index == 0) {
                 u16 wanted = GFL_WordSetGetCommandParameter(p, 0);
-                colour = wanted >= 0xff ? 0 : (u8)wanted;
+                if (wanted < 0xff)
+                    chosen = (u8)wanted;
+                colour = chosen;
+            } else if (category == STRCMD_CATEGORY_LAYOUT && index == STRCMD_LAYOUT_RESTORE_COLOR) {
+                colour = 0;
             }
             p = GFL_StrCmdSkipCommand(p);
             continue;
@@ -142,6 +152,38 @@ static void LineText(Font *font, const u16 *words, const u8 *tint, PcDialogueLin
     }
 }
 
+// Whether the picture has the same piece, no wider, in another row
+static bool PictureRun(const PcDialoguePicture *picture, u32 row, u32 from, u32 to, u8 colour) {
+    const u8 *pixels = picture->pixels + row * picture->stride;
+    if ((from && pixels[from - 1] == colour) || (to < picture->width && pixels[to] == colour))
+        return false;
+    for (u32 i = from; i < to; i++)
+        if (pixels[i] != colour)
+            return false;
+    return true;
+}
+
+// A picture of words from the top left of its first line's cells: each of its pixels as large as a glyph's, in pieces as
+// wide and as high as one colour goes
+static void PictureText(const PcDialoguePicture *picture, float x, float y, bool dark) {
+    const u32 height = picture->lines * PC_GLYPH_CELL;
+    u32 ink, shadow;
+    Ink(0, dark, &ink, &shadow);
+    for (u32 row = 0; row < height; row++)
+        for (u32 from = 0, to; from < picture->width; from = to) {
+            const u8 *run = picture->pixels + row * picture->stride + from;
+            for (to = from + 1; to < picture->width && run[to - from] == *run;)
+                to++;
+            if (!*run || (row && PictureRun(picture, row - 1, from, to, *run)))
+                continue;
+            u32 foot = row + 1;
+            while (foot < height && PictureRun(picture, foot, from, to, *run))
+                foot++;
+            PcUi_Fill(x + from * PC_DIALOGUE_SCALE, y + row * PC_DIALOGUE_SCALE, (to - from) * PC_DIALOGUE_SCALE, (foot - row) * PC_DIALOGUE_SCALE,
+                      -0.6f, *run == PC_GLYPH_LETTER ? ink : shadow, 1);
+        }
+}
+
 // The window's two panels: pale for speech and choices, dark for the game's own voice
 static void Frame(float x, float y, float width, float height, bool dark) {
     if (dark) {
@@ -221,8 +263,10 @@ float PcDialogue_Window(const PcDialogueSpec *spec, u32 index, float edge, PcDia
         u32 length = PcDialogue_Words(spec->from, spec->to, words[index], tint[index], PC_DIALOGUE_WORDS);
         lineCount = PcDialogue_Wrap(font, words[index], length, width - 2 * PAD_X, lines);
     }
+    if (spec->picture)
+        lineCount = spec->picture->lines;
     // As tall as its lines need, the last of them when there are more than show
-    const u32 most = spec->maxLines ? SDL_min(spec->maxLines, (u32)PC_DIALOGUE_LINES) : (u32)PC_DIALOGUE_SHOWN;
+    const u32 most = spec->picture ? lineCount : spec->maxLines ? SDL_min(spec->maxLines, (u32)PC_DIALOGUE_LINES) : (u32)PC_DIALOGUE_SHOWN;
     u32 first = lineCount > most ? lineCount - most : 0, shown = lineCount - first;
     const float height = SDL_max((float)MIN_HEIGHT, SDL_max(shown, 2u) * pitch + 2 * PAD_Y);
     // The block of lines (two at least, so that a first line does not move when a second is printed): from the
@@ -230,14 +274,16 @@ float PcDialogue_Window(const PcDialogueSpec *spec, u32 index, float edge, PcDia
     const float capHeight = (capBottom - capTop) * PC_DIALOGUE_SCALE;
     const float blockTop = (height - ((SDL_max(shown, 2u) - 1) * pitch + capHeight)) / 2;
     const float out = spec->slide * (height + EDGE_GAP + PC_UI_SPACE_LG);
-    const float y = spec->atTop ? edge - out : edge - height + out;
+    const float y = spec->middle ? (PC_UI_HEIGHT - height) / 2 : spec->atTop ? edge - out : edge - height + out;
     if (spec->style == PC_DIALOGUE_SIGN)
         PcUi_Fill(left + 6, y + 10, 5, height - 20, -0.46f, PC_UI_ACCENT, 1);
     Frame(left, y, width, height, dark);
     if (spec->hasSpeaker && !dark)
         Tail(spec, index, left, width, y, height, tail);
     const float textTop = y + blockTop - capTop * PC_DIALOGUE_SCALE;
-    for (u32 line = 0; spec->open && line < shown; line++)
+    if (spec->picture)
+        PictureText(spec->picture, left + PAD_X, textTop, dark);
+    for (u32 line = 0; spec->open && !spec->picture && line < shown; line++)
         LineText(font, words[index], tint[index], lines[first + line], left + PAD_X, textTop + line * pitch, dark);
     if (spec->busy) {
         // Three dots, one lit at a time
@@ -260,15 +306,38 @@ static u32 Length(const u16 *text) {
     return length;
 }
 
+u32 PcDialogue_ChoiceWords(const u16 *label, u16 *out, u32 max, u32 *aside) {
+    u8 tint[PC_DIALOGUE_CHOICE_WORDS];
+    const u16 command = GFL_StrCmdGetIdentChar(), *end = label + Length(label), *split = label;
+    max = SDL_min(max, (u32)PC_DIALOGUE_CHOICE_WORDS);
+    while (split < end && !(*split == command && GFL_StrCmdGetCommandCategory(split) == STRCMD_CATEGORY_LAYOUT &&
+                            GFL_StrCmdGetCommandIndex(split) == STRCMD_LAYOUT_ALIGN_RIGHT))
+        split = *split == command ? GFL_StrCmdSkipCommand(split) : split + 1;
+    *aside = PcDialogue_Words(label, split, out, tint, max);
+    return *aside + (split < end ? PcDialogue_Words(split, end, out + *aside, tint, max - *aside) : 0);
+}
+
+void PcDialogue_Panel(PcUiRect rect, bool dark) {
+    Frame(rect.x, rect.y, rect.width, rect.height, dark);
+}
+
 void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float speechFoot) {
     Font *font = choices->font;
     const int count = SDL_min(choices->count, PC_DIALOGUE_CHOICES);
     if (!font || count <= 0)
         return;
+    // Each answer's words, and what of them stands at the row's right end (a price)
+    static u16 rows[PC_DIALOGUE_CHOICES][PC_DIALOGUE_CHOICE_WORDS];
+    u32 lengths[PC_DIALOGUE_CHOICES] = { 0 }, asides[PC_DIALOGUE_CHOICES] = { 0 };
     float longest = 0;
-    for (int i = 0; i < count; i++)
-        if (choices->labels[i])
-            longest = SDL_max(longest, PcDialogueText_Width(font, choices->labels[i], Length(choices->labels[i])));
+    for (int i = 0; i < count; i++) {
+        if (choices->pictures)
+            longest = SDL_max(longest, choices->pictures[i].width * PC_DIALOGUE_SCALE);
+        if (choices->pictures || !choices->labels[i])
+            continue;
+        lengths[i] = PcDialogue_ChoiceWords(choices->labels[i], rows[i], PC_DIALOGUE_CHOICE_WORDS, &asides[i]);
+        longest = SDL_max(longest, PcDialogueText_Width(font, rows[i], lengths[i]) + (asides[i] < lengths[i] ? 2 * CHOICE_LEFT : 0));
+    }
     // Inside what the group shows at this interface scale, whether or not a window stands under it: across, within
     // the windows' span; down, from 16 under the field's bar or a window at the top to 16 over the window (or the frame's bottom)
     const float span = Span();
@@ -279,10 +348,10 @@ void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float
     static int first;
     first = (int)PcUi_ListStart((unsigned)SDL_max(first, 0), (unsigned)SDL_max(choices->cursor, 0), (unsigned)fit, (unsigned)count);
     // As wide as the longest answer needs: the mark's place, the answer, 24 after it; never wider than the span
-    const float width = SDL_clamp(longest + CHOICE_LEFT + 24 + 12, 240.0f, SDL_min(640.0f, span)), height = fit * (float)CHOICE_ROW + 2 * PC_UI_SPACE_SM;
+    const float width = SDL_clamp(longest + CHOICE_LEFT + 24 + 12, 240.0f, span), height = fit * (float)CHOICE_ROW + 2 * PC_UI_SPACE_SM;
     float capTop, capBottom;
     PcDialogueText_Capital(font, &capTop, &capBottom);
-    const float x = (bounds[0] + bounds[2] + span) / 2 - width, y = bottom - height;
+    const float x = PcDialogue_Right() - width, y = bottom - height;
     const bool dark = choices->dark;
     Frame(x, y, width, height, dark);
     for (int k = 0; k < fit; k++) {
@@ -292,15 +361,18 @@ void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float
             PcUi_CutPanel(row.x, row.y + 2, row.width, row.height - 4, 6, dark ? PC_UI_ACCENT_DEEP : PC_UI_ACCENT_PALE, 1, dark ? PC_UI_ACCENT_PALE : PC_UI_ACCENT_DEEP, 2, -0.46f);
             PcUi_Fill(row.x + 8, row.y + 14, 6, row.height - 28, -0.47f, dark ? PC_UI_ACCENT_PALE : PC_UI_ACCENT_DEEP, 1);
         }
+        const float capHeight = (capBottom - capTop) * PC_DIALOGUE_SCALE, textTop = row.y + (row.height - capHeight) / 2 - capTop * PC_DIALOGUE_SCALE;
         // Left-aligned after the mark, its capitals centred in the row; words longer than the widest row are cut
         // and end in three dots, at their full size
-        if (choices->labels[i]) {
-            static u16 cut[96];
-            const u16 *words = choices->labels[i];
-            u32 length = Length(words);
-            const float room = row.width - (CHOICE_LEFT - 6) - 24;
+        if (choices->pictures) {
+            PictureText(&choices->pictures[i], x + CHOICE_LEFT, textTop, dark);
+        } else if (choices->labels[i]) {
+            static u16 cut[PC_DIALOGUE_CHOICE_WORDS + 3];
+            const u16 *words = rows[i];
+            u32 length = asides[i];
+            const float ends = row.x + row.width - 24, aside = PcDialogueText_Width(font, rows[i] + length, lengths[i] - length);
+            const float room = ends - (x + CHOICE_LEFT) - (aside ? aside + CHOICE_LEFT : 0);
             if (PcDialogueText_Width(font, words, length) > room) {
-                length = SDL_min(length, (u32)SDL_arraysize(cut) - 4);
                 SDL_memcpy(cut, words, length * sizeof(u16));
                 do {
                     length--;
@@ -309,11 +381,11 @@ void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float
                 words = cut;
                 length += 3;
             }
-            const float capHeight = (capBottom - capTop) * PC_DIALOGUE_SCALE;
-            PcDialogueText_Draw(font, words, length, x + CHOICE_LEFT, row.y + (row.height - capHeight) / 2 - capTop * PC_DIALOGUE_SCALE,
-                                dark ? (choices->isLabel[i] ? PC_UI_MUTED : PC_UI_SYSTEM_INK)
-                                     : (choices->isLabel[i] ? PC_UI_DIALOGUE_MUTED : PC_UI_DIALOGUE_INK),
-                                dark ? PC_UI_SYSTEM_SHADOW : choices->isLabel[i] ? PC_UI_DIALOGUE_MUTED_SHADOW : PC_UI_DIALOGUE_SHADOW, -0.6f);
+            const u32 ink = dark ? (choices->isLabel[i] ? PC_UI_MUTED : PC_UI_SYSTEM_INK)
+                                 : (choices->isLabel[i] ? PC_UI_DIALOGUE_MUTED : PC_UI_DIALOGUE_INK);
+            const u32 shadow = dark ? PC_UI_SYSTEM_SHADOW : choices->isLabel[i] ? PC_UI_DIALOGUE_MUTED_SHADOW : PC_UI_DIALOGUE_SHADOW;
+            PcDialogueText_Draw(font, words, length, x + CHOICE_LEFT, textTop, ink, shadow, -0.6f);
+            PcDialogueText_Draw(font, rows[i] + asides[i], lengths[i] - asides[i], ends - aside, textTop, ink, shadow, -0.6f);
         }
         if (!choices->isLabel[i])
             PcUi_Control(PcUi_CutShape(row, 6), (PcUiAction){ PC_UI_ACTION_ROW, i });

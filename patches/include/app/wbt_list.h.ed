@@ -1,0 +1,26 @@
+15a
+
+#ifdef POKEBW2_PC
+// For a host that draws the screen itself: what it shows while it runs. Of the bracket's matches, 0 to 3 are the first
+// round's and 4 and 5 the second's; winners are entrants, or -1 while the screen has not shown them. mask has a bit
+// for each entrant the screen has slid in
+typedef struct {
+    const void *owner;
+    Font *font;
+    const WbtSetup *setup;
+    s8 winners[6];
+    u8 mask;
+    // The announcer's words, or NULL between them, and whether they wait for A
+    const u16 *message;
+    BOOL waits;
+} WbtListNativeState;
+BOOL WbtList_GetNativeState(WbtListNativeState *state);
+#endif
+.
+6a
+#ifdef POKEBW2_PC
+#include "field/wbt.h"
+#endif
+.
+w
+q

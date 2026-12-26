@@ -1,8 +1,37 @@
-190a
+189a
+
 #ifdef POKEBW2_PC
 const u16 *LocalTvtMessage_GetNativeText(LocalTvtMessage *message) {
     return GFL_StrBufGetStringPtr(message->strbuf);
 }
+
+BOOL LocalTvtMessage_GetNativeTalk(LocalTvtTalkNativeState *state) {
+    LocalTvtMessage *message = sNativeMessage;
+
+    if (message == NULL) {
+        return FALSE;
+    }
+    state->font = message->font;
+    state->stream = message->stream;
+    state->endWaits = message->stream != NULL && message->updateTalk == LocalTvtMessage_UpdateTalkKeyWait &&
+                      message->talkEndAllowed && LocalTvtMessage_IsTalkDone(message);
+    return TRUE;
+}
+#endif
+.
+123a
+#ifdef POKEBW2_PC
+    sNativeMessage = NULL;
+#endif
+.
+119a
+#ifdef POKEBW2_PC
+    sNativeMessage = message;
+#endif
+.
+73a
+#ifdef POKEBW2_PC
+static LocalTvtMessage *sNativeMessage;
 #endif
 
 .

@@ -14,7 +14,9 @@
 #define PC_DIALOGUE_PITCH 60.0f
 
 // How many different glyphs one frame can show. A glyph asked for beyond that is measured but not drawn, and logged
-// once: a cell that this frame's queued quads point at is never given to another glyph.
+// once: a cell that this frame's queued quads point at is never given to another glyph. The game's text cannot reach
+// it: of its 46,553 messages the one with the most has 55 different characters (names put into it aside), a whole
+// bank of them at most 112, and a question with sixteen answers and a message under it takes 44 cells.
 enum { PC_DIALOGUE_GLYPHS = 128 };
 
 // Called once a frame, before any dialogue text

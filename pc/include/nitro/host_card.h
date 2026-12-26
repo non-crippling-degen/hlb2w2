@@ -20,6 +20,9 @@ BOOL PcCard_LoadableImage(const char *path, const SaveDataParams *params);
 // Puts a kept copy back as the save, which must not be open. The save it replaces becomes the newest copy first, so
 // nothing is lost by it. A copy the game could not load is refused.
 BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParams *params);
+// The newest kept copy that the game could load, for a save whose file is there and is of a size no save has. 0 when
+// there is none, or when the save's file is absent or can be opened.
+unsigned PcCard_CopyFor(const char *save, const SaveDataParams *params);
 // Puts a file on the disk before it is moved over another, so that losing power leaves one of the two whole
 void PcCard_SyncFile(const char *path);
 #endif

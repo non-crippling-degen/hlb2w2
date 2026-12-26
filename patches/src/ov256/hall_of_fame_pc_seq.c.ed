@@ -1,0 +1,33 @@
+70a
+#ifdef POKEBW2_PC
+    // The teams' names are there from after the first sequence until the one that frees them
+    sNativeWork = wk->seq == HALL_OF_FAME_PC_SEQ_RELEASE ? NULL : wk;
+#endif
+.
+69a
+#ifdef POKEBW2_PC
+static const HallOfFamePCWork *sNativeWork;
+
+const HallOfFamePCWork *HallOfFamePCSeq_GetNativeWork(u32 *view) {
+    if (sNativeWork != NULL) {
+        u32 seq = sNativeWork->seq;
+
+        if (seq == HALL_OF_FAME_PC_SEQ_PAGE_MAIN) {
+            *view = HALL_OF_FAME_PC_NATIVE_TEAM;
+        } else if (seq == HALL_OF_FAME_PC_SEQ_POKE_MAIN) {
+            *view = HALL_OF_FAME_PC_NATIVE_POKE;
+        } else if (seq == HALL_OF_FAME_PC_SEQ_POKE_IN || seq == HALL_OF_FAME_PC_SEQ_POKE_TURN
+                   || (seq == HALL_OF_FAME_PC_SEQ_BUTTON_ANIME
+                       && sNativeWork->animeNext == HALL_OF_FAME_PC_SEQ_POKE_OUT)) {
+            *view = HALL_OF_FAME_PC_NATIVE_POKE_BUSY;
+        } else {
+            *view = HALL_OF_FAME_PC_NATIVE_TEAM_BUSY;
+        }
+    }
+    return sNativeWork;
+}
+#endif
+
+.
+w
+q

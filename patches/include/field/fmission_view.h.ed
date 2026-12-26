@@ -1,0 +1,9 @@
+24a
+#ifdef POKEBW2_PC
+// The view while the field has it, for the PC port to draw, or NULL
+const FMissionView *FMissionView_GetNativeWork(void);
+#endif
+
+.
+w
+q

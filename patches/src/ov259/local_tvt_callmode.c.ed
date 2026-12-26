@@ -1,0 +1,30 @@
+463a
+#ifdef POKEBW2_PC
+    sNativeCalling = NULL;
+#endif
+.
+460a
+#ifdef POKEBW2_PC
+const u16 *LocalTvtCallMode_GetNativeCalling(u32 *ringTime) {
+    if (sNativeCalling == NULL) {
+        return NULL;
+    }
+    *ringTime = sNativeCalling->timer;
+    return LocalTvtMessage_GetNativeText(sNativeCalling->message);
+}
+#endif
+
+.
+458a
+#ifdef POKEBW2_PC
+    sNativeCalling = calling;
+#endif
+.
+67a
+#ifdef POKEBW2_PC
+static const LocalTvtCalling *sNativeCalling;
+#endif
+
+.
+w
+q

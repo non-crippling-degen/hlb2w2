@@ -745,6 +745,8 @@ bool PcSettingsUi_Draw(void) {
     const PcUiRect rightPanel = { frame.right.x, columnsTop, frame.right.width, leftPanel.height };
     PcUiFrame_SubPanel(leftPanel);
     PcUiFrame_SubPanel(rightPanel);
+    PcUiFrame_Page(ui.category | ui.page << 4 | (unsigned)ui.mousePage << 5,
+                   (PcUiRect){ frame.content.x, columnsTop, frame.content.width, leftPanel.height });
     // The settings' block was laid out from x = 312 and y = 160; it starts 16 inside the left panel
     const float mainX = leftPanel.x + (leftPanel.width - 510) / 2 - 312, mainY = leftPanel.y + PC_UI_SPACE_SM - 160;
     // What stands beside it was laid out from x = 876; it is centred in the right panel

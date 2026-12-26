@@ -14,6 +14,8 @@ typedef union {
 extern PcGxRasterState PcGxRaster;
 void PcGx_ResetHardware(void);
 void PcGx_InitVRAM(u32 preservedBanks);
+// All the video memory, with no palette and no sprite list
+void PcGx_ClearVRAM(void);
 void PcGx_ClearFifo(void);
 typedef void (*PcGxCaptureCallback)(u32 control);
 void PcGx_SetCaptureCallback(PcGxCaptureCallback callback);

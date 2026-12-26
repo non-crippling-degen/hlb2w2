@@ -2,5 +2,5 @@
  <path d="M0 11L11 0H372V48H0Z" fill="{panel}"/>
  <path d="M0 45H372V48H0Z" fill="{accent}"/>
  <path fill="{accent}" d="M14 11L26 23L14 35ZM259 45L280 0H294L268 45Z"/>
- <path fill="#1d3952" d="M271 45L297 0H372V45Z"/>
+ <path fill="{#1d3952|#52291d}" d="M271 45L297 0H372V45Z"/>
 </svg>

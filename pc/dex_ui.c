@@ -1239,6 +1239,7 @@ static void DrawScreen(void) {
         PcUi_PlateControl(PC_MENU_TAB, tab, activeTab == i, filtersOpen ? (PcUiAction){ 0 } : (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
         PcUi_BoxLabel(font, tabLabels[i], tab, PC_UI_SPACE_SM, activeTab == i ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_TAB);
     }
+    PcUiFrame_Page(activeTab, (PcUiRect){ frame.right.x, DEX_TOP, frame.right.width, DEX_BOTTOM - DEX_TOP });
     if (!filtersOpen) {
         PcUi_Control(PcUi_CutShape(searchBox, 6), (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_SEARCH });
         PcUi_Control(PcUi_CutShape(filterButton, 6), (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_FILTERS });

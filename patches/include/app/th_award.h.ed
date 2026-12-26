@@ -1,0 +1,15 @@
+25a
+#ifdef POKEBW2_PC
+// The results while they are open. msgData is NULL and rankMessage 0 when the challenge has no result
+typedef struct {
+    Font *font;
+    MsgData *msgData;
+    const ThAwardParam *param;
+    u32 rankMessage;
+} ThAwardNativeState;
+BOOL ThAward_GetNativeState(ThAwardNativeState *state);
+#endif
+
+.
+w
+q

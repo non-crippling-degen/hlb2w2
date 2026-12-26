@@ -6,6 +6,9 @@
 #include "gfl/heap.h"
 #include "gx_backend.h"
 #include "pml/item.h"
+#include "pml/move.h"
+#include "pml/personal.h"
+#include "constants/pokemon.h"
 #include "pml/poke_graphic.h"
 #include "pml/poke_party.h"
 #include "system/app_menu_common.h"
@@ -17,7 +20,7 @@ static struct {
     u16 pixels[64 * 32];
     u32 type, language, width, height, left, top, visibleWidth, visibleHeight;
     bool loaded;
-} typeBadges[8];
+} typeBadges[16];
 
 static void TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float width, float height, bool centered) {
     if (type >= 18 || slot >= SDL_arraysize(typeBadges))
@@ -73,9 +76,11 @@ static void TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float 
     }
     if (!typeBadges[slot].visibleWidth || !typeBadges[slot].visibleHeight)
         return;
+    // Eight places of 64 by 32, and in the lower half of each, which a badge of the game's leaves free, eight more
+    const u32 row = 224 - (slot % 8 / 4) * 32 + (slot / 8) * 16;
     u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 y = 0; y < typeBadges[slot].height; y++)
-        SDL_memcpy(atlas + (224 - (slot / 4) * 32 + y) * PC_UI_ATLAS_WIDTH + (slot % 4) * 64,
+        SDL_memcpy(atlas + (row + y) * PC_UI_ATLAS_WIDTH + (slot % 4) * 64,
                    typeBadges[slot].pixels + y * 64, typeBadges[slot].width * sizeof(u16));
     float scale = SDL_min(width / typeBadges[slot].visibleWidth, height / typeBadges[slot].visibleHeight);
     if (centered) {
@@ -83,7 +88,7 @@ static void TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float 
         y += (height - typeBadges[slot].visibleHeight * scale) * 0.5f;
     }
     PcUi_Quad(x, y, typeBadges[slot].visibleWidth * scale, typeBadges[slot].visibleHeight * scale, -0.45f, 1, 1, 1,
-              PcUi_FontTexture(), (slot % 4) * 64 + typeBadges[slot].left, 224 - (slot / 4) * 32 + typeBadges[slot].top,
+              PcUi_FontTexture(), (slot % 4) * 64 + typeBadges[slot].left, row + typeBadges[slot].top,
               typeBadges[slot].visibleWidth, typeBadges[slot].visibleHeight);
 }
 
@@ -151,11 +156,16 @@ void PcUi_BattleGender(u32 sex, float x, float y, float height) {
 }
 
 void PcUi_DecodeIconTiles(const u8 *tiles, const u16 *colors, u32 rows, u16 *out, u32 stride) {
-    for (u32 py = 0; py < rows; py++)
-        for (u32 px = 0; px < 32; px++) {
-            u32 offset = ((py / 8) * 4 + px / 8) * 32 + (py & 7) * 4 + (px & 7) / 2;
-            u32 index = (tiles[offset] >> ((px & 1) * 4)) & 15;
-            out[py * stride + px] = index ? colors[index] | 0x8000 : 0;
+    u16 shown[16] = { 0 };
+    for (u32 i = 1; i < SDL_arraysize(shown); i++)
+        shown[i] = colors[i] | 0x8000;
+    for (u32 py = 0; py < rows; py++, out += stride)
+        for (u32 tile = 0; tile < 4; tile++) {
+            const u8 *row = tiles + ((py / 8) * 4 + tile) * 32 + (py & 7) * 4;
+            for (u32 pair = 0; pair < 4; pair++) {
+                out[tile * 8 + pair * 2] = shown[row[pair] & 15];
+                out[tile * 8 + pair * 2 + 1] = shown[row[pair] >> 4];
+            }
         }
 }
 
@@ -269,8 +279,60 @@ void PcUi_PokemonFront(u32 species, u32 form, u32 sex, bool rare, bool egg, floa
     FrontPicture(species, form, sex, rare, egg, center, floor, 0, room, depth);
 }
 
+void PcUi_SpeciesIcon(u32 species, u32 form, u32 sex, u32 slot, float x, float y, float size) {
+    ArchiveIcon(ARCID_POKEICON, PokeParty_GetIconIndex(species, form, sex, FALSE), PokeIcon_GetPaletteFile(),
+                PokeIcon_GetPalette(species, form, sex, FALSE), slot, x, y, size);
+}
+
+PcUiPokemonFacts PcUi_PokemonFacts(BoxPkm *box) {
+    // They follow from the Pokémon's own data alone: good for as long as every byte of it is the same
+    static struct {
+        BoxPkm box;
+        PcUiPokemonFacts facts;
+        bool known;
+    } kept[8];
+    static u32 next;
+    for (u32 i = 0; i < SDL_arraysize(kept); i++)
+        if (kept[i].known && !SDL_memcmp(&kept[i].box, box, sizeof(*box)))
+            return kept[i].facts;
+    kept[next].box = *box;
+    kept[next].facts = (PcUiPokemonFacts){ PokeIcon_GetFileOfPkm(box), PokeIcon_GetPaletteOfPkm(box), PML_PkmGetParam(box, PKM_PARAM_SEX, NULL) };
+    kept[next].known = true;
+    const PcUiPokemonFacts facts = kept[next].facts;
+    next = (next + 1) % SDL_arraysize(kept);
+    return facts;
+}
+
 void PcUi_PokemonIcon(PartyPkm *pkm, u32 slot, float x, float y, float size) {
-    BoxPkm *box = PokeParty_GetBoxPkm(pkm);
-    ArchiveIcon(ARCID_POKEICON, PokeIcon_GetFileOfPkm(box), PokeIcon_GetPaletteFile(), PokeIcon_GetPaletteOfPkm(box),
-                slot, x, y, size);
+    const PcUiPokemonFacts facts = PcUi_PokemonFacts(PokeParty_GetBoxPkm(pkm));
+    ArchiveIcon(ARCID_POKEICON, facts.icon, PokeIcon_GetPaletteFile(), facts.palette, slot, x, y, size);
+}
+
+u32 PcUi_MoveParam(u32 move, u32 param) {
+    // The game's list of moves never changes
+    static struct {
+        u16 move, param;
+        u32 value;
+    } moves[32];
+    static u32 next;
+    for (u32 i = 0; i < SDL_arraysize(moves); i++)
+        if (moves[i].move == move && moves[i].param == param && move)
+            return moves[i].value;
+    const u32 value = (u32)PML_MoveGetParam((u16)move, param);
+    moves[next].move = (u16)move;
+    moves[next].param = (u16)param;
+    moves[next].value = value;
+    next = (next + 1) % SDL_arraysize(moves);
+    return value;
+}
+
+u32 PcUi_LevelExp(u32 species, u32 form, u32 level) {
+    static u32 lastSpecies, lastForm, lastLevel, exp;
+    if (!level || species != lastSpecies || form != lastForm || level != lastLevel) {
+        exp = PML_UtilGetPkmLvExp((u16)species, (u16)form, (u16)level);
+        lastSpecies = species;
+        lastForm = form;
+        lastLevel = level;
+    }
+    return exp;
 }

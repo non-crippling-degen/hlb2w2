@@ -1,6 +1,7 @@
 #include "sequence.h"
 #include "audio.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <nitro/snd/common/bank.h>
 #include <nitro/snd/common/util.h>
 #include <nitro/snd/common/work.h>
@@ -15,7 +16,13 @@ typedef struct {
 } PcSequenceBank;
 static PcSequenceBank banks[SND_PLAYER_NUM];
 typedef struct {
-    float *samples;
+    // What is played, and the memory of the channel's own it lies in, if any
+    const float *samples;
+    float *owned;
+    // A wave is decoded as far as it has been played: most notes end long before their wave does
+    const uint8_t *source;
+    size_t decoded;
+    int format, sample, predictor;
     size_t count, loopStart;
     double position, step;
     float gain, pan;
@@ -192,9 +199,9 @@ BOOL SND_IsChannelActive7(int channel) {
 }
 static bool AllocateChannel(int index, size_t count, int volume, SNDChannelDataShift shift, int timer, int pan) {
     PcSoundChannel *channel = &channels[index];
-    SDL_free(channel->samples);
+    SDL_free(channel->owned);
     SDL_zero(*channel);
-    channel->samples = SDL_calloc(count, sizeof(float));
+    channel->samples = channel->owned = SDL_malloc(count * sizeof(float));
     if (!channel->samples)
         return false;
     channel->count = count;
@@ -202,6 +209,17 @@ static bool AllocateChannel(int index, size_t count, int volume, SNDChannelDataS
     SND_SetChannelTimer7(index, timer);
     SND_SetChannelPan7(index, pan);
     return true;
+}
+static void Decode(PcSoundChannel *channel, size_t end) {
+    const uint8_t *bytes = channel->source;
+    for (size_t i = channel->decoded; i < end; i++) {
+        int value = channel->format == 0   ? (int8_t)bytes[i] * 256
+                    : channel->format == 1 ? (int16_t)Read16(bytes + i * 2)
+                                           : PcAudio_DecodeSample((bytes[4 + i / 2] >> ((i & 1) * 4)) & 15,
+                                                                  &channel->sample, &channel->predictor);
+        channel->owned[i] = (float)value / 32768;
+    }
+    channel->decoded = SDL_max(channel->decoded, end);
 }
 void SND_SetupChannelPcm7(int index, const void *data, SNDWaveFormat format, SNDChannelLoop loop, int loopStart,
                           int loopLength, int volume, SNDChannelDataShift shift, int timer, int pan) {
@@ -213,31 +231,43 @@ void SND_SetupChannelPcm7(int index, const void *data, SNDWaveFormat format, SND
     PcSoundChannel *channel = &channels[index];
     channel->loop = loop == SND_CHANNEL_LOOP_REPEAT;
     channel->loopStart = format == 0 ? loopStart * 4 : format == 1 ? loopStart * 2 : SDL_max(loopStart * 8 - 8, 0);
-    int sample = format == 2 ? (int16_t)Read16(bytes) : 0;
-    int predictor = format == 2 ? SDL_clamp(bytes[2] & 127, 0, 88) : 0;
-    for (size_t i = 0; i < count; i++) {
-        int value = format == 0   ? (int8_t)bytes[i] * 256
-                    : format == 1 ? (int16_t)Read16(bytes + i * 2)
-                                  : PcAudio_DecodeSample((bytes[4 + i / 2] >> ((i & 1) * 4)) & 15, &sample, &predictor);
-        channel->samples[i] = (float)value / 32768;
-    }
+    channel->source = bytes;
+    channel->format = format;
+    channel->sample = format == 2 ? (int16_t)Read16(bytes) : 0;
+    channel->predictor = format == 2 ? SDL_clamp(bytes[2] & 127, 0, 88) : 0;
+    // The archive stays in memory for the session; a wave put in its place is the game's, which may free it while the
+    // note still sounds
+    for (const PcWaveReplacement *replacement = wave_replacements; replacement; replacement = replacement->next)
+        if (bytes >= replacement->wave.data && bytes < replacement->wave.data + replacement->wave.size)
+            Decode(channel, count);
 }
 void SND_SetupChannelPsg7(int index, SNDDuty duty, int volume, SNDChannelDataShift shift, int timer, int pan) {
     if (!AllocateChannel(index, 8, volume, shift, timer, pan))
         return;
     channels[index].loop = true;
     for (unsigned i = 0; i < 8; i++)
-        channels[index].samples[i] = i <= (unsigned)duty ? 1 : -1;
+        channels[index].owned[i] = i <= (unsigned)duty ? 1 : -1;
+    channels[index].decoded = 8;
 }
 void SND_SetupChannelNoise7(int index, int volume, SNDChannelDataShift shift, int timer, int pan) {
-    if (!AllocateChannel(index, 32767, volume, shift, timer, pan))
-        return;
-    channels[index].loop = true;
-    unsigned noise = 0x7fff;
-    for (unsigned i = 0; i < 32767; i++) {
-        channels[index].samples[i] = noise & 1 ? -1 : 1;
-        noise = (noise >> 1) | (((noise ^ (noise >> 1)) & 1) << 14);
+    // The generator always starts from the same state: one table serves every note
+    static float samples[32767];
+    PcSoundChannel *channel = &channels[index];
+    if (!samples[0]) {
+        unsigned noise = 0x7fff;
+        for (unsigned i = 0; i < SDL_arraysize(samples); i++) {
+            samples[i] = noise & 1 ? -1 : 1;
+            noise = (noise >> 1) | (((noise ^ (noise >> 1)) & 1) << 14);
+        }
     }
+    SDL_free(channel->owned);
+    SDL_zero(*channel);
+    channel->samples = samples;
+    channel->count = channel->decoded = SDL_arraysize(samples);
+    channel->loop = true;
+    SND_SetChannelVolume7(index, volume, shift);
+    SND_SetChannelTimer7(index, timer);
+    SND_SetChannelPan7(index, pan);
 }
 
 void PcSequence_Init(void) {
@@ -266,7 +296,7 @@ void PcSequence_Shutdown(void) {
     for (unsigned player = 0; player < SND_PLAYER_NUM; player++)
         PcSequence_Stop(player);
     for (unsigned i = 0; i < SND_CHANNEL_NUM; i++) {
-        SDL_free(channels[i].samples);
+        SDL_free(channels[i].owned);
         SDL_zero(channels[i]);
     }
 }
@@ -365,9 +395,35 @@ float PcSequence_TakePeak(unsigned player) {
     playerPeaks[player] = 0;
     return peak;
 }
+// Adds a channel's next frames to the mix. No sound driver call falls among them, so its volume, pan and pitch hold.
+static void Mix(PcSoundChannel *channel, float *stereo, size_t frames, unsigned owner) {
+    const float gain = channel->gain, playerGain = playerGains[owner], pan = channel->pan;
+    float peak = playerPeaks[owner];
+    double position = channel->position;
+    for (size_t frame = 0; frame < frames; frame++) {
+        if (position >= channel->count) {
+            if (!channel->loop || channel->loopStart >= channel->count) {
+                channel->active = false;
+                break;
+            }
+            position = channel->loopStart + SDL_fmod(position - channel->loopStart, channel->count - channel->loopStart);
+        }
+        size_t index = (size_t)position;
+        if (index >= channel->decoded)
+            Decode(channel, SDL_min(index + 256, channel->count));
+        float value = channel->samples[index] * gain * 0.25f * playerGain;
+        peak = fabsf(value) > peak ? fabsf(value) : peak;
+        stereo[frame * 2] += value * (1 - pan);
+        stereo[frame * 2 + 1] += value * pan;
+        position += channel->step;
+    }
+    channel->position = position;
+    playerPeaks[owner] = peak;
+}
 void PcSequence_Render(float *stereo, size_t frames) {
     static unsigned owners[SND_CHANNEL_NUM];
-    for (size_t frame = 0; frame < frames; frame++) {
+    SDL_memset(stereo, 0, frames * 2 * sizeof(*stereo));
+    for (size_t frame = 0; frame < frames;) {
         if (tickPhase <= 0) {
             SND_SeqMain(TRUE);
             SND_ExChannelMain(TRUE);
@@ -375,29 +431,15 @@ void PcSequence_Render(float *stereo, size_t frames) {
             ChannelOwners(owners);
             tickPhase += 48000.0 * 64 * 2728 / 33513982;
         }
-        tickPhase--;
-        float left = 0, right = 0;
-        for (unsigned index = 0; index < SND_CHANNEL_NUM; index++) {
-            PcSoundChannel *channel = &channels[index];
-            if (!channel->active)
-                continue;
-            if (channel->position >= channel->count) {
-                if (!channel->loop || channel->loopStart >= channel->count) {
-                    channel->active = false;
-                    continue;
-                }
-                channel->position = channel->loopStart + SDL_fmod(channel->position - channel->loopStart,
-                                                                  channel->count - channel->loopStart);
-            }
-            float value =
-                channel->samples[(size_t)channel->position] * channel->gain * 0.25f * playerGains[owners[index]];
-            if (SDL_fabsf(value) > playerPeaks[owners[index]])
-                playerPeaks[owners[index]] = SDL_fabsf(value);
-            left += value * (1 - channel->pan);
-            right += value * channel->pan;
-            channel->position += channel->step;
-        }
-        stereo[frame * 2] = SDL_clamp(left, -1, 1);
-        stereo[frame * 2 + 1] = SDL_clamp(right, -1, 1);
+        // As far as the driver's next step
+        size_t run = 0;
+        for (; tickPhase > 0 && frame + run < frames; run++)
+            tickPhase--;
+        for (unsigned index = 0; index < SND_CHANNEL_NUM; index++)
+            if (channels[index].active)
+                Mix(&channels[index], stereo + frame * 2, run, owners[index]);
+        frame += run;
     }
+    for (size_t i = 0; i < frames * 2; i++)
+        stereo[i] = SDL_clamp(stereo[i], -1, 1);
 }

@@ -1,0 +1,25 @@
+12a
+
+#ifdef POKEBW2_PC
+// For a host that draws the screen itself: what it shows while it runs. names are messages of msgData
+#define WIN_RECORD_NATIVE_MAX 29
+typedef struct {
+    const void *owner;
+    Font *font;
+    MsgData *msgData;
+    PlayerInfo *playerInfo;
+    u32 trainerClass;
+    int count, totalWins;
+    s16 names[WIN_RECORD_NATIVE_MAX];
+    s16 wins[WIN_RECORD_NATIVE_MAX];
+} WinRecordNativeState;
+BOOL WinRecord_GetNativeState(WinRecordNativeState *state);
+#endif
+.
+6a
+#ifdef POKEBW2_PC
+#include "struct_decls.h"
+#endif
+.
+w
+q

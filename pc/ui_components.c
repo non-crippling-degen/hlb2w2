@@ -2,6 +2,7 @@
 #include "settings.h"
 #include "ui_space.h"
 #include "ui_components.h"
+#include "ui_frame.h"
 #include "gfl/key.h"
 #include "ui_widgets.h"
 
@@ -56,6 +57,7 @@ static void AuditFinished(void) {
 
 void PcUi_EndFrame(void) {
     static unsigned lastFaults;
+    PcUiFrame_EndFrame();
     if (!PcUi_DebugLayout() || !controls.owner)
         return;
     const PcUiSpace *space = PcUiSpace_Get();
@@ -85,6 +87,14 @@ void PcUi_EndFrame(void) {
         SDL_Log("Layout check: %u control pictures drawn with no hit area; first (%.0f, %.0f, %.0f, %.0f)", faults,
                 first.x, first.y, first.width, first.height);
     lastFaults = faults;
+    PcUi_AuditText();
+    // Choosing a control moves none
+    static PcUiControls before;
+    unsigned moved = PcUiControls_Moved(&before, &controls);
+    if (moved)
+        SDL_Log("Layout check: screen phase %u: %u of %u controls moved while the screen stayed the same", controls.phase, moved,
+                (unsigned)controls.count);
+    before = controls;
 }
 
 void PcUi_BeginControls(const void *owner, unsigned phase) {
@@ -230,9 +240,8 @@ void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUi
 
 // Section 17: a control that comes to be the chosen one takes its colours over 80 ms. Which ones are lit is kept from
 // frame to frame by where they are; one that was not lit for a tenth of a second is newly chosen.
-static float Lit(PcMenuSkinAsset asset, PcUiRect rect) {
+float PcUi_Lit(PcUiRect rect) {
     static struct {
-        PcMenuSkinAsset asset;
         PcUiRect rect;
         Uint64 since, seen;
     } lit[8];
@@ -241,14 +250,13 @@ static float Lit(PcMenuSkinAsset asset, PcUiRect rect) {
     rect.y += PcUi_OriginY();
     u32 oldest = 0;
     for (u32 i = 0; i < SDL_arraysize(lit); i++) {
-        if (lit[i].asset == asset && SDL_memcmp(&lit[i].rect, &rect, sizeof(rect)) == 0 && now - lit[i].seen <= 100) {
+        if (SDL_memcmp(&lit[i].rect, &rect, sizeof(rect)) == 0 && now - lit[i].seen <= 100) {
             lit[i].seen = now;
             return PcUi_Ease(lit[i].since, PC_UI_MOTION_SELECT);
         }
         if (lit[i].seen < lit[oldest].seen)
             oldest = i;
     }
-    lit[oldest].asset = asset;
     lit[oldest].rect = rect;
     lit[oldest].since = lit[oldest].seen = now;
     return PcUi_Ease(now, PC_UI_MOTION_SELECT);
@@ -257,7 +265,7 @@ static float Lit(PcMenuSkinAsset asset, PcUiRect rect) {
 static void DrawNative(PcMenuSkinAsset asset, PcUiRect rect, bool selected, bool disabled) {
     {
         const PcUiCategoryColors *colors = PcUi_Category();
-        const float lit = selected ? Lit(asset, rect) : 0;
+        const float lit = selected ? PcUi_Lit(rect) : 0;
         float cut = NativeCut(asset);
         // Chosen: the category's colour darkened for the ground, its pale tone for an edge of 2, a slanted lighter
         // band and a leading stripe. Plain: the button's fill in two tones with a light inside its upper edge and a
@@ -347,9 +355,9 @@ void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
         PcUi_BoxLabel(font, spec->lines[i], modal.lines[i], 0, spec->warning ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_LABEL);
     for (unsigned i = 0; i < spec->answerCount && i < 3; i++) {
         const PcUiRect rect = modal.buttons[i];
-        const bool chosen = spec->chosen == (int)i;
-        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_BUTTON, 1,
-                      chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, spec->depth - 0.02f);
+        const float lit = spec->chosen == (int)i ? PcUi_Lit(rect) : 0;
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PcUi_Mix(PC_UI_BUTTON, PC_UI_ACCENT_DEEP, lit), 1,
+                      PcUi_Mix(PC_UI_PANEL_LINE, PC_UI_ACCENT_PALE, lit), 2, spec->depth - 0.02f);
         PcUi_Control(PcUi_CutShape(rect, 6), spec->actions[i]);
         PcUi_BoxLabel(font, spec->answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
     }

@@ -1,0 +1,10 @@
+83a
+#ifdef POKEBW2_PC
+u16 ManualCategory_GetNativeCursor(const ManualCategory *category) {
+    return category->listParam.cursor;
+}
+#endif
+
+.
+w
+q

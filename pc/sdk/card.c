@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <string.h>
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <io.h>
@@ -46,14 +47,29 @@ static bool PathMissing(const char *path) {
 #endif
 }
 
+#ifndef _WIN32
+// The image as a file that was not there before, on the disk; nothing is left of one that could not be written whole
+static BOOL WriteNew(const char *path) {
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (fd < 0)
+        return FALSE;
+    BOOL complete = write(fd, backup, sizeof(backup)) == sizeof(backup) && fsync(fd) == 0;
+    if (close(fd) != 0)
+        complete = FALSE;
+    if (!complete)
+        unlink(path);
+    return complete;
+}
+#endif
+
 // Publish a complete erased flash image without replacing a save created by another process.
 static BOOL CreateBackup(void) {
     char *temporary = NULL;
-    int fd = -1;
     BOOL complete = FALSE;
     if (SDL_asprintf(&temporary, "%s.tmp-%llu", backup_path, (unsigned long long)SDL_GetPerformanceCounter()) < 0)
         return FALSE;
 #ifdef _WIN32
+    int fd = -1;
     wchar_t *temporary_w = (wchar_t *)SDL_iconv_string("WCHAR_T", "UTF-8", temporary, SDL_strlen(temporary) + 1);
     wchar_t *path_w = (wchar_t *)SDL_iconv_string("WCHAR_T", "UTF-8", backup_path, SDL_strlen(backup_path) + 1);
     if (temporary_w && path_w)
@@ -72,16 +88,11 @@ static BOOL CreateBackup(void) {
     SDL_free(temporary_w);
     SDL_free(path_w);
 #else
-    fd = open(temporary, O_CREAT | O_EXCL | O_WRONLY, 0600);
-    if (fd >= 0) {
-        complete = write(fd, backup, sizeof(backup)) == sizeof(backup);
-        if (complete && fsync(fd) != 0)
-            complete = FALSE;
-        if (close(fd) != 0)
-            complete = FALSE;
-        // link() fails if the destination exists; rename() would overwrite a concurrent creator.
-        if (complete)
-            complete = link(temporary, backup_path) == 0;
+    if (WriteNew(temporary)) {
+        // link() fails if the destination exists; rename() would overwrite a concurrent creator. A disk without links
+        // (exFAT, FAT) has the save written in its place, which fails in the same way if something is there.
+        complete = link(temporary, backup_path) == 0 ||
+                   ((errno == ENOTSUP || errno == EOPNOTSUPP || errno == EPERM) && WriteNew(backup_path));
         unlink(temporary);
     }
 #endif
@@ -101,10 +112,14 @@ BOOL PcCard_BackupPath(const char *save, unsigned number, char *path, u32 size) 
            SDL_snprintf(path, size, "%s.bak%u", save, number) < (int)size;
 }
 
+// The game's image, and after it as much of the settings' two records as has been written
+static bool SaveSized(Uint64 size) {
+    return size >= BACKUP_SIZE && size <= BACKUP_SIZE + 544;
+}
+
 BOOL PcCard_ValidImage(const char *path) {
     SDL_PathInfo info;
-    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size < BACKUP_SIZE ||
-        info.size > BACKUP_SIZE + 544)
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || !SaveSized(info.size))
         return FALSE;
     SDL_IOStream *file = SDL_IOFromFile(path, "rb");
     if (!file)
@@ -208,22 +223,31 @@ static void Unlock(void) {
 #endif
 }
 static BOOL Lock(const char *save) {
+    static const char inUse[] = "This save is in use by another running copy of the game";
     char path[1024];
     if (SDL_snprintf(path, sizeof(path), "%s.lock", save) >= (int)sizeof(path))
-        return FALSE;
+        return SDL_SetError("The save's path is too long");
 #ifdef _WIN32
     wchar_t *wide = (wchar_t *)SDL_iconv_string("WCHAR_T", "UTF-8", path, SDL_strlen(path) + 1);
     if (wide)
         save_lock = CreateFileW(wide, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    DWORD error = GetLastError();
     SDL_free(wide);
-    return save_lock != INVALID_HANDLE_VALUE;
+    if (save_lock != INVALID_HANDLE_VALUE)
+        return TRUE;
+    return error == ERROR_SHARING_VIOLATION ? SDL_SetError("%s", inUse)
+                                            : SDL_SetError("%s cannot be written (error %lu)", path, (unsigned long)error);
 #else
     struct flock whole = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
     save_lock = open(path, O_CREAT | O_RDWR, 0600);
     if (save_lock >= 0 && fcntl(save_lock, F_SETLK, &whole) == 0)
         return TRUE;
+    const int error = errno;
+    const bool opened = save_lock >= 0;
     Unlock();
-    return FALSE;
+    if (opened && (error == EACCES || error == EAGAIN))
+        return SDL_SetError("%s", inUse);
+    return SDL_SetError("%s cannot be %s: %s", path, opened ? "locked" : "written", strerror(error));
 #endif
 }
 
@@ -251,6 +275,24 @@ static BOOL KeepCopy(const char *save, const char *source) {
         return FALSE;
     }
     return TRUE;
+}
+
+// A file in the save's place that is no save is not one of the kept copies, but something of the player's may still be
+// got out of it: it is copied under a name of its own, never over another
+static BOOL SetAside(const char *save) {
+    char path[1024];
+    SDL_PathInfo info;
+    for (unsigned number = 1; number < 100; number++) {
+        if (SDL_snprintf(path, sizeof(path), "%s.damaged%u", save, number) >= (int)sizeof(path))
+            return FALSE;
+        if (SDL_GetPathInfo(path, &info))
+            continue;
+        if (!SDL_CopyFile(save, path))
+            return FALSE;
+        Sync(path);
+        return TRUE;
+    }
+    return SDL_SetError("Too many damaged saves are kept beside %s", save);
 }
 
 static BOOL SameImage(const char *path, const u8 *image) {
@@ -293,7 +335,7 @@ BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParam
         return FALSE;
     Sync(staged);
     SDL_PathInfo info;
-    if (SDL_GetPathInfo(save, &info) && PcCard_ValidImage(save) && !KeepCopy(save, save)) {
+    if (SDL_GetPathInfo(save, &info) && !(PcCard_ValidImage(save) ? KeepCopy(save, save) : SetAside(save))) {
         SDL_RemovePath(staged);
         return FALSE;
     }
@@ -302,6 +344,17 @@ BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParam
         return FALSE;
     }
     return TRUE;
+}
+
+unsigned PcCard_CopyFor(const char *save, const SaveDataParams *params) {
+    char path[1024];
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(save, &info) || info.type != SDL_PATHTYPE_FILE || SaveSized(info.size))
+        return 0;
+    for (unsigned number = 1; number <= PC_CARD_BACKUPS; number++)
+        if (PcCard_BackupPath(save, number, path, sizeof(path)) && PcCard_LoadableImage(path, params))
+            return number;
+    return 0;
 }
 
 BOOL PcCard_OpenBackup(const char *path) {
@@ -317,10 +370,10 @@ BOOL PcCard_OpenBackup(const char *path) {
     }
     if (!Lock(path)) {
         PcCard_CloseBackup();
-        return SDL_SetError("This save is in use by another running copy of the game");
+        return FALSE;
     }
     if (SDL_GetPathInfo(path, &info)) {
-        if (info.type != SDL_PATHTYPE_FILE || (info.size < BACKUP_SIZE || info.size > BACKUP_SIZE + 544)) {
+        if (info.type != SDL_PATHTYPE_FILE || !SaveSized(info.size)) {
             PcCard_CloseBackup();
             return SDL_SetError("Save file has an unsupported size");
         }

@@ -111,6 +111,10 @@ int main(void) {
     CHECK(PC_GX_REG16(REG_DB_MOSAIC_ADDR) == 0xcd72);
     CHECK(G2_GetOBJCharPtr() == PcGx2D[0].object);
     CHECK(G2S_GetOBJCharPtr() == PcGx2D[1].object);
+    PcGxBackground[0][5] = PcGx2D[0].object[5] = PcGx.textures[5] = PcGx2D[0].background_palette[5] = 1;
+    MIi_CpuClearFast(0, HW_LCDC_VRAM, HW_LCDC_VRAM_SIZE);
+    CHECK(!PcGxBackground[0][5] && !PcGx2D[0].object[5] && !PcGx.textures[5] && PcGx2D[0].background_palette[5]);
+    PcGx2D[0].background_palette[5] = 0;
     PcGxLcdc[0x60000] = 0x5a;
     PcGxCapturedBanks = GX_VRAM_D;
     GX_SetBankForBG(GX_VRAM_BG_128_D);
@@ -326,6 +330,19 @@ int main(void) {
     CHECK((PcGx.vertices[12].texture & 127u) == 1);
     CHECK(PcGx.vertices[0].clip[2] > PcGx.vertices[6].clip[2]);
     CHECK(PcGx.vertices[6].clip[2] > PcGx.vertices[12].clip[2]);
+    // A scene past its share of the vertices is cut short; the sprites after it still have theirs, up to the cap
+    PcGx.vertex_count = PC_GX_SCENE_VERTICES - 4;
+    G3_Begin(GX_BEGIN_TRIANGLES);
+    for (unsigned i = 0; i < 9; i++)
+        G3_Vtx((fx16)(i * 16), 0, 0);
+    G3_End();
+    CHECK(!PcGx.failed && PcGx.vertex_count == PC_GX_SCENE_VERTICES - 1);
+    PcGx_DrawObjects(0, (PcViewport){ 48, 0, 288, 216 });
+    CHECK(PcGx.vertex_count == PC_GX_SCENE_VERTICES + 17);
+    PcGx.vertex_count = PC_GX_MAX_VERTICES - 7;
+    CHECK(PcGx_HasRoom(7) && !PcGx_HasRoom(8));
+    PcGx_DrawObjects(0, (PcViewport){ 48, 0, 288, 216 });
+    CHECK(!PcGx.failed && PcGx.vertex_count == PC_GX_MAX_VERTICES - 1);
     puts("Native fixed-point math, geometry state, and original GFL backgrounds passed");
     return EXIT_SUCCESS;
 }

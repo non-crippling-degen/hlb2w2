@@ -1,0 +1,19 @@
+53a
+
+#ifdef POKEBW2_PC
+// For a host that draws the viewer itself: what it was opened with, the entry shown, and whether it takes a key now
+typedef struct {
+    Font *font;
+    const MedalInfoViewerParam *param;
+    u32 index;
+    BOOL ready;
+} MedalInfoViewerNativeState;
+const void *MedalInfoViewer_GetNativeWork(void);
+BOOL MedalInfoViewer_GetNativeState(MedalInfoViewerNativeState *state);
+#endif
+.
+6a
+#include "struct_decls.h"
+.
+w
+q

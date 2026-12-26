@@ -1,0 +1,75 @@
+515a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+443a
+#ifdef POKEBW2_PC
+    sNativeWork = work;
+#endif
+.
+414a
+#ifdef POKEBW2_PC
+static MedalBoxApp *sNativeWork;
+
+const void *MedalBoxApp_GetNativeWork(void) {
+    return sNativeWork;
+}
+
+BOOL MedalBoxApp_GetNativeState(MedalBoxNativeState *state) {
+    MedalBoxApp *work = sNativeWork;
+    int column;
+
+    if (work == NULL) {
+        return FALSE;
+    }
+    column = work->column;
+    state->font = work->font;
+    state->messages = work->msgData[MSG_UI];
+    state->names = work->msgData[MSG_MEDAL_NAMES];
+    state->descriptions = work->msgData[MSG_MEDAL_HINTS];
+    state->hints = work->msgData[MSG_MEDAL_INFO];
+    state->data = &work->data;
+    state->box = work->medalBox;
+    state->cursor = work->cursor;
+    state->columns = work->view == VIEW_COLUMNS;
+    state->cursorShown = work->cursorMode == CURSOR_SHOWN;
+    state->ready = work->seq == SEQ_MAIN && !work->printing;
+    state->sliding = work->seq == SEQ_SLIDER;
+    state->menu = work->seq == SEQ_MENU && work->subSeq == 3 ? work->menu : NULL;
+    state->stream = work->seq == SEQ_FAVORITE || work->seq == SEQ_MANUAL ? work->stream : NULL;
+    switch (work->seq) {
+    case SEQ_SCROLL:
+        if (work->subSeq < 2) {
+            column += work->scrollDir;
+        }
+        if (work->cursorEdge != CURSOR_EDGE_NONE) {
+            state->cursor -= state->cursor % MEDALBOX_COLUMN_SIZE;
+            if (work->cursorEdge == CURSOR_EDGE_BOTTOM) {
+                state->cursor += MEDALBOX_COLUMN_SIZE - 1;
+            }
+        }
+        break;
+    case SEQ_SORT:
+        column = 0;
+        state->cursor = 0;
+        break;
+    case SEQ_CHANGE_VIEW:
+        // The view changes behind the cover
+        if (work->subSeq <= 2) {
+            state->columns = !state->columns;
+            column = work->nextColumn;
+        }
+        if (!state->columns) {
+            state->cursor %= MEDALBOX_COLUMN_SIZE;
+        }
+        break;
+    }
+    state->column = (column + work->data.columnCount) % work->data.columnCount;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

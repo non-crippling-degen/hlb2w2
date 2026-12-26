@@ -4,6 +4,8 @@
 #include "ui_space.h"
 #include "video.h"
 
+// Begins to make the pictures, once and before PcDexSkin_Init, which waits for them
+void PcDexSkin_Prepare(void);
 bool PcDexSkin_Init(PcVideo *video);
 void PcDexSkin_Destroy(PcVideo *video);
 

@@ -21,15 +21,26 @@ typedef enum {
     PC_DIALOGUE_SIGN
 } PcDialogueStyle;
 
+// Words for which there is only the console's picture of them (pc/scene_speech.c): the pixels of the game's own letters,
+// PC_GLYPH_LETTER, PC_GLYPH_SHADOW or 0, in lines of 16
+typedef struct {
+    const u8 *pixels;
+    u32 stride, width, lines;
+} PcDialoguePicture;
+
 typedef struct {
     Font *font;
     PcDialogueStyle style;
     // What has been printed: from the page's start to the cursor. NULL for a window with no words yet.
     const u16 *from, *to;
+    // Or their picture, all of it shown, instead of from and to; NULL otherwise
+    const PcDialoguePicture *picture;
     // How many lines the game's own window shows, the last ones printed: 0 for its usual two
     u32 maxLines;
     // Across the top of the screen, where the game puts a window whose speaker stands low, or across the bottom
     bool atTop;
+    // On a screen with nothing else: in its middle
+    bool middle;
     // The words show (a talk window grows open first)
     bool open;
     // Waiting for the confirming key: the key that reads on stands at the lower right
@@ -62,6 +73,8 @@ enum { PC_DIALOGUE_WINDOWS = 4 };
 float PcDialogue_Window(const PcDialogueSpec *spec, u32 index, float edge, PcDialogueTail *tail);
 // Where the first window stands at the bottom, or hangs at the top
 float PcDialogue_Edge(bool atTop);
+// The right end of the span the windows and the choices share
+float PcDialogue_Right(void);
 
 // A list of choices at the right end of the dialogue's span, over speechTop (PC_UI_HEIGHT when no window is up)
 // and under speechFoot (0 when none is at the top).
@@ -72,12 +85,20 @@ typedef struct {
     Font *font;
     int count, cursor;
     const u16 *labels[PC_DIALOGUE_CHOICES];
+    // One for each choice instead of the labels, or NULL
+    const PcDialoguePicture *pictures;
     bool isLabel[PC_DIALOGUE_CHOICES];
     bool moreAbove, moreBelow;
     bool dark; // answers the game's own voice, and is a panel of the same kind
 } PcDialogueChoices;
 void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float speechFoot);
 
+// The window's panel by itself, for the game's other small windows (pc/field_windows.c)
+void PcDialogue_Panel(PcUiRect rect, bool dark);
+// An answer's words without the game's commands; from aside on they stand at the row's right end (the game aligns the
+// vending machine's prices so), which is their length when nothing does
+enum { PC_DIALOGUE_CHOICE_WORDS = 96 };
+u32 PcDialogue_ChoiceWords(const u16 *label, u16 *out, u32 max, u32 *aside);
 // The pieces, for tests: the words of a printed range without the game's commands (tint is each word's colour
 // number, 0 for the window's own ink), and their lines.
 typedef struct {

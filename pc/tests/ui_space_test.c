@@ -24,7 +24,7 @@ int main(void) {
         PcUiSpace_ToPixels(&s, (PcUiAnchor)anchor, 908, 488, &x, &y);
         CHECK(Near(x, 908) && Near(y, 488));
     }
-    CHECK(Near(PcUiSpace_SceneAspect(&s), 16.0f / 9));
+    CHECK(Near(PcUiSpace_SceneAspect(&s), 16.0f / 9) && Near(PcUiSpace_PictureScale(&s), 1));
 
     // Every size the port is reviewed at: the frame is 16:9 and inside the scene, the scene has no bars between
     // 4:3 and 21:9, and a point goes to pixels and back for every anchor at every UI scale
@@ -84,6 +84,10 @@ int main(void) {
     // 4:3: the frame is fitted by width; the scene is taller
     s = PcUiSpace_Make(1024, 768, 1, false);
     CHECK(s.frame.width == 1024 && s.frame.height == 576 && s.frame.y == 96 && Near(PcUiSpace_SceneAspect(&s), 4.0f / 3));
+    // The console's 4:3 picture fills it; at 21:9 it is as high as the frame already
+    CHECK(Near(PcUiSpace_PictureScale(&s), 4.0f / 3));
+    s = PcUiSpace_Make(1720, 720, 1, false);
+    CHECK(Near(PcUiSpace_PictureScale(&s), 1));
 
     // Pointer, drawing and clipping agree: a HiDPI window of 1280 x 720 points drawn at 2560 x 1440
     s = PcUiSpace_Make(2560, 1440, 1.25f, false);

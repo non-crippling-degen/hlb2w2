@@ -38,13 +38,13 @@
  <g transform="translate(0 360)">
   <path d="M2 12L12 2H170V48L160 58H2Z" fill="{panel}" fill-opacity=".95" stroke="#06070b" stroke-width="4"/>
   <path d="M4 13L13 4H168V47L159 56H4Z" fill="none" stroke="{line}" stroke-width="2"/>
-  <path d="M7 15L13 9V53H7Z" fill="{accent}"/>
-  <path d="M165 7V46L157 53H138Z" fill="{accent}" opacity=".07"/>
+  <path d="M7 15L13 9V53H7Z" fill="{#00d8f0|#35b9ff}"/>
+  <path d="M165 7V46L157 53H138Z" fill="{#00d8f0|#35b9ff}" opacity=".07"/>
  </g>
  <g transform="translate(0 420)">
   <path d="M2 12L12 2H170V48L160 58H2Z" fill="#135078" fill-opacity=".95" stroke="#06070b" stroke-width="4"/>
-  <path d="M4 13L13 4H168V47L159 56H4Z" fill="none" stroke="{accent}" stroke-width="2"/>
-  <path d="M7 15L13 9V53H7Z" fill="{accent}"/>
-  <path d="M165 7V46L157 53H138Z" fill="{accent}" opacity=".27"/>
+  <path d="M4 13L13 4H168V47L159 56H4Z" fill="none" stroke="{#00d8f0|#35b9ff}" stroke-width="2"/>
+  <path d="M7 15L13 9V53H7Z" fill="{#00d8f0|#35b9ff}"/>
+  <path d="M165 7V46L157 53H138Z" fill="{#00d8f0|#35b9ff}" opacity=".27"/>
  </g>
 </svg>

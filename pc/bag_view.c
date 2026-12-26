@@ -28,6 +28,8 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     const PcUiRect detail = { frame.right.x, top, frame.right.width, PC_BAG_DETAIL_HEIGHT };
     const PcUiRect action = { frame.right.x, top + PC_BAG_DETAIL_HEIGHT + PC_UI_SPACE_SM, frame.right.width,
                               left.height - PC_BAG_DETAIL_HEIGHT - PC_UI_SPACE_SM };
+    // In a battle the pockets are a list first: moving along it turns no page
+    PcUiFrame_Page(view->rowCount && view->rows[0].label ? view->pocketCount : view->selectedPocket, left);
     PcUiFrame_SubPanel(detail);
     PcUiFrame_SubPanel(action);
     // Six rows of one height with gutters of 8, filling the column

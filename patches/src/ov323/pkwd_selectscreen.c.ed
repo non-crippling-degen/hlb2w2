@@ -4,5 +4,70 @@
 840c
                 Pokewood_GetLoadedMovieField(POKEWOOD_BLOCK_FIELD_PKM_0 + j, (uptr)pkm);
 .
+506a
+#ifdef POKEBW2_PC
+    sNativeSelectScreen = NULL;
+#endif
+.
+466a
+#ifdef POKEBW2_PC
+    sNativeSelectScreen = wk;
+#endif
+.
+428a
+#ifdef POKEBW2_PC
+static PkwdSelectScreenWork *sNativeSelectScreen;
+
+BOOL PkwdSelectScreen_GetNativeState(PkwdSelectScreenNativeState *state) {
+    PkwdSelectScreenWork *wk = sNativeSelectScreen;
+
+    if (wk == NULL) {
+        return FALSE;
+    }
+    state->owner = wk;
+    state->font = wk->font;
+    state->playerInfo = wk->param->playerInfo;
+    state->menu = wk->menu;
+    state->question = wk->state >= STATE_WAIT_MESSAGE && wk->state <= STATE_YES_NO_MENU && wk->state != STATE_ASK_REMOVE_SURE
+                          ? GFL_StrBufGetStringPtr(wk->strbuf)
+                          : NULL;
+    state->details = wk->state == STATE_DETAILS;
+    state->ready = wk->state == STATE_INPUT && PrintQueue_IsEmpty(wk->printQueue);
+    state->mode = wk->param->mode;
+    state->page = wk->page;
+    state->cursor = wk->cursor;
+    return TRUE;
+}
+
+BOOL PkwdSelectScreen_GetNativeMovie(u32 screen, PkwdSelectScreenNativeMovie *movie) {
+    const PkwdSelectScreenMovie *source = sNativeSelectScreen->sorted[screen];
+
+    if (source->loaded != 1) {
+        return FALSE;
+    }
+    movie->movie = source->movie;
+    movie->gross = source->gross;
+    movie->rank = source->rank;
+    movie->date = source->date;
+    movie->time = source->time;
+    movie->cast = source->cast;
+    movie->wordSet = source->wordSet;
+    movie->watched = source->watched;
+    return TRUE;
+}
+
+void PkwdSelectScreen_GetNativePoster(u32 movie, PkwdNativePoster *poster) {
+    u32 graphics = sPkwdSelectScreenPosterGraphics[movie];
+
+    poster->series = sPkwdSelectScreenFrameColors[movie];
+    poster->palette = sPkwdSelectScreenPosterPalettes[graphics].fileId;
+    poster->chars = sPkwdSelectScreenPosterChars[graphics].fileId;
+    poster->screen = sPkwdSelectScreenPosterScreens[graphics].fileId;
+    poster->lines[0] = sPkwdSelectScreenTaglines[movie][0];
+    poster->lines[1] = sPkwdSelectScreenTaglines[movie][1];
+}
+#endif
+
+.
 w
 q

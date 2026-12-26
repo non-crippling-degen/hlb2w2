@@ -1,0 +1,15 @@
+18a
+#ifdef POKEBW2_PC
+// A diploma while it is open
+typedef struct {
+    Font *font;
+    MsgData *msgData;
+    const PokedexAwardParam *param;
+} PokedexAwardNativeState;
+BOOL RegionalPokedexAward_GetNativeState(PokedexAwardNativeState *state);
+BOOL NationalPokedexAward_GetNativeState(PokedexAwardNativeState *state);
+#endif
+
+.
+w
+q

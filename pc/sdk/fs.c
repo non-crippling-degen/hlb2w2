@@ -13,32 +13,47 @@
 #include <stdlib.h>
 
 static const char *resource_root;
+// The game opens an archive anew for each thing it reads from it, hundreds of times as a game is loaded, and where a
+// virus scanner looks on, opening is what costs. A file it closes stays open here and is given out again by its name,
+// up to IDLE_STREAMS of them, the last used. The game's files are only read, so what was opened never goes stale.
+enum { IDLE_STREAMS = 48 };
 typedef struct OpenStream {
     struct OpenStream *next;
     SDL_IOStream *stream;
+    char *path; // NULL for memory
+    bool idle;
 } OpenStream;
 static OpenStream *openStreams;
+PcFsStats PcFsCounters;
 
-static SDL_IOStream *TrackStream(SDL_IOStream *stream) {
-    if (!stream)
+static SDL_IOStream *TrackStream(SDL_IOStream *stream, char *path) {
+    if (!stream) {
+        SDL_free(path);
         return NULL;
+    }
     OpenStream *record = SDL_malloc(sizeof(*record));
     if (!record) {
         SDL_CloseIO(stream);
+        SDL_free(path);
         return NULL;
     }
-    *record = (OpenStream){ openStreams, stream };
+    *record = (OpenStream){ openStreams, stream, path, false };
     openStreams = record;
     return stream;
 }
 
+static bool CloseStream(OpenStream **link) {
+    OpenStream *record = *link;
+    *link = record->next;
+    bool result = SDL_CloseIO(record->stream);
+    SDL_free(record->path);
+    SDL_free(record);
+    return result;
+}
+
 void PcFs_Shutdown(void) {
-    while (openStreams) {
-        OpenStream *record = openStreams;
-        openStreams = record->next;
-        SDL_CloseIO(record->stream);
-        SDL_free(record);
-    }
+    while (openStreams)
+        CloseStream(&openStreams);
     resource_root = NULL;
 }
 
@@ -50,41 +65,70 @@ void FS_InitFile(FSFile *file) {
     SDL_zero(*file);
 }
 BOOL FS_OpenFile(FSFile *file, const char *path) {
+    const Uint64 began = SDL_GetTicksNS();
     char *resolved = NULL;
     if (SDL_strncmp(path, "rom:/", 5) == 0)
         path += 5;
     if (resource_root && path[0] != '/' && !(path[0] && path[1] == ':')) {
         if (SDL_asprintf(&resolved, "%s/%s", resource_root, path) < 0)
             return FALSE;
+    } else if (!(resolved = SDL_strdup(path)))
+        return FALSE;
+    file->hostStream = NULL;
+    for (OpenStream *record = openStreams; record; record = record->next) {
+        if (record->idle && SDL_strcmp(record->path, resolved) == 0 && SDL_SeekIO(record->stream, 0, SDL_IO_SEEK_SET) == 0) {
+            record->idle = false;
+            file->hostStream = record->stream;
+            SDL_free(resolved);
+            break;
+        }
     }
-    file->hostStream = TrackStream(SDL_IOFromFile(resolved ? resolved : path, "rb"));
-    SDL_free(resolved);
+    if (!file->hostStream) {
+        file->hostStream = TrackStream(SDL_IOFromFile(resolved, "rb"), resolved);
+        PcFsCounters.opens++;
+    }
+    PcFsCounters.nanoseconds += SDL_GetTicksNS() - began;
     file->error = file->hostStream ? FS_RESULT_SUCCESS : FS_RESULT_FAILURE;
     if (!file->hostStream)
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Opening %s: %s", path, SDL_GetError());
     return file->hostStream != NULL;
 }
 BOOL FS_CloseFile(FSFile *file) {
-    for (OpenStream **link = &openStreams; *link; link = &(*link)->next) {
-        if ((*link)->stream == file->hostStream) {
-            OpenStream *record = *link;
-            *link = record->next;
-            SDL_free(record);
-            break;
-        }
+    bool result = true;
+    OpenStream **link = &openStreams;
+    while (*link && (*link)->stream != file->hostStream)
+        link = &(*link)->next;
+    if (*link && !(*link)->path) {
+        result = CloseStream(link);
+    } else if (*link) {
+        // The last closed stands first; the idle file that is one too many is the last of them
+        OpenStream *record = *link;
+        *link = record->next;
+        record->next = openStreams;
+        record->idle = true;
+        openStreams = record;
+        unsigned idle = 0;
+        for (link = &openStreams; *link; link = &(*link)->next)
+            if ((*link)->idle && ++idle > IDLE_STREAMS) {
+                result = CloseStream(link);
+                break;
+            }
     }
-    bool result = !file->hostStream || SDL_CloseIO(file->hostStream);
     file->hostStream = NULL;
     return result;
 }
 BOOL FS_CreateFileFromMemory(FSFile *file, void *data, u32 size) {
-    file->hostStream = TrackStream(SDL_IOFromConstMem(data, size));
+    file->hostStream = TrackStream(SDL_IOFromConstMem(data, size), NULL);
     return file->hostStream != NULL;
 }
 s32 FS_ReadFile(FSFile *file, void *dest, s32 size) {
     if (size < 0 || !file->hostStream)
         return -1;
+    const Uint64 began = SDL_GetTicksNS();
     size_t read = SDL_ReadIO(file->hostStream, dest, (size_t)size);
+    PcFsCounters.reads++;
+    PcFsCounters.bytes += read;
+    PcFsCounters.nanoseconds += SDL_GetTicksNS() - began;
     // NitroFS returns the available bytes, including zero at EOF, without treating that as a read failure.
     file->error = FS_RESULT_SUCCESS;
     if (read != (size_t)size && SDL_GetIOStatus(file->hostStream) != SDL_IO_STATUS_EOF) {
@@ -123,13 +167,75 @@ static struct {
     u64 capacity;
 } heaps[HEAPID_TAIL_BIT];
 
-static void FreeAllocation(HeapAllocation *allocation) {
-    PcG2d_Release(allocation->memory);
-    if (allocation->aligned)
+// The game keeps the address of its field across closing it for another screen and opening it again, as many of its
+// events do: the console's heap always gave the new field the old one's place. Here that place is kept for it.
+static void *fieldMemory;
+static bool fieldInUse;
+
+// The game frees some of its events' blocks twice, a tick apart (what the Xtransceiver of a script was given, for one),
+// which the console's heap refuses. So that the second time cannot meet another block in the same place, the last
+// ones freed are given back only when as many more have been. Every other block is given back at once: the game also
+// reads some it has freed, through the one that took their place (PokeListBattle_LoadResources). The Medal Box's are kept
+// too: it frees a message as soon as it begins to print it, and goes on reading it to its end.
+enum { HEAPID_MEDALBOX = 0x97 }; // src/ov145/medalbox.c
+static HeapAllocation *freed[2][64];
+static unsigned nextFreed[2];
+
+// The game also frees what it has just asked to be uploaded at the next VBlank, which the console's heap leaves as it was
+// (WbtStadiumGimmick_DrawPortrait); the host's clears it or gives it to another
+static NNSGfdVramTransferTask *uploads;
+static unsigned uploadCount;
+static HeapAllocation *uploading;
+
+static void GiveBack(HeapAllocation *allocation) {
+    if (!allocation)
+        return;
+    if (allocation->memory == fieldMemory)
+        fieldInUse = false;
+    else if (allocation->aligned)
         SDL_aligned_free(allocation->memory);
     else
         SDL_free(allocation->memory);
     SDL_free(allocation);
+}
+
+static bool IsUploading(const HeapAllocation *allocation) {
+    const uintptr_t start = (uintptr_t)allocation->memory;
+    for (unsigned i = 0; i < uploadCount; i++)
+        if ((uintptr_t)uploads[i].pSrc >= start && (uintptr_t)uploads[i].pSrc - start < allocation->size)
+            return true;
+    return false;
+}
+
+void PcHeap_SetUploads(NNSGfdVramTransferTask *tasks, unsigned count) {
+    uploads = tasks;
+    uploadCount = count;
+}
+
+void PcHeap_Uploaded(void) {
+    SDL_memset(uploads, 0, uploadCount * sizeof(*uploads));
+    while (uploading) {
+        HeapAllocation *allocation = uploading;
+        uploading = allocation->next;
+        GiveBack(allocation);
+    }
+}
+
+static void FreeAllocation(HeapAllocation *allocation) {
+    PcG2d_Release(allocation->memory);
+    if (allocation->memory != fieldMemory && IsUploading(allocation)) {
+        allocation->next = uploading;
+        uploading = allocation;
+        return;
+    }
+    const unsigned kept = allocation->heap == HEAPID_MEDALBOX;
+    if ((allocation->heap != HEAPID_GAMEEVENT && !kept) || allocation->memory == fieldMemory) {
+        GiveBack(allocation);
+        return;
+    }
+    GiveBack(freed[kept][nextFreed[kept]]);
+    freed[kept][nextFreed[kept]] = allocation;
+    nextFreed[kept] = (nextFreed[kept] + 1) % SDL_arraysize(freed[kept]);
 }
 
 void PcHeap_Shutdown(void) {
@@ -138,6 +244,14 @@ void PcHeap_Shutdown(void) {
         heap_allocations = allocation->next;
         FreeAllocation(allocation);
     }
+    PcHeap_Uploaded();
+    for (unsigned i = 0; i < SDL_arraysize(freed[0]); i++) {
+        GiveBack(freed[0][i]);
+        GiveBack(freed[1][i]);
+        freed[0][i] = freed[1][i] = NULL;
+    }
+    SDL_free(fieldMemory);
+    fieldMemory = NULL;
     SDL_zero(heaps);
 }
 
@@ -207,8 +321,26 @@ void GFL_HeapDelete(HeapID heapId) {
     }
     heaps[heapId].active = FALSE;
 }
+// Most of the game's sizes come from sizeof, which knows how wide the host's pointers are. The ones written as numbers
+// are counted in the console's four-byte pointers, and what is put there can take up to twice as much, so every block has
+// room for that. Not under AddressSanitizer, which is to find such numbers (pc/heap.h).
+static size_t HostSize(u32 size) {
+    return PC_HEAP_EXACT ? size : (size_t)size * sizeof(void *) / 4;
+}
+
 void *GFL_HeapAllocate(HeapID heapId, u32 size, BOOL clear, const char *file, u16 line) {
-    void *allocation = clear ? SDL_calloc(1, size) : SDL_malloc(size);
+    // The one allocation of a Field (src/ov036/fieldmap.c)
+    const bool field = line == 0x22b && !fieldInUse && SDL_strcmp(file, "fieldmap.c") == 0;
+    void *allocation;
+    if (field && fieldMemory) {
+        allocation = fieldMemory;
+        SDL_memset(allocation, 0, HostSize(size));
+    } else
+        allocation = clear ? SDL_calloc(1, HostSize(size)) : SDL_malloc(HostSize(size));
+    if (field) {
+        fieldMemory = allocation;
+        fieldInUse = true;
+    }
     HeapAllocation *record = SDL_malloc(sizeof(*record));
     if (!allocation || !record)
         GFL_DebugAssertFailEx(file, line, "Unable to allocate %u bytes", size);
@@ -225,8 +357,9 @@ void GFL_HeapFree(void *ptr) {
             return;
         }
     }
-    PcG2d_Release(ptr);
-    SDL_free(ptr);
+    // Freed before, as the console's heap finds by the block's mark, and does nothing
+    if (ptr)
+        SDL_Log("The game freed a block that is not in use");
 }
 BOOL GFL_HeapFreeCore(void *ptr) {
     for (HeapAllocation *record = heap_allocations; record; record = record->next) {
@@ -238,7 +371,7 @@ BOOL GFL_HeapFreeCore(void *ptr) {
     return FALSE;
 }
 static void *AllocateAligned(NNSFndAllocator *allocator, u32 size) {
-    void *memory = SDL_aligned_alloc(allocator->heapParam1, size);
+    void *memory = SDL_aligned_alloc(allocator->heapParam1, HostSize(size));
     HeapAllocation *record = SDL_malloc(sizeof(*record));
     if (!memory || !record) {
         SDL_aligned_free(memory);

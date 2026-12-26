@@ -1,0 +1,22 @@
+42a
+#ifdef POKEBW2_PC
+typedef struct {
+    // 2 for halves of the screen, otherwise quarters
+    int count;
+    // The faces are on the screen, which otherwise shows the static
+    BOOL visible;
+    BOOL present[LOCAL_TVT_FACES];
+    // The names: messages of the bank, of which the player's and the rival's hold only the names given here
+    u32 nameMsgs[LOCAL_TVT_FACES];
+    MsgData *nameMsgData;
+    const u16 *playerName;
+    const u16 *rivalName;
+    // The face the speaker's mark points at, or -1
+    int speaker;
+} LocalTvtCharaNativeState;
+// The faces of the call that is up. FALSE while there is no call
+BOOL LocalTvtChara_GetNativeState(LocalTvtCharaNativeState *state);
+#endif
+.
+w
+q

@@ -461,5 +461,51 @@ int main(void) {
         PcBwSnapshot_Free(grassy);
     }
     CHECK(bushes[0] > 6 && bushes[0] < bushes[1]);
+
+    // The sea: a chunk of land with a chunk of water to its east, a clear surface over a solid bed, both 16 pixels to a square
+    PcBwSnapshot *coast = Field();
+    const float land = 32 * PC_BW_TILE, water = 2 * land;
+    for (int i = 0; i < 6; i++)
+        for (int axis = 0; axis < 3; axis += 2)
+            coast->vertices[i].clip[axis] = SDL_min(coast->vertices[i].clip[axis], land);
+    coast->objects[0].max[0] = coast->objects[0].max[2] = land;
+    PcBwObject *wet = PcBwSnapshot_AddObject(coast, PC_BW_TERRAIN, 1);
+    for (int layer = 0; layer < 2; layer++) {
+        const float at[6][2] = { { land, 0 }, { water, 0 }, { water, land }, { land, 0 }, { water, land }, { land, land } };
+        for (int i = 0; i < 6; i++) {
+            PcGxVertex v = { .clip = { at[i][0], layer ? -11 : -24, at[i][1], 1 }, .uv = { at[i][0], at[i][1] },
+                             .color = { 1, 1, 1, layer ? 0.5f : 1 }, .texture = 3u << 26 | 3u << 16 };
+            PcBwSnapshot_AddVertices(coast, &v, 1);
+        }
+    }
+    wet->vertexCount = 12;
+    wet->min[0] = land;
+    wet->max[0] = water;
+    wet->max[2] = land;
+    PcBwPlacement ashore = { .x = coast->encounter.player[0], .z = coast->encounter.player[2] };
+    bool seaward[PC_BW_BEARINGS];
+    float level = 0;
+    const u32 dry = coast->vertexCount;
+    coast->encounter.environment = PC_BW_INDOOR;
+    PcBwSea_Extend(coast, &ashore, seaward, &level);
+    CHECK(coast->vertexCount == dry && !seaward[PC_BW_BEARINGS / 4]);
+    coast->encounter.environment = PC_BW_LAND;
+    PcBwSea_Extend(coast, &ashore, seaward, &level);
+    CHECK(level == -11 && seaward[PC_BW_BEARINGS / 4] && !seaward[PC_BW_BEARINGS * 3 / 4]);
+    // It is drawn before the rest of what is clear, only past the map's edge, and its picture goes on as it lay
+    CHECK(coast->vertexCount > dry && coast->objects[0].firstVertex == dry && coast->objects[0].vertexCount == coast->vertexCount - dry);
+    float reaches = 0;
+    for (u32 i = dry; i < coast->vertexCount; i++) {
+        const PcGxVertex *v = &coast->vertices[i];
+        CHECK(v->clip[0] >= water || (v->clip[0] >= land && (v->clip[2] <= 0 || v->clip[2] >= land)));
+        CHECK(fabsf(v->uv[0] - v->clip[0]) < 0.1f && fabsf(v->uv[1] - v->clip[2]) < 0.1f);
+        reaches = fmaxf(reaches, v->clip[0]);
+    }
+    CHECK(reaches >= ashore.x + PC_BW_SEA_ENDS);
+    // On the water a battle stands at the height of what is drawn
+    Tiles(coast, middle, middle, middle, middle, PC_BW_WATER, 3);
+    PcBwSea_Level(coast);
+    CHECK(coast->grid.heights[middle * SIZE + middle] == 0 && coast->grid.heights[0] == 0);
+    PcBwSnapshot_Free(coast);
     return EXIT_SUCCESS;
 }

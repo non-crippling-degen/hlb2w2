@@ -21,6 +21,7 @@
 #include "gx_backend.h"
 #include "nnsys/g3d.h"
 #include "pml/move.h"
+#include "screens/pokestar_set.h"
 #include "settings.h"
 #include "ui_assets.h"
 #include "ui_components.h"
@@ -229,7 +230,7 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     pendingKeys = 0;
     if (keys & PAD_BUTTON_START)
         keys = (keys & ~PAD_BUTTON_START) | PAD_BUTTON_A;
-    if (!BtlvInput_GetNativeState(state.input, &input))
+    if (PcPokestar_SetPageInput() || !BtlvInput_GetNativeState(state.input, &input))
         return keys;
     u16 pressed = keys & ~previousKeys;
     u16 directions = keys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
@@ -304,6 +305,8 @@ bool PcBattleUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         pendingKeys |= PcUi_EventKey(event);
         return true;
     }
+    if (PcPokestar_SetPageEvent(video, event))
+        return true;
     if (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN || event->button.button != SDL_BUTTON_LEFT)
         return false;
     if (!BtlvInput_GetNativeState(state.input, &input))
@@ -642,7 +645,7 @@ static void MoveInfo(Font *font, u16 move) {
     if (accuracy && !PML_MoveIsAlwaysHit(move))
         SDL_snprintf(acc, sizeof(acc), "ACC %u", accuracy);
     float y = gridTop - 38;
-    PcMenuSkin_Add(PC_BATTLE_ACTION, 918, y, 350, 36, 0);
+    PcMenuSkin_Add(PC_BATTLE_ACTION, 918, y, 350, 36, PC_MENU_SKIN_FRAME);
     PcUi_LineLabel(font, (unsigned)category < SDL_arraysize(classes) ? classes[category] : "", 932, y + 7, 1040,
                    PC_UI_CYAN, PC_UI_TEXT_LABEL);
     PcUi_LineLabel(font, pwr, 1052, y + 7, 1148, PC_UI_WHITE, PC_UI_TEXT_LABEL);
@@ -650,7 +653,8 @@ static void MoveInfo(Font *font, u16 move) {
 }
 
 static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *input) {
-    static const char *const labels[] = { "FIGHT", "BAG", "POKÉMON", "RUN" };
+    static const char *const commands[2][4] = { { "FIGHT", "BAG", "POKÉMON", "RUN" }, { "ACTION!", "SCENARIO", "POKÉMON", "RETIRE" } };
+    const char *const *labels = commands[GetStudioMode(state->mainModule) == BTL_STUDIO_MODE_FILM];
     static const u32 colors[] = { PC_UI_FIGHT, PC_UI_BAG, PC_UI_POKEMON, PC_UI_RUN };
     Font *font = state->font;
     BattleMon *chooser = Chooser(state, input);
@@ -666,7 +670,7 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
             continue;
         }
         if (!ChoiceExists(state, input, i)) {
-            PcMenuSkin_Add(PC_BATTLE_MOVE, x, y, rect.width, rect.height, 2);
+            PcMenuSkin_Add(PC_BATTLE_MOVE, x, y, rect.width, rect.height, 2 | PC_MENU_SKIN_FRAME);
             continue;
         }
         u8 pp, maxPP;
@@ -755,8 +759,13 @@ static bool Draw(void) {
         PcUi_CutPanel(messageBox.x, boxTop - 3, boxRight - messageBox.x, input.screen == 4 ? 92 : 84, PC_UI_CUT, PC_UI_BUTTON,
                       0.93f, PC_UI_PANEL_LINE, 2, -0.40f);
     }
-    DrawGauges(&state, beside ? 678 : 570, triple);
+    const u32 studio = GetStudioMode(state.mainModule);
+    // The audience sees no gauges
+    if (studio != BTL_STUDIO_MODE_PLAYBACK)
+        DrawGauges(&state, beside ? 678 : 570, triple);
     Message(&state, input.screen == 4);
+    if (PcPokestar_DrawSetPage(state.font))
+        return true;
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
     if (choosing) {
         DrawGrid(&state, &input);

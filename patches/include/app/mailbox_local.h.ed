@@ -1,0 +1,9 @@
+252a
+#ifdef POKEBW2_PC
+// The screen's work and its MAILBOX_STATE_* for the port's own panel, or NULL while there is no list on the screen: it
+// is closed, or the party list or the mail writing screen is open over it. Read only
+const MailBoxWork *MailBox_GetNativeWork(u32 *state);
+#endif
+.
+w
+q

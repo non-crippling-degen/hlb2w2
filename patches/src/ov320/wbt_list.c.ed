@@ -1,0 +1,53 @@
+457a
+#ifdef POKEBW2_PC
+    sNativeList = NULL;
+#endif
+.
+450a
+#ifdef POKEBW2_PC
+    sNativeList = list;
+#endif
+.
+430a
+#ifdef POKEBW2_PC
+static WbtList *sNativeList;
+
+BOOL WbtList_GetNativeState(WbtListNativeState *state) {
+    WbtList *work = sNativeList;
+    s32 known;
+    s32 i;
+
+    if (work == NULL) {
+        return FALSE;
+    }
+    state->owner = work;
+    state->font = work->font;
+    state->setup = work->setup;
+    known = 0;
+    if (work->mode == MODE_FIRST_ROUND) {
+        known = work->step;
+    } else if (work->mode == MODE_SECOND_ROUND) {
+        known = 4 + work->step;
+    }
+    for (i = 0; i < 6; i++) {
+        state->winners[i] = -1;
+        if (i < known) {
+            state->winners[i] = work->matches[i < 4 ? 3 + i : 4 + i].winner;
+        }
+    }
+    state->mask = work->mask;
+    state->message = NULL;
+    state->waits = FALSE;
+    if (work->stream != NULL &&
+        (work->state == STATE_OPENING_MESSAGE || work->state == STATE_MESSAGE || work->state == STATE_OPENING_END ||
+         work->state == STATE_NEXT_MESSAGE || work->state == STATE_END)) {
+        state->message = GFL_StrBufGetStringPtr(work->strbuf);
+        state->waits = PrintStream_GetState(work->stream) == PRINT_STREAM_PAUSED;
+    }
+    return TRUE;
+}
+#endif
+
+.
+w
+q

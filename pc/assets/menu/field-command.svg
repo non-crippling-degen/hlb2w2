@@ -12,7 +12,7 @@
   <path d="M7 16L16 7H213L278 81" stroke="{line}" stroke-width="2" fill="none"/>
   <path d="M304 5H359V73L349 83H274Z" fill="url(#cells)" opacity=".06"/>
   <g transform="translate(0 88)">
-   <use xlink:href="#shape" fill="{accent-deep}" stroke="#050e1a" stroke-width="4"/>
+   <use xlink:href="#shape" fill="{accent-deep}" stroke="{#050e1a|#1a0a05}" stroke-width="4"/>
    <use xlink:href="#facet" fill="{accent-deep}"/>
    <path d="M5 16L16 5H93L57 83H5Z" fill="{accent}"/>
    <path d="M63 83L99 5H129L83 61Z" fill="{accent-pale}" opacity=".48"/>

@@ -1,0 +1,8 @@
+172a
+#ifdef POKEBW2_PC
+            // The console clears this as it loads the overlay again, and the next battle may not load the movie's
+            sWork.msgData[i] = NULL;
+#endif
+.
+w
+q

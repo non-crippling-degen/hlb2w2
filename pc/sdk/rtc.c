@@ -29,10 +29,6 @@ RTCResult RTC_GetDateTimeAsync(RTCDate *date, RTCTime *time, RTCCallback callbac
         callback(RTC_RESULT_SUCCESS, arg);
     return RTC_RESULT_SUCCESS;
 }
-BOOL OS_IsAvailableWireless(void) {
-    // Nintendo DS local-wireless hardware is not exposed by the native backend.
-    return FALSE;
-}
 RTCResult RTC_GetDate(RTCDate *date) {
     RTCTime time;
     return RTC_GetDateTimeAsync(date, &time, NULL, NULL);

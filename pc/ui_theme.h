@@ -23,6 +23,23 @@ enum {
     PC_UI_RUN = 0x35b9ff,
     PC_UI_POKEDEX = 0xe52c50,
     PC_UI_TRAINER_CARD = 0x35e3ad,
+    // The other categories' accents, and each category's second colour
+    PC_UI_PARTY = 0x2f6bff,
+    PC_UI_SUMMARY = 0x2f8bff,
+    PC_UI_MAIL = 0xff8a3d,
+    PC_UI_BOX = 0x1fc7b6,
+    PC_UI_HALL_OF_FAME = 0xd8402c,
+    PC_UI_POKEDEX_SECOND = 0xff6b84,
+    PC_UI_PARTY_SECOND = 0x6f9dff,
+    PC_UI_BAG_SECOND = 0xffdc7a,
+    PC_UI_TRAINER_CARD_SECOND = 0x8cf5d2,
+    PC_UI_MAIL_SECOND = 0xffb37a,
+    PC_UI_HALL_OF_FAME_SECOND = 0xe0a83a,
+    // The Hall of Fame's own hall, after the game's: its red wall, the gold round it, the floor, and the floor in the light
+    PC_UI_HALL_WALL = 0x6e1414,
+    PC_UI_HALL_GOLD = 0xc48424,
+    PC_UI_HALL_FLOOR = 0x9a8a6c,
+    PC_UI_HALL_SPOT = 0xdcae48,
     PC_UI_HP_HEALTHY = 0x58e86d,
     PC_UI_HP_MEDIUM = 0xf4d934,
     PC_UI_HP_CRITICAL = 0xf0443e,
@@ -31,11 +48,17 @@ enum {
     PC_UI_TYPE_GRASS = 0x58d04a,
     PC_UI_TYPE_FIRE = 0xf0603a,
     PC_UI_TYPE_WATER = 0x3aa0f0,
+    // The series of Pokéstar Studios' movies, as its own lists have them
+    PC_UI_FILM_ORANGE = 0xf8a030,
+    PC_UI_FILM_GREEN = 0x48c060,
+    PC_UI_FILM_PINK = 0xf07898,
+    PC_UI_FILM_PURPLE = 0x9070d0,
     // The layout view's own marks: hit areas, text boxes, margins, the footer's strip
     PC_UI_DEBUG_HIT = 0xff40ff,
     PC_UI_DEBUG_TEXT = 0x40e0ff,
     PC_UI_DEBUG_MARGIN = 0x60ff60,
     PC_UI_DEBUG_FOOTER = 0xffd040,
+    PC_UI_DEBUG_INK = 0xff9040,
     PC_UI_PURE_WHITE = 0xffffff,
     PC_UI_PURE_BLACK = 0x000000,
     // Spacing, on a grid of four (pc/UI_DESIGN.md, section 2)
@@ -110,7 +133,10 @@ enum {
     PC_UI_ACCENT_SECONDARY = 0xf44a35,
     PC_UI_ACCENT_DEEP = 0xa84320,
     PC_UI_ACCENT_DARK = 0x532516,
-    PC_UI_ACCENT_PALE = 0xffc296
+    PC_UI_ACCENT_PALE = 0xffc296,
+    // Beside the Summary's blue and the Box's teal: Black 2 puts its cyan there, White 2 a lighter tone of each
+    PC_UI_SUMMARY_SECOND = 0x82b9ff,
+    PC_UI_BOX_SECOND = 0x79ddd3
 };
 #else
 enum {
@@ -118,7 +144,9 @@ enum {
     PC_UI_ACCENT_SECONDARY = 0x249bff,
     PC_UI_ACCENT_DEEP = 0x006c91,
     PC_UI_ACCENT_DARK = 0x083b53,
-    PC_UI_ACCENT_PALE = 0x74eaff
+    PC_UI_ACCENT_PALE = 0x74eaff,
+    PC_UI_SUMMARY_SECOND = PC_UI_ACCENT,
+    PC_UI_BOX_SECOND = PC_UI_ACCENT
 };
 #endif
 // The colour of links and lit edges is the version's own accent: cyan for Black 2, orange for White 2
@@ -206,7 +234,7 @@ typedef struct {
 const PcUiTextStyle *PcUi_Style(PcUiTextRole role);
 
 // Each kind of screen has a colour of its own (section 13): the Pokédex crimson, the party deep blue, a summary
-// blue with cyan, the Bag amber, the Trainer Card emerald, mail a warm orange, the PC Box teal with cyan; Save,
+// blue with cyan, the Bag amber, the Trainer Card emerald, mail a warm orange, the PC Box teal with cyan, the Hall of Fame red with gold; Save,
 // Settings and everything else take the version's accent. From the accent come the dark fill of what is chosen,
 // the darker ground of a header, and the pale edge of a selection.
 typedef enum {
@@ -218,6 +246,7 @@ typedef enum {
     PC_UI_CATEGORY_TRAINER,
     PC_UI_CATEGORY_MAIL,
     PC_UI_CATEGORY_BOX,
+    PC_UI_CATEGORY_HALL_OF_FAME,
     PC_UI_CATEGORY_COUNT
 } PcUiCategory;
 typedef struct {

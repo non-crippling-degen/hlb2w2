@@ -1,0 +1,22 @@
+262a
+#ifdef POKEBW2_PC
+    sNativeMonolith = NULL;
+#endif
+.
+175a
+#ifdef POKEBW2_PC
+    sNativeMonolith = wk;
+#endif
+.
+89a
+#ifdef POKEBW2_PC
+static MonolithWork *sNativeMonolith;
+
+MonolithWork *Monolith_GetNativeWork(void) {
+    return sNativeMonolith;
+}
+#endif
+
+.
+w
+q

@@ -1,0 +1,48 @@
+32a
+#ifdef POKEBW2_PC
+enum {
+    WIFI_NOTE_NATIVE_SELECT,
+    WIFI_NOTE_NATIVE_LIST,
+    WIFI_NOTE_NATIVE_MY_CODE,
+    WIFI_NOTE_NATIVE_INFO,
+};
+
+// What the screen waits for: nothing (it moves or fades), the player's input, a message's text, a key after a message
+// or a menu's answer
+enum {
+    WIFI_NOTE_NATIVE_BUSY,
+    WIFI_NOTE_NATIVE_INPUT,
+    WIFI_NOTE_NATIVE_MESSAGE,
+    WIFI_NOTE_NATIVE_MESSAGE_KEY,
+    WIFI_NOTE_NATIVE_MENU,
+};
+
+typedef struct {
+    // The work, which only says whether it is the same screen still
+    const void *owner;
+    GameData *gameData;
+    Font *font;
+    MsgData *msgData;
+    // WIFI_NOTE_NATIVE_*, of the first and of the second list
+    u32 screen;
+    u32 phase;
+    // The button of the menu, or the place on the roster's page
+    u32 cursor;
+    u32 page;
+    // The friend whose record is shown, among the friends of the roster
+    s32 friendPos;
+    // The message of the MESSAGE phases and of MENU, and the menu of MENU
+    const u16 *message;
+    AppTaskMenu *menu;
+    // The name and code just entered, while the player is asked about them
+    const u16 *enteredName;
+    const u16 *enteredCode;
+} WifiNoteNativeState;
+
+// Reads what the Pal Pad shows. FALSE while it isn't open, or while the name or code entry is in its place
+BOOL WifiNote_GetNativeState(WifiNoteNativeState *state);
+#endif
+
+.
+w
+q

@@ -97,10 +97,22 @@ int main(void) {
         length = PcDialogue_Words(text, text + shown, part, tint, 400);
         CHECK(length == shown && !memcmp(part, words, length * sizeof(u16)));
     }
-    // A colour command colours the words after it and takes no room; 0xff gives the window's own ink back
-    u16 coloured[] = { 'a', ' ', MARK, 0xff00, 1, 2, 'r', 'e', 'd', MARK, 0xff00, 1, 0xff, ' ', 'b', 0xffff };
+    // A colour command colours the words after it and takes no room; 0 gives the window's own ink back
+    u16 coloured[] = { 'a', ' ', MARK, 0xff00, 1, 2, 'r', 'e', 'd', MARK, 0xff00, 1, 0, ' ', 'b', 0xffff };
     length = PcDialogue_Words(coloured, coloured + 15, words, tint, 400);
     CHECK(Same(words, length, "a red b") && tint[0] == 0 && tint[2] == 2 && tint[4] == 2 && tint[5] == 0 && tint[6] == 0);
+    // An item's name with its article: the article in the window's own ink, then 0xff, the last colour again
+    u16 article[] = { MARK, 0xff00, 1, 2, MARK, 0xbd01, 0, 'a', ' ', MARK, 0xff00, 1, 0xff, 'b', MARK, 0xff00, 1, 0, '!', 0xffff };
+    length = PcDialogue_Words(article, article + 19, words, tint, 400);
+    CHECK(Same(words, length, "a b!") && tint[0] == 0 && tint[1] == 0 && tint[2] == 2 && tint[3] == 0);
+    // An answer with its price at the row's right end: the layout command parts them
+    u16 priced[] = { 'S', 'o', 'd', 'a', MARK, 0xbd03, 1, 1, '3', '0', 0xffff };
+    u32 aside;
+    length = PcDialogue_ChoiceWords(priced, words, 400, &aside);
+    CHECK(aside == 4 && Same(words, length, "Soda30"));
+    n = Text(text, "Cancel");
+    length = PcDialogue_ChoiceWords(text, words, 400, &aside);
+    CHECK(aside == 6 && Same(words, length, "Cancel"));
     // A buffer too small keeps what fits and ends it
     n = Text(text, "abcdefghij");
     length = PcDialogue_Words(text, text + n, words, tint, 5);

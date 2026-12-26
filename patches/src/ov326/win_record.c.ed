@@ -1,0 +1,39 @@
+395a
+#ifdef POKEBW2_PC
+    sNativeRecord = NULL;
+#endif
+.
+387a
+#ifdef POKEBW2_PC
+    sNativeRecord = wk;
+#endif
+.
+370a
+#ifdef POKEBW2_PC
+static WinRecordWork *sNativeRecord;
+
+BOOL WinRecord_GetNativeState(WinRecordNativeState *state) {
+    WinRecordWork *wk = sNativeRecord;
+    int i;
+
+    if (wk == NULL) {
+        return FALSE;
+    }
+    state->owner = wk;
+    state->font = wk->font;
+    state->msgData = wk->msgData[0];
+    state->playerInfo = wk->param->playerInfo;
+    state->trainerClass = wk->trainerClass;
+    state->count = wk->count;
+    state->totalWins = wk->totalWins;
+    for (i = 0; i < wk->count; i++) {
+        state->names[i] = sWinRecordTournamentNames[wk->items[i]];
+        state->wins[i] = wk->wins[wk->items[i]];
+    }
+    return TRUE;
+}
+#endif
+
+.
+w
+q

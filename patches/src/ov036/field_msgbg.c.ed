@@ -86,10 +86,33 @@ u32 MsgBGPrinter_GetNativePlainWins(MsgWinNativeState *out, u32 max) {
             out[count].stream = win->stream->stream;
             out[count].text = NULL;
             out[count].waiting = win->cursor.shown;
+            out[count].busy = FALSE;
             count++;
         }
     }
     return count;
+}
+
+void MsgBGPrinter_SetNativeBusy(FieldMsgWin *win, BOOL busy) {
+    win->nativeBusy = busy;
+}
+
+void MsgBGPrinter_EndNativeWait(FieldMsgBG *sys) {
+    u32 i;
+
+    for (i = 0; i < NELEMS(sNativeSysWins); i++) {
+        if (sNativeSysWins[i] != NULL) {
+            sNativeSysWins[i]->cursor.shown = FALSE;
+        }
+    }
+    for (i = 0; i < NELEMS(sNativePlainWins); i++) {
+        if (sNativePlainWins[i] != NULL) {
+            sNativePlainWins[i]->cursor.shown = FALSE;
+        }
+    }
+    for (i = 0; i < ACTOR_MSG_WIN_COUNT; i++) {
+        sys->actorWins[i].cursor.shown = FALSE;
+    }
 }
 #endif
 
@@ -175,6 +198,7 @@ u32 MsgBGPrinter_GetNativeSysWins(MsgWinNativeState *out, u32 max) {
             out[count].stream = win->nativeAtOnce ? NULL : win->stream->stream;
             out[count].text = win->nativeAtOnce ? GFL_StrBufGetStringPtr(win->strbuf) : NULL;
             out[count].waiting = win->cursor.shown;
+            out[count].busy = win->nativeBusy;
             count++;
         }
     }
@@ -223,6 +247,8 @@ ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count, BOOL awkward
 #ifdef POKEBW2_PC
     // The words are all there at once, in strbuf, and no stream prints them
     BOOL nativeAtOnce;
+    // The hourglass turns in the window's corner
+    BOOL nativeBusy;
 #endif
 .
 33a

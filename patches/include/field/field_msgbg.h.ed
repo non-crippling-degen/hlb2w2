@@ -14,17 +14,23 @@ typedef struct {
 } SignMsgWinNativeState;
 BOOL MsgBGPrinter_GetNativeSign(SignMsgWinNativeState *out);
 // A window that is up with words in it, for a host that draws it: the stream that prints them, or, with no stream, the
-// whole text, there at once; and whether the game's mark is up that waits for a key. Read only.
+// whole text, there at once; whether the game's mark is up that waits for a key; and whether its hourglass turns in the
+// window's corner. Read only.
 typedef struct {
     BmpWin *window;
     PrintStream *stream;
     const u16 *text;
     BOOL waiting;
+    BOOL busy;
 } MsgWinNativeState;
 // The system windows: how many of max were filled in
 u32 MsgBGPrinter_GetNativeSysWins(MsgWinNativeState *out, u32 max);
 // The framed message windows (a PC, a bookshelf, a notice)
 u32 MsgBGPrinter_GetNativePlainWins(MsgWinNativeState *out, u32 max);
+// Told by the script commands: a system window's hourglass has come or gone, and the key that a finished message waited
+// for has been pressed, so that no window's mark is up any more
+void MsgBGPrinter_SetNativeBusy(FieldMsgWin *win, BOOL busy);
+void MsgBGPrinter_EndNativeWait(FieldMsgBG *sys);
 // Whether that mark is up in the talk window at index
 BOOL MsgBGPrinter_IsNativeTalkWaiting(FieldMsgBG *sys, u32 index);
 #endif

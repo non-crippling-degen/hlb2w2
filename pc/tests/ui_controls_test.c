@@ -106,6 +106,29 @@ int main(void) {
         CHECK(PcUiControls_Audit(&row, visible).outside == 1);
         CHECK(PcUiControls_Audit(&row, (PcUiRect){ -213, 0, 1706, 720 }).outside == 0);
     }
+    // A selection moves nothing: one control of a list in another place is a fault, several going together (a
+    // menu coming in) or a list of other things is not
+    {
+        PcUiControls before = { 0 }, after;
+        int screen = 0;
+        PcUiControls_Begin(&before, &screen, 0);
+        for (int i = 0; i < 3; i++)
+            PcUiControls_Add(&before, (PcUiShape){ .rect = { 100, 100 + i * 60.0f, 200, 52 } }, (PcUiAction){ PC_UI_ACTION_ROW, i });
+        after = before;
+        CHECK(PcUiControls_Moved(&before, &after) == 0);
+        after.controls[1].shape.rect.x += 4;
+        CHECK(PcUiControls_Moved(&before, &after) == 1);
+        after.controls[1].action.value = 9;
+        CHECK(PcUiControls_Moved(&before, &after) == 0);
+        after = before;
+        after.controls[0].shape.rect.width -= 8;
+        after.controls[1].shape.rect.width += 8;
+        CHECK(PcUiControls_Moved(&before, &after) == 2);
+        after = before;
+        for (int i = 0; i < 2; i++)
+            after.controls[i].shape.rect.x += 4;
+        CHECK(PcUiControls_Moved(&before, &after) == 0);
+    }
     // Section 16's window: in the middle above the footer's strip, padding 24, equal buttons 48 high and 12 apart
     {
         PcUiModal two = PcUi_ModalLayout(0, 1, 2), three = PcUi_ModalLayout(780, 1, 3), wide = PcUi_ModalLayout(5000, 3, 1);

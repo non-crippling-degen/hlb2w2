@@ -7,7 +7,11 @@ bool PcOverlayUi_CGearRunning(void);
 bool PcOverlayUi_IsActive(void);
 bool PcOverlayUi_HasStarterPrompt(void);
 bool PcOverlayUi_ShopOpen(void);
+// Before the console's layers are drawn: takes the windows the port draws itself off them
+void PcOverlayUi_Prepare(void);
 bool PcOverlayUi_Draw(void);
+// The console's own fade of its upper screen, laid over what the port has drawn on it
+void PcOverlayUi_DrawFade(void);
 // The field's bar is hidden and brought back by a key of the host's, on top of the setting that shows it at all
 void PcOverlayUi_ToggleBar(void);
 // The frame-rate display: what the host measured, and the key that turns it on and off for this session

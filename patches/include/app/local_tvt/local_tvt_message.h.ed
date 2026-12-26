@@ -2,6 +2,15 @@
 #ifdef POKEBW2_PC
 // The text last printed, with its words filled in
 const u16 *LocalTvtMessage_GetNativeText(LocalTvtMessage *message);
+typedef struct {
+    Font *font;
+    // NULL while nobody talks
+    PrintStream *stream;
+    // The whole text stands and a key ends it
+    BOOL endWaits;
+} LocalTvtTalkNativeState;
+// The talk of the call that is up. FALSE while there is no call
+BOOL LocalTvtMessage_GetNativeTalk(LocalTvtTalkNativeState *state);
 #endif
 .
 w

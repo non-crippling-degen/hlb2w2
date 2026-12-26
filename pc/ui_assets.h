@@ -12,7 +12,17 @@
 void PcUi_DecodeIconTiles(const u8 *tiles, const u16 *colors, u32 rows, u16 *out, u32 stride);
 void PcUi_ItemIcon(u32 item, u32 slot, float x, float y, float size);
 void PcUi_RibbonIcon(u32 chars, u32 palette, u32 slot, float x, float y, float size);
+void PcUi_SpeciesIcon(u32 species, u32 form, u32 sex, u32 slot, float x, float y, float size);
 void PcUi_PokemonIcon(PartyPkm *pkm, u32 slot, float x, float y, float size);
+// Which picture of the icons' archive a Pokémon has, which of its palettes, and its sex: the game reads files to tell
+typedef struct {
+    u32 icon, palette, sex;
+} PcUiPokemonFacts;
+PcUiPokemonFacts PcUi_PokemonFacts(BoxPkm *box);
+// As PML_MoveGetParam, which opens a file each time it is asked outside a battle: for what is asked every tick
+u32 PcUi_MoveParam(u32 move, u32 param);
+// As PML_UtilGetPkmLvExp, which opens one too
+u32 PcUi_LevelExp(u32 species, u32 form, u32 level);
 // The species' front picture, trimmed to what shows of it: its middle at center, its feet on floor, scale times the
 // game's size. One at a time, in the screen's own picture.
 void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, float depth);

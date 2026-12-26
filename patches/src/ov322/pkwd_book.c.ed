@@ -1,0 +1,44 @@
+887a
+#ifdef POKEBW2_PC
+    sNativeBook = NULL;
+#endif
+.
+876a
+#ifdef POKEBW2_PC
+    sNativeBook = wk;
+#endif
+.
+859a
+#ifdef POKEBW2_PC
+static PkwdBookWork *sNativeBook;
+
+BOOL PkwdBook_GetNativeState(PkwdBookNativeState *state) {
+    PkwdBookWork *wk = sNativeBook;
+
+    if (wk == NULL) {
+        return FALSE;
+    }
+    state->owner = wk;
+    state->font = wk->font;
+    state->playerInfo = wk->param->playerInfo;
+    state->menu = wk->menu;
+    state->details = wk->pageState >= PAGE_STATE_ENTER_CAST;
+    state->ready = wk->step == STEP_RUN && wk->pageStep == PAGE_STEP_INPUT && PrintQueue_IsEmpty(wk->printQueue);
+    state->selected = state->details ? wk->selected : FrameList_GetSelected(wk->list);
+    state->count = wk->movieCount;
+    state->castPage = wk->castPage;
+    state->cast = wk->party;
+    state->trainerClass = wk->trainerClass;
+    state->role = GFL_StrBufGetStringPtr(wk->roleNames[wk->movies[state->selected].movie]);
+    return TRUE;
+}
+
+u32 PkwdBook_GetNativeMovie(s32 index, BOOL *isNew) {
+    *isNew = sNativeBook->movies[index].isNew;
+    return sNativeBook->movies[index].movie;
+}
+#endif
+
+.
+w
+q

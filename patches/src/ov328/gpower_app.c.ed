@@ -1,0 +1,41 @@
+410a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+402a
+#ifdef POKEBW2_PC
+    sNativeWork = work;
+#endif
+.
+382a
+#ifdef POKEBW2_PC
+static const GPowerApp *sNativeWork;
+
+BOOL GPowerApp_GetNativeState(GPowerAppNativeState *out) {
+    const GPowerApp *work = sNativeWork;
+
+    if (work == NULL) {
+        return FALSE;
+    }
+    out->param = work->param;
+    out->font = work->font;
+    out->messages = work->msgData[0];
+    out->names = work->msgData[1];
+    out->powerCount = work->powerCount;
+    out->cursor = work->cursor;
+    out->cursorShown = (work->flags & FLAG_KEYS) != 0;
+    out->noEntralink = (work->flags & FLAG_NO_ENTRALINK) != 0;
+    out->prices = work->prices;
+    out->shortMask = work->shortMask;
+    out->choosing = work->seq == SEQ_SELECT;
+    out->asking = work->seq == SEQ_CONFIRM;
+    out->tooFew = work->seq == SEQ_SHORT_MESSAGE_WAIT;
+    out->yesNoCursor = work->yesNoCursor;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

@@ -4,6 +4,7 @@
 #include "boot.h"
 #include "box_ui.h"
 #include "log.h"
+#include "dex_skin.h"
 #include "dex_ui.h"
 #include "filesystem.h"
 #include "gfl/arc.h"
@@ -389,7 +390,7 @@ static void DrawDiagnostic(PcPixel *pixels, bool panel, bool pointer, float poin
 }
 
 // Test aid: POKEBW2_TEST_FRAME_TIMES=TICK reports at the end how long the frames from that game tick on took to make
-// and how far apart they started, counted in tenths of a millisecond.
+// and how far apart they started, counted in tenths of a millisecond, and what the renderer did for them.
 enum { FRAME_TIME_STEPS = 1000 };
 static unsigned frameWork[FRAME_TIME_STEPS], frameGaps[FRAME_TIME_STEPS];
 static void CountFrameTime(unsigned *steps, Uint64 nanoseconds) {
@@ -418,6 +419,28 @@ static void LogFrameTimes(const char *what, const unsigned *steps) {
         SDL_Log("Test aid: %s: %lu frames, mean %.2f ms, median %.1f, 95th percentile %.1f, 99th percentile %.1f, "
                 "longest %.1f",
                 what, count, sum / count, median, later, late, longest);
+}
+// Test aid: POKEBW2_TEST_SLOW_TICKS=MS logs every tick, and every frame handed to the GPU, that took longer than that: when
+// it began, the process that was running, how the time splits, and what was read of the game's files. A capture of the
+// screen waits for the GPU within the game's part of a tick; a hidden run waits for it at the end of every frame.
+static Uint64 slowTick;
+static void LogSlowTick(uint64_t tick, Uint64 began, Uint64 drawBegan, const PcFsStats *files) {
+    const Uint64 now = SDL_GetTicksNS();
+    if (!slowTick || now - began < slowTick)
+        return;
+    SDL_Log("Slow tick %llu at %.1f ms, %.1f ms: game %.1f, drawing %.1f; files opened %llu, reads %llu, %llu KB, %.1f ms; %s",
+            (unsigned long long)tick, began / 1e6, (now - began) / 1e6, (drawBegan - began) / 1e6, (now - drawBegan) / 1e6,
+            PcFsCounters.opens - files->opens, PcFsCounters.reads - files->reads, (PcFsCounters.bytes - files->bytes) / 1024,
+            (PcFsCounters.nanoseconds - files->nanoseconds) / 1e6, PcBoot_ProcessName());
+}
+static void LogSlowFrame(uint64_t tick, Uint64 began, const PcGxVideoStats *before) {
+    const Uint64 now = SDL_GetTicksNS();
+    if (!slowTick || now - began < slowTick)
+        return;
+    const double build = (PcGxVideoCounters.buildNanoseconds - before->buildNanoseconds) / 1e6;
+    SDL_Log("Slow frame after tick %llu at %.1f ms, %.1f ms: building %.1f, %.2f MB handed over, waiting for the GPU or the screen %.1f; %s",
+            (unsigned long long)tick, began / 1e6, (now - began) / 1e6, build,
+            (PcGxVideoCounters.uploadBytes - before->uploadBytes) / 1048576.0, (now - began) / 1e6 - build, PcBoot_ProcessName());
 }
 int main(int argc, char **argv) {
     launch_arguments = argv;
@@ -533,6 +556,8 @@ int main(int argc, char **argv) {
     // Closing the window is one request, which the game may ask about; without this SDL follows it with a second,
     // to quit, which would answer the question before it was seen.
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    // What takes long and needs no window is begun first, beside the opening of the window and the device
+    PcDexSkin_Prepare();
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL initialization: %s\n", SDL_GetError());
         return EXIT_FAILURE;
@@ -591,6 +616,8 @@ int main(int argc, char **argv) {
     const char *frame_times_env = SDL_getenv("POKEBW2_TEST_FRAME_TIMES");
     uint64_t frame_times_from = frame_times_env ? SDL_strtoull(frame_times_env, NULL, 10) : UINT64_MAX;
     Uint64 previousStart = 0;
+    const char *slow_env = SDL_getenv("POKEBW2_TEST_SLOW_TICKS");
+    slowTick = slow_env ? (Uint64)(SDL_atof(slow_env) * SDL_NS_PER_MS) : 0;
     const char *turbo_env = SDL_getenv("POKEBW2_TEST_TURBO");
     unsigned test_turbo = turbo_env ? (unsigned)SDL_strtoul(turbo_env, NULL, 10) : 0;
     uint64_t test_shot_last = 0;
@@ -615,6 +642,8 @@ int main(int argc, char **argv) {
     while (running && (frame_limit == 0 || frames < frame_limit)) {
         Uint64 frameStart = SDL_GetTicksNS();
         bool frame_times = game_frames >= frame_times_from;
+        if (frame_times && !previousStart)
+            SDL_zero(PcGxVideoCounters);
         if (frame_times && previousStart)
             CountFrameTime(frameGaps, frameStart - previousStart);
         previousStart = frame_times ? frameStart : 0;
@@ -735,6 +764,7 @@ int main(int argc, char **argv) {
             PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
             PcUi_Origin(0, 0);
             if (boot) {
+                const PcFsStats files = PcFsCounters;
                 const Uint64 tickBegan = SDL_GetTicksNS();
                 PcBoot_Update();
                 const Uint64 drawBegan = SDL_GetTicksNS();
@@ -743,6 +773,7 @@ int main(int argc, char **argv) {
                 PcGxVideoCounters.ticks++;
                 PcGxVideoCounters.tickNanoseconds += drawBegan - tickBegan;
                 PcGxVideoCounters.drawNanoseconds += SDL_GetTicksNS() - drawBegan;
+                LogSlowTick(game_frames + 1, tickBegan, drawBegan, &files);
             }
             if (model_path) {
                 if (animation_object && animation_frames)
@@ -757,6 +788,8 @@ int main(int argc, char **argv) {
             }
             game_frames++;
         }
+        const PcGxVideoStats rendered = PcGxVideoCounters;
+        const Uint64 presentBegan = SDL_GetTicksNS();
         /* Original draw callbacks also advance game state. Present their latest snapshot between ticks. */
         if (!((boot || model_path || sprite_archive) ? PcGxVideo_Present(&video, &presented)
                                                      : PcVideo_Present(&video, pixels, &presented))) {
@@ -764,7 +797,10 @@ int main(int argc, char **argv) {
             result = EXIT_FAILURE;
             break;
         }
+        LogSlowFrame(game_frames, presentBegan, &rendered);
         if (presented) {
+            if (!frames)
+                SDL_Log("First picture after %.0f ms", SDL_GetTicksNS() / 1e6);
             frames++;
             // The frame rate over the last half second, and how long a frame took to make
             stats_frames++;
@@ -845,6 +881,9 @@ int main(int argc, char **argv) {
         result = EXIT_FAILURE;
     }
     SDL_Log("Presented %lu frames; simulated %llu ticks", frames, (unsigned long long)game_frames);
+    if (slowTick)
+        SDL_Log("Test aid: files opened %llu, reads %llu, %llu KB, %.1f ms in all", PcFsCounters.opens, PcFsCounters.reads,
+                PcFsCounters.bytes / 1024, PcFsCounters.nanoseconds / 1e6);
     LogFrameTimes("time to make a frame", frameWork);
     LogFrameTimes("time between frames", frameGaps);
     if (frame_times_env && PcGxVideoCounters.frames) {

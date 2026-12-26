@@ -1,0 +1,19 @@
+9a
+#ifdef POKEBW2_PC
+// The screen that is open, for the PC port to draw
+typedef struct {
+    // Past the first question, to the warning and the second one
+    BOOL warned;
+    // The yes/no menu is up
+    BOOL asking;
+    // The warning's message waits for a key before it goes on
+    BOOL paused;
+    BOOL deleting;
+    BOOL leaving;
+} DeleteSaveNativeState;
+BOOL DeleteSave_GetNativeState(DeleteSaveNativeState *out);
+#endif
+
+.
+w
+q

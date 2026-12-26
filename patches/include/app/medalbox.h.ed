@@ -1,0 +1,40 @@
+26a
+
+#ifdef POKEBW2_PC
+// For a host that draws the box itself. The column and the cursor are where they are going while the columns scroll
+typedef struct {
+    Font *font;
+    // The box's own words, and the names, descriptions and hints of the medals, by their numbers
+    MsgData *messages;
+    MsgData *names;
+    MsgData *descriptions;
+    MsgData *hints;
+    const MedalBoxDataSys *data;
+    MedalBox *box;
+    // The first column the cursor can be in, and the medal it is on, counted from there
+    u32 column;
+    u32 cursor;
+    // Whether the cursor has three columns, or one with the names beside it
+    BOOL columns;
+    BOOL cursorShown;
+    // Whether the box takes a key or a touch now, and whether the slider is held
+    BOOL ready;
+    BOOL sliding;
+    // The menu of the orders, and the message, while there is one
+    AppTaskMenu *menu;
+    PrintStream *stream;
+} MedalBoxNativeState;
+const void *MedalBoxApp_GetNativeWork(void);
+BOOL MedalBoxApp_GetNativeState(MedalBoxNativeState *state);
+#endif
+.
+7a
+#ifdef POKEBW2_PC
+#include "app/medalbox_data_sys.h"
+#include "gfl/msg.h"
+#include "system/app_taskmenu.h"
+#include "system/printsys.h"
+#endif
+.
+w
+q

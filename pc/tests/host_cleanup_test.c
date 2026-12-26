@@ -26,6 +26,9 @@ int main(int argc, char **argv) {
         CHECK(fd >= 0);
 #endif
         char *memory = GFL_HeapAllocate(HEAPID_FIELD_CLACT, 128, TRUE, __FILE__, __LINE__);
+        // A size the game has as a number is the console's: what it is for can take twice as much here
+        for (unsigned i = 0; i < (PC_HEAP_EXACT ? 128 : 256); i++)
+            CHECK(memory[i] == 0);
         FSFile memoryFile;
         FS_InitFile(&memoryFile);
         CHECK(FS_CreateFileFromMemory(&memoryFile, memory, 128));

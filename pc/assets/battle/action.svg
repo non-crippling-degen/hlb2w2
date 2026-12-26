@@ -2,7 +2,7 @@
  <path d="M3 15L15 3H189V57L177 69H3Z" stroke="#0b0f13" stroke-width="6" fill="{raised}"/>
  <path d="M3 15L15 3H189V57L177 69H3Z" stroke="#cad1ce" stroke-width="2.5" fill="none"/>
  <g transform="translate(0 72)">
- <path d="M3 15L15 3H189V57L177 69H3Z" fill="#203f48" fill-opacity="0.96" stroke="#080b0e" stroke-width="6"/>
+ <path d="M3 15L15 3H189V57L177 69H3Z" fill="{#203f48|#4a2a1e}" fill-opacity="0.96" stroke="#080b0e" stroke-width="6"/>
  <path d="M3 15L15 3H189V57L177 69H3Z" fill="none" stroke="{accent-pale}" stroke-width="3"/>
  <path d="M7 17L13 11V65H7Z" fill="{accent-pale}"/>
  </g>

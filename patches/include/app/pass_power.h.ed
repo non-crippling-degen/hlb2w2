@@ -1,0 +1,30 @@
+45a
+#ifdef POKEBW2_PC
+// The open screen, for the PC port to draw
+typedef struct {
+    const PassPowerParam *param;
+    Font *font;
+    MsgData *messages;
+    MsgData *names;
+    int powerCount;
+    // The Pass Power the cursor is on, or 3 for the Entralink. It shows from the first key on
+    int cursor;
+    BOOL cursorShown;
+    BOOL noEntralink;
+    const int *prices;
+    u32 shortMask;
+    // What the screen waits for: a choice, the answer to its question (yesNoCursor), or the end of the message that
+    // there are too few Pass Orbs. Between them nothing is asked, but the message may be on its way in or out
+    BOOL choosing;
+    BOOL asking;
+    BOOL tooFew;
+    int yesNoCursor;
+} GPowerAppNativeState;
+
+// FALSE while the screen is not open
+BOOL GPowerApp_GetNativeState(GPowerAppNativeState *out);
+#endif
+
+.
+w
+q

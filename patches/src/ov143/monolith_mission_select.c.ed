@@ -1,0 +1,44 @@
+661a
+#ifdef POKEBW2_PC
+    sNativeMission = NULL;
+#endif
+.
+420a
+#ifdef POKEBW2_PC
+        sNativeMission = mfw;
+#endif
+.
+386a
+#ifdef POKEBW2_PC
+static MonolithMissionWork *sNativeMission;
+
+BOOL MonolithMission_GetNativeState(MonolithMissionNativeState *state) {
+    MonolithMissionWork *mfw = sNativeMission;
+    int i;
+
+    if (mfw == NULL) {
+        return FALSE;
+    }
+    // Without the empty row at each end
+    state->count = mfw->count - 2;
+    for (i = 0; i < state->count; i++) {
+        state->ids[i] = mfw->ids[i + 1];
+        state->clearedLevels[i] = mfw->records[i + 1].clearedLevel;
+        state->isNew[i] = mfw->records[i + 1].flags & MONOLITH_MISSION_RECORD_NEW;
+    }
+    state->cursor = mfw->cursor >= 1 && mfw->cursor <= state->count ? mfw->cursor - 1 : -1;
+    state->level = mfw->level;
+    state->levelCount =
+        state->cursor < 0 ? 0 : sMonolithMissionLevelRanges[state->clearedLevels[state->cursor]].buttonCount;
+    state->cheat = (mfw->flags & MONOLITH_MISSION_FLAG_CHEAT) != 0;
+    state->festText = mfw->festText;
+    state->missions = mfw->missions;
+    state->message = mfw->print_stream;
+    state->menu = mfw->app_menu_work;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

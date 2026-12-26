@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="440" height="450" viewBox="0 0 440 450">
  <defs>
   <linearGradient id="red" x2="0" y2="1"><stop stop-color="#d33d3b"/><stop offset="1" stop-color="#821427"/></linearGradient>
-  <radialGradient id="dial"><stop stop-color="{accent-dark}"/><stop offset="1" stop-color="#091521"/></radialGradient>
+  <radialGradient id="dial"><stop stop-color="{accent-dark}"/><stop offset="1" stop-color="{#091521|#1d0f09}"/></radialGradient>
   <pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
-   <path d="M0 18V0H18" fill="none" stroke="#448e9d" stroke-opacity=".19" stroke-width="2"/>
+   <path d="M0 18V0H18" fill="none" stroke="{#448e9d|#9d5c44}" stroke-opacity=".19" stroke-width="2"/>
   </pattern>
   <g id="node">
-   <circle r="49" fill="#08111b" stroke="{accent}" stroke-width="3"/>
-   <circle r="43" fill="#172b39" stroke="#265466" stroke-width="2"/>
+   <circle r="49" fill="{#08111b|#190d08}" stroke="{accent}" stroke-width="3"/>
+   <circle r="43" fill="{#172b39|#38211a}" stroke="{#265466|#66382a}" stroke-width="2"/>
   </g>
  </defs>
  <path d="M3 19L19 3H437V431L421 447H3Z" fill="#121823" stroke="#07090d" stroke-width="6"/>
@@ -32,8 +32,8 @@
    <path d="M-156 0H-70M156 0H70M0-156V-70M0 156V70" stroke-width="2"/>
   </g>
   <path d="M0 0V-140A140 140 0 0 1 77-117Z" fill="{accent-pale}" opacity=".09"/>
-  <circle r="59" fill="#0a1421" stroke="{accent}" stroke-width="2"/>
-  <path d="M-32 3H32" stroke="#4c7785" stroke-width="2"/>
+  <circle r="59" fill="{#0a1421|#1f100b}" stroke="{accent}" stroke-width="2"/>
+  <path d="M-32 3H32" stroke="{#4c7785|#855c4c}" stroke-width="2"/>
   <use xlink:href="#node" x="-126" y="-76"/>
   <use xlink:href="#node" x="126" y="-76"/>
   <use xlink:href="#node" x="-126" y="76"/>

@@ -122,6 +122,14 @@ float PcUiSpace_SceneAspect(const PcUiSpace *space) {
     return space->scene.height ? (float)space->scene.width / space->scene.height : 16.0f / 9;
 }
 
+float PcUiSpace_PictureScale(const PcUiSpace *space) {
+    if (!space->frame.width || !space->frame.height)
+        return 1;
+    float across = (float)space->scene.width * PC_CANVAS_WIDTH / ((float)space->frame.width * PC_PICTURE_WIDTH);
+    float down = (float)space->scene.height / space->frame.height, scale = across < down ? across : down;
+    return scale > 1 ? scale : 1;
+}
+
 bool PcUiSpace_ToCanvas(const PcUiSpace *space, float pixelX, float pixelY, float *canvasX, float *canvasY) {
     return PcViewport_MapPointer(space->frame, pixelX, pixelY, canvasX, canvasY);
 }

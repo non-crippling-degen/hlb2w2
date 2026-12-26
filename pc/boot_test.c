@@ -20,6 +20,8 @@
 #include "app/demo3d.h"
 #include "app/event_battle_return.h"
 #include "app/game_start.h"
+#include "app/medal_info.h"
+#include "app/medalbox.h"
 #include "app/name_entry.h"
 #include "app/pms_select.h"
 #include "app/pokedex.h"
@@ -48,6 +50,7 @@
 #include "field/encounter.h"
 #include "field/event_battle.h"
 #include "field/event_battle_lose.h"
+#include "field/event_egg_demo.h"
 #include "field/event_game_clear.h"
 #include "field/event_season_banner.h"
 #include "field/field.h"
@@ -66,6 +69,7 @@
 #include "gfl/key.h"
 #include "gfl/net.h"
 #include "gfl/overlay.h"
+#include "gfl/gx_layers.h"
 #include "gfl/proc.h"
 #include "gfl/rtc_cache.h"
 #include "gfl/sound.h"
@@ -81,6 +85,7 @@
 #include "nitro/os.h"
 #include "nnsys/gfd.h"
 #include "party_ui.h"
+#include "pml/mail.h"
 #include "pml/personal.h"
 #include "pml/poke_party.h"
 #include "pml/species_names.h"
@@ -89,7 +94,9 @@
 #include "save/c_gear_savedata.h"
 #include "save/config.h"
 #include "save/event_work.h"
+#include "save/hall_of_fame.h"
 #include "save/high_link.h"
+#include "save/medal_box.h"
 #include "save/player_info.h"
 #include "save/pokedex_savedata.h"
 #include "settings.h"
@@ -117,6 +124,9 @@
 #include "app/wifi_login.h"
 #include "field/field_actor.h"
 #include "field/field_script.h"
+#include "field/field_script_event.h"
+#include "field/field_script_supervisor.h"
+#include "system/vm.h"
 
 // Test aids: every POKEBW2_TEST_* switch that acts on the running game (references/test-switches in the workspace
 // notes says what each does). None of this runs unless its variable is set, and a run with any of them needs a
@@ -450,7 +460,7 @@ static GameEventReturnCode TestSysMsgEvent(GameEvent *event, u32 *state, void *w
         if (SDL_getenv("POKEBW2_TEST_SYSMSG_COLOURS")) {
             static const char *const parts[] = { " Red words", " then blue words", " then plain again " };
             for (u16 part = 0; part < 3; part++) {
-                const u16 colour = part == 2 ? 0xff : part + 1;
+                const u16 colour = part == 2 ? 0 : part + 1;
                 GFL_StrCmdBuild(text, STRCMD_CATEGORY_COLOR, 0, 1, &colour);
                 for (const char *c = parts[part]; *c; c++)
                     GFL_StrBufAppend(text, (u16)*c);
@@ -688,6 +698,51 @@ static void TestStops(void) {
     GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(g_GameSystem, GSYS_GetField(g_GameSystem), OVERLAY_BOX2,
                                                                                PcProc_Find(name), &param, NULL, NULL));
 }
+// POKEBW2_TEST_MEDALS=TICK or TICK:COUNT gives the first COUNT medals (all but the last kind's by default) of the run's
+// scratch save, every fifth as a hint, and the Medal Box, and opens it. With POKEBW2_TEST_MEDALS_KEEP=1 it opens
+// nothing, with KEEP=earned three of them are still Mr. Medal's to hand over, and with POKEBW2_TEST_MEDALS_VIEWER=1 the
+// screen of a Trainer's favorite medal opens.
+static void TestMedals(void) {
+    static bool done;
+    static MedalBoxParam param;
+    const char *value = SDL_getenv("POKEBW2_TEST_MEDALS");
+    if (done || !value || PcBoot_Ticks() < SDL_strtoull(value, NULL, 10) ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    done = true;
+    const char *colon = SDL_strchr(value, ':');
+    u32 count = colon ? (u32)SDL_min(SDL_atoi(colon + 1), MEDAL_COUNT) : 235;
+    GameData *data = GSYS_GetGameData(g_GameSystem);
+    MedalBox *box = SaveControl_GetMedalBox(GameData_GetSaveControl(data));
+    for (u32 i = 0; i < count; i++)
+        box->medals[i] = (MedalInfo){ .year = 26, .month = i / 28 + 1, .day = i % 28 + 1, .special = i % 7 == 3,
+                                      .status = i % 5 == 4 ? MEDAL_STATUS_DISCOVERED : MEDAL_STATUS_OBTAINED };
+    const char *keep = SDL_getenv("POKEBW2_TEST_MEDALS_KEEP");
+    for (u32 i = 1; keep && SDL_strcmp(keep, "earned") == 0 && i < SDL_min(count, 4); i++)
+        box->medals[i].status = MEDAL_STATUS_EARNED;
+    if (count)
+        box->lastMedal = 0;
+    while (box->rank < MEDAL_RANK_MAX && MedalBox_GetObtainedCount(box, FALSE) > MedalBox_GetNextRankRequirement(box))
+        box->rank++;
+    BagSave_AddItem(GameData_GetBag(data), ITEM_MEDAL_BOX, 1, HEAPID_USER);
+    if (keep)
+        return;
+    if (SDL_getenv("POKEBW2_TEST_MEDALS_VIEWER")) {
+        static MedalInfoParam viewer;
+        viewer = (MedalInfoParam){ .mode = 1, .parentHeapId = HEAPID_USER, .name = GFL_StrBufCreate(16, HEAPID_USER), .medalCount = 188,
+                                   .rank = box->rank, .year = 26, .month = 12, .day = 25, .gsys = g_GameSystem, .gameData = data };
+        GFL_StrBufLoadString(viewer.name, GetPlayerName(SaveControl_GetPlayerInfo(GameData_GetSaveControl(data))));
+        GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(
+                                           g_GameSystem, GSYS_GetField(g_GameSystem), OVERLAY_MEDAL_INFO,
+                                           GAME_PROC_REFERENCE(MedalInfo_ProcFunctions), &viewer, NULL, NULL));
+        return;
+    }
+    param = (MedalBoxParam){ .gameData = data };
+    GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(
+                                       g_GameSystem, GSYS_GetField(g_GameSystem), OVERLAY_MEDALBOX,
+                                       GAME_PROC_REFERENCE(MEDALBOX_PROC_FUNCTIONS), &param, NULL, NULL));
+}
+
 // Test aids: POKEBW2_TEST_CALL=TICK opens the Xtransceiver from the field as its menu entry does, and
 // POKEBW2_TEST_MAP=TICK the Town Map, to look at.
 static void TestCallMap(void) {
@@ -750,6 +805,8 @@ static GameEventReturnCode TestBlackoutEvent(GameEvent *event, u32 *state, void 
         GameEvent_ChainNext(event, EventFieldCloseKeepSound_Create(g_GameSystem, field));
         break;
     default:
+        // As a battle leaves the upper screen: its first layer and its sprites on. The message counts on the layer.
+        GFL_BGSysSetEnabledBGsA(GX_PLANEMASK_BG0 | GX_PLANEMASK_OBJ);
         GameEvent_Replace(event, EventBattleLose_Create(g_GameSystem));
         break;
     }
@@ -872,7 +929,181 @@ static void TestTalk(void) {
         next++;
 }
 
+// Test aid: POKEBW2_TEST_SCRIPT=TICK:ID[:WORDS][,...] runs the field script with that number (of the zone, or a global
+// one) once each tick has passed and the field is idle. With WORDS, 16-bit hexadecimal numbers with spaces between,
+// those are run in its place, with its messages: commands of the game's own field scripts and what each takes, by
+// their numbers in EVCMD_TABLE, so that a screen opens as a script of the game opens it.
+static void TestScript(void) {
+    static const char *next;
+    static bool loaded, running;
+    static u8 code[512];
+    if (!loaded) {
+        next = SDL_getenv("POKEBW2_TEST_SCRIPT");
+        loaded = true;
+    }
+    if (GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    if (running)
+        SDL_Log("Test aid: script ended by tick %llu", (unsigned long long)PcBoot_Ticks());
+    running = false;
+    unsigned long long tick;
+    unsigned id, word;
+    int used = 0;
+    if (!next || SDL_sscanf(next, "%llu:%u%n", &tick, &id, &used) != 2 || PcBoot_Ticks() < tick ||
+        !Field_CheckMapLoadFinished(GSYS_GetField(g_GameSystem)))
+        return;
+    next += used;
+    GameEvent *event = EventScriptCall_Create(g_GameSystem, (u16)id, NULL, Field_GetHeapID(GSYS_GetField(g_GameSystem)));
+    if (*next == ':') {
+        u32 length = 0;
+        next++;
+        while (length + 4 < sizeof(code) && SDL_sscanf(next, "%x%n", &word, &used) == 1) {
+            code[length++] = (u8)word;
+            code[length++] = (u8)(word >> 8);
+            next += used;
+        }
+        // The command that ends a script
+        code[length++] = 2;
+        code[length] = 0;
+        VM_Jump(FieldScriptSupervisor_GetVM(ScriptWork_GetSupervisor(EventScriptCall_GetWork(event)), 0), code);
+    }
+    next = *next == ',' ? next + 1 : NULL;
+    GSYS_SetNowEvent(g_GameSystem, event);
+    SDL_Log("Test aid: script %u started at tick %llu", id, (unsigned long long)PcBoot_Ticks());
+    running = true;
+}
+
+// Test aids for the short scenes with a message, each once its game tick has passed, from the field and for this run
+// alone: POKEBW2_TEST_EVOLVE=TICK:FROM:INTO:LEVEL evolves the first Pokémon of the party after making it species FROM at
+// that level with the moves of it (5:6:36 has a move to learn and no place for it), POKEBW2_TEST_HATCH=TICK makes it an
+// Egg that hatches, and POKEBW2_TEST_CAUGHT=TICK[:MODE[:1]] registers it in the Pokédex as if it were caught (MODE 0 with
+// its entry, 1 a species caught before; a last 1 sends it to a Box).
+static void TestScenes(void) {
+    static bool done, shown;
+    static EvolutionDemoParam evolution;
+    static PokedexRegistrationParam caught;
+    const char *evolve = SDL_getenv("POKEBW2_TEST_EVOLVE"), *hatch = SDL_getenv("POKEBW2_TEST_HATCH"), *dex = SDL_getenv("POKEBW2_TEST_CAUGHT");
+    const char *value = evolve ? evolve : hatch ? hatch : dex;
+    unsigned long long tick;
+    unsigned first = 0, second = 0, level = 0;
+    if (shown || !value || SDL_sscanf(value, "%llu:%u:%u:%u", &tick, &first, &second, &level) < 1 || PcBoot_Ticks() < tick ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    GameData *data = GSYS_GetGameData(g_GameSystem);
+    PokeParty *party = GameData_GetParty(data);
+    if (!Field_CheckMapLoadFinished(GSYS_GetField(g_GameSystem)) || !PokeParty_GetPkmCount(party))
+        return;
+    if (done) {
+        // The field was left dark, as after a battle
+        shown = true;
+        if (!hatch)
+            GSYS_SetNowEvent(g_GameSystem, CallFieldMapEntranceInTransition(g_GameSystem, GSYS_GetField(g_GameSystem),
+                                                                            FIELD_TRANSITION_FADE_BLACK, 0, 1, 0, 0));
+        return;
+    }
+    done = true;
+    PartyPkm *lead = PokeParty_GetPkm(party, 0);
+    if (hatch) {
+        PokeParty_SetParam(lead, PKM_PARAM_IS_EGG, 1);
+        PokeParty_SetParam(lead, PKM_PARAM_HAPPINESS, 0);
+        GSYS_SetNowEvent(g_GameSystem, GameEvent_CreateOverlayDelegate(g_GameSystem, OVERLAY_ID(16), (GameEventProvider)EventEggDemo_Create, lead));
+        return;
+    }
+    if (evolve) {
+        PokeParty_CreateTempPkm(lead, (u16)first, (u8)level, 0);
+        PokeParty_SetDefaultMoves(lead);
+        evolution = (EvolutionDemoParam){ .gameData = data, .party = party, .species = (u16)second, .canCancel = TRUE };
+    } else {
+        caught = (PokedexRegistrationParam){ .mode = first, .pkm = lead, .nationalDex = TRUE, .boxes = GameData_GetBoxSaveAccessor(data),
+                                             .gameData = data };
+        if (second) {
+            MsgData *messages = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_BTL_SERVER_FLOW_TITLE, HEAPID_USER);
+            caught.boxMessage = GFL_MsgDataLoadStrbufNew(messages, 0xb1); // kept to the end of the run
+            GFL_MsgDataFree(messages);
+        }
+    }
+    GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(
+                                       g_GameSystem, GSYS_GetField(g_GameSystem), evolve ? OVERLAY_EVOLUTION_DEMO : OVERLAY_POKEDEX_REGISTRATION,
+                                       evolve ? &EVOLUTION_DEMO_PROC_FUNCTIONS : &POKEDEX_REGISTRATION_PROC_FUNCTIONS,
+                                       evolve ? (void *)&evolution : (void *)&caught, NULL, NULL));
+}
+
+// Test aid: POKEBW2_TEST_RECORDS=N[:TEAMS] puts N Mails (20 at most) into the mailbox and TEAMS teams (or N, 15 at most)
+// into the Hall of Fame, and the last of them as the team that finished the story. Papers, senders, sentences and the
+// teams' sizes, species, forms of names and dates differ. Needs a party (POKEBW2_TEST_PARTY).
+static void TestRecords(void) {
+    static bool done;
+    const char *value = SDL_getenv("POKEBW2_TEST_RECORDS");
+    if (done || !value || PcBoot_Ticks() < 800 || GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem ||
+        GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    done = true;
+    const int mails = SDL_atoi(value), teams = SDL_strchr(value, ':') ? SDL_atoi(SDL_strchr(value, ':') + 1) : mails;
+    GameData *data = GSYS_GetGameData(g_GameSystem);
+    static const char *const names[] = { "Hilbert", "Bianca", "WWWWWWW", "Io", "Cheren" };
+    for (int i = 0; i < SDL_min(mails, MAIL_COUNT); i++) {
+        u16 name[8];
+        for (u32 c = 0; c < SDL_arraysize(name); c++)
+            name[c] = c <= SDL_strlen(names[i % 5]) && names[i % 5][c] ? (u16)names[i % 5][c] : 0xffff;
+        MailData *mail = CreateMailData(HEAPID_USER);
+        MailData_InitForPlayer(mail, i % MAIL_DESIGN_COUNT, 0, data);
+        MailData_SetTrainerName(mail, name);
+        mail->trainerGender = i & 1;
+        for (u32 line = 0; line < SDL_arraysize(mail->message); line++) {
+            PMSData sentence;
+            PMSData_InitWithSentence(&sentence, line, (i * 3 + line) % PMSData_GetSentenceCount(line));
+            // Every third Mail's second word is one of the pictures
+            sentence.words[0] = (u16)(20 + i * 40);
+            sentence.words[1] = (u16)(i % 3 ? 60 + i * 30 : (1 << PMS_WORD_NUMBER_SHIFT) | (i + 1));
+            if (i != 4 || line != 1)
+                MailData_SetMessage(mail, &sentence, line);
+        }
+        if (i % 4)
+            MailData_SetStampWord(mail, (u16)(100 + i * 20));
+        MailBox_SetMail(MailBox_GetFromGameData(data), 0, i, mail);
+        GFL_HeapFree(mail);
+    }
+    if (!teams)
+        return;
+    static const u16 species[] = { SPECIES_SERPERIOR, SPECIES_WAILORD,   SPECIES_JOLTIK,  SPECIES_HYDREIGON,
+                                   SPECIES_NIDORAN_F, SPECIES_FERROTHORN, SPECIES_LUCARIO, SPECIES_CHANDELURE };
+    SaveControl *save = GameData_GetSaveControl(data);
+    SaveControl_OpenExtraBlock(save, SAVE_EXTRA_ID_HALL_OF_FAME, HEAPID_USER);
+    HallOfFameSave *hallOfFame = getAddressOfExtraSaveBlk(save, SAVE_EXTRA_ID_HALL_OF_FAME, 0);
+    for (int i = 0; i < SDL_min(teams, HALL_OF_FAME_TEAMS); i++) {
+        HallOfFameTeam *team = &hallOfFame->teams[hallOfFame->next];
+        HallOfFameSave_AddTeam(hallOfFame, GameData_GetParty(data), &(RTCDate){ 26 + i / 12, i % 12 + 1, 2 * i + 1, 0 }, HEAPID_USER);
+        // The newest is whole, the one before it has five, and so on
+        const int count = 6 - (teams - 1 - i) % 6;
+        for (int slot = 0; slot < HALL_OF_FAME_TEAM_SIZE; slot++) {
+            HallOfFameSavePokemon *pokemon = &team->pokemon[slot];
+            if (slot >= count)
+                pokemon->species = 0;
+            else {
+                pokemon->species = species[(i + slot) % SDL_arraysize(species)];
+                pokemon->level = (u8)(100 - 9 * slot);
+                pokemon->sex = slot % 3;
+                for (u32 c = 0; c < SDL_arraysize(pokemon->trainerName); c++)
+                    pokemon->trainerName[c] = c < 7 ? 'W' : 0xffff;
+                for (u32 c = 0; slot == 1 && c < SDL_arraysize(pokemon->nickname); c++)
+                    pokemon->nickname[c] = c < 10 ? 'W' : 0xffff;
+                for (u32 move = 0; move < 4; move++)
+                    pokemon->moves[move] = (u16)(slot == 2 && move > 1 ? 0 : 130 * move + 17 * slot + i + 1);
+            }
+        }
+        *GameData_GetHallOfFameTeam(data) = *team;
+    }
+    hallOfFame->count += 1000;
+    SaveControl_StartExtraSave(save, SAVE_EXTRA_ID_HALL_OF_FAME);
+    for (u32 step = 0, state = 0; step < 100000 && state != 2 && state != 3; step++)
+        state = SaveControl_ContinueExtraSave(save, SAVE_EXTRA_ID_HALL_OF_FAME);
+    freeIntermediateSaveExtraBlksAfterLoad(save, SAVE_EXTRA_ID_HALL_OF_FAME);
+}
+
 void PcBootTest_Update(void) {
+    TestRecords();
+    TestScenes();
+    TestScript();
     TestStops();
     TestTalk();
     TestWarp();
@@ -886,6 +1117,7 @@ void PcBootTest_Update(void) {
     TestSysMsg();
     TestSign();
     TestCallMap();
+    TestMedals();
     TestShop();
     TestBoxClosed();
     TestGameClear();

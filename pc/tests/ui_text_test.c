@@ -10,6 +10,10 @@
 // This test owns a CPU-only frame and exercises FreeType glyphs without an original game font archive.
 PcGxFrame PcGx;
 
+bool PcGx_HasRoom(u32 count) {
+    return PcGx.vertex_count + count <= PC_GX_MAX_VERTICES;
+}
+
 void GFL_FontGetGlyph(Font *font, u16 code, void *dest, GlyphInfo *info) {
     (void)font;
     (void)code;

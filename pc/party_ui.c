@@ -1,10 +1,12 @@
 #include "party_ui.h"
 #include "app/pokelist.h"
+#include "constants/pokemon.h"
 #include "dex_media.h"
 #include "gfl/key.h"
 #include "gx_backend.h"
 #include "party_view.h"
 #include "pml/poke_party.h"
+#include "text/system/btl_main_11.h"
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
@@ -186,6 +188,15 @@ bool PcPartyUi_Draw(void) {
                          .section = "PARTY" };
     for (u32 i = 0; i < count; i++)
         PcPartyView_ReadMember(&view.members[i], PokeParty_GetPkm(wk->param->party, i));
+    // As the game's own plates say it (PokeListPlate_DrawInfo)
+    for (u32 i = 0; i < count && (wk->param->mode == 6 || wk->wasMode18); i++) {
+        static const u32 words[] = { BtlMain11_Text_Able, BtlMain11_Text_Able, BtlMain11_Text_Unable, BtlMain11_Text_Learned_2 };
+        if (PokeParty_GetParam(view.members[i].pkm, PKM_PARAM_IS_EGG, NULL))
+            continue;
+        const u32 learns = PokeList_CheckLearnMove(wk, view.members[i].pkm, (u8)i);
+        view.learns[i].able = learns < 2;
+        GFL_MsgDataLoadRawStr(wk->msgData, words[learns], view.learns[i].text, SDL_arraysize(view.learns[i].text));
+    }
     if (!PcPartyView_Draw(&view))
         return true;
     if (count) {

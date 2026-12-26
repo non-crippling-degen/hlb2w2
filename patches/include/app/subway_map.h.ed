@@ -1,0 +1,9 @@
+23a
+#ifdef POKEBW2_PC
+// The map's font while the map is open, or NULL
+Font *SubwayMap_GetNativeFont(void);
+#endif
+
+.
+w
+q

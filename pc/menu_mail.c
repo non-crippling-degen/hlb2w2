@@ -2,6 +2,7 @@
 #include "gfl/heap.h"
 #include "gfl/key.h"
 #include "gfl/str.h"
+#include "mail_paper.h"
 #include "menu_apps.h"
 #include "system/app_taskmenu.h"
 #include "system/pms_word.h"
@@ -13,10 +14,16 @@ static PcUiInput input;
 static u32 actionStart;
 static void DrawMail(MailSysWork *wk) {
     font = wk->font;
-    bool write = wk->initialPhase == MAIL_PHASE_WRITE;
-    PcUiMenuFrame frame = PcUiFrame_Panel(font, "MAIL", write ? "WRITE" : "READ", NULL, PC_UI_CATEGORY_MAIL,
-                                          write ? "Up/Down: Choose a line   {A}: Edit   {START}: Finish"
-                                                : "{A} or {B}: Return to Pokémon");
+    if (wk->initialPhase == MAIL_PHASE_VIEW) {
+        PcUiMenuFrame reader = PcUiFrame_Panel(font, "MAIL", "READ", NULL, PC_UI_CATEGORY_MAIL, NULL);
+        PcUiFrame_Footer(font, "{A} or {B}: Return", NULL, false, false);
+        PcMail mail = { wk->edit->design, { { 0 } }, wk->edit->word, GFL_StrBufGetStringPtr(wk->edit->name), PC_UI_WHITE };
+        SDL_memcpy(mail.sentences, wk->edit->words, sizeof(mail.sentences));
+        PcMailPaper_DrawReading(font, &mail, reader.content);
+        return;
+    }
+    PcUiMenuFrame frame = PcUiFrame_Panel(font, "MAIL", "WRITE", NULL, PC_UI_CATEGORY_MAIL,
+                                          "Up/Down: Choose a line   {A}: Edit   {START}: Finish");
     // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
     // the columns' edges are taken from the frame.
     PcUiFrame_SubPanel(frame.left);
@@ -28,26 +35,24 @@ static void DrawMail(MailSysWork *wk) {
     PcUi_LineText(font, GFL_StrBufGetStringPtr(wk->edit->name), lx + 108, 178, lr - 16, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
     for (u32 i = 0; i < 3; i++) {
         float y = 244 + i * 91;
-        if (write)
-            PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx, y, lw, 76 },
-                             wk->cursor == i && wk->phase == MAIL_PHASE_WRITE,
-                             (PcUiAction){ wk->phase == MAIL_PHASE_WRITE ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
+        PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx, y, lw, 76 },
+                         wk->cursor == i && wk->phase == MAIL_PHASE_WRITE,
+                         (PcUiAction){ wk->phase == MAIL_PHASE_WRITE ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
         if (PMSData_IsNotEmpty(&wk->edit->words[i])) {
             StrBuf *text = PMSData_ToString(&wk->edit->words[i], HEAPID_USER);
             PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(text), lx + 19, y + 13, lr - 19, y + 73, PC_UI_INK, PC_UI_TEXT_BODY);
             GFL_StrBufFree(text);
         } else
-            PcUi_LineLabel(font, write ? "Choose a phrase…" : "—", lx + 19, y + 18, lr - 19, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
+            PcUi_LineLabel(font, "Choose a phrase…", lx + 19, y + 18, lr - 19, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
     }
     PcUi_LineLabel(font, "Word", lx + 19, 552, lx + 140, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
-    if (write)
-        PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx + 157, 541, lw - 157, 50 },
-                         wk->cursor == 3 && wk->phase == MAIL_PHASE_WRITE,
-                         (PcUiAction){ wk->phase == MAIL_PHASE_WRITE ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, 3 });
+    PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx + 157, 541, lw - 157, 50 },
+                     wk->cursor == 3 && wk->phase == MAIL_PHASE_WRITE,
+                     (PcUiAction){ wk->phase == MAIL_PHASE_WRITE ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, 3 });
     StrBuf *word = GFL_StrBufCreate(64, HEAPID_USER);
     loadSayingToString(wk->edit->word, word, HEAPID_USER);
     if (wk->edit->word == PMS_WORD_NULL)
-        PcUi_LineLabel(font, write ? "Choose a word…" : "—", lx + 178, 553, lr - 19, PC_UI_INK, PC_UI_TEXT_BODY);
+        PcUi_LineLabel(font, "Choose a word…", lx + 178, 553, lr - 19, PC_UI_INK, PC_UI_TEXT_BODY);
     else
         PcUi_LineText(font, GFL_StrBufGetStringPtr(word), lx + 178, 553, lr - 19, PC_UI_INK, PC_UI_TEXT_BODY);
     GFL_StrBufFree(word);
@@ -57,7 +62,7 @@ static void DrawMail(MailSysWork *wk) {
             PcMenu_Actions(font, wk->menu, &actionStart, (PcUiRect){ rx, 492, rw, 36 }, 2);
         else
             PcUi_LineLabel(font, PcUi_Hint("{A}: Continue"), rx, 560, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
-    } else if (write) {
+    } else {
         PcUi_LineLabel(font, "YOUR MESSAGE", rx, 183, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
         PcUi_LineLabel(font, "Choose three phrases", rx, 235, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         PcUi_LineLabel(font, "and a word for this Mail.", rx, 267, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
@@ -68,12 +73,6 @@ static void DrawMail(MailSysWork *wk) {
             PcUi_ButtonLabel(font, buttons[i], (PcUiRect){ rx, 492 + i * 48, rw, 36 }, wk->cursor == i + 4,
                              (PcUiAction){ PC_UI_ACTION_ROW, i + 4 });
         }
-    } else {
-        PcUi_LineLabel(font, "POKÉMON MAIL", rx, 183, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "A message from", rx, 246, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineText(font, GFL_StrBufGetStringPtr(wk->edit->name), rx, 282, rr, PC_UI_DEFAULT_COLOR,
-                      PC_UI_TEXT_VALUE);
-        PcUi_LineLabel(font, PcUi_Hint("{A}: Return"), rx, 560, rr, PC_UI_MUTED, PC_UI_TEXT_BODY);
     }
     PcUi_Origin(0, 0);
 }
@@ -84,6 +83,7 @@ static void Sync(MailSysWork *work) {
 void PcMenuMail_Reset(void) {
     input = (PcUiInput){ 0 };
     actionStart = 0;
+    PcMailPaper_Free();
 }
 bool PcMenuMail_Draw(void) {
     MailSysWork *work = MailSys_GetNativeWork();

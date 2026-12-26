@@ -17,7 +17,7 @@ static struct {
     u32 form, sex, rare, personality;
     bool egg, back, measured;
     float left, right, top, bottom;
-} pokemon[2];
+} pokemon[PC_DEX_MEDIA_POKEMON];
 static bool playing;
 static u16 map[256 * 256];
 static bool mapReady;
@@ -52,7 +52,7 @@ void PcDexMedia_SetPokemon(unsigned slot, u16 species, u32 form, u32 sex, u32 ra
         pokemon[slot].egg == egg && pokemon[slot].back == back)
         return;
     if (!sprites) {
-        sprites = MCSSSys_Create(2, HEAPID_USER);
+        sprites = MCSSSys_Create(SDL_arraysize(pokemon), HEAPID_USER);
         MCSSSys_SetTexBase(sprites, 128 * 1024);
         MCSSSys_SetPlttBase(sprites, 64 * 1024);
         MCSSSys_EnableOrtho(sprites);
@@ -145,7 +145,22 @@ static void MeasurePokemon(unsigned slot, u32 first, u32 end) {
     pokemon[slot].measured = pokemon[slot].right > pokemon[slot].left;
 }
 
-bool PcDexMedia_DrawPokemon(unsigned slot, float center, float floor, float width, float height) {
+// The clip space of the game's 3D, which has the whole scene in a wide one and the 16:9 frame in any other
+static void ToClip(float x, float y, float *clipX, float *clipY) {
+    const PcUiSpace space = *PcUiSpace_Get();
+    PcUiSpace_ToClip(&space, PcUiSpace_Current(), x + PcUi_OriginX(), y + PcUi_OriginY(), clipX, clipY);
+    if (PcGx.wide_scene || !space.frame.width || !space.frame.height)
+        return;
+    const float middleX = space.scene.x + space.scene.width / 2.0f - space.frame.x - space.frame.width / 2.0f;
+    const float middleY = space.scene.y + space.scene.height / 2.0f - space.frame.y - space.frame.height / 2.0f;
+    *clipX = (*clipX * space.scene.width + 2 * middleX) / space.frame.width;
+    *clipY = (*clipY * space.scene.height - 2 * middleY) / space.frame.height;
+}
+
+// Within width and height, or scale times the game's size where that is not 0; from nearest to a little behind it, and its
+// reflection at another depth
+static bool DrawSprite(unsigned slot, float center, float floor, float width, float height, float scale, float nearest,
+                       float reflection, float light) {
     if (slot >= SDL_arraysize(pokemon) || !pokemon[slot].sprite)
         return false;
     for (u32 i = 0; i < SDL_arraysize(pokemon); i++) {
@@ -182,8 +197,11 @@ bool PcDexMedia_DrawPokemon(unsigned slot, float center, float floor, float widt
         }
         PcDexMedia_Play(playing);
     }
-    float scale = SDL_min(width / SDL_max(1.0f, pokemon[slot].right - pokemon[slot].left),
-                          height / SDL_max(1.0f, pokemon[slot].bottom - pokemon[slot].top));
+    if (!scale)
+        scale = SDL_min(width / SDL_max(1.0f, pokemon[slot].right - pokemon[slot].left),
+                        height / SDL_max(1.0f, pokemon[slot].bottom - pokemon[slot].top));
+    else
+        height = (pokemon[slot].bottom - pokemon[slot].top) * scale;
     float near = 10000, far = -10000;
     for (u32 i = first; i < end; i++) {
         float z = PcGx.vertices[i].clip[2] / PcGx.vertices[i].clip[3];
@@ -196,19 +214,19 @@ bool PcDexMedia_DrawPokemon(unsigned slot, float center, float floor, float widt
         float y = -vertex->clip[1] / vertex->clip[3] * 96;
         x = center + (x - (pokemon[slot].left + pokemon[slot].right) / 2) * scale;
         y = floor + (y - pokemon[slot].bottom) * scale;
-        PcUiSpace_ToClip(PcUiSpace_Get(), PcUiSpace_Current(), x + PcUi_OriginX(), y + PcUi_OriginY(), &vertex->clip[0],
-                         &vertex->clip[1]);
+        ToClip(x, y, &vertex->clip[0], &vertex->clip[1]);
         // Preserve cell ordering with enough depth separation for desktop rasterization.
         float z = vertex->clip[2] / vertex->clip[3];
-        vertex->clip[2] = far > near ? -0.42f + (z - near) / (far - near) * 0.02f : -0.41f;
+        vertex->clip[2] = nearest + (far > near ? (z - near) / (far - near) * 0.02f : 0.01f);
         vertex->clip[3] = 1;
-        if (PcGx.vertex_count < PC_GX_MAX_VERTICES) {
+        for (u32 c = 0; c < 3; c++)
+            vertex->color[c] *= light;
+        if (PcGx_HasRoom(1)) {
             PcGxVertex reflected = *vertex;
             float depth = (floor - y) * 0.35f;
             float unused;
-            PcUiSpace_ToClip(PcUiSpace_Get(), PcUiSpace_Current(), x + PcUi_OriginX(), floor + depth + PcUi_OriginY(), &unused,
-                             &reflected.clip[1]);
-            reflected.clip[2] += 0.03f;
+            ToClip(x, floor + depth, &unused, &reflected.clip[1]);
+            reflected.clip[2] += reflection - nearest;
             reflected.color[0] *= 0.75f;
             reflected.color[1] *= 0.75f;
             reflected.color[2] *= 0.75f;
@@ -217,6 +235,12 @@ bool PcDexMedia_DrawPokemon(unsigned slot, float center, float floor, float widt
         }
     }
     return true;
+}
+bool PcDexMedia_DrawPokemon(unsigned slot, float center, float floor, float width, float height) {
+    return DrawSprite(slot, center, floor, width, height, 0, -0.42f, -0.39f, 1);
+}
+bool PcDexMedia_DrawOnStage(unsigned slot, float center, float floor, float scale, float depth, float light) {
+    return DrawSprite(slot, center, floor, 0, 0, scale, depth, -0.40f, light);
 }
 
 const u16 *PcDexMedia_Map(void) {

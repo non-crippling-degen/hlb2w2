@@ -433,17 +433,17 @@ static void DrawParty(BPlistWork *work) {
         u32 rows = work->page == 6 ? 5 : 4;
         for (u32 i = 0; i < rows; i++) {
             u32 move = i == 4 ? work->param->move : mon->moves[i].move;
-            float y = PC_PARTY_INFO_Y + 82 + i * (150 / rows);
+            float y = PC_PARTY_INFO_Y + 36 + i * (200 / rows);
             if (phase == BPLIST_NATIVE_MOVES || phase == BPLIST_NATIVE_MOVE_INFO || phase == BPLIST_NATIVE_PP ||
                 phase == BPLIST_NATIVE_FORGET)
-                PcUi_Control((PcUiShape){ .rect = { PC_PARTY_INFO_X, y, PC_PARTY_INFO_R - PC_PARTY_INFO_X, 150 / rows } }, (PcUiAction){ PC_UI_ACTION_MENU, i });
+                PcUi_Control((PcUiShape){ .rect = { PC_PARTY_INFO_X, y, PC_PARTY_INFO_R - PC_PARTY_INFO_X, 200 / rows } }, (PcUiAction){ PC_UI_ACTION_MENU, i });
             PcUi_LineLabel(font, cursor == i ? ">" : "", PC_PARTY_INFO_X, y + 3, PC_PARTY_INFO_X + 20, PC_UI_LINK, PC_UI_TEXT_BODY);
             if (move) {
                 Name(moveNames, move, PC_PARTY_INFO_X + 22, y, PC_PARTY_INFO_R - 100, PC_UI_INK, PC_UI_TEXT_LABEL);
                 PcUi_TypeBadge(PML_MoveGetType(move), i, 6, PC_PARTY_INFO_R - 94, y + 2, 94, 24);
                 SDL_snprintf(text, sizeof(text), i == 4 ? "New move" : "PP %u / %u", i == 4 ? 0 : mon->moves[i].pp,
                              i == 4 ? 0 : mon->moves[i].maxPp);
-                PcUi_LineLabel(font, text, PC_PARTY_INFO_X + 22, y + 17, PC_PARTY_INFO_R - 100, PC_UI_INK_MUTED, PC_UI_TEXT_CAPTION);
+                PcUi_LineLabel(font, text, PC_PARTY_INFO_X + 22, y + 21, PC_PARTY_INFO_R - 100, PC_UI_INK_MUTED, PC_UI_TEXT_CAPTION);
             } else
                 PcUi_LineLabel(font, "—", PC_PARTY_INFO_X + 22, y, PC_PARTY_INFO_R - 100, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
         }

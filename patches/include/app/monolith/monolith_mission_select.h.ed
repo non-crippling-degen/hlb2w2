@@ -1,0 +1,32 @@
+13a
+
+#ifdef POKEBW2_PC
+// For a host that draws the list itself: the missions listed with the highest level cleared and whether they are new,
+// the cursor's row (-1 for none), the level picked, from 0, of the levels that the row offers, whether the cheat code
+// was entered, the message shown or NULL, and the yes or no under it or NULL
+typedef struct {
+    int count;
+    int cursor;
+    int level;
+    int levelCount;
+    BOOL cheat;
+    u8 ids[FEST_MISSION_COUNT];
+    u8 clearedLevels[FEST_MISSION_COUNT];
+    u8 isNew[FEST_MISSION_COUNT];
+    FestivalText *festText;
+    const FestMissionData *missions;
+    PrintStream *message;
+    AppTaskMenu *menu;
+} MonolithMissionNativeState;
+// FALSE while the list isn't open
+BOOL MonolithMission_GetNativeState(MonolithMissionNativeState *state);
+#endif
+.
+6a
+#ifdef POKEBW2_PC
+#include "field/fest_mission_data.h"
+#include "system/printsys.h"
+#endif
+.
+w
+q

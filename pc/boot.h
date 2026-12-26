@@ -11,7 +11,11 @@ bool PcBoot_HandleEvent(const SDL_Event *event);
 // Touches the lower screen at a point of its 256x192 for one game tick, for a button the game reads only from the
 // touch panel.
 void PcBoot_Tap(unsigned x, unsigned y);
+// The main menu's entry that this version does not have and that is open, by the name of its process, or NULL
+const char *PcBoot_Absent(void);
 void PcBoot_Stop(void);
+// What the game calls the process that is running, for the test aids
+const char *PcBoot_ProcessName(void);
 // Whether a game is in progress, with something to lose by leaving it
 bool PcBoot_InGame(void);
 #endif

@@ -1,0 +1,22 @@
+230a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+226a
+#ifdef POKEBW2_PC
+    sNativeWork = view;
+#endif
+.
+218a
+#ifdef POKEBW2_PC
+static const FMissionView *sNativeWork;
+
+const FMissionView *FMissionView_GetNativeWork(void) {
+    return sNativeWork;
+}
+#endif
+
+.
+w
+q

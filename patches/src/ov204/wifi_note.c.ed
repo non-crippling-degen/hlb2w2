@@ -1,0 +1,101 @@
+933a
+#ifdef POKEBW2_PC
+    sNativeWifiNote = NULL;
+#endif
+.
+880a
+#ifdef POKEBW2_PC
+    sNativeWifiNote = wk;
+#endif
+.
+865a
+#ifdef POKEBW2_PC
+static const WifiNoteWork *sNativeWifiNote;
+
+BOOL WifiNote_GetNativeState(WifiNoteNativeState *state) {
+    const WifiNoteWork *wk = sNativeWifiNote;
+    u32 seq;
+
+    if (wk == NULL || wk->mode == WIFI_NOTE_MODE_CODE_IN) {
+        return FALSE;
+    }
+    seq = wk->data.seq;
+    MI_CpuFill8(state, 0, sizeof(WifiNoteNativeState));
+    state->owner = wk;
+    state->gameData = wk->data.gameData;
+    state->font = wk->draw.font;
+    state->msgData = wk->draw.msgData;
+    state->page = wk->friendList.page;
+    state->friendPos = wk->data.friendPos;
+    state->cursor = wk->modeSelect.cursor;
+    switch (wk->mode) {
+    case WIFI_NOTE_MODE_FRIEND_LIST:
+        state->screen = WIFI_NOTE_NATIVE_LIST;
+        state->cursor = wk->friendList.pos;
+        switch (seq) {
+        case FRIEND_LIST_SEQ_MAIN:
+            state->phase = WIFI_NOTE_NATIVE_INPUT;
+            break;
+        case FRIEND_LIST_SEQ_MENU_MESSAGE:
+        case FRIEND_LIST_SEQ_DELETE_MESSAGE:
+        case FRIEND_LIST_SEQ_DELETE_MESSAGE_WAIT:
+        case FRIEND_LIST_SEQ_CODE:
+            state->phase = WIFI_NOTE_NATIVE_MESSAGE;
+            break;
+        case FRIEND_LIST_SEQ_CODE_WAIT:
+            state->phase = WIFI_NOTE_NATIVE_MESSAGE_KEY;
+            break;
+        case FRIEND_LIST_SEQ_MENU:
+        case FRIEND_LIST_SEQ_DELETE_YES_NO:
+            state->phase = WIFI_NOTE_NATIVE_MENU;
+            state->menu = wk->friendList.menu;
+            break;
+        }
+        if (state->phase >= WIFI_NOTE_NATIVE_MESSAGE) {
+            state->message = GFL_StrBufGetStringPtr(wk->friendList.msgStr);
+        }
+        break;
+    case WIFI_NOTE_MODE_MY_CODE:
+        state->screen = WIFI_NOTE_NATIVE_MY_CODE;
+        state->phase = seq == MY_CODE_SEQ_MAIN ? WIFI_NOTE_NATIVE_INPUT : WIFI_NOTE_NATIVE_BUSY;
+        break;
+    case WIFI_NOTE_MODE_FRIEND_INFO:
+        state->screen = WIFI_NOTE_NATIVE_INFO;
+        state->phase = seq == FRIEND_INFO_SEQ_MAIN ? WIFI_NOTE_NATIVE_INPUT : WIFI_NOTE_NATIVE_BUSY;
+        break;
+    default:
+        state->screen = WIFI_NOTE_NATIVE_SELECT;
+        if (wk->mode != WIFI_NOTE_MODE_SELECT) {
+            break;
+        }
+        switch (seq) {
+        case MODE_SELECT_SEQ_MAIN:
+            state->phase = WIFI_NOTE_NATIVE_INPUT;
+            break;
+        case MODE_SELECT_SEQ_CODE_MESSAGE:
+            state->phase = WIFI_NOTE_NATIVE_MESSAGE;
+            break;
+        case MODE_SELECT_SEQ_MESSAGE:
+            state->phase = WIFI_NOTE_NATIVE_MESSAGE_KEY;
+            break;
+        case MODE_SELECT_SEQ_CODE_YES_NO:
+            state->phase = WIFI_NOTE_NATIVE_MENU;
+            state->menu = wk->modeSelect.menu;
+            break;
+        }
+        if (state->phase >= WIFI_NOTE_NATIVE_MESSAGE) {
+            state->message = GFL_StrBufGetStringPtr(wk->modeSelect.msgStr);
+        }
+        if (seq >= MODE_SELECT_SEQ_CODE_INIT) {
+            state->enteredName = GFL_StrBufGetStringPtr(wk->data.name);
+            state->enteredCode = GFL_StrBufGetStringPtr(wk->data.code);
+        }
+        break;
+    }
+    return TRUE;
+}
+#endif
+
+.
+w
+q

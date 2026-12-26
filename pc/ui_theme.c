@@ -36,10 +36,15 @@ const PcUiTextStyle *PcUi_Style(PcUiTextRole role) {
 const PcUiCategoryColors *PcUi_CategoryColors(PcUiCategory category) {
     // The accent and the second colour of each; the rest follow from the accent
     static const u32 accents[PC_UI_CATEGORY_COUNT][2] = {
-        [PC_UI_CATEGORY_VERSION] = { PC_UI_ACCENT, PC_UI_ACCENT_SECONDARY }, [PC_UI_CATEGORY_DEX] = { 0xe52c50, 0xff6b84 },
-        [PC_UI_CATEGORY_PARTY] = { 0x2f6bff, 0x6f9dff },                     [PC_UI_CATEGORY_SUMMARY] = { 0x2f8bff, 0x00d8f0 },
-        [PC_UI_CATEGORY_BAG] = { 0xffbd32, 0xffdc7a },                       [PC_UI_CATEGORY_TRAINER] = { 0x35e3ad, 0x8cf5d2 },
-        [PC_UI_CATEGORY_MAIL] = { 0xff8a3d, 0xffb37a },                      [PC_UI_CATEGORY_BOX] = { 0x1fc7b6, 0x00d8f0 },
+        [PC_UI_CATEGORY_VERSION] = { PC_UI_ACCENT, PC_UI_ACCENT_SECONDARY },
+        [PC_UI_CATEGORY_DEX] = { PC_UI_POKEDEX, PC_UI_POKEDEX_SECOND },
+        [PC_UI_CATEGORY_PARTY] = { PC_UI_PARTY, PC_UI_PARTY_SECOND },
+        [PC_UI_CATEGORY_SUMMARY] = { PC_UI_SUMMARY, PC_UI_SUMMARY_SECOND },
+        [PC_UI_CATEGORY_BAG] = { PC_UI_BAG, PC_UI_BAG_SECOND },
+        [PC_UI_CATEGORY_TRAINER] = { PC_UI_TRAINER_CARD, PC_UI_TRAINER_CARD_SECOND },
+        [PC_UI_CATEGORY_MAIL] = { PC_UI_MAIL, PC_UI_MAIL_SECOND },
+        [PC_UI_CATEGORY_BOX] = { PC_UI_BOX, PC_UI_BOX_SECOND },
+        [PC_UI_CATEGORY_HALL_OF_FAME] = { PC_UI_HALL_OF_FAME, PC_UI_HALL_OF_FAME_SECOND },
     };
     static PcUiCategoryColors colors[PC_UI_CATEGORY_COUNT];
     static bool made;

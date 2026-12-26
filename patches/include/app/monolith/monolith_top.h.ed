@@ -1,0 +1,15 @@
+11a
+#ifdef POKEBW2_PC
+// For a host that draws the menu itself: the cursor's item, whether each item can be picked, and whether the cursor
+// is hidden until the next key. FALSE while the menu isn't open
+typedef struct {
+    int cursor;
+    BOOL enabled[3];
+    BOOL hidden;
+} MonolithTopNativeState;
+BOOL MonolithTop_GetNativeState(MonolithTopNativeState *state);
+#endif
+
+.
+w
+q

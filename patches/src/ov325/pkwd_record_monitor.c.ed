@@ -1,0 +1,45 @@
+620a
+#ifdef POKEBW2_PC
+    sNativeRecordMonitor = NULL;
+#endif
+.
+612a
+#ifdef POKEBW2_PC
+    sNativeRecordMonitor = wk;
+#endif
+.
+598a
+#ifdef POKEBW2_PC
+static PkwdRecordMonitorWork *sNativeRecordMonitor;
+
+BOOL PkwdRecordMonitor_GetNativeState(PkwdRecordMonitorNativeState *state) {
+    PkwdRecordMonitorWork *wk = sNativeRecordMonitor;
+
+    if (wk == NULL) {
+        return FALSE;
+    }
+    state->owner = wk;
+    state->font = wk->font;
+    state->playerInfo = wk->param->playerInfo;
+    state->save = wk->param->save;
+    state->ready = wk->state == STATE_RUN && wk->listState == LIST_STATE_INPUT && PrintQueue_IsEmpty(wk->printQueue);
+    state->selected = FrameList_GetSelected(wk->list);
+    state->count = wk->count;
+    return TRUE;
+}
+
+void PkwdRecordMonitor_GetNativeMovie(s32 index, PkwdRecordMonitorNativeMovie *movie) {
+    PkwdRecordMonitorWork *wk = sNativeRecordMonitor;
+    const PkwdRecordMonitorEntry *entry = &wk->entries[index];
+
+    movie->movie = entry->movie;
+    movie->stars = entry->flags & ((1 << STAR_COUNT) - 1);
+    movie->isNew = (entry->flags & ENTRY_NEW) != 0;
+    movie->isNewRecord = (entry->flags & ENTRY_NEW_RECORD) != 0;
+    movie->best = wk->best[entry->movie];
+}
+#endif
+
+.
+w
+q

@@ -1,0 +1,31 @@
+191a
+
+#ifdef POKEBW2_PC
+BOOL MarineTubeBoard_GetNativeState(MarineTubeBoardNativeState *state) {
+    if (sNativeWork == NULL) {
+        return FALSE;
+    }
+    state->font = sNativeWork->font;
+    state->stream = sNativeWork->printer.stream;
+    return TRUE;
+}
+#endif
+.
+101a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+94a
+#ifdef POKEBW2_PC
+    sNativeWork = wk;
+#endif
+.
+52a
+#ifdef POKEBW2_PC
+static MarineTubeBoardWork *sNativeWork;
+#endif
+
+.
+w
+q

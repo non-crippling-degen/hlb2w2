@@ -12,6 +12,9 @@
 bool PcUi_ReducedMotion(void);
 float PcUi_Ease(Uint64 since, unsigned milliseconds);
 bool PcUi_Blink(unsigned period);
+// How far a chosen control has taken its colours, 0 to 1, for a control drawn by its own screen. Asked once a frame, and
+// only while the control is the chosen one.
+float PcUi_Lit(PcUiRect rect);
 // With the layout view on: logs a control's picture that was drawn this frame with no hit area over it
 void PcUi_EndFrame(void);
 void PcUi_BeginControls(const void *owner, unsigned phase);

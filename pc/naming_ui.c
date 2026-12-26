@@ -237,6 +237,7 @@ bool PcNamingUi_Draw(void) {
     PcUi_BeginControls(&owner, 0);
     PcMenuSkin_Add(PC_MENU_NAMING, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
     PcUiFrame_FooterStrip();
+    PcUiFrame_Opens("NAME");
 
     // Section 11's numbers, from pc/ui_theme.h: everything stands between the same two edges
     enum { LEFT = PC_UI_KEYBOARD_LEFT, RIGHT = PC_UI_KEYBOARD_RIGHT, GAP = PC_UI_KEYBOARD_GAP };

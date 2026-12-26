@@ -3,7 +3,6 @@
 #include "save/box.h"
 #include "app/local_tvt/local_tvt_common.h"
 #include "save/hollow_rival_savedata.h"
-#include "field/player_state.h"
 #include "constants/arc.h"
 #include "constants/text_banks.h"
 #include "gfl/msg.h"
@@ -37,7 +36,9 @@
 #include "battle/battle_proc.h"
 #include "battle/trainer_data.h"
 #include "constants/battle.h"
+#include "battle_menu.h"
 #include "battle_ui.h"
+#include "scene_speech.h"
 #include "constants/flags.h"
 #include "constants/items.h"
 #include "constants/pokemon.h"
@@ -59,6 +60,7 @@
 #include "field/mailsys.h"
 #include "field/scrcmd_shop.h"
 #include "field/trcard_sys.h"
+#include "field_windows.h"
 #include "filesystem.h"
 #include "gfl/arc.h"
 #include "gfl/bg_sys.h"
@@ -76,6 +78,7 @@
 #include "gfl/touchpanel.h"
 #include "gfl/ui.h"
 #include "gx_backend.h"
+#include "menu_apps.h"
 #include "menu_ui.h"
 #include "naming_ui.h"
 #include "overlay_ui.h"
@@ -98,7 +101,8 @@
 #include "settings.h"
 #include "system/season.h"
 #include "field/event_mapchange.h"
-#include "field/field_camera.h"
+#include "scenery/scenery.h"
+#include "screens/screens.h"
 #include "side_fill.h"
 #include "field/event_fly.h"
 #include "demo/hall_of_fame_demo.h"
@@ -126,6 +130,8 @@
 // The field's vertices of the last whole frame, shown again while a building's entry leaves the list sparse
 static PcGxVertex *fieldVertices;
 static u32 fieldVertexCount;
+// Of those, how many the game drew: the scenery past its picture is the port's (pc/scenery)
+static u32 fieldGameVertexCount;
 static u32 fieldVertexCapacity;
 static u32 fieldSparseFrames;
 static u32 fieldCaptureGrace;
@@ -135,11 +141,13 @@ void PcBootScene_Stop(void) {
     SDL_free(fieldVertices);
     fieldVertices = NULL;
     fieldVertexCount = fieldVertexCapacity = 0;
+    PcScenery_Stop();
     fieldSparseFrames = 0;
     fieldCaptureGrace = 0;
     fieldCaptureWasActive = false;
 }
 
+extern const GameProcFunctions EGG_DEMO_PROC_FUNCTIONS;
 static void DrawScene(void);
 // Test aid: POKEBW2_TEST_TEXTURE_GUARD=1 stops the game with an error if drawing a frame, the port's own panels,
 // text and pictures included, changes a byte of the console's texture or palette memory, which is the game's alone.
@@ -175,29 +183,12 @@ void PcBoot_Draw(void) {
     PcOverlayUi_DrawHost();
     GuardGameTextures(true);
 }
-// The films and the 2D sequences keep the console's shape and take as much of the window as that leaves: in one less
-// wide than 16:9 the canvas is not its height. Not where the 3D layer is among them, which has a place of its own.
+// The films and the 2D sequences keep the console's shape and take as much of the window as that leaves
 static bool Film(void) {
     const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
     return current == &BOOT_SCREENS_PROC_FUNCTIONS || current == &CDEMO_PROC_FUNCTIONS ||
            current == &STAFF_ROLL_PROC_FUNCTIONS || current == &THE_END_PROC_FUNCTIONS ||
            current == &HALL_OF_FAME_DEMO_PROC_FUNCTIONS;
-}
-static float FilmSize(void) {
-    const PcUiSpace *space = PcUiSpace_Get();
-    if (!space->frame.width || !space->frame.height || (PcGxMainDisplay & 0x108) == 0x108)
-        return 1;
-    float across = (float)space->scene.width / (space->frame.width * (float)PC_PICTURE_WIDTH / PC_CANVAS_WIDTH);
-    return SDL_max(SDL_min(across, (float)space->scene.height / space->frame.height), 1.0f);
-}
-static void EnlargeFilm(u32 first) {
-    float size = FilmSize();
-    for (u32 i = first; size > 1 && i < PcGx.vertex_count; i++) {
-        PcGx.vertices[i].clip[0] *= size;
-        PcGx.vertices[i].clip[1] *= size;
-        PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
-        PcGx.vertices[i].polygon |= PC_GX_POLYGON_SCENE_SPACE;
-    }
 }
 
 // The band behind the player in a cut-in is a model as wide as the console's screen and a little more: in a window
@@ -226,78 +217,64 @@ static void WidenBand(void) {
     }
 }
 
-// A place that looks out over far country has it on standing pictures, which end just past the sides of the console's
-// screen. A wider scene goes on past them: there each is drawn again, turned over about the line it ends on, so that it
-// carries on without a seam. The game looks straight along Z in such a place, so only X changes.
-// fresh: the vertices are this tick's, and not the last ones shown again, for which the camera has moved on already.
-static void CarryPanoramaOn(bool fresh) {
-    // Where the pictures stand, set by set: between left and right, and from the farthest to the nearest. Behind the
-    // lookout's mountains, clouds and trees there is a wider plain sky.
+// The flight over the country that opens the story was made for the console's screen: a wider scene sees past the ends of
+// its sky, its mountains and its land. All of it goes on turned over, each part about the line that it ends on.
+static void CarryFlightOn(void) {
     static const struct {
-        u16 zone;
-        float left, right, farthest, nearest;
-    } sets[] = { { ZONE_ASPERTIA_CITY, 66, 1066, 10660, 10670 }, { ZONE_ASPERTIA_CITY, 112, 1031, 10684, 10692 },
-                 { ZONE_ASPERTIA_CITY, 112, 1031, 10705, 10713 }, { ZONE_ASPERTIA_CITY, 112, 1031, 10723, 10731 },
-                 { ZONE_ASPERTIA_CITY, 112, 1031, 10780, 10788 } };
-    // A sheet of haze hangs before them, leaning away, its ends cut to the console's screen: these are drawn out
-    enum { HAZE_LEFT = 112, HAZE_RIGHT = 865, HAZE_END = 992, HAZE_FARTHEST = 10740, HAZE_NEAREST = 11057, HAZE_REACH = 1000 };
-    const u32 zone = PlayerState_GetZoneID(GSYS_GetPlayerState(g_GameSystem));
-    FieldCamera *camera = Field_GetCameraSystem(GSYS_GetField(g_GameSystem));
-    bool any = false;
-    for (u32 set = 0; set < SDL_arraysize(sets); set++)
-        any = any || sets[set].zone == zone;
-    static float view[4][3], across, up;
-    if (!any || !camera) {
-        across = 0;
+        float nearest, left, right;
+    } parts[] = { { -48, -70.26f, 29.83f }, { -42, -65.66f, 26.33f }, { -8, -65.6f, 25.6f }, { 1e9f, -38.4f, 38.4f } };
+    enum { SKY, MOUNTAINS, COUNTRY, TOWN };
+    enum { HAZE_ID = 5, HAZE_LEFT = -65, HAZE_RIGHT = 9, HAZE_REACH = 100 };
+    const PcUiSpace *space = PcUiSpace_Get();
+    const float across = PcGx.first_projection[0][0] * PcGx.projection_scale_x, up = PcGx.first_projection[1][1] * PcGx.projection_scale_y;
+    if (space->scene.width <= space->frame.width || across <= 0 || up <= 0)
         return;
-    }
-    if (fresh) {
-        GFL_G3DCameraFlush(FieldCamera_GetG3DCamera(camera));
-        for (int i = 0; i < 12; i++)
-            view[i / 3][i % 3] = NNS_G3dGlb.cameraMtx.m[i / 3][i % 3] / 4096.0f;
-        across = NNS_G3dGlb.projMtx.m[0][0] / 4096.0f * PcGx.projection_scale_x;
-        up = NNS_G3dGlb.projMtx.m[1][1] / 4096.0f * PcGx.projection_scale_y;
-    }
-    if (view[0][0] < 0.999f || across <= 0 || up <= 0)
+    float view[4][3];
+    for (int i = 0; i < 12; i++)
+        view[i / 3][i % 3] = NNS_G3dGlb.cameraMtx.m[i / 3][i % 3] / 4096.0f;
+    if (view[0][0] < 0.999f)
         return;
     const u32 count = PcGx.vertex_count;
-    for (u32 i = 0; i + 2 < count; i += 3) {
-        PcGxVertex *from = &PcGx.vertices[i];
-        float x[3], left = 1e9f, right = -1e9f, bottom = 1e9f, top = -1e9f, farthest = 1e9f, nearest = -1e9f;
-        for (int corner = 0; corner < 3; corner++) {
-            const float *clip = from[corner].clip;
-            const float eyeY = (clip[1] - clip[3] * PcGx.projection_shift_y) / up - view[3][1], eyeZ = -clip[3] - view[3][2];
-            const float y = view[1][1] * eyeY + view[1][2] * eyeZ;
-            x[corner] = clip[0] / across - view[3][0];
-            left = SDL_min(left, x[corner]);
-            right = SDL_max(right, x[corner]);
-            bottom = SDL_min(bottom, y);
-            top = SDL_max(top, y);
-            const float z = view[2][1] * eyeY + view[2][2] * eyeZ;
-            farthest = SDL_min(farthest, z);
-            nearest = SDL_max(nearest, z);
-        }
-        if (zone == ZONE_ASPERTIA_CITY && farthest > HAZE_FARTHEST && nearest < HAZE_NEAREST && right - left > 70 && top - bottom > 30 &&
-            nearest - farthest > 30 && left > HAZE_LEFT - 1 && right < HAZE_END + 1) {
-            for (int corner = 0; corner < 3; corner++)
-                if (x[corner] < HAZE_LEFT + 1 || x[corner] > HAZE_RIGHT)
-                    from[corner].clip[0] += (x[corner] > HAZE_RIGHT ? HAZE_REACH : -HAZE_REACH) * across;
-            continue;
-        }
-        // The pictures are the only things so wide and so high where they stand: the ground is flat, a tree narrow
-        u32 set = 0;
-        while (set < SDL_arraysize(sets) && (sets[set].zone != zone || farthest < sets[set].farthest || nearest > sets[set].nearest))
-            set++;
-        if (set == SDL_arraysize(sets) || right - left < 64 || top - bottom < 20 || left < sets[set].left - 1 || right > sets[set].right + 1)
-            continue;
-        for (int side = 0; side < 2 && PcGx.vertex_count + 3 <= PC_GX_MAX_VERTICES; side++) {
-            const float edge = side ? sets[set].right : sets[set].left;
-            for (int corner = 2; corner >= 0; corner--) { // turned over, so wound the other way
-                PcGxVertex *to = &PcGx.vertices[PcGx.vertex_count++];
-                *to = from[corner];
-                to->clip[0] += 2 * (edge - x[corner]) * across;
+    bool flight = false; // told by the sky, which no other of these scenes has
+    for (int pass = 0; pass < 2; pass++) {
+        for (u32 i = 0; i + 2 < count; i += 3) {
+            const PcGxVertex *from = &PcGx.vertices[i];
+            float x[3], left = 1e9f, right = -1e9f, nearest = -1e9f;
+            for (int corner = 0; corner < 3; corner++) {
+                const float *clip = from[corner].clip;
+                x[corner] = clip[0] / across - view[3][0];
+                left = SDL_min(left, x[corner]);
+                right = SDL_max(right, x[corner]);
+                // The camera may have tilted a little since: good to a few steps
+                nearest = SDL_max(nearest, view[2][1] * (clip[1] / up - view[3][1]) + view[2][2] * (-clip[3] - view[3][2]));
             }
+            int part = 0;
+            while (nearest > parts[part].nearest)
+                part++;
+            if (part == SKY && left > -66 && right < 27)
+                part = MOUNTAINS;
+            else if (part == TOWN && left < parts[TOWN].left - 1)
+                part = COUNTRY;
+            if (!pass) {
+                flight = flight || (part == SKY && SDL_fabsf(left - parts[SKY].left) < 0.1f && right - left > 50);
+                continue;
+            }
+            // The haze before the mountains is a sheet with ends cut to the console's screen: these are drawn out
+            if (part != TOWN && (from->polygon >> 24 & 63) == HAZE_ID) {
+                for (int corner = 0; corner < 3; corner++)
+                    if (x[corner] < HAZE_LEFT || x[corner] > HAZE_RIGHT)
+                        PcGx.vertices[i + corner].clip[0] += (x[corner] > HAZE_RIGHT ? HAZE_REACH : -HAZE_REACH) * across;
+                continue;
+            }
+            for (int side = 0; side < 2 && PcGx.vertex_count + 3 <= PC_GX_MAX_VERTICES; side++)
+                for (int corner = 2; corner >= 0; corner--) { // turned over, so wound the other way
+                    PcGxVertex *to = &PcGx.vertices[PcGx.vertex_count++];
+                    *to = from[corner];
+                    to->clip[0] += 2 * ((side ? parts[part].right : parts[part].left) - x[corner]) * across;
+                }
         }
+        if (!flight)
+            return;
     }
 }
 
@@ -319,25 +296,80 @@ static void SpreadBanner(u32 first) {
         }
     }
 }
-// A part of the banner's layer, its upper and its lower half each by itself
-static void BannerRegion(PcViewport viewport, SDL_FRect source) {
+// The banner's layer in the console's picture, its upper and its lower half each by itself
+static void BannerPicture(PcViewport scene) {
     u32 first = PcGx.vertex_count;
-    for (int half = 0; half < 2; half++)
-        PcGx_DrawBackgroundRegion(0, (PcViewport){ viewport.x, viewport.y + half * viewport.height / 2, viewport.width, viewport.height / 2 },
-                                  (SDL_FRect){ source.x, source.y + half * source.h / 2, source.w, source.h / 2 }, 1u << 3);
+    for (unsigned half = 0; half < 2; half++)
+        PcGx_DrawBackgroundRegion(0, (PcViewport){ scene.x, half * scene.height / 2, scene.width, scene.height / 2 },
+                                  (SDL_FRect){ 0, half * 96.0f, 256, 96 }, 1u << 3);
     SpreadBanner(first);
+}
+
+// What some of the game's 2D layers have at the sides of its picture goes on to the scene's edges, in one piece at each
+// side. A plain colour or a letterbox's bars run on level from the last pixel. The banner's dots go on as the console
+// repeats its layers, every 256 pixels, so that they keep their step; its upper and its lower half may stand apart.
+// The hair more of height settles which row a pixel on the line between two takes, as in the picture itself.
+static void CarrySides(unsigned layers, bool dots, bool halves) {
+    const PcUiSpace *space = PcUiSpace_Get();
+    if (!space->frame.width)
+        return;
+    const float side = (float)PC_PICTURE_WIDTH / PC_CANVAS_WIDTH * PcGx.picture_scale, edge = (float)space->scene.width / space->frame.width;
+    const float across = dots ? (edge / side - 1) * 128 : 0;
+    const int rows = halves ? 96 : 192;
+    for (int right = 0; edge > side && right < 2; right++)
+        for (int top = 0; top < 192; top += rows) {
+            u32 first = PcGx.vertex_count;
+            const u32 height = PC_CANVAS_HEIGHT * rows / 192;
+            PcGx_DrawBackgroundRegion(0, (PcViewport){ 0, top ? height : 0, PC_CANVAS_WIDTH, height },
+                                      (SDL_FRect){ right ? (dots ? 256 : 255) : -across, top - 1.0f / 256, across, rows + 2.0f / 256 }, layers);
+            for (u32 i = first; i < PcGx.vertex_count; i++) {
+                PcGxVertex *vertex = &PcGx.vertices[i];
+                const bool outer = right == (vertex->clip[0] > 0);
+                vertex->clip[0] = (right ? 1 : -1) * (outer ? edge : side);
+                vertex->clip[1] *= PcGx.picture_scale;
+                if (halves)
+                    continue;
+                PcUiSpace_FrameClipToScene(space, &vertex->clip[0], &vertex->clip[1]);
+                vertex->polygon |= PC_GX_POLYGON_SCENE_SPACE;
+            }
+            if (halves)
+                SpreadBanner(first);
+        }
+}
+
+// The shutters that open on an evolution and a hatching are sprites across the whole picture, the same from side to side:
+// those at its sides go on to the scene's edges
+static void CarryShutters(u32 first) {
+    const PcUiSpace *space = PcUiSpace_Get();
+    if (!space->frame.width)
+        return;
+    const float side = (float)PC_PICTURE_WIDTH / PC_CANVAS_WIDTH * PcGx.picture_scale, edge = (float)space->scene.width / space->frame.width;
+    for (u32 i = first; edge > side && i < PcGx.vertex_count; i++) {
+        PcGxVertex *vertex = &PcGx.vertices[i];
+        vertex->clip[0] *= PcGx.picture_scale;
+        vertex->clip[1] *= PcGx.picture_scale;
+        if (SDL_fabsf(vertex->clip[0]) > side - 0.001f)
+            vertex->clip[0] = vertex->clip[0] < 0 ? -edge : edge;
+        PcUiSpace_FrameClipToScene(space, &vertex->clip[0], &vertex->clip[1]);
+        vertex->polygon |= PC_GX_POLYGON_SCENE_SPACE;
+    }
 }
 
 static void DrawScene(void) {
     PcViewport scene = { PC_PICTURE_X, 0, PC_PICTURE_WIDTH, PC_CANVAS_HEIGHT };
+    const bool film = Film();
+    const bool demo = GCTX_ProcMgrCurrentFunctions() == &gDemo3DProcFunctions;
+    // A Pokémon that evolves and an Egg that hatches stand in a place of 3D behind a letterbox
+    const bool change = GCTX_ProcMgrCurrentFunctions() == &EVOLUTION_DEMO_PROC_FUNCTIONS || GCTX_ProcMgrCurrentFunctions() == &EGG_DEMO_PROC_FUNCTIONS;
+    // The page of a Pokémon just caught, and the plain colour behind it when its nickname is asked
+    const bool caught = GCTX_ProcMgrCurrentFunctions() == &POKEDEX_REGISTRATION_PROC_FUNCTIONS;
+    PcGx.picture_scale = film || demo || change || caught || PcGx.edge_extend ? PcUiSpace_PictureScale(PcUiSpace_Get()) : 1;
     // The name entry is drawn whole by the port, from the game's own keyboard
     if (PcNamingUi_Draw() || PcStartUi_Draw() || PcBoxUi_DrawSearch())
         return;
-    BOOL calling = PcXtransceiverUi_IsActive();
+    const bool calling = PcXtransceiverUi_IsActive();
     if (PcBoxUi_IsActive())
         scene = PcBoxUi_Scene;
-    if (calling)
-        scene.x = 0; // Leave the right edge free for contacts and topics without scaling the video.
     GFL_G3DSysCheckSwapBuffers();
     // The field process briefly yields during building entry while its captured BG2 remains on screen.
     BOOL fieldScene =
@@ -357,15 +389,15 @@ static void DrawScene(void) {
     } else if (fieldCaptureGrace) {
         fieldCaptureGrace--;
     }
-    bool fresh = false;
     if (fieldReady) {
         // The 3D list briefly loses field actors as the captured building scene is released.
-        bool sparse = fieldVertexCount && PcGx.vertex_count < fieldVertexCount &&
-                      (fieldCaptureGrace || PcGx.vertex_count * 2 < fieldVertexCount) &&
+        bool sparse = fieldVertexCount && PcGx.vertex_count < fieldGameVertexCount &&
+                      (fieldCaptureGrace || PcGx.vertex_count * 2 < fieldGameVertexCount) &&
                       fieldSparseFrames < (fieldCaptureGrace ? 4u : 2u);
-        fresh = PcGx.vertex_count && !sparse;
-        if (fresh) {
+        if (PcGx.vertex_count && !sparse) {
             fieldSparseFrames = 0;
+            fieldGameVertexCount = PcGx.vertex_count;
+            PcScenery_Draw();
             if (PcGx.vertex_count > fieldVertexCapacity) {
                 PcGxVertex *vertices = SDL_realloc(fieldVertices, PcGx.vertex_count * sizeof(*fieldVertices));
                 if (vertices) {
@@ -387,19 +419,33 @@ static void DrawScene(void) {
         fieldVertexCount = 0;
         fieldSparseFrames = 0;
     }
-    if (fieldReady && PcGx.vertex_count)
-        CarryPanoramaOn(fresh);
+    if (demo)
+        CarryFlightOn();
     PcGx.composite_scene = true;
     PcGx.scene_viewport = PcGx.wide_scene || PcGx.edge_extend ? (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT } : scene;
+    if (PcMenu_DrawTwoScreens() || PcPokestar_DrawCinema())
+        return;
+    if (calling) {
+        PcXtransceiverUi_Draw();
+        return;
+    }
+    PcOverlayUi_Prepare();
     BOOL battleScene = PcBattleUi_IsActive();
     bool seasonBanner = EventSeasonBanner_IsNativeActive();
     bool placeBanner = fieldReady && FieldPlaceName_IsNativeActive(Field_GetPlaceName(GSYS_GetField(g_GameSystem)));
-    const bool spread = placeBanner && !seasonBanner && BannerRise() > 0;
+    // A scene of the story can have the same layer for the bars of a letterbox
+    const bool bars = fieldReady && !wideCapture && !placeBanner && !seasonBanner && (PcGxMainDisplay & (1u << 11));
+    const bool spread = (placeBanner || bars) && !seasonBanner && BannerRise() > 0;
     // BG1 carries the lower edge of the original pull-down menu; BG1 and BG2 the shop's own windows.
     unsigned fieldLayers =
         fieldScene && PcOverlayUi_ShopOpen() ? 9 : fieldScene && FieldMenu_IsOpenNative() ? 15 & ~(1u << 1) : 15;
     if (spread)
         fieldLayers &= ~(1u << 3); // drawn by itself, in two halves
+    PcViewport lower;
+    const bool lowerShown = PcMenu_FieldLowerScreen(&lower);
+    // Over a question on the lower screen the game lays a strip that points down to it: here it stands on the field itself
+    if (lowerShown && PcMenu_LowerScreenAsks())
+        fieldLayers &= ~(1u << 1 | 1u << 2);
     if (battleScene) {
         PcBattleWorld_Compose();
         // BG0 is the arena. Messages and gauges are composed from their original live state below.
@@ -459,45 +505,41 @@ static void DrawScene(void) {
             PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
         }
     } else {
-        u32 first = PcGx.vertex_count;
-        PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
+        PcGx_DrawBackgroundLayers(0, scene, 256, 192, 31 & ~PcSceneSpeech_HiddenLayers());
+        if (demo) // the letterbox over some of the 3D scenes
+            CarrySides(1u << 1, false, false);
+        if (change)
+            CarrySides(1u << 2, false, false);
+        if (caught) {
+            // Behind the page a grid moves on the first layer; later the second has a plain colour
+            const bool page = PcGxMainDisplay & (1u << 10);
+            CarrySides(page ? 1u << 2 : 1u << 1, false, false);
+            if (page)
+                CarrySides(1u << 0, true, false);
+        }
         // The introduction's picture is carried to the scene's edges as it is drawn (PcGx.edge_extend); the port
         // fills the sides that a film leaves
-        if (Film()) {
-            EnlargeFilm(first);
-            PcSideFill_Draw(PcBoot_Ticks(), FilmSize());
-        }
+        if (film)
+            PcSideFill_Draw(PcBoot_Ticks(), (float)PC_PICTURE_WIDTH / PC_CANVAS_WIDTH * PcGx.picture_scale, PcGx.picture_scale);
     }
     if (spread)
-        BannerRegion(scene, (SDL_FRect){ 0, 0, 256, 192 });
-    if (seasonBanner || placeBanner) {
-        // Repeat the location pattern into the margins; the season splash extends its plain edge pixels.
-        float edgeWidth = seasonBanner ? 0 : scene.x * 256.0f / scene.width;
-        const SDL_FRect sources[2] = { { seasonBanner ? 0 : 256 - edgeWidth, 0, edgeWidth, 192 }, { seasonBanner ? 255 : 0, 0, edgeWidth, 192 } };
-        const unsigned right = scene.x + scene.width;
-        const PcViewport margins[2] = { { 0, 0, scene.x, PC_CANVAS_HEIGHT }, { right, 0, PC_CANVAS_WIDTH - right, PC_CANVAS_HEIGHT } };
-        for (int side = 0; side < 2; side++)
-            if (spread)
-                BannerRegion(margins[side], sources[side]);
-            else
-                PcGx_DrawBackgroundRegion(0, margins[side], sources[side], 1u << 3);
-        // A window wider than 16:9 has more beside the frame: the same margin again and again out to the scene's
-        // edge (the splash's plain colour, the banner's pattern), still the game's picture and faded as it is, but
-        // placed in the scene's rectangle (PC_GX_POLYGON_SCENE_SPACE)
+        BannerPicture(scene);
+    if (seasonBanner) {
+        // The splash is a word on a plain colour, which goes on to every edge
+        CarrySides(1u << 3, false, false);
         const PcUiSpace *space = PcUiSpace_Get();
-        const float beyond = space->frame.width ? ((float)space->scene.width - space->frame.width) / space->frame.width : 0;
-        const float margin = 2.0f * scene.x / PC_CANVAS_WIDTH;
-        for (int tile = 1; beyond > 0 && margin > 0 && (tile - 1) * margin < beyond; tile++)
-            for (int side = 0; side < 2; side++) {
-                u32 first = PcGx.vertex_count;
-                PcGx_DrawBackgroundRegion(0, margins[side], sources[side], 1u << 3);
-                for (u32 i = first; i < PcGx.vertex_count; i++) {
-                    PcGx.vertices[i].clip[0] += (side ? tile : -tile) * margin * PcGx.vertices[i].clip[3];
-                    PcUiSpace_FrameClipToScene(space, &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
-                    PcGx.vertices[i].polygon |= PC_GX_POLYGON_SCENE_SPACE;
-                }
+        for (int below = 0; BannerRise() > 0 && below < 2; below++) {
+            u32 first = PcGx.vertex_count;
+            PcGx_DrawBackgroundRegion(0, (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT }, (SDL_FRect){ 0, below ? 191 : 0, 256, 0 }, 1u << 3);
+            for (u32 i = first; i < PcGx.vertex_count; i++) {
+                const float out = 1 + BannerRise() * (PcGx.vertices[i].clip[1] + 1) / 2;
+                PcGx.vertices[i].clip[1] = below ? -out : out;
+                PcUiSpace_FrameClipToScene(space, &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
+                PcGx.vertices[i].polygon |= PC_GX_POLYGON_SCENE_SPACE;
             }
-    }
+        }
+    } else if (placeBanner || bars)
+        CarrySides(1u << 3, placeBanner, spread);
     // The starter's hand is a sprite, which the port's pointer stands in for
     if (!battleScene && !PcOverlayUi_ShopOpen() && GCTX_ProcMgrCurrentFunctions() != &PselProcFunctions && !PcBoxUi_IsActive()) {
         u32 first = PcGx.vertex_count;
@@ -506,12 +548,11 @@ static void DrawScene(void) {
             SpreadBanner(first);
         } else
             PcGx_DrawObjects(0, scene);
-        if (Film())
-            EnlargeFilm(first);
-        // The box's sprites (its Pokémon, the hand, the arrows) go over the port's panels and their text, as they
-        // did over the game's, and under a question of the port's. They keep their order among themselves, which
-        // is what puts a picked Pokémon over its outline: their depths, from 0.495 back, are pressed into a thin band
-        for (u32 i = first; PcBoxUi_IsActive() && i < PcGx.vertex_count; i++) {
+        if (change)
+            CarryShutters(first);
+        // A sprite on one of the field's windows (the Pokémon shown to the player) goes over the port's panel and its
+        // text. The sprites keep their order among themselves: their depths, from 0.495 back, are pressed into a thin band
+        for (u32 i = first; PcFieldWindows_HoldsSprite() && i < PcGx.vertex_count; i++) {
             PcGx.vertices[i].polygon |= PC_GX_POLYGON_UI;
             PcGx.vertices[i].clip[2] = -0.629f + (PcGx.vertices[i].clip[2] - 0.495f) * 0.05f;
             PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
@@ -524,6 +565,13 @@ static void DrawScene(void) {
         PcGx_DrawBackgroundsInViewport(1, menu, 256, 192);
         PcGx_DrawObjects(1, menu);
     }
+    if (lowerShown) {
+        // In front of the whole field, the furthest of its layers too, and behind the port's own panels
+        u32 first = PcGx.vertex_count;
+        PcMenu_DrawScreen(1, lower);
+        for (u32 i = first; i < PcGx.vertex_count; i++)
+            PcGx.vertices[i].clip[2] -= 0.4f;
+    }
     if (GCTX_ProcMgrCurrentFunctions() == &TITLE_PROC_FUNCTIONS) {
         // The original lower-screen logo and prompt become an overlay on the animated title scene.
         // Its own prompt is a sprite, which the port's stands in for.
@@ -534,10 +582,13 @@ static void DrawScene(void) {
         if (PcTitleUi_Draw())
             return;
     }
-    if (battleScene && PcBattleUi_Draw())
+    // The list of moves after an evolution is the battle's
+    if ((battleScene || PcBattleMenu_IsActive()) && PcBattleUi_Draw()) {
+        // Its message and gauges go with the arena when the battle ends
+        if (!PcBattleMenu_IsActive())
+            PcOverlayUi_DrawFade();
         return;
-    if (calling && PcXtransceiverUi_Draw())
-        return;
+    }
     if (PcOverlayUi_Draw() || PcBoxUi_Draw())
         return;
     bool partyDrawn = PcPartyUi_Draw();

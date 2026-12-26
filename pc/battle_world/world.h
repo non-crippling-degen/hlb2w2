@@ -8,6 +8,7 @@
 //   overrides.c  places fixed by hand, from a table
 //   visibility.c objects that go, whole, for the whole battle
 //   repair.c     what the field's camera never showed
+//   sea.c        the sea past the map's edge, and the height of the water a battle stands on
 //   lighting.c   the sky, the fog and the light of the hour
 //   validate.c   whether the place found can be shown at all, judged apart from the search; the next best if not
 //   layout.c     the battle view's own places and cameras for each rule
@@ -219,6 +220,13 @@ void PcBwLight_Read(PcBwLight *light, float scale, float toTarget);
 // Stands the tall grass up for the place found (grass.c)
 void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
 
+// sea.c, on the worker. PcBwSea_Level comes before a place is looked for on the water; PcBwSea_Extend once one is
+// found: it carries the sea on past the loaded map, as far as PC_BW_SEA_ENDS map units from the place, and tells for
+// each bearing (from south, toward east) whether the sea is what lies there, and its height.
+enum { PC_BW_BEARINGS = 64, PC_BW_SEA_ENDS = 2600 };
+void PcBwSea_Level(PcBwSnapshot *snapshot);
+void PcBwSea_Extend(PcBwSnapshot *snapshot, const PcBwPlacement *place, bool seaward[PC_BW_BEARINGS], float *level);
+
 PcBwOverride PcBwOverride_Find(const PcBwEncounter *encounter);
 void PcBwOverride_Free(void);
 
@@ -255,6 +263,8 @@ typedef struct {
     // Out of doors: how far down the scene the horizon lies (0 its top, 1 its bottom; it may be outside), below which
     // the far ground lies in haze. 0 for none: a room's or a cave's nothing is one colour.
     float horizon;
+    // How far round the clouds of the sky have gone, in heights of the scene, and how much of them shows (0 for none)
+    float clouds[2];
     // Up to eight shadows: where each falls (x, ground height, z) and its radius; then how soft and how dark
     float shadows[8][4];
     u32 shadowCount;

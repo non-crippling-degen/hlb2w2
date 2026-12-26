@@ -2,6 +2,7 @@
 #include "bgm.h"
 #include "../lib/nnsys/src/snd/snd_internal.h"
 #include "constants/sound.h"
+#include "file_map.h"
 #include "gfl/random.h"
 #include "gfl/sound.h"
 #include "gfl/std.h"
@@ -12,6 +13,7 @@
 #include "settings.h"
 #include <SDL3/SDL.h>
 #include <limits.h>
+#include <math.h>
 
 // SDL consumes decoded samples. Archive lookup and the game's stream/cry lifetimes remain in NNS/GFL.
 static NNSSndArc archive;
@@ -109,7 +111,9 @@ bool PcAudio_Init(const char *root) {
         return false;
     if (SDL_asprintf(&path, "%s/swan_sound_data.sdat", root) < 0)
         return false;
-    archive_data = SDL_LoadFile(path, &archive_size);
+    // Most of its 85 MB is never played in one sitting
+    archive_data = PcFileMap_Open(path, &archive_size);
+    SDL_free(path);
     if (!archive_data || archive_size < sizeof(archive.header) || SDL_memcmp(archive_data, "SDAT", 4) != 0) {
         SDL_SetError("Invalid sound archive");
         goto fail;
@@ -144,8 +148,6 @@ bool PcAudio_Init(const char *root) {
     archive.info = (NNSSndArcInfo *)(archive_data + info);
     FS_InitFile(&archive.file);
     bool opened = FS_OpenFile(&archive.file, "swan_sound_data.sdat");
-    SDL_free(path);
-    path = NULL;
     if (!opened)
         goto fail;
     archive.file_open = TRUE;
@@ -166,7 +168,6 @@ bool PcAudio_Init(const char *root) {
     PokeVoice_Init(0, getResIDFunc, getWaveInfoFunc);
     return true;
 fail:
-    SDL_free(path);
     PcAudio_Shutdown();
     return false;
 }
@@ -198,7 +199,7 @@ void PcAudio_Shutdown(void) {
     if (archive.file_open)
         FS_CloseFile(&archive.file);
     SDL_free(archive.fat);
-    SDL_free(archive_data);
+    PcFileMap_Close(archive_data, archive_size);
     archive_data = NULL;
     archive_size = 0;
     SDL_zero(archive);
@@ -355,7 +356,7 @@ void PcAudio_Update(void) {
                 }
             }
             for (unsigned i = 0; i < count * 2; i++)
-                sequence_peak = SDL_max(sequence_peak, SDL_fabsf(samples[i]));
+                sequence_peak = SDL_max(sequence_peak, fabsf(samples[i]));
             // Bounded fast-forward tests still advance the sequence clock without building an unlimited audio queue.
             if (SDL_GetAudioStreamQueued(sequence_stream) < 48000 * 2 * (int)sizeof(float) / 4 &&
                 !SDL_PutAudioStreamData(sequence_stream, samples, (int)(count * 2 * sizeof(float))))

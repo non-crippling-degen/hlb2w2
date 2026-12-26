@@ -21,6 +21,11 @@ typedef struct {
     bool interactiveRows, interactiveTabs;
     PcUiActionKind rowAction;
     const char *section;
+    // While a move is taught: whether each can learn it, in the game's words, in place of its HP
+    struct {
+        bool able;
+        u16 text[24];
+    } learns[6];
 } PcPartyView;
 
 // Where the Party screen's blocks stand in the standard's panel (pc/UI_DESIGN.md, section 13), for the screens that

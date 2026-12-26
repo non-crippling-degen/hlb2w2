@@ -314,6 +314,10 @@ target_sources(bw2_g3d PRIVATE
     ../src/ov314/regional_pokedex_award_graphic.c
     ../src/ov313/th_award.c
     ../src/ov313/th_award_graphic.c
+    ../src/ov320/wbt_list.c
+    ../src/ov320/wbt_list_graphic.c
+    ../src/ov326/win_record.c
+    ../src/ov326/win_record_graphic.c
     ../src/ov259/local_tvt_calldata.c
     ../src/ov259/local_tvt_callmode.c
     ../src/ov259/local_tvt_callselect.c
@@ -409,6 +413,16 @@ target_sources(bw2_g3d PRIVATE
     ../src/ov055/wbt_tool.c
     ../src/ov055/wbt_system.c
     ../src/ov172/pdc_main.c
+    ../src/ov145/medalbox.c
+    ../src/ov145/medalbox_data_sys.c
+    ../src/ov309/fmission_app.c
+    ../src/ov309/fmission_app_draw.c
+    ../src/ov309/fmission_app_gra.c
+    ../src/ov309/fmission_log_accessor_fapp.c
+    ../src/ov328/gpower_app.c
+    ../src/ov328/gpower_app_graphic.c
+    ../src/ov187/medal_info_beacon.c
+    ../src/ov187/medal_info_viewer.c
     ../src/ov186/trainer_card.c
     ../src/ov185/pms_select.c
     ../src/ov185/pms_select_graphic.c

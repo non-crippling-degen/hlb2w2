@@ -76,6 +76,9 @@ typedef struct {
     int firstA, firstB;
 } PcUiAudit;
 PcUiAudit PcUiControls_Audit(const PcUiControls *controls, PcUiRect visible);
+// How many controls of the same screen changed place or size from one tick to the next: what a selection must never do.
+// None where the controls stand for other things now, or where several went the same way together (a menu coming in).
+unsigned PcUiControls_Moved(const PcUiControls *before, const PcUiControls *after);
 
 // Rectangles from rectangles (pc/UI_DESIGN.md, sections 3 and 18): one drawn inside another by a margin, one of a
 // size in the middle of another, and a cell of a grid of equal cells with one gap between them

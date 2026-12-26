@@ -99,7 +99,7 @@ static void DrawInfo(PStatusNativeState *state) {
         SDL_snprintf(value, sizeof(value), "%u EXP", exp);
         PcUi_LineLabel(font, value, lx + 200, uy + 349, lx + 395, PC_UI_INK, PC_UI_TEXT_VALUE);
         if (level < 100) {
-            u32 next = PML_UtilGetPkmLvExp(Param(pkm, PKM_PARAM_SPECIES), Param(pkm, PKM_PARAM_FORM), level + 1);
+            u32 next = PcUi_LevelExp(Param(pkm, PKM_PARAM_SPECIES), Param(pkm, PKM_PARAM_FORM), level + 1);
             SDL_snprintf(value, sizeof(value), "%u to Lv. %u", next > exp ? next - exp : 0, level + 1);
         } else
             SDL_strlcpy(value, "Maximum level", sizeof(value));
@@ -113,10 +113,10 @@ static void DrawInfo(PStatusNativeState *state) {
 }
 
 static void DrawMoveDetail(u32 move, float y) {
-    u32 power = PML_MoveGetParam(move, MOVE_PARAM_POWER);
-    u32 accuracy = PML_MoveGetParam(move, MOVE_PARAM_ACCURACY);
+    u32 power = PcUi_MoveParam(move, MOVE_PARAM_POWER);
+    u32 accuracy = PcUi_MoveParam(move, MOVE_PARAM_ACCURACY);
     static const char *const categories[] = { "Status", "Physical", "Special" };
-    s32 category = PML_MoveGetCategory(move);
+    s32 category = (s32)PcUi_MoveParam(move, MOVE_PARAM_CATEGORY);
     char powerText[16], accuracyText[16];
     if (power > 1)
         SDL_snprintf(powerText, sizeof(powerText), "%u", power);
@@ -153,7 +153,7 @@ static void DrawMoves(PStatusNativeState *state) {
         u16 moveName[64];
         GFL_MsgDataLoadRawStr(moveNames, move, moveName, SDL_arraysize(moveName));
         PcUi_RoleText(font, moveName, lx + 20, y + 6, lx + 310, y + 40, PC_UI_INK, PC_UI_TEXT_BODY);
-        PcUi_TypeBadge(PML_MoveGetType(move), 2 + i, 6, lx + 320, y + 7, 97, 28);
+        PcUi_TypeBadge(PcUi_MoveParam(move, MOVE_PARAM_TYPE), 2 + i, 6, lx + 320, y + 7, 97, 28);
         char text[40];
         if (i == 4)
             SDL_strlcpy(text, "NEW", sizeof(text));
@@ -253,6 +253,8 @@ static void DrawSummary(PStatusNativeState *state) {
     ly = lower.y - 435;
     PcUiFrame_SubPanel(upper);
     PcUiFrame_SubPanel(lower);
+    // The Pokémon in the right column stays while the page beside it turns
+    PcUiFrame_Page(on[2] ? 2 : on[1], (PcUiRect){ upper.x, upper.y, upper.width, lower.y + lower.height - upper.y });
     DrawSummaryPortrait(state);
     if (state->page == PSTATUS_PAGE_INFO)
         DrawInfo(state);

@@ -1,4 +1,5 @@
 #include <string.h>
+#include "gx_backend.h"
 #include "ui_space.h"
 #include "ui_frame.h"
 #include "settings.h"
@@ -322,6 +323,124 @@ void PcUiFrame_FooterStrip(void) {
                    PC_UI_FOOTER_BAR_HEIGHT, 0);
 }
 
+// Section 17's motion of a full-screen menu. The screens draw as if nothing moved, and what they drew is moved and
+// veiled when the tick's drawing is done: hit shapes and input are never touched by it.
+enum { KEPT_VERTICES = 16384 };
+static struct {
+    const char *title;
+    // When the menu came up, when its page last turned, and when it went; 0 for never
+    Uint64 opened, turned, closed;
+    bool drawn, wasDrawn, paged;
+    unsigned page;
+    PcUiRect pageArea;
+    // The menu's last picture, which goes on while it closes: its screen is no longer there to draw it
+    PcGxVertex vertices[KEPT_VERTICES];
+    PcMenuSkinLayer layers[SDL_arraysize(PcGx.menu_layers)];
+    u32 vertexCount, layerCount, firstVertex;
+} motion;
+
+void PcUiFrame_Opens(const char *title) {
+    if (!motion.wasDrawn || !motion.title || SDL_strcmp(motion.title, title)) {
+        motion.opened = SDL_GetTicks();
+        motion.turned = 0;
+        motion.paged = false;
+    }
+    motion.title = title;
+    motion.drawn = true;
+    motion.firstVertex = PcGx.vertex_count;
+}
+
+void PcUiFrame_Page(unsigned page, PcUiRect area) {
+    // A page turned while the last one is still coming in does not start over: held keys never keep a page dark
+    if (motion.paged && page != motion.page && PcUi_Ease(motion.turned, PC_UI_MOTION_SCREEN) >= 1)
+        motion.turned = SDL_GetTicks();
+    motion.paged = true;
+    motion.page = page;
+    motion.pageArea = area;
+}
+
+// Everything drawn for the menu but its footer, down by this many logical pixels
+static void Sink(u32 firstVertex, float distance) {
+    const PcUiSpace *space = PcUiSpace_Get();
+    const float footer = PC_UI_FOOTER_BAR_TOP + PcUiFrame_FooterDrop();
+    float x, top, sunk, limit;
+    PcUiSpace_ToClip(space, PC_UI_ANCHOR_FRAME, 0, 0, &x, &top);
+    PcUiSpace_ToClip(space, PC_UI_ANCHOR_FRAME, 0, distance, &x, &sunk);
+    PcUiSpace_ToClip(space, PC_UI_ANCHOR_FRAME, 0, footer, &x, &limit);
+    for (u32 i = firstVertex; i + 2 < PcGx.vertex_count; i += 3) {
+        PcGxVertex *v = &PcGx.vertices[i];
+        if (!(v->polygon & PC_GX_POLYGON_UI) || SDL_max(v[0].clip[1], SDL_max(v[1].clip[1], v[2].clip[1])) <= limit + 0.0001f)
+            continue;
+        for (u32 corner = 0; corner < 3; corner++)
+            v[corner].clip[1] += sunk - top;
+    }
+    for (u32 i = 0; i < PcGx.menu_layer_count; i++)
+        if (PcGx.menu_layers[i].y < footer)
+            PcGx.menu_layers[i].y += distance;
+}
+
+static void Veil(PcUiRect area, u32 color, float alpha) {
+    if (alpha > 0)
+        PcUi_Fill(area.x, area.y, area.width, area.height, -0.69f, color, alpha);
+}
+
+void PcUiFrame_EndFrame(void) {
+    float bounds[4];
+    PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
+    PcUi_Origin(0, 0);
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    const PcUiRect scene = { bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1] };
+    if (motion.drawn) {
+        motion.closed = 0;
+        // Only what is drawn from the port's own pictures is kept: the game's are its own to put away
+        motion.vertexCount = 0;
+        u32 first = 0, run = 0;
+        for (u32 i = 0; i + 2 < PcGx.vertex_count && motion.vertexCount + run + 3 <= KEPT_VERTICES; i += 3) {
+            if (i == motion.firstVertex)
+                first = motion.vertexCount + run;
+            if ((PcGx.vertices[i].polygon & PC_GX_POLYGON_UI_TEXTURE) && (PcGx.vertices[i].polygon & PC_GX_POLYGON_UI)) {
+                run += 3;
+                if (i + 5 < PcGx.vertex_count && motion.vertexCount + run + 3 <= KEPT_VERTICES)
+                    continue;
+                i += 3;
+            }
+            // Those in a row go in one piece
+            SDL_memcpy(&motion.vertices[motion.vertexCount], &PcGx.vertices[i - run], run * sizeof(PcGxVertex));
+            motion.vertexCount += run;
+            run = 0;
+        }
+        motion.layerCount = PcGx.menu_layer_count;
+        SDL_memcpy(motion.layers, PcGx.menu_layers, motion.layerCount * sizeof(motion.layers[0]));
+        const float opening = PcUi_Ease(motion.opened, PC_UI_MOTION_MENU_OPEN);
+        if (opening < 1)
+            Sink(motion.firstVertex, (1 - opening) * PC_UI_MOTION_TRAVEL);
+        motion.firstVertex = first;
+        if (motion.paged)
+            Veil(motion.pageArea, PC_UI_PANEL, 1 - PcUi_Ease(motion.turned, PC_UI_MOTION_SCREEN));
+        Veil(scene, PC_UI_CANVAS, 1 - opening);
+    } else {
+        if (motion.wasDrawn)
+            motion.closed = SDL_GetTicks();
+        // The game puts its menu away at once and is dark for longer than this takes; whatever the port draws next
+        // ends it
+        const float closing = PcUi_Ease(motion.closed, PC_UI_MOTION_MENU_CLOSE);
+        if (PcUi_Started() || closing >= 1)
+            motion.closed = 0;
+        if (motion.closed) {
+            PcGx.composite_scene = false;
+            PcGx.battle_ui = false;
+            PcGx.vertex_count = motion.vertexCount;
+            SDL_memcpy(PcGx.vertices, motion.vertices, motion.vertexCount * sizeof(PcGxVertex));
+            PcGx.menu_layer_count = motion.layerCount;
+            SDL_memcpy(PcGx.menu_layers, motion.layers, motion.layerCount * sizeof(motion.layers[0]));
+            Sink(motion.firstVertex, closing * PC_UI_MOTION_TRAVEL);
+            Veil(scene, PC_UI_CANVAS, closing);
+        }
+    }
+    motion.wasDrawn = motion.drawn;
+    motion.drawn = false;
+}
+
 PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section, const char *counter,
                               PcUiCategory category, const char *hint) {
     PcUiMenuFrame frame = PcUiFrame_MenuLayout();
@@ -336,6 +455,7 @@ PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section
     // Behind the panel, two restrained diagonals in the category's colour across the canvas
     PcUi_Slant(bounds[2] - 520, bounds[1], 150, footer - bounds[1], 230, -0.30f, colors->accent, 0.045f);
     PcUi_Slant(bounds[2] - 330, bounds[1], 60, footer - bounds[1], 230, -0.30f, colors->accent, 0.035f);
+    PcUiFrame_Opens(title);
     // The panel: a stroke of 2, a highlight of 1 inside it, corners cut by 10, shaded in two tones
     const PcUiRect p = frame.panel;
     PcUi_CutPanel(p.x, p.y, p.width, p.height, 10, PC_UI_PANEL, 1, PC_UI_BORDER, 2, -0.32f);
@@ -363,14 +483,17 @@ PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section
     float titleLeft = p.x + PC_UI_MENU_PADDING + 10 + PC_UI_SPACE_MD;
     PcUi_RoleLabel(font, title, titleLeft, titleTop, p.x + 520, titleTop + 16 * titleScale + 1, PC_UI_WHITE,
                    PC_UI_TEXT_SCREEN_TITLE);
+    // The counter has what the heading leaves of the header
+    float headingRight = titleLeft + PcUi_RoleLabelWidth(font, title, PC_UI_TEXT_SCREEN_TITLE);
     if (section) {
         float scale = PcUi_Style(PC_UI_TEXT_LABEL)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, scale, middle);
-        float left = titleLeft + PcUi_RoleLabelWidth(font, title, PC_UI_TEXT_SCREEN_TITLE) + PC_UI_SPACE_LG;
+        float left = headingRight + PC_UI_SPACE_LG;
+        headingRight = SDL_min(left + PcUi_RoleLabelWidth(font, section, PC_UI_TEXT_LABEL), p.x + 760);
         PcUi_RoleLabel(font, section, left, top, p.x + 760, top + 16 * scale + 1, colors->pale, PC_UI_TEXT_LABEL);
     }
     if (counter) {
         float scale = PcUi_Style(PC_UI_TEXT_VALUE)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_VALUE, scale, middle);
-        PcUi_RightLabel(font, counter, p.x + 760, top, p.x + p.width - PC_UI_MENU_PADDING, top + 16 * scale + 1, PC_UI_WHITE,
+        PcUi_RightLabel(font, counter, headingRight + PC_UI_SPACE_XL, top, p.x + p.width - PC_UI_MENU_PADDING, top + 16 * scale + 1, PC_UI_WHITE,
                         PC_UI_TEXT_VALUE);
     }
     if (hint)

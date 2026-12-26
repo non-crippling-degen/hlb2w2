@@ -177,13 +177,31 @@ Out of doors `PcBattleWorld_Compose` gives the frame a sky of the hour and the
 weather and the height of the horizon, which takes the colour of the field's fog where it has one; it is kept in the
 upper third of the picture where the camera would lose it. Rooms and caves keep the field's clear colour.
 
+## Clouds and the sea
+
+The sky pass of `shaders/gx.frag` draws clouds in fair weather: two rows of heaps of round puffs with flat feet, in
+pixels of the console's size, from a hash of where they are; white by day, pink-tinted in the evening, dim at night.
+They keep their bearing on the map, so they pass by as the battle's camera turns.
+
+`sea.c` carries the sea past the loaded map. The game draws its sea as one level picture twice, a clear surface over a
+solid bed; that is how it is known, so rivers and ponds, which are drawn once, end with the map. Where the map ends in
+it, both layers go on in the map's own material and phase to 2600 map units, thinning with distance, and the sky's
+horizon is set where the sea ends for as much of the view as looks out to sea. It is laid after the place is found and
+judged, and has no part in either. A side of a chunk counts as sea when a quarter of it is; where more than half of
+the map's outer sides are, all that lies past the map is sea.
+
+In a battle on the water the walk grid's height is the one people surf at, 3 map units over the sea's surface and 8
+over a river's, so Pokémon hung over the water with their shadows apart from them. `PcBwSea_Level` gives the grid the
+drawn surface's height before the search.
+
 ## Not done
 
-- No model is rebuilt as a body, and the map ends at the loaded chunks with sky beyond: no sea to the horizon, no
-  clouds.
+- No model is rebuilt as a body, and on land the map ends at the loaded chunks with haze and sky beyond.
 - The foe's side is levelled by leaning the map, not by moving the game's slot tables.
 - Field actors are not in the map.
-- Captures the game takes in a battle leave the map out.
+- A capture of the screen (`CaptureScreen`, `gx_video.c`) would leave the map out. This is as intended while nothing
+  asks for one: no battle code of the game sets `DISPCAPCNT`, and in whole battles the only capture seen is the
+  encounter effect's, of the field, before the map stands.
 
 Seen since: a move that fades the background (Dark Pulse) does the same to the map; a battle begun by a surfing player
 stands on the water (`POKEBW2_TEST_MOVE`, `POKEBW2_TEST_SURF`).

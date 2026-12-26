@@ -18,4 +18,14 @@ PC_MENU_APP(Mail);
 PC_MENU_APP(Phrase);
 PC_MENU_APP(Map);
 #undef PC_MENU_APP
+// Draws both of the console's screens, for a screen of the game's that needs both and has no panel of the port's
+bool PcMenu_DrawTwoScreens(void);
+// Where on the canvas the picture is that takes the touches of the console's lower screen
+PcViewport PcMenu_TouchScreen(void);
+// Whether the field has something on its lower screen that the player has to see, and where on the canvas it goes
+bool PcMenu_FieldLowerScreen(PcViewport *view);
+// Whether that is a question the game waits on
+bool PcMenu_LowerScreenAsks(void);
+// One of the console's screens, its sprites cut at its edges
+void PcMenu_DrawScreen(unsigned engine, PcViewport view);
 #endif

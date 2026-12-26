@@ -1,4 +1,6 @@
+#include "../gx_backend.h"
 #include "nitro/gx.h"
+#include "nitro/hw.h"
 #include "nitro/os.h"
 #include "nitro/std.h"
 #include "nnsys/fnd.h"
@@ -21,6 +23,14 @@ void DC_FlushAll(void) {
     // Host allocations are cache coherent with the SDL upload path.
 }
 
+// A game screen may copy to or from palette memory by its address on the console: where the host keeps that palette
+static void *HostPalette(const void *address) {
+    if ((uptr)address < HW_BG_PLTT || (uptr)address >= HW_DB_OBJ_PLTT + 0x200)
+        return (void *)address;
+    PcGx2DMemory *memory = &PcGx2D[(uptr)address >= HW_DB_BG_PLTT];
+    return ((uptr)address & 0x200 ? memory->object_palette : memory->background_palette) + ((uptr)address & 0x1ff);
+}
+
 void MI_CpuFill8(void *dest, u8 value, u32 size) {
     if (size)
         memset(dest, value, size);
@@ -35,15 +45,15 @@ void MI_CpuFill(void *dest, u32 value, u32 size) {
 }
 void MIi_CpuCopy16(const void *src, void *dest, u32 size) {
     if (size)
-        memcpy(dest, src, size);
+        memcpy(HostPalette(dest), HostPalette(src), size);
 }
 void MI_CpuCopy8(const void *src, void *dest, u32 size) {
     if (size)
-        memcpy(dest, src, size);
+        memcpy(HostPalette(dest), HostPalette(src), size);
 }
 void MI_CpuCopy(const void *src, void *dest, u32 size) {
     if (size)
-        memcpy(dest, src, size);
+        memcpy(HostPalette(dest), HostPalette(src), size);
 }
 void MI_Copy32B(const void *src, void *dest) {
     memcpy(dest, src, 32);
@@ -127,7 +137,7 @@ void MIi_CpuCopy32(const void *src, void *dest, u32 size) {
     if ((uptr)dest >= 0x04000400 && (uptr)dest < 0x04000600)
         MIi_CpuSend32(src, dest, size);
     else
-        memcpy(dest, src, size);
+        memcpy(HostPalette(dest), HostPalette(src), size);
 }
 void MIi_CpuCopyFast(const void *src, void *dest, u32 size) {
     MIi_CpuCopy32(src, dest, size);
@@ -145,16 +155,21 @@ void MI_Zero36B(void *dest) {
     memset(dest, 0, 36);
 }
 void MIi_CpuClear32(u32 value, void *dest, u32 size) {
-    u32 *words = dest;
+    u32 *words = HostPalette(dest);
     for (u32 i = 0; i < size / sizeof(u32); i++)
         words[i] = value;
 }
 void MIi_CpuClear16(u16 value, void *dest, u32 size) {
-    u16 *words = dest;
+    u16 *words = HostPalette(dest);
     for (u32 i = 0; i < size / sizeof(u16); i++)
         words[i] = value;
 }
 void MIi_CpuClearFast(u32 value, void *dest, u32 size) {
+    // A game screen clears all the video memory through its banks: the port keeps what is on them by use
+    if (dest == PcGxLcdc && size == sizeof(PcGxLcdc) && value == 0) {
+        PcGx_ClearVRAM();
+        return;
+    }
     MIi_CpuClear32(value, dest, size);
 }
 void MIi_DmaFill32(u32 dmaNo, void *dest, u32 data, u32 size, BOOL dmaEnable) {

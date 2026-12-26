@@ -1,0 +1,31 @@
+41a
+#ifdef POKEBW2_PC
+#include "app/manual_common.h"
+
+enum {
+    MANUAL_NATIVE_TOP,
+    MANUAL_NATIVE_CATEGORY,
+    MANUAL_NATIVE_TITLE,
+    MANUAL_NATIVE_EXPLAIN,
+};
+
+// The category of a list of all the titles
+#define MANUAL_NATIVE_ALL 0xffff
+
+// What the manual shows: the screen, its cursor (the page, of a title's pages), the category whose titles are listed or
+// MANUAL_NATIVE_ALL, and the title that is read
+typedef struct {
+    const ManualCommon *common;
+    u32 scene;
+    u16 cursor;
+    u16 category;
+    u16 title;
+} ManualNativeState;
+
+// Read-only; FALSE while the manual is not open
+BOOL Manual_GetNativeState(ManualNativeState *state);
+#endif
+
+.
+w
+q

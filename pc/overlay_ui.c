@@ -1,8 +1,11 @@
 #include "speaker_point.h"
+#include "cgear_ui.h"
+#include "scene_speech.h"
 #include "field/field_camera.h"
 #include "field/scrcmd_msg.h"
 #include "field/field_actor.h"
 #include "dialogue_window.h"
+#include "field_windows.h"
 #include "demo/intro.h"
 #include "system/printsys.h"
 #include "gfl/bg_sys.h"
@@ -31,6 +34,8 @@
 #include "gfl/rtc_cache.h"
 #include "gx_backend.h"
 #include "party_view.h"
+#include "pml/move.h"
+#include "screens/tutor.h"
 #include "settings.h"
 #include "start_ui.h"
 #include "system/game_data.h"
@@ -55,8 +60,9 @@ typedef enum {
 } Overlay;
 static Uint16 pendingKeys;
 static int pendingRow = -1;
-static bool cgearOpen;
 static bool choiceShown;
+// They are a short scene's (pc/scene_speech.c), read off the console's screen
+static bool sceneChoice;
 // Its rows: the one the cursor is on, how many show and how far apart, for clicks on the others
 static int choiceCursor, choiceCount;
 // Words are up that a click reads on, and the mouse's button is held on them, which hurries them as the held key does
@@ -99,7 +105,8 @@ bool PcOverlayUi_CGearRunning(void) {
     if (!field || !Field_CheckMapLoadFinished(field) || !Field_GetSubscreen(field))
         return false;
     u32 screen = FieldSubscreen_GetScreenID(Field_GetSubscreen(field));
-    return screen == FLD_SUBSCREEN_ID_DEFAULT || screen == FLD_SUBSCREEN_ID_CGEAR_WELCOME;
+    return screen == FLD_SUBSCREEN_ID_DEFAULT || screen == FLD_SUBSCREEN_ID_CGEAR_WELCOME ||
+           screen == FLD_SUBSCREEN_ID_CGEAR_POWEROFF || screen == FLD_SUBSCREEN_ID_FUNFEST;
 }
 
 static Overlay Current(void) {
@@ -108,12 +115,12 @@ static Overlay Current(void) {
         return LAYER_FIELD_MENU;
     if (process == &PselProcFunctions)
         return LAYER_STARTER;
-    if ((cgearOpen || SDL_getenv("POKEBW2_TEST_CGEAR")) && PcOverlayUi_CGearRunning())
+    if (PcCGear_IsOpen())
         return LAYER_CGEAR;
     if (process == &FIELDMAP_PROC_FUNCS && shopOpen)
         return LAYER_SHOP;
-    // A list of choices: the field's, and the introduction's (a boy or a girl, yes or no)
-    if ((process == &FIELDMAP_PROC_FUNCS || process == &INTRO_PROC_FUNCTIONS) && choiceShown)
+    // A list of choices: the field's, the introduction's (a boy or a girl, yes or no), and a short scene's question
+    if ((process == &FIELDMAP_PROC_FUNCS || process == &INTRO_PROC_FUNCTIONS || PcSceneSpeech_IsActive()) && choiceShown)
         return LAYER_CHOICE;
     if (BarShown())
         return LAYER_BAR;
@@ -264,22 +271,27 @@ Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
     // A click that is held reads on while its message is there, and not the next one it finds
     speechHeld = speechHeld && speechShown && overlay == LAYER_NONE && (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK);
     if (overlay == LAYER_NONE) {
-        if (speechShown) {
+        if (speechShown || PcSceneSpeech_IsActive()) {
             keys |= pendingKeys | (speechHeld ? PAD_BUTTON_A : 0);
         }
         pendingKeys = 0;
         pendingRow = -1;
-        return keys;
+        return PcCGear_FilterKeys(keys);
     }
     keys |= pendingKeys;
     pendingKeys = 0;
     if (overlay == LAYER_SHOP)
         return ShopKeys(keys);
-    if (overlay == LAYER_BAR) {
+    if (overlay == LAYER_BAR || overlay == LAYER_CGEAR) {
         pendingRow = -1;
-        return keys;
+        return PcCGear_FilterKeys(keys);
     }
     if (overlay == LAYER_CHOICE) {
+        // The answers on the lower screen of a short scene take a touch
+        if (sceneChoice && pendingRow >= 0 && PcSceneSpeech_Touch(pendingRow)) {
+            pendingRow = -1;
+            return keys;
+        }
         // A clicked row: the list's own cursor is walked to it and confirmed, as in the shop
         static PcUiWalk walk = { .target = -1 };
         if (pendingRow >= 0 && walk.target != pendingRow)
@@ -309,7 +321,7 @@ bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (event->type == SDL_EVENT_KEY_DOWN && event->key.scancode == SDL_SCANCODE_C &&
         !PcSettings_Key(SDL_SCANCODE_C) && PcOverlayUi_CGearRunning()) {
         if (!event->key.repeat)
-            cgearOpen = !cgearOpen;
+            PcCGear_Toggle();
         return true;
     }
     if (leaving) {
@@ -326,13 +338,15 @@ bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         return true;
     }
     Overlay overlay = Current();
+    if (overlay == LAYER_CGEAR)
+        return PcCGear_HandleEvent(video, event);
     // The wheel moves the cursor of a list and changes an amount, as the arrows do
     if (event->type == SDL_EVENT_MOUSE_WHEEL && (overlay == LAYER_SHOP || overlay == LAYER_CHOICE)) {
         pendingKeys |= PcUi_EventKey(event);
         return true;
     }
     // A click anywhere reads on
-    if (overlay == LAYER_NONE && speechShown && event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
+    if (overlay == LAYER_NONE && (speechShown || PcSceneSpeech_IsActive()) && event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
         pendingKeys |= PAD_BUTTON_A;
         speechHeld = true;
         return true;
@@ -346,11 +360,6 @@ bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         if (action.kind == PC_UI_ACTION_KEY)
             pendingKeys |= action.value;
         return action.kind == PC_UI_ACTION_KEY;
-    }
-    if (overlay == LAYER_CGEAR) {
-        if (action.kind == PC_UI_ACTION_CUSTOM)
-            cgearOpen = false;
-        return action.kind == PC_UI_ACTION_CUSTOM;
     }
     if (overlay == LAYER_FIELD_MENU && action.kind == PC_UI_ACTION_CUSTOM) {
         PcOverlayUi_AskLeave();
@@ -451,9 +460,9 @@ static void DrawShop(void) {
     float bounds[4];
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
     PcMenuSkin_Add(PC_MENU_FIELD_SHADE, bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], 0);
-    PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 40, 320, 52, 0);
+    PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 40, 320, 52, PC_MENU_SKIN_FRAME);
     PcUi_RoleLabel(font, titles[shop.currency], 44, 50, 330, 90, PC_UI_CYAN, PC_UI_TEXT_CARD_TITLE);
-    PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 100, 320, 52, 0);
+    PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 100, 320, 52, PC_MENU_SKIN_FRAME);
     PcUi_RoleLabel(font, funds[shop.currency], 44, 114, 180, 146, PC_UI_MUTED, PC_UI_TEXT_LABEL);
     SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.balance);
     PcUi_RightLabel(font, text, 180, 108, 326, 148, PC_UI_WHITE, PC_UI_TEXT_VALUE);
@@ -472,6 +481,8 @@ static void DrawShop(void) {
                       cancel ? PC_UI_MUTED : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         if (cancel)
             continue;
+        if (shop.listMode == 2)
+            PcUi_CenteredTypeBadge(PML_MoveGetType(shop.items[entry]), i, 6, rect.x + 256, rect.y, 84, rect.height);
         SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.prices[entry]);
         PcUi_RightLabel(font, text, rect.x + 330, rect.y + 14, rect.x + 440, rect.y + 52,
                         shop.prices[entry] > shop.balance ? PC_UI_DANGER : PC_UI_WHITE, PC_UI_TEXT_VALUE);
@@ -495,6 +506,14 @@ static void DrawShop(void) {
     if (item && shop.listMode != 2) {
         PcUi_ItemIcon(item, 6, 26, 584, 80);
         left = 118;
+    }
+    if (item && shop.listMode == 2) {
+        // Under the shards, what the move in hand is
+        PcUi_Origin(0, 0);
+        PcUi_CutPanel(24, 160, 320, 156, 10, PC_UI_PANEL, 1, PC_UI_SECONDARY, 2, -0.35f);
+        PcTutor_DrawMove(font, item, (PcUiRect){ 44, 176, 282, 124 });
+        PcUi_ItemIcon(shop.currencyItem, 7, 144, 104, 44);
+        PcUi_Origin(0, PcUiFrame_FooterDrop());
     }
     if (shop.message) {
         PcUi_RoleParagraph(font, shop.message, left, 592, 820, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
@@ -572,7 +591,9 @@ static void DrawBar(void) {
     PcUi_BoxLabel(font, clock, (PcUiRect){ 576, 0, 128, BAR }, 4, PC_UI_WHITE, PC_UI_TEXT_VALUE);
     PcUiSpace_Anchor(PC_UI_ANCHOR_TOP_RIGHT);
     float right = PcUiFrame_ButtonHint(font, PAD_BUTTON_X, "Menu", PC_UI_WIDTH - PC_UI_EDGE_MARGIN, BAR / 2.0f) - PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHint(font, PAD_BUTTON_Y, "Item", right, BAR / 2.0f);
+    right = PcUiFrame_ButtonHint(font, PAD_BUTTON_Y, "Item", right, BAR / 2.0f) - PC_UI_KEY_GROUP_GAP;
+    if (PcOverlayUi_CGearRunning())
+        PcUiFrame_ButtonHint(font, PAD_BUTTON_SELECT, "C-Gear", right, BAR / 2.0f);
     PcUiSpace_Anchor(before);
 }
 
@@ -724,36 +745,6 @@ static void DrawStarter(void) {
     PcUiSpace_Anchor(before);
 }
 
-static void DrawCGear(void) {
-    FieldMsgBG *printer = Field_GetMsgBGSys(GSYS_GetField(g_GameSystem));
-    Font *font = printer ? MsgBGPrinter_GetFont(printer) : NULL;
-    bool on = GSYS_IsCGearOn(g_GameSystem);
-    RTCDate date;
-    RTCTime time;
-    char clock[16];
-    RTC_GetCachedDateTime(&date, &time);
-    SDL_snprintf(clock, sizeof(clock), "%02u:%02u", time.hour, time.minute);
-
-    const int x = PC_UI_WIDTH - 464, y = 40;
-    PcMenuSkin_Add(PC_MENU_CGEAR, x, y, 440, 450, 0);
-    PcUi_RoleLabel(font, "C-GEAR", x + 76, y + 16, x + 191, y + 56, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
-    PcUi_RoleCenteredLabel(font, clock, x + 241, y + 16, x + 425, y + 54, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
-    PcUi_RoleCenteredLabel(font, "POWER", x + 170, y + 197, x + 270, y + 225, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    PcUi_RoleCenteredLabel(font, on ? "ON" : "OFF", x + 170, y + 233, x + 270, y + 268,
-                           on ? PC_UI_CYAN : PC_UI_MUTED, PC_UI_TEXT_VALUE);
-
-    // Communication services are unavailable on this host. Only Close is interactive.
-    static const char *const labels[] = { "IR", "WIRELESS", "RADAR", "ONLINE" };
-    for (unsigned i = 0; i < SDL_arraysize(labels); i++) {
-        int cx = x + (i % 2 ? 346 : 94);
-        int top = y + (i < 2 ? 154 : 306);
-        PcUi_RoleCenteredLabel(font, labels[i], cx - 34, top, cx + 34, top + 28, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    }
-    PcUi_RoleLabel(font, "Wireless unavailable", x + 20, y + 407, x + 280, y + 441, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    PcUi_CenteredButtonLabel(font, "Close", (PcUiRect){ x + 290, y + 398, 125, 38 }, false, true,
-                             (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
-}
-
 // Dialogue (pc/UI_DESIGN.md, section 14). The window, its words, its tail and the choices are pc/dialogue_window.c's;
 // this file only says what is to be said: the field's talk windows, its system windows and signs, and the message
 // window of the new game's introduction. The words are the game's own, printed at the game's pace: each source gives
@@ -768,10 +759,11 @@ typedef struct {
     bool framed;
 } Speech;
 
+// What a stream has printed of its page. That it pauses does not say a key is awaited: a message may go on by itself, and
+// the game puts its own mark up when it does wait
 static void StreamRange(PrintStream *stream, PcDialogueSpec *spec) {
     PrintStreamNativeState state;
     PrintStream_GetNativeState(stream, &state);
-    spec->waiting = state.state == PRINT_STREAM_PAUSED;
     spec->from = state.page;
     spec->to = state.cursor;
 }
@@ -788,7 +780,8 @@ static void WindowRange(const MsgWinNativeState *state, Speech *say) {
         while (*say->spec.to != 0xffff)
             say->spec.to++;
     }
-    say->spec.waiting |= state->waiting != 0;
+    say->spec.waiting = state->waiting != 0;
+    say->spec.busy = state->busy != 0;
 }
 
 static u32 Speeches(Speech *out, u32 max) {
@@ -806,6 +799,10 @@ static u32 Speeches(Speech *out, u32 max) {
                                      .window = intro.window };
         return count;
     }
+    if (max && PcSceneSpeech_IsActive()) {
+        out[0] = (Speech){ 0 };
+        return PcSceneSpeech_Read(&out[0].spec);
+    }
     if (process != &FIELDMAP_PROC_FUNCS)
         return 0;
     Field *field = GSYS_GetField(g_GameSystem);
@@ -816,13 +813,16 @@ static u32 Speeches(Speech *out, u32 max) {
         TalkMsgWinNativeState state;
         if (!TalkMsgWin_GetNativeState(i, &state))
             continue;
+        // A crowd's calls, in small windows of their own places, are drawn by pc/field_windows.c
+        if (i >= ACTOR_MSG_WIN_COUNT && !state.shape)
+            continue;
         Speech *say = &out[count++];
         *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SPEECH, .open = state.opening >= 8, .click = confirm,
                                    .atTop = state.shape == 1, .maxLines = state.bitmap ? (u32)GFL_BitmapGetHeight(state.bitmap) / 16 : 0 },
                          .target = state.hasTarget ? state.target : NULL };
         if (state.stream)
             StreamRange(state.stream, &say->spec);
-        say->spec.waiting |= printer && MsgBGPrinter_IsNativeTalkWaiting(printer, i);
+        say->spec.waiting = printer && MsgBGPrinter_IsNativeTalkWaiting(printer, i);
     }
     MsgWinNativeState windows[4];
     u32 systems = MsgBGPrinter_GetNativeSysWins(windows, 4);
@@ -970,6 +970,34 @@ static void SpeakerDiagnostic(Font *font, const PcDialogueTail *tail, float spea
     }
 }
 
+// The introduction, a battle and the short scenes fade their whole screen with the console's master brightness, their
+// window with it. The port's window is not the console's picture, so the same fade is laid over it: towards white or
+// black by sixteenths.
+void PcOverlayUi_DrawFade(void) {
+    const u32 brightness = PcGxRegisters[0].words[27], mode = brightness >> 14;
+    const float amount = SDL_min(brightness & 31u, 16u) / 16.0f;
+    if ((mode == 1 || mode == 2) && amount > 0) {
+        float scene[4];
+        PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, scene);
+        PcUi_Fill(scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1], -0.68f, mode == 1 ? PC_UI_PURE_WHITE : PC_UI_PURE_BLACK, amount);
+    }
+}
+
+// The game's own picture of a window is kept off its screen: only while the port's stands in for it
+static void HideSpeech(const Speech *speech, u32 count) {
+    for (u32 i = 0; i < count; i++) {
+        const Speech *say = &speech[i];
+        if (!say->window)
+            continue;
+        u8 bg = BmpWin_GetBGIndex(say->window);
+        int y = SDL_max(BmpWin_GetPosY(say->window) - 2, 0), rows = SDL_min(BmpWin_GetSizeY(say->window) + 4, 24 - y);
+        int x = say->framed ? SDL_max(BmpWin_GetPosX(say->window) - 2, 0) : 0;
+        int columns = say->framed ? SDL_min(BmpWin_GetSizeX(say->window) + 4, 32 - x) : 32;
+        GFL_BGSysFillScrArea(bg, 0, (u8)x, (u8)y, (u8)columns, (u8)rows, 0);
+        GFL_BGSysLoadScr(bg);
+    }
+}
+
 static void DrawSpeech(void) {
     Speech speech[PC_DIALOGUE_WINDOWS];
     u32 count = Speeches(speech, PC_DIALOGUE_WINDOWS);
@@ -981,15 +1009,6 @@ static void DrawSpeech(void) {
     speechDark = false;
     for (u32 i = 0; i < count; i++) {
         Speech *say = &speech[i];
-        // The game's own picture of the window is kept off its screen: only while the port's stands in for it
-        if (say->window) {
-            u8 bg = BmpWin_GetBGIndex(say->window);
-            int y = SDL_max(BmpWin_GetPosY(say->window) - 2, 0), rows = SDL_min(BmpWin_GetSizeY(say->window) + 4, 24 - y);
-            int x = say->framed ? SDL_max(BmpWin_GetPosX(say->window) - 2, 0) : 0;
-            int columns = say->framed ? SDL_min(BmpWin_GetSizeX(say->window) + 4, 32 - x) : 32;
-            GFL_BGSysFillScrArea(bg, 0, (u8)x, (u8)y, (u8)columns, (u8)rows, 0);
-            GFL_BGSysLoadScr(bg);
-        }
         float gameX = 0;
         say->spec.hasSpeaker = say->target && SpeakerPoint(say->target, &say->spec.speakerX, &say->spec.speakerY, &gameX);
         PcDialogueTail tail;
@@ -1008,21 +1027,20 @@ static void DrawSpeech(void) {
         speechDark = say->spec.style != PC_DIALOGUE_SPEECH;
     }
     PcDialogue_End();
-    // The introduction fades its whole screen with the console's master brightness, its window with it. The port's
-    // window is not the console's picture, so the same fade is laid over it: towards white or black by sixteenths.
-    if (count && GCTX_ProcMgrCurrentFunctions() == &INTRO_PROC_FUNCTIONS) {
-        const u32 brightness = PcGxRegisters[0].words[27], mode = brightness >> 14;
-        const float amount = SDL_min(brightness & 31u, 16u) / 16.0f;
-        if ((mode == 1 || mode == 2) && amount > 0) {
-            float scene[4];
-            PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, scene);
-            PcUi_Fill(scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1], -0.68f, mode == 1 ? PC_UI_PURE_WHITE : PC_UI_PURE_BLACK, amount);
-        }
-    }
+    if (count && (GCTX_ProcMgrCurrentFunctions() == &INTRO_PROC_FUNCTIONS || PcSceneSpeech_IsActive()))
+        PcOverlayUi_DrawFade();
 }
 
 // The choices of the game's list, handed to the dialogue's own list
 static void DrawChoices(void) {
+    PcDialogueChoices scene;
+    if (sceneChoice) {
+        PcDialogue_Begin();
+        if (PcSceneSpeech_Choices(&scene))
+            PcDialogue_Choices(&scene, speechTop, speechFoot);
+        PcDialogue_End();
+        return;
+    }
     PcDialogueChoices choices = { .count = SDL_min(choiceCount, PC_DIALOGUE_CHOICES), .cursor = choiceCursor, .dark = speechDark };
     for (int i = 0; i < choices.count; i++) {
         BOOL isLabel = FALSE;
@@ -1031,7 +1049,6 @@ static void DrawChoices(void) {
     }
     if (!choices.font || !choices.count)
         return;
-    BmpMenuList_HideNative();
     int gameTop = 0, gameTotal = choices.count;
     BmpMenuList_GetNativeScroll(&gameTop, &gameTotal);
     choices.moreAbove = gameTop > 0;
@@ -1041,25 +1058,42 @@ static void DrawChoices(void) {
     PcDialogue_End();
 }
 
+void PcOverlayUi_Prepare(void) {
+    const GameProcFunctions *process = GCTX_ProcMgrCurrentFunctions();
+    const bool intro = process == &INTRO_PROC_FUNCTIONS;
+    Field *field = process == &FIELDMAP_PROC_FUNCS && g_GameSystem ? GSYS_GetField(g_GameSystem) : NULL;
+    // A list the port draws (the field's and the introduction's, the shop's apart) is kept off the game's screen from
+    // its first frame, while it is still opening: the game's own box never shows for a frame
+    if ((BmpMenuList_IsNativeOpening() || choiceShown) && !shopOpen && (process == &FIELDMAP_PROC_FUNCS || intro))
+        BmpMenuList_HideNative();
+    const bool show = field && Field_CheckMapLoadFinished(field) && !shopOpen && !FieldMenu_IsOpenNative() && !PcCGear_IsOpen();
+    if (show || intro) {
+        Speech speech[PC_DIALOGUE_WINDOWS];
+        HideSpeech(speech, Speeches(speech, PC_DIALOGUE_WINDOWS));
+    }
+    PcFieldWindows_Prepare(show);
+}
+
 bool PcOverlayUi_Draw(void) {
-    if (cgearOpen && !PcOverlayUi_CGearRunning())
-        cgearOpen = false;
+    PcCGear_Update();
     // Asked once a tick: the list counts the asking down from its last frame of input
     u8 bg;
     int row[4];
     int stride;
     shopOpen = ScrcmdShop_GetNativeState(&shop);
     const bool listUp = BmpMenuList_GetNativeCursor(&bg, row) && bg < 4;
-    choiceShown = listUp && BmpMenuList_GetNativeRows(&choiceCursor, &choiceCount, &stride);
-    // A list the port is about to draw (the field's and the introduction's, the shop's apart) is kept off the game's
-    // screen from its first frame, while it is still opening: the game's own box never shows for a frame
-    const GameProcFunctions *process = GCTX_ProcMgrCurrentFunctions();
-    if (BmpMenuList_IsNativeOpening() && !shopOpen && (process == &FIELDMAP_PROC_FUNCS || process == &INTRO_PROC_FUNCTIONS))
-        BmpMenuList_HideNative();
+    PcDialogueChoices scene;
+    sceneChoice = PcSceneSpeech_Choices(&scene);
+    if (sceneChoice) {
+        choiceCursor = scene.cursor;
+        choiceCount = scene.count;
+    }
+    choiceShown = sceneChoice || (listUp && BmpMenuList_GetNativeRows(&choiceCursor, &choiceCount, &stride));
     Overlay overlay = Current();
     bool speech = (overlay == LAYER_NONE || overlay == LAYER_BAR || overlay == LAYER_CHOICE) && SpeechShown();
     speechShown = speech;
-    if ((overlay == LAYER_NONE && !speech) || !PcUi_Begin())
+    const bool windows = PcFieldWindows_Any();
+    if ((overlay == LAYER_NONE && !speech && !windows) || !PcUi_Begin())
         return false;
     PcGx.battle_ui = true; // drawn over the scene, which stays
     PcUi_BeginControls(&pendingRow, overlay);
@@ -1068,6 +1102,10 @@ bool PcOverlayUi_Draw(void) {
     speechDark = false;
     if (speech)
         DrawSpeech();
+    if (windows) {
+        FieldMsgBG *printer = Field_GetMsgBGSys(GSYS_GetField(g_GameSystem));
+        speechFoot = PcFieldWindows_Draw(printer ? MsgBGPrinter_GetFont(printer) : NULL, speechFoot);
+    }
     if (overlay == LAYER_NONE)
         return false;
     if (overlay == LAYER_FIELD_MENU)
@@ -1075,7 +1113,7 @@ bool PcOverlayUi_Draw(void) {
     else if (overlay == LAYER_STARTER)
         DrawStarter();
     else if (overlay == LAYER_CGEAR)
-        DrawCGear();
+        PcCGear_Draw();
     else if (overlay == LAYER_SHOP)
         DrawShop();
     else if (overlay == LAYER_BAR) {

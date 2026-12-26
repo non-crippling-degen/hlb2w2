@@ -239,6 +239,31 @@ int main(void) {
     CHECK(Damage(copies[2], 0x1000 + 5) && PcCard_ValidImage(copies[2]));
     CHECK(!PcCard_LoadableImage(copies[2], &save_params) && !PcCard_RestoreBackup(path, 3, &save_params));
     CHECK(FirstByte(path) == 5 && FirstByte(copies[0]) == 9);
+    {
+        // A copy put back over a file that is no save (its size is wrong) sets that file aside, twice under two
+        // names. The newest copy that loads is the one offered for it, and none for a save that opens.
+        char cut[300], aside[2][320];
+        SDL_snprintf(cut, sizeof(cut), "%s.cut", path);
+        CHECK(PcCard_BackupPath(cut, 1, named, sizeof(named)) && SDL_CopyFile(copies[2], named));
+        CHECK(PcCard_BackupPath(cut, 2, named, sizeof(named)) && SDL_CopyFile(path, named));
+        for (int i = 0; i < 2; i++) {
+            SDL_snprintf(aside[i], sizeof(aside[i]), "%s.damaged%d", cut, i + 1);
+            SDL_RemovePath(aside[i]);
+            source[0] = (u8)(0x61 + i);
+            CHECK(SDL_SaveFile(cut, source, 3000) && !PcCard_OpenBackup(cut));
+            CHECK(PcCard_CopyFor(cut, &save_params) == 2);
+            CHECK(PcCard_RestoreBackup(cut, 2, &save_params) && FirstByte(cut) == 5 && PcCard_CopyFor(cut, &save_params) == 0);
+            CHECK(SDL_GetPathInfo(aside[i], &info) && info.size == 3000 && FirstByte(aside[i]) == 0x61 + i);
+        }
+        CHECK(FirstByte(aside[0]) == 0x61);
+        CHECK(SDL_RemovePath(cut) && PcCard_CopyFor(cut, &save_params) == 0);
+        for (int i = 0; i < 2; i++)
+            CHECK(SDL_RemovePath(aside[i]) && PcCard_BackupPath(cut, i + 1, named, sizeof(named)) && SDL_RemovePath(named));
+        SDL_snprintf(named, sizeof(named), "%s.lock", cut);
+        SDL_RemovePath(named);
+    }
+    // A folder that cannot be written is not taken for a second running copy of the game
+    CHECK(!PcCard_OpenBackup("no-such-folder/a.sav") && !SDL_strstr(SDL_GetError(), "running copy"));
 #ifndef _WIN32
     {
         // A write to a save that fails part of the way fails, and leaves the file and the image in memory as they were

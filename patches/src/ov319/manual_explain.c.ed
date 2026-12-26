@@ -1,0 +1,10 @@
+153a
+#ifdef POKEBW2_PC
+u16 ManualExplain_GetNativePage(const ManualExplain *explain) {
+    return explain->page;
+}
+#endif
+
+.
+w
+q

@@ -1,0 +1,29 @@
+29a
+#ifdef POKEBW2_PC
+typedef struct {
+    // The work, which stands for the screen while it is open
+    const void *owner;
+    Font *font;
+    PlayerInfo *playerInfo;
+    // The question's menu, or NULL
+    AppTaskMenu *menu;
+    // The details of the movie show, rather than the list, and the list or the details take the keys now
+    BOOL details;
+    BOOL ready;
+    s32 selected;
+    s32 count;
+    // Of the details: 0 for the cast, then a page for each Pokémon of the party
+    s32 castPage;
+    PokeParty *cast;
+    u32 trainerClass;
+    // The trainer class of the costar's role in the movie under the cursor
+    const u16 *role;
+} PkwdBookNativeState;
+BOOL PkwdBook_GetNativeState(PkwdBookNativeState *state);
+// The movie of an item of the list, and whether it was not filmed yet
+u32 PkwdBook_GetNativeMovie(s32 index, BOOL *isNew);
+#endif
+
+.
+w
+q

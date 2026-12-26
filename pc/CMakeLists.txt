@@ -46,10 +46,23 @@ foreach(stage vert frag)
             -o ${CMAKE_CURRENT_BINARY_DIR}/skin_${stage}.h
         DEPENDS shaders/skin.${stage} VERBATIM)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/gx_${stage}.h
-        COMMAND ${GLSLC} -mfmt=c ${CMAKE_CURRENT_SOURCE_DIR}/shaders/gx.${stage}
+        COMMAND ${GLSLC} -mfmt=c -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/gx.${stage}
             -o ${CMAKE_CURRENT_BINARY_DIR}/gx_${stage}.h
         DEPENDS shaders/gx.${stage} VERBATIM)
 endforeach()
+# The scene's polygons have builds of their own: without the 2D layers, and by what else they need (see gx.frag)
+function(add_scene_shader name)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${name}.h
+        COMMAND ${GLSLC} -mfmt=c -O -DSCENE ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/gx.frag -o ${CMAKE_CURRENT_BINARY_DIR}/${name}.h
+        DEPENDS shaders/gx.frag VERBATIM)
+endfunction()
+add_scene_shader(gx_scene_frag)
+add_scene_shader(gx_solid_frag -DSOLID)
+add_scene_shader(gx_cut_frag -DCUT_OUT)
+add_scene_shader(gx_scene_frag_distance -DDISTANCE_DEPTH)
+# The same two, reading the enlarged copies of texture_detail.c
+add_scene_shader(gx_detail_frag -DTEXTURE_DETAIL)
+add_scene_shader(gx_detail_frag_distance -DTEXTURE_DETAIL -DDISTANCE_DEPTH)
 
 # Compile the recovered renderer directly. The native type vocabulary is selected before SDK headers.
 file(GLOB NNS_G3D_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../lib/nnsys/src/g3d/*.c)
@@ -88,7 +101,7 @@ target_sources(bw2_g3d PRIVATE
     ../src/gfl/savedata.c ../src/gfl/backup_system.c ../src/gfl/backup_card.c
     ../src/gfl/gf_standard.c ../lib/nitro/src/math/math_crc.c
     sdk/cp.c sdk/memory.c sdk/gx.c sdk/bg.c sdk/obj.c sdk/fs.c sdk/g2d_resources.c sdk/display.c sdk/card.c sdk/power.c sdk/mic.c
-    sdk/rtc.c sdk/wireless.c sdk/network.c sdk/math.c)
+    sdk/rtc.c sdk/wireless.c sdk/network.c sdk/math.c texture_detail.c)
 target_link_libraries(bw2_g3d PUBLIC SDL3::SDL3)
 include(game_sources.cmake)
 if(WIN32)
@@ -102,7 +115,13 @@ target_include_directories(bw2_g3d PUBLIC include)
 target_include_directories(bw2_g3d SYSTEM PUBLIC
     ../lib/nitro/include ../lib/twl/include ../lib/nnsys/include ../lib/dwc/include ../lib/nitrowifi/include
     ../lib/spl/include ../lib/dsprot/include ../lib/irc/include)
-target_compile_definitions(bw2_g3d PUBLIC POKEBW2_PC=1 BLACK2=1)
+# White 2 (-DPC_GAME_VERSION=WHITE2) compiles; it has not been run, for want of its files
+set(PC_GAME_VERSION BLACK2 CACHE STRING "The game to build: BLACK2 or WHITE2")
+set_property(CACHE PC_GAME_VERSION PROPERTY STRINGS BLACK2 WHITE2)
+if(NOT PC_GAME_VERSION MATCHES "^(BLACK2|WHITE2)$")
+    message(FATAL_ERROR "PC_GAME_VERSION must be BLACK2 or WHITE2, not ${PC_GAME_VERSION}")
+endif()
+target_compile_definitions(bw2_g3d PUBLIC POKEBW2_PC=1 ${PC_GAME_VERSION}=1)
 # Native resource allocation uses the documented fixes without changing the ROM build.
 set_source_files_properties(../src/gfl/g3d_system.c ../src/gfl/arc_util.c ../src/ov012/field_actor.c
     ../src/ov284/evolution_demo.c
@@ -123,14 +142,31 @@ set_source_files_properties(../src/gfl/g3d_system.c ../src/gfl/arc_util.c ../src
     ../src/ov079/c_gear_sw.c
     ../src/ov168/btlv_effvm.c
     ../src/ov168/btlv_bg.c
+    ../src/ov168/btlv_clact.c
+    ../src/ov322/pkwd_book.c
     PROPERTIES COMPILE_DEFINITIONS BUGFIX=1)
+# These read or write the console's hardware by its address: the header gives them the port's own copies
+set_source_files_properties(../src/ov086/dowsing.c ../src/ov036/fld_vreq.c ../src/system/net_err.c ../src/gfl/wm_icon.c
+    ../src/ov000/event_gsync.c
+    PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/FInitro/host_addresses.h,-include;nitro/host_addresses.h>")
+# The files that draw scenery (maps, buildings and doors, gyms' machinery, a battle's own arena) say so to
+# texture_detail.c, which draws a model as the game does and marks what it drew.
+set_source_files_properties(../src/ov012/field_g3d_map.c ../src/ov036/field_buildmodel.c ../src/ov036/fld_exp_obj.c
+    ../src/ov168/btlv_field.c ../src/ov168/btlv_stage.c
+    PROPERTIES COMPILE_DEFINITIONS "GFL_G3DSysDispatchDraw=PcTextureDetail_DispatchDraw;GFL_G3DSysDrawObj=PcTextureDetail_DrawObj;GFL_G3DSysDrawObjBBoxCull=PcTextureDetail_DrawObjBBoxCull")
 # These recovered files keep locals, helpers and flat initializers that the original compiler accepted silently.
 if(NOT MSVC)
     set_source_files_properties(../src/ov332/key_system_util.c ../src/ov332/key_system_net.c
         ../src/ov324/pkwd_briefing.c ../src/ov307/egg_demo_view.c ../src/ov295/game_clear_save.c
         ../src/ov255/box_search.c ../src/ov255/box2_bmp.c ../src/ov143/monolith_tool.c
         ../src/ov143/monolith_record.c
+        ../src/ov326/win_record.c
         PROPERTIES COMPILE_OPTIONS "-Wno-missing-braces;-Wno-unused-variable;-Wno-unused-function")
+endif()
+if(NOT MSVC)
+    set_source_files_properties(../src/ov145/medalbox.c ../src/ov309/fmission_app.c ../src/ov309/fmission_app_draw.c
+        PROPERTIES COMPILE_OPTIONS
+        "-Wno-unused-variable;-Wno-error=sometimes-uninitialized")
 endif()
 set_target_properties(bw2_g3d PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
 if(MSVC)
@@ -160,9 +196,11 @@ endfunction()
 add_library(pc_layout STATIC layout.c ui_space.c)
 include(sequence.cmake)
 target_include_directories(pc_layout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-add_executable(pokebw2-pc main.c log.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/scene.c battle_world/debug.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c audio.c bgm.c save.c save_guard.c timing.c
+add_executable(pokebw2-pc main.c log.c file_map.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c mail_paper.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c cell_art.c medal_view.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c cgear_ui.c field_windows.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c scene_speech.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/sea.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/scene.c battle_world/debug.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c screens/tutor.c screens/mailbox.c screens/hall_of_fame.c screens/manual.c screens/monolith.c screens/pass_power.c screens/mission.c screens/pal_pad.c screens/picture.c screens/boards.c screens/diplomas.c screens/pokestar.c screens/pokestar_film.c screens/pokestar_book.c screens/pokestar_theater.c screens/pokestar_records.c screens/pokestar_cinema.c screens/pokestar_set.c screens/facilities.c screens/medals.c screens/extras.c scenery/scenery.c scenery/edges.c scenery/pictures.c audio.c bgm.c save.c save_guard.c timing.c
     ${CMAKE_CURRENT_BINARY_DIR}/skin_vert.h ${CMAKE_CURRENT_BINARY_DIR}/skin_frag.h
-    ${CMAKE_CURRENT_BINARY_DIR}/gx_vert.h ${CMAKE_CURRENT_BINARY_DIR}/gx_frag.h)
+    ${CMAKE_CURRENT_BINARY_DIR}/gx_vert.h ${CMAKE_CURRENT_BINARY_DIR}/gx_frag.h
+    ${CMAKE_CURRENT_BINARY_DIR}/gx_scene_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_solid_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_cut_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_scene_frag_distance.h ${CMAKE_CURRENT_BINARY_DIR}/gx_detail_frag.h
+    ${CMAKE_CURRENT_BINARY_DIR}/gx_detail_frag_distance.h)
 target_include_directories(pokebw2-pc PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 foreach(asset naming naming-key start field-shade field-command field-heading field-member field-icon cgear call-header footer tab row light-row button)
     configure_file(assets/menu/${asset}.svg assets/menu/${asset}.svg COPYONLY)
@@ -288,13 +326,19 @@ if(BUILD_TESTING)
     pc_dead_strip(pc-backup-test)
     pc_warnings(pc-backup-test)
     add_test(NAME pc-backup COMMAND pc-backup-test)
-    add_executable(pc-battle-world-test tests/battle_world_test.c battle_world/grass.c battle_world/placement.c battle_world/visibility.c
+    add_executable(pc-battle-world-test tests/battle_world_test.c battle_world/grass.c battle_world/sea.c battle_world/placement.c battle_world/visibility.c
         battle_world/chunk.c battle_world/snapshot.c battle_world/validate.c battle_world/layout.c battle_world/repair.c)
     target_link_libraries(pc-battle-world-test PRIVATE bw2_g3d)
     pc_dead_strip(pc-battle-world-test)
     pc_warnings(pc-battle-world-test)
     add_test(NAME pc-battle-world COMMAND pc-battle-world-test)
     set_tests_properties(pc-battle-world PROPERTIES LABELS "cpu")
+    add_executable(pc-texture-detail-test tests/texture_detail_test.c)
+    target_link_libraries(pc-texture-detail-test PRIVATE bw2_g3d)
+    pc_dead_strip(pc-texture-detail-test)
+    pc_warnings(pc-texture-detail-test)
+    add_test(NAME pc-texture-detail COMMAND pc-texture-detail-test)
+    set_tests_properties(pc-texture-detail PROPERTIES LABELS "cpu")
     add_test(NAME pc-texture-ownership COMMAND ${CMAKE_COMMAND} -DPC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/texture_ownership.cmake)
     set_tests_properties(pc-texture-ownership PROPERTIES LABELS "cpu")

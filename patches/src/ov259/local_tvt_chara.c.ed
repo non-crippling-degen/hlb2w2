@@ -1,0 +1,55 @@
+222a
+#ifdef POKEBW2_PC
+    sNativeChara = NULL;
+#endif
+.
+219a
+#ifdef POKEBW2_PC
+BOOL LocalTvtChara_GetNativeState(LocalTvtCharaNativeState *state) {
+    LocalTvtChara *chara = sNativeChara;
+    ClActorPos pos;
+    int i;
+
+    if (chara == NULL) {
+        return FALSE;
+    }
+    state->count = chara->count;
+    state->visible = chara->visible;
+    state->nameMsgData = chara->nameMsgData;
+    state->playerName = GetPlayerName(chara->setup.playerInfo);
+    state->rivalName = getPtrToRivalName(chara->setup.rival);
+    state->speaker = -1;
+    ClActor_GetSurfacePos(chara->cursor, &pos, 0);
+    for (i = 0; i < LOCAL_TVT_FACES; i++) {
+        LocalTvtFace *face = i < chara->count ? chara->faces[i] : NULL;
+
+        state->present[i] = face != NULL;
+        state->nameMsgs[i] = 0;
+        if (face != NULL) {
+            state->nameMsgs[i] = face->nameMsg != LOCAL_TVT_NAME_DEFAULT ? face->nameMsg : face->person;
+            // LocalTvtChara_ShowCursor's place for this face
+            if (ClActor_IsVisible(chara->cursor) &&
+                pos.x == face->nameWidth / 2 + (sLocalTvtNamePositions[i].x * 8 + 80) &&
+                pos.y == sLocalTvtNamePositions[i].y * 8 + 16) {
+                state->speaker = i;
+            }
+        }
+    }
+    return TRUE;
+}
+#endif
+
+.
+216a
+#ifdef POKEBW2_PC
+    sNativeChara = chara;
+#endif
+.
+143a
+#ifdef POKEBW2_PC
+static LocalTvtChara *sNativeChara;
+#endif
+
+.
+w
+q

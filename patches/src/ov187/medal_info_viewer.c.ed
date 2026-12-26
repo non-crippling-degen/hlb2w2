@@ -1,0 +1,33 @@
+291a
+#ifdef POKEBW2_PC
+    sNativeWork = NULL;
+#endif
+.
+232a
+#ifdef POKEBW2_PC
+    sNativeWork = viewer;
+#endif
+.
+215a
+#ifdef POKEBW2_PC
+static MedalInfoViewer *sNativeWork;
+
+const void *MedalInfoViewer_GetNativeWork(void) {
+    return sNativeWork;
+}
+
+BOOL MedalInfoViewer_GetNativeState(MedalInfoViewerNativeState *state) {
+    if (sNativeWork == NULL) {
+        return FALSE;
+    }
+    state->font = sNativeWork->fontText;
+    state->param = sNativeWork->param;
+    state->index = sNativeWork->index;
+    state->ready = sNativeWork->state == MEDAL_INFO_STATE_INPUT;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

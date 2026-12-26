@@ -1,0 +1,7 @@
+21a
+#ifdef POKEBW2_PC
+u16 ManualCategory_GetNativeCursor(const ManualCategory *category);
+#endif
+.
+w
+q

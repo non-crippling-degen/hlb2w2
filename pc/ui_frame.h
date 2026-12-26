@@ -52,6 +52,14 @@ enum {
 PcUiMenuFrame PcUiFrame_MenuLayout(void);
 PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section, const char *counter,
                               PcUiCategory category, const char *hint);
+// Section 17: a full-screen menu comes up over 140 ms, rising 12 and out of the canvas's colour, and goes in 110 the
+// same way. PcUiFrame_Panel says so for its menus; a full-screen menu without that panel calls it as it begins to draw
+// what moves, after its footer's strip.
+void PcUiFrame_Opens(const char *title);
+// Which of a menu's pages is in view, and where it stands: a new page comes in out of the panel's colour over 180 ms
+void PcUiFrame_Page(unsigned page, PcUiRect area);
+// Once in each tick, when everything is drawn: the motion of what was
+void PcUiFrame_EndFrame(void);
 // A panel inside a column: raised, corners cut by 6
 void PcUiFrame_SubPanel(PcUiRect rect);
 #endif

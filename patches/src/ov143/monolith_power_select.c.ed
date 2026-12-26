@@ -1,0 +1,37 @@
+548a
+#ifdef POKEBW2_PC
+    sNativePower = NULL;
+#endif
+.
+263a
+#ifdef POKEBW2_PC
+        sNativePower = mpw;
+#endif
+.
+233a
+#ifdef POKEBW2_PC
+static MonolithPowerWork *sNativePower;
+
+BOOL MonolithPower_GetNativeState(MonolithPowerNativeState *state) {
+    MonolithPowerWork *mpw = sNativePower;
+    int i;
+
+    if (mpw == NULL) {
+        return FALSE;
+    }
+    // Without the empty row at each end
+    state->count = mpw->count - 2;
+    for (i = 0; i < state->count; i++) {
+        state->ids[i] = mpw->ids[i + 1];
+        state->locked[i] = mpw->states[i + 1];
+    }
+    state->cursor = mpw->cursor >= 1 && mpw->cursor <= state->count ? mpw->cursor - 1 : -1;
+    state->message = mpw->print_stream;
+    state->menu = mpw->app_menu_work;
+    return TRUE;
+}
+#endif
+
+.
+w
+q

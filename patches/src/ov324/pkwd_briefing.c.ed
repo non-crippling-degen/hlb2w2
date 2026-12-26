@@ -1,0 +1,28 @@
+1213a
+#ifdef POKEBW2_PC
+    sNativeBriefing = NULL;
+#endif
+.
+1017a
+#ifdef POKEBW2_PC
+    sNativeBriefing = wk;
+#endif
+.
+1004a
+#ifdef POKEBW2_PC
+static PkwdBriefingWork *sNativeBriefing;
+
+Font *PkwdBriefing_GetNativeState(BOOL *canSkip) {
+    PkwdBriefingWork *wk = sNativeBriefing;
+
+    if (wk == NULL || wk->state <= STATE_WAIT_PRINT || wk->state >= STATE_FREE) {
+        return NULL;
+    }
+    *canSkip = !wk->param->noSkip;
+    return wk->text.font;
+}
+#endif
+
+.
+w
+q

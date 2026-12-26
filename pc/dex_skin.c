@@ -51,9 +51,18 @@ static struct {
     Uint32 width, height;
 } skin[SKIN_COUNT];
 
-static SDL_GPUTexture *LoadTexture(PcVideo *video, const char *name, Uint32 *width, Uint32 *height) {
+// The pictures before they are the GPU's. They are made on a thread of their own while the window and the device are,
+// which takes the longer of the two; an error is kept, since SDL has one for each thread.
+static struct {
+    SDL_Thread *thread;
+    const char *basePath;
+    SDL_Surface *surfaces[SKIN_COUNT];
+    char error[256];
+} making;
+
+static SDL_Surface *Rasterize(const char *name) {
     char path[1024];
-    if (SDL_snprintf(path, sizeof(path), "%sassets/%s.svg", SDL_GetBasePath(), name) >= (int)sizeof(path)) {
+    if (SDL_snprintf(path, sizeof(path), "%sassets/%s.svg", making.basePath, name) >= (int)sizeof(path)) {
         SDL_SetError("Pokédex skin path is too long");
         return NULL;
     }
@@ -84,6 +93,17 @@ static SDL_GPUTexture *LoadTexture(PcVideo *video, const char *name, Uint32 *wid
         return NULL;
     }
     for (char *brace = SDL_strchr(text, '{'); brace; brace = SDL_strchr(brace + 1, '{')) {
+        // A colour that is no token but differs between the versions is given as a pair, Black 2's then White 2's:
+        // {#rrggbb|#rrggbb}
+        if (brace[1] == '#') {
+#ifdef WHITE2
+            SDL_memmove(brace, brace + 9, 7);
+#else
+            SDL_memmove(brace, brace + 1, 7);
+#endif
+            SDL_memset(brace + 7, ' ', 10);
+            continue;
+        }
         for (u32 i = 0; i < SDL_arraysize(tokens); i++) {
             size_t named = SDL_strlen(tokens[i].name);
             // A token is never shorter than the "#rrggbb" that takes its place: the rest is filled with spaces,
@@ -136,61 +156,74 @@ static SDL_GPUTexture *LoadTexture(PcVideo *video, const char *name, Uint32 *wid
     }
     g_clear_error(&error);
     cairo_surface_destroy(bitmap);
-    if (!surface)
-        return NULL;
+    return surface;
+}
 
-    *width = (Uint32)surface->w;
-    *height = (Uint32)surface->h;
-    SDL_GPUTextureCreateInfo info = { .type = SDL_GPU_TEXTURETYPE_2D,
-                                      .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                      .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
-                                      .width = *width,
-                                      .height = *height,
-                                      .layer_count_or_depth = 1,
-                                      .num_levels = 1,
-                                      .sample_count = SDL_GPU_SAMPLECOUNT_1 };
-    SDL_GPUTexture *texture = SDL_CreateGPUTexture(video->device, &info);
-    SDL_GPUTransferBufferCreateInfo uploadInfo = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-                                                   .size = *width * *height * 4 };
-    SDL_GPUTransferBuffer *upload = texture ? SDL_CreateGPUTransferBuffer(video->device, &uploadInfo) : NULL;
-    bool okay = upload != NULL;
-    if (okay) {
-        Uint8 *pixels = SDL_MapGPUTransferBuffer(video->device, upload, false);
-        okay = pixels != NULL;
-        if (okay) {
-            for (Uint32 y = 0; y < *height; y++)
-                SDL_memcpy(pixels + y * *width * 4, (Uint8 *)surface->pixels + y * surface->pitch, *width * 4);
-            SDL_UnmapGPUTransferBuffer(video->device, upload);
+static int SDLCALL MakePictures(void *unused) {
+    (void)unused;
+    for (Uint32 i = 0; i < SKIN_COUNT; i++) {
+        making.surfaces[i] = Rasterize(skinNames[i]);
+        if (!making.surfaces[i]) {
+            SDL_strlcpy(making.error, SDL_GetError(), sizeof(making.error));
+            break;
         }
     }
-    if (okay) {
-        SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(video->device);
-        okay = commands != NULL;
-        if (okay) {
-            SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
-            okay = copy != NULL;
-            if (okay) {
-                SDL_GPUTextureTransferInfo source = { .transfer_buffer = upload };
-                SDL_GPUTextureRegion destination = { .texture = texture, .w = *width, .h = *height, .d = 1 };
-                SDL_UploadToGPUTexture(copy, &source, &destination, false);
-                SDL_EndGPUCopyPass(copy);
-                okay = SDL_SubmitGPUCommandBuffer(commands);
-            } else {
-                SDL_CancelGPUCommandBuffer(commands);
-            }
-        }
+    return 0;
+}
+
+void PcDexSkin_Prepare(void) {
+    making.basePath = SDL_GetBasePath();
+    making.thread = SDL_CreateThread(MakePictures, "pictures", NULL);
+    if (!making.thread)
+        MakePictures(NULL);
+}
+
+// All of them in one upload; nothing waits for it, as what draws them is handed over after it
+static bool UploadPictures(PcVideo *video) {
+    Uint32 size = 0;
+    for (Uint32 i = 0; i < SKIN_COUNT; i++) {
+        SDL_Surface *surface = making.surfaces[i];
+        if (!surface)
+            return SDL_SetError("%s", making.error);
+        skin[i].width = (Uint32)surface->w;
+        skin[i].height = (Uint32)surface->h;
+        size += skin[i].width * skin[i].height * 4;
+        SDL_GPUTextureCreateInfo info = { .type = SDL_GPU_TEXTURETYPE_2D,
+                                          .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                          .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
+                                          .width = skin[i].width,
+                                          .height = skin[i].height,
+                                          .layer_count_or_depth = 1,
+                                          .num_levels = 1,
+                                          .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+        skin[i].texture = SDL_CreateGPUTexture(video->device, &info);
+        if (!skin[i].texture)
+            return false;
     }
-    if (okay)
-        SDL_WaitForGPUIdle(video->device);
+    SDL_GPUTransferBufferCreateInfo uploadInfo = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = size };
+    SDL_GPUTransferBuffer *upload = SDL_CreateGPUTransferBuffer(video->device, &uploadInfo);
+    Uint8 *pixels = upload ? SDL_MapGPUTransferBuffer(video->device, upload, false) : NULL;
+    SDL_GPUCommandBuffer *commands = NULL;
+    if (pixels) {
+        for (Uint32 i = 0; i < SKIN_COUNT; i++)
+            for (Uint32 y = 0; y < skin[i].height; y++, pixels += skin[i].width * 4)
+                SDL_memcpy(pixels, (Uint8 *)making.surfaces[i]->pixels + y * making.surfaces[i]->pitch, skin[i].width * 4);
+        SDL_UnmapGPUTransferBuffer(video->device, upload);
+        commands = SDL_AcquireGPUCommandBuffer(video->device);
+    }
+    if (commands) {
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
+        SDL_GPUTextureTransferInfo source = { .transfer_buffer = upload };
+        for (Uint32 i = 0; i < SKIN_COUNT; i++) {
+            SDL_GPUTextureRegion destination = { .texture = skin[i].texture, .w = skin[i].width, .h = skin[i].height, .d = 1 };
+            SDL_UploadToGPUTexture(copy, &source, &destination, false);
+            source.offset += skin[i].width * skin[i].height * 4;
+        }
+        SDL_EndGPUCopyPass(copy);
+    }
     if (upload)
         SDL_ReleaseGPUTransferBuffer(video->device, upload);
-    SDL_DestroySurface(surface);
-    if (!okay) {
-        if (texture)
-            SDL_ReleaseGPUTexture(video->device, texture);
-        return NULL;
-    }
-    return texture;
+    return commands && SDL_SubmitGPUCommandBuffer(commands);
 }
 
 bool PcDexSkin_Init(PcVideo *video) {
@@ -237,17 +270,23 @@ bool PcDexSkin_Init(PcVideo *video) {
         PcDexSkin_Destroy(video);
         return false;
     }
+    if (!making.basePath)
+        PcDexSkin_Prepare();
+    SDL_WaitThread(making.thread, NULL);
+    making.thread = NULL;
+    const bool uploaded = UploadPictures(video);
     for (Uint32 i = 0; i < SKIN_COUNT; i++) {
-        skin[i].texture = LoadTexture(video, skinNames[i], &skin[i].width, &skin[i].height);
-        if (!skin[i].texture) {
-            PcDexSkin_Destroy(video);
-            return false;
-        }
+        SDL_DestroySurface(making.surfaces[i]);
+        making.surfaces[i] = NULL;
     }
-    return true;
+    if (!uploaded)
+        PcDexSkin_Destroy(video);
+    return uploaded;
 }
 
 void PcDexSkin_Destroy(PcVideo *video) {
+    SDL_WaitThread(making.thread, NULL);
+    making.thread = NULL;
     if (skinPipeline)
         SDL_ReleaseGPUGraphicsPipeline(video->device, skinPipeline);
     if (skinSampler)

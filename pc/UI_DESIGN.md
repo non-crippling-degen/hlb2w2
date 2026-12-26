@@ -18,7 +18,8 @@ end points. It knows three rectangles of the window's drawable, in pixels:
   display); bars only beyond those. The game's 3D is drawn at the scene's own shape, never stretched.
 - **the frame**: the 16:9 design frame, fitted inside the scene and centred. The game's own 2D picture and every
   full-screen menu are drawn in it, 1280 × 720 logical pixels. It is never scaled by the Interface scale and never
-  cut: `unit = frameWidth / 1280`.
+  cut: `unit = frameWidth / 1280`. The films, the introduction and the 3D demos have no menu round their picture: it
+  is enlarged to all the scene has room for (`PcUiSpace_PictureScale`).
 - **anchored groups**: controls drawn in the frame's coordinates but held to an edge or corner of the scene
   (`PcUiSpace_Anchor`), and scaled about that anchor by the Interface scale (Settings › Graphics: 80, 90, 100, 110,
   125 %). A group at the bottom right keeps its distance from that corner at any window shape and scale. What a
@@ -139,6 +140,10 @@ is never cut short silently.
 | Selected fill | `#006C91` | `#A84320` |
 | Selected dark | `#083B53` | `#532516` |
 | Selected edge | `#74EAFF` | `#FFC296` |
+
+A picture names a token in braces (`{accent}`). Where the versions differ and no token fits (the dark grounds of the
+main menu, the C-Gear and the field menu), it holds the pair, Black 2's first and in lower case:
+`{#0c1018|#18100c}`. What a colour means does not follow the version: Run stays blue and ice pale blue in White 2.
 
 Functional: Fight `#E82950`, Bag `#FFBD32`, Pokémon `#76D930`, Run `#35B9FF`, Pokédex `#E52C50`, Trainer Card
 `#35E3AD`, warning `#FFBC42`, error `#FF4055`, HP healthy `#58E86D`, medium `#F4D934`, critical `#F0443E`,
@@ -389,15 +394,26 @@ an earlier one, the reference decided.
 - Reading on (Alpha 3): in the lower right corner the key that reads on, as the player bound it, or the pad's button,
   a cap that goes down and up twice a second, in place of the console's triangle. A click anywhere reads on, and the
   button held hurries the words as the held key does; while a list asks, only its rows take a click.
+  The key shows only while the game's own mark is up: not on a page that turns by itself, nor once the key has been
+  pressed and the words stay. Where the game turns its hourglass (saving), three dots stand in the key's place.
 - What happened to the player (an item found, a first Pokémon chosen, a medal, saving): the dark panel of the system
   messages.
 - Framed messages (a PC, a bookshelf, a notice): the same pale window and type, without a tail.
+- Xtransceiver calls: the callers' pictures fill the scene, cut and never stretched, with the eyes kept in view: two
+  as halves, three and four in two rows, one alone in its row in the middle over the call's static. Each has a name
+  plate, lit and with the game's mark while that person speaks. The words stand in the pale window without a tail, at
+  the top when somebody in the lower row speaks. Topics and the party stand in a column at the right, for which the
+  pictures make room; contacts and the ring stand in the middle over the static.
 - No tail on system messages, signs or anything without a speaker, or while nothing of the speaker is on screen.
 - `POKEBW2_UI_DEBUG_SPEAKER=1` draws the game's point, the tip, the distance between them and, as a
   second opinion, where the game's own projection puts it, and logs them; `pc-speaker-point` tests the
   transformation, the tail's rule and the choice of speaker.
 - The new game's introduction (Professor Juniper, the questions, the names) uses this same window and type, without
   a tail: its own 4:3 window is not shown. It shows two lines, as the game's does, and fades with the screen.
+- The short scenes (a Pokémon that evolves, an Egg that hatches, the nickname of one just caught, a lost battle, saving
+  after the ending) use this same window, type and choice list. The game gives nobody their text, so
+  `pc/scene_speech.c` reads the letters' pixels off the console's window. The last two, on black, take the dark panel, in
+  the screen's middle. The window fades with the scene; a click reads on, or takes the answer it is on.
 - One implementation: `pc/dialogue_window.c` draws every window and choice list of this section, with glyphs from
   `pc/dialogue_text.c` and `pc/glyph.c`. No screen draws a text box of its own.
 - At a smaller space (a narrow window, a larger interface scale) the window narrows and the text is wrapped again
@@ -460,10 +476,11 @@ Automated, in `tests/`:
 - `ui_controls_test.c`: centring and insetting of rectangles; equal gaps, sizes and outer bounds of the keyboard's
   grid; hit shapes against their cut corners.
 
-Still to be written: overlap of controls, text outside its control, a visible control without a hit area, a hit
-area outside its control, controls outside the viewport, movement of a selected control, and conversion at
-different DPI values. A layout view (`POKEBW2_UI_DEBUG_LAYOUT=1`: rectangles, ink bounds, baselines, centre lines,
-margins, hit areas, safe regions, a grid of 4) is specified here and not built yet.
+At run time, with `POKEBW2_UI_DEBUG_LAYOUT=1` or `2`, each fault is logged as a `Layout check:` line: controls that
+overlap, reach outside the window or are too small; a control's picture with no hit area; a control that moved while its
+screen stayed the same; text cut by its box, made less than three quarters of its size to fit, outside the window or over
+other text. The view draws hit areas, text boxes and their middle lines; at 2 also the ink of each text, its baseline, the
+margins, the footer's strip and a grid of 16.
 
 ## 20. Review
 
@@ -501,10 +518,10 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 | 10 Battle | Foe panel `(12, 12, 352, 56)`, player panel `(908, 608, 360, 68)`, dialogue `(12, 592, 884, 84)` with padding 16 and 10, command grid `(908, 488, 360, 112)` of 176 by 52 with gutters of 8; the move grid in its place | by the code's rectangles and a scaled picture |
 | 11 Keyboard | Panel, header, tabs, field, grid of 88 by 68 with gaps of 8 (five rows of 52 for a long page), the picture's square when a Pokémon is named, and the three wide keys, all from constants in `ui_theme.h` that the screen, its pictures and the test share | `ui_controls_test.c`; measured: lit edge within 1 of the key's rectangle, gaps 8; a real nickname entry seen |
 | 16 Modals | The three questions (leave, exit, restore a save) use `PcUi_ModalLayout` | `ui_controls_test.c` |
-| 17 Motion | Timings in `ui_theme.h`; `PcUi_Ease` and `PcUi_Blink` by the clock, still under Reduced Motion | selection and press in the shared controls, the modal, the title fade, caret, field menu, level-up panel |
+| 17 Motion | Timings in `ui_theme.h`; `PcUi_Ease` and `PcUi_Blink` by the clock, still under Reduced Motion | selection and press in the shared controls, selection in the start menu and the modals, the modal, the title fade, caret, field menu, level-up panel; full-screen menus and the keyboard open (140) and close (110) and their pages turn (180) through `PcUiFrame_Opens`, `PcUiFrame_Page` and `PcUiFrame_EndFrame`, which move the drawn picture and never the hit areas |
 | Unova Link | Lists, titles, explanations and questions are the port's; the game's sprites are drawn in the panel when it has any. Sending and receiving keys, Memory Link and 3DS Link stop at the game's "wireless communications are off" message, so their inner pictures were never on screen to be seen | The port has no wireless |
 | 7 Footers | Groups are made from the game's buttons and what is bound to each, all at the left; a footer with no room for a group shows "..." and logs a layout check. Keys of the host that no binding changes (Tab, V, T, D, E, H, C, /, F10, Enter, Esc) are shown as written. A controller was never attached: its marks are code only | No controller on the test machine |
-| 19 Checks | Overlapping, off-screen and too-small controls; text made much smaller to fit; a control's picture with no hit area; conversions at every size and scale; the keyboard's and the modal's numbers; no colour outside the theme. `POKEBW2_UI_DEBUG_LAYOUT=1` or `2` draws hit areas, text boxes and middle lines, margins, the strip and a grid | `ui_controls_test.c`, `ui_space_test.c`, run-time `Layout check:` lines |
+| 19 Checks | Overlapping, off-screen and too-small controls; text cut, made much smaller to fit, off the window or over other text; a control moved by selection; a control's picture with no hit area; conversions at every size and scale; the keyboard's and the modal's numbers; no colour outside the theme. `POKEBW2_UI_DEBUG_LAYOUT=1` or `2` draws hit areas, text boxes and middle lines, margins, the strip and a grid | `ui_controls_test.c`, `ui_space_test.c`, run-time `Layout check:` lines |
 
 ### Not met
 
@@ -516,7 +533,6 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 | 14 Dialogue and choices | Speech, system messages, signs and choice lists are the port's windows, to the numbers, in the game's font, with the game's own lines, broken again only where the window is too narrow. Words a message colours keep their colour (theme tokens for the light and the dark window); a word wider than a line is broken inside it; a sign keeps its own lines, two a page, with the key that reads on. Choice lists keep between the field's bar and the speech window at every size and interface scale (25 combinations seen), follow the cursor, mark rows above or below (the port's and the game's own scrolling) and cut an over-long answer with three dots. Still the game's: the place-name banner on entering a map (an animated picture, not a window) | None |
 | 10 Battle, wider formats | The panels of a triple battle are 304 wide, three in a row; a triple level-up was not seen | Compact so that three fit |
 | 15 Starter | The balls rest near 26 %, 50 % and 74 %: the game's camera, which is not altered | The game's own scene |
-| 5 / 6 Pictures | Category pictures (headers, bodies, icons) keep their drawn colours where no token is within reach; only neutrals, the cyan family and the shared controls were moved to tokens. White 2 has never been built or seen | Needs a look at each picture in both versions |
-| 17 Motion | A menu's closing (110) is not on the screens | The game closes its menus itself, at once |
-| 19 Checks | Not checked: selection moving geometry at run time, ink bounds and baselines in the layout view | Not written yet |
-| 20 Review | Seen at 1024 × 768, 1280 × 720, 1280 × 800, 1920 × 1080 and 2560 × 1080: the menu tour. At 1920 × 1080 also keyboard, PC Box, Pokédex, Town Map. Anchored windows at all five interface scales: system message and question; battle at 80, 100 and 125 %. Not run in this pass: live resizing, fullscreen changes, focus loss (seen in an earlier pass on a visible window); Mail writing; the Xtransceiver's party rows (the scratch save has nobody to call) | No contact is registered in the scratch save |
+| 5 / 6 Pictures | Icons, the battle commands and the field party's blue rows keep their drawn colours, the same in both versions. White 2's colours were seen only on Black 2's game: White 2 compiles and has never been run | Needs White 2's own files |
+| 17 Motion | The field menu's closing (110) is not on the screen; the pictured controls (battle commands and moves, field menu, keyboard keys) change to their chosen picture at once, not over 80 | The game closes the field menu itself, at once; a picture has no state between two |
+| 20 Review | Seen at 1024 × 768, 1280 × 720, 1280 × 800, 1920 × 1080 and 2560 × 1080: the menu tour. At 1920 × 1080 also keyboard, PC Box, Pokédex, Town Map. Anchored windows at all five interface scales: system message and question; battle at 80, 100 and 125 %. Not run in this pass: live resizing, fullscreen changes, focus loss (seen in an earlier pass on a visible window); Mail writing | Not reached in that pass |

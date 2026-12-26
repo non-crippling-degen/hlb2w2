@@ -4,6 +4,7 @@
 // field camera's matrix is then taken off them. Nothing depends on what the last frame showed: every loaded chunk and
 // every prop on it is drawn whether or not the field's camera saw it.
 #include "world.h"
+#include "../texture_detail.h"
 #include "constants/directions.h"
 #include "field/field.h"
 #include "field/field_environment.h"
@@ -102,7 +103,7 @@ static void DrawChunk(PcBwSnapshot *snapshot, FieldG3DMapper *mapper, FieldPropS
                     FX_CosIdx(chunk->propInstances[i].pos.rotationY));
         NNS_G3dGeMultMtx43(&matrix);
         first = PcGx.vertex_count;
-        GFL_G3DSysDispatchDraw(object);
+        PcTextureDetail_DispatchDraw(object);
         FieldPropResInfo *info = FieldPropSystem_GetResInfo(props, resource);
         Take(snapshot, first, PC_BW_BUILDING, info ? info->resId : resource);
     }

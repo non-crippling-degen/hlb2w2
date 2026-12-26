@@ -1,0 +1,50 @@
+95a
+#ifdef POKEBW2_PC
+    sNativeManual = NULL;
+#endif
+.
+89a
+#ifdef POKEBW2_PC
+    sNativeManual = work;
+#endif
+.
+59a
+#ifdef POKEBW2_PC
+static const Manual *sNativeManual;
+
+BOOL Manual_GetNativeState(ManualNativeState *state) {
+    const Manual *work = sNativeManual;
+
+    if (work == NULL) {
+        return FALSE;
+    }
+    state->common = work->common;
+    state->scene = work->scene;
+    state->category = MANUAL_NATIVE_ALL;
+    state->title = 0;
+    state->cursor = 0;
+    switch (work->scene) {
+    case SCENE_TOP:
+        state->cursor = work->topParam.cursor;
+        break;
+    case SCENE_CATEGORY:
+        state->cursor = ManualCategory_GetNativeCursor(work->category);
+        break;
+    case SCENE_TITLE:
+        state->cursor = ManualTitle_GetNativeCursor(work->title);
+        break;
+    case SCENE_EXPLAIN:
+        state->title = work->titleParam.selected;
+        state->cursor = ManualExplain_GetNativePage(work->explain);
+        break;
+    }
+    if (work->scene >= SCENE_TITLE && work->titleParam.mode == MANUAL_TITLE_MODE_CATEGORY) {
+        state->category = work->titleParam.category;
+    }
+    return TRUE;
+}
+#endif
+
+.
+w
+q

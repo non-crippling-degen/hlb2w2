@@ -24,12 +24,12 @@
   </g>
   <g transform="translate(480)">
    <path fill="#4aaafa" d="M24 3Q41 21 41 29A17 15 0 0 1 7 29Q7 21 24 3Z"/>
-   <path stroke="{accent-pale}" stroke-width="4" fill="none" d="M14 27Q13 35 22 36"/>
+   <path stroke="#74eaff" stroke-width="4" fill="none" d="M14 27Q13 35 22 36"/>
   </g>
   <path transform="translate(528)" fill="#96dc48" d="M9 34Q1 9 41 6Q42 43 14 38L7 44L5 41Z M9 38L32 16M20 28V18M20 28H31"/>
   <path transform="translate(576)" fill="#ffe044" d="M21 4H39L26 19H41L12 45L20 28H7Z"/>
   <path transform="translate(624)" fill="#fa88ae" d="M3 24Q22 -6 45 24Q22 54 3 24Z M16 24A8 8 0 1 0 32 24A8 8 0 1 0 16 24Z"/>
-  <path transform="translate(672)" fill="{accent-pale}" d="M21 3H27V17L39 10L43 16L31 24L43 32L39 38L27 31V45H21V31L9 38L5 32L17 24L5 16L9 10L21 17Z"/>
+  <path transform="translate(672)" fill="#74eaff" d="M21 3H27V17L39 10L43 16L31 24L43 32L39 38L27 31V45H21V31L9 38L5 32L17 24L5 16L9 10L21 17Z"/>
   <path transform="translate(720)" fill="#a991ff" d="M4 34L14 18L10 7L24 13L36 4L34 17L44 27L38 36H27L20 43L17 32Z M24 21L32 23L30 27Z"/>
   <path transform="translate(768)" fill="#ae9d90" d="M30 5A20 20 0 1 0 44 28Q26 38 21 22Q19 11 30 5Z"/>
   <g transform="translate(816)" fill="#f6bc56">
@@ -43,7 +43,7 @@
    <path d="M6 25H42" stroke-width="5"/><circle cx="24" cy="25" r="8" fill="#f7faf5" stroke-width="4"/>
    <path d="M12 17L17 12" stroke="white" stroke-width="3"/>
   </g>
-  <path transform="translate(912)" fill="{accent-pale}" d="M4 36L11 27L18 29L24 10L33 6L41 12L33 26L43 23L44 31L24 42Z M20 19L29 22M18 25L26 28"/>
+  <path transform="translate(912)" fill="{#74eaff|#9adcff}" d="M4 36L11 27L18 29L24 10L33 6L41 12L33 26L43 23L44 31L24 42Z M20 19L29 22M18 25L26 28"/>
   <g fill="none" stroke-width="4">
    <path transform="translate(960)" stroke="#50bcff" d="M27 22L40 9H28M40 9V21M30 29A11 11 0 1 1 8 29A11 11 0 1 1 30 29Z"/>
    <path transform="translate(1008)" stroke="#ff7791" d="M24 26V44M15 35H33M34 16A10 10 0 1 1 14 16A10 10 0 1 1 34 16Z"/>

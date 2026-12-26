@@ -1,0 +1,29 @@
+24a
+#ifdef POKEBW2_PC
+typedef struct {
+    // The work, which stands for the screen while it is open
+    const void *owner;
+    Font *font;
+    PlayerInfo *playerInfo;
+    PokewoodSave *save;
+    // The list takes the keys now
+    BOOL ready;
+    s32 selected;
+    s32 count;
+} PkwdRecordMonitorNativeState;
+BOOL PkwdRecordMonitor_GetNativeState(PkwdRecordMonitorNativeState *state);
+typedef struct {
+    u32 movie;
+    // The three marks it can have earned, a bit each: a good, a strange and a bad reception
+    u32 stars;
+    BOOL isNew;
+    BOOL isNewRecord;
+    // One of the highest grossing movies of all
+    BOOL best;
+} PkwdRecordMonitorNativeMovie;
+void PkwdRecordMonitor_GetNativeMovie(s32 index, PkwdRecordMonitorNativeMovie *movie);
+#endif
+
+.
+w
+q
