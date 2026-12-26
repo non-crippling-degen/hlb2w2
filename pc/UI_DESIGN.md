@@ -27,9 +27,10 @@ end points. It knows three rectangles of the window's drawable, in pixels:
   from it.
 
 Anchored today: the field bar (place top left, clock top middle, hints top right), the field menu (commands
-right, party left, hints at the bottom corners), and the battle (message, strip and hints bottom left; the
-player's panels, commands, moves, targets and level-up panel bottom right; the foe's panels top left). Everything
-else is drawn in the frame.
+right, party left, hints at the bottom corners), the battle (message, strip and hints bottom left; the
+player's panels, commands, moves, targets and level-up panel bottom right; the foe's panels top left), and the windows and
+lists of section 14 and the starter choice's band (bottom). Everything else is drawn in the frame, but for a menu's
+footer, which stands on the window's own foot (section 7).
 
 - Render at the drawable's size. Window and drawable coordinates are separate on HiDPI displays; the pointer goes
   window points → drawable pixels → a group's logical pixels (`PcVideo_PointerLogical`), by the same space.
@@ -163,7 +164,9 @@ boundary still visible, cannot be activated. Hit areas match the drawn shape, cu
 ## 7. Footer
 
 Strip `(0, 688, 1280, 32)` (`PC_UI_FOOTER_BAR_TOP`, `PC_UI_FOOTER_BAR_HEIGHT`), divider of 1–2 on top, background
-`#101216` at about 95 %.
+`#101216` at about 95 %. These are its numbers in the 16:9 frame. The strip runs across the whole window and stands on
+its foot, whatever the window's shape: where the window shows more than the frame, the strip and its hints go down
+with its foot (`PcUiFrame_FooterDrop`) and the hints start 12 from the window's left edge.
 
 - Primary hints are left-aligned. First keycap at x = 12 (`PC_UI_FOOTER_HINT_LEFT`). Never centred, indented or
   right-aligned; no space kept for hints that are not shown.
@@ -172,7 +175,8 @@ Strip `(0, 688, 1280, 32)` (`PC_UI_FOOTER_BAR_TOP`, `PC_UI_FOOTER_BAR_HEIGHT`), 
 - Description 8 after the keycap, groups 20 apart, arrow keys 3 apart. Each position follows from the measured
   right edge of the one before (`PcUiFrame_KeyHintAt`, `PcUiFrame_ButtonHintAt`, `PcUiFrame_DirectionHintAt`,
   `PcUiFrame_SidewaysHintAt`).
-- Secondary actions may be right-aligned to `1280 - 12`. The two groups never overlap.
+- Secondary actions may be right-aligned to 12 from the window's right edge (`1280 - 12` at 16:9). The two groups
+  never overlap.
 - Hints name the keys the player bound, or the pad's own marks while a controller is in use.
 
 A screen's own actions may stand between its main panel and the footer as compact buttons: panel bottom 648,
@@ -317,7 +321,30 @@ mark for an empty place. No large empty areas. The space above the card is for t
 Pokédex, Bag, Party, Summary, Settings and their like. Panel `(48, 40, 1184, 608)`, padding 16, header 48 with a
 2 divider, 12 to the content. Two columns in 1152: 624 + 16 + 512. Heading left, counters right. Rows of equal
 height with gutters of 8 and fixed icon, name and value columns. Category accents: Pokédex red, Trainer Card green,
-Party blue, Bag amber; version accents for general navigation.
+Party blue, Bag amber, PC Box teal; version accents for general navigation.
+
+The PC Box has three columns in the same panel, all from y = 102 to 632:
+
+| Element | Rectangle |
+| --- | --- |
+| Party's heading / its button | `(64, 102, 186, 36)` / `(64, 592, 186, 40)` |
+| Party's cards | six of 88 × 138 from `(64, 150)`, two across, 10 apart across and 8 down |
+| Box's bar | `(270, 102, 530, 36)`, an arrow of 44 at each end |
+| Tray | `(270, 150, 530, 430)`, six cells by five, icons of 64 |
+| Row of buttons | `(270, 592, 530, 40)`: SINGLE, QUICK, RANGE, SUMMARY, FIND |
+| Details | `(820, 102, 396, 530)`, padding 16; the lower half from y = 366 |
+
+The party always shows, each card with icon, name and level. The bar has the box's number, name and count. What the
+game says takes the place of the buttons, from the party's left edge to the tray's right, and grows upwards with its
+lines. At the right is the Pokémon under the cursor or in hand: name, gender and level, front picture (two to four
+times its size, within 196), types, nature, ability, held item, and four moves in the lower half. That half gives way
+to what the game asks: the menu, the markings, the list of boxes, a yes or a no, in rows of 36, 44 from one to the
+next; the list of boxes slides, with a button over and under it and a strip at its right to drag it by.
+
+Underneath, the game keeps its own arrangement, in which the party's frame slides over the tray. `Shown` puts the
+game's places on the port's screen and `PcBoxUi_Touch` the port's on the game's. A click on a place the game has
+covered or put away opens or closes that frame first, and so does dragging a Pokémon there. Left from the tray's first
+column goes to the party, and right from the party's second column to the tray.
 
 ## 14. Dialogue and choices
 
@@ -332,8 +359,7 @@ an earlier one, the reference decided.
   font pixel 3.75 frame pixels. A capital stands 37.5 high (10 font pixels); lines are 60 apart (16 font pixels).
   Letter `#5A5252`, shadow `#A5A5AD`. Never a bundled face while the game's font is loaded; nothing made bolder,
   smoothed or stretched; the shadow drawn once, as part of the glyph.
-- Window: width 1056 at x = 112, 24 above the bottom, at least 156 high and as tall as its lines need (two lines:
-  168), padding 40 across and 24 down, background `#FAFAFA`, outer border `#101116` (3), inner edge `#9699A2` (2),
+- Window: width 1056 at x = 112, 24 from the bottom or the top, 168 high (two lines), padding 40 across and 24 down, background `#FAFAFA`, outer border `#101116` (3), inner edge `#9699A2` (2),
   corners cut 16. System messages and signs keep the dark panel with the same type, light letters (`#F7F7F7`) over
   one dark shadow (`#4A4A5A`).
 - Text block: left-aligned; the block of lines, from the first line's capitals to the last line's foot, is centred
@@ -342,7 +368,8 @@ an earlier one, the reference decided.
   shadow on the dark panel.
 - Speaker tail (the game's own long one, back in T024 at the owner's word after T014.1's short pointer): a thin
   triangle from a base 60 wide on the window's upper edge, 240 in from the window's end on the speaker's side,
-  slanting up to 8 under the speaker's feet. Its tip is the speaker's own place across, within one logical pixel
+  slanting up to the game's own point beside the speaker (at the owner's word, for Alpha 2): 8 of the field's units
+  to their side and 12 up near the middle of the screen, on them near its sides. Within one logical pixel of it
   while they are in view. The base keeps its end for as long as the tail shows, so it does not jump when a speaker
   crosses the middle; for a speaker just over the window it comes nearer, never more than 2 across to 1 up. It is
   the window's frame turned upwards: border 3 and inner edge 2 measured across its slanted sides, in rows of 4, the
@@ -351,18 +378,23 @@ an earlier one, the reference decided.
 - Who speaks: the game names the actor its script gave the balloon to (`ActorMsgWin_GetNativeSpeaker`), and the
   tail is theirs. A balloon the game has no name for goes to the nearest actor (another before the player), kept
   while the game's point stays with them.
-- Where the tail points: the speaker's place comes from the actor's position through the field's camera and
+- Where the tail points: the game's point (the actor's place and the offset it chooses, which move together) goes through the field's camera and
   projection as they are that frame, the widening the port puts on the projection, the scene's rectangle of the
   drawable and the group's own scale: the steps the actor is drawn with, in fractions, with no screen size, aspect
   or fixed offset in them. It follows the speaker and the camera each frame.
-- Line breaks (T014.1): a break between two short lines (each no wider than 0.55 of the game's own window) is the
-  writer's and is kept: the two halves of a question, a list. Every other break only fitted the console's narrow
-  window and becomes a space, and the paragraph is wrapped to this window. The answer is taken from the whole
-  message, so no letter moves while it is printed. A sign keeps all its breaks.
+- Lines (Alpha 3): the game's own, two at a time, and the window never grows; a page that goes on scrolls them up a
+  line as the game does. A line is broken again only where the window is too narrow for it.
+- Place (Alpha 3): where the game puts the window, 24 from the top or from the bottom of what shows. It goes to the
+  top when the speaker stands low; the tail then leaves its lower edge and points down.
+- Reading on (Alpha 3): in the lower right corner the key that reads on, as the player bound it, or the pad's button,
+  a cap that goes down and up twice a second, in place of the console's triangle. A click anywhere reads on, and the
+  button held hurries the words as the held key does; while a list asks, only its rows take a click.
+- What happened to the player (an item found, a first Pokémon chosen, a medal, saving): the dark panel of the system
+  messages.
 - Framed messages (a PC, a bookshelf, a notice): the same pale window and type, without a tail.
 - No tail on system messages, signs or anything without a speaker, or while nothing of the speaker is on screen.
-- `POKEBW2_UI_DEBUG_SPEAKER=1` draws the speaker's projected middle, the tip, the distance between them and, as a
-  second opinion, where the game's own projection puts the speaker, and logs them; `pc-speaker-point` tests the
+- `POKEBW2_UI_DEBUG_SPEAKER=1` draws the game's point, the tip, the distance between them and, as a
+  second opinion, where the game's own projection puts it, and logs them; `pc-speaker-point` tests the
   transformation, the tail's rule and the choice of speaker.
 - The new game's introduction (Professor Juniper, the questions, the names) uses this same window and type, without
   a tail: its own 4:3 window is not shown. It shows two lines, as the game's does, and fades with the screen.
@@ -371,20 +403,24 @@ an earlier one, the reference decided.
 - At a smaller space (a narrow window, a larger interface scale) the window narrows and the text is wrapped again
   before anything is made smaller; the type is never reduced.
 
-Choice list: the same frame, type and shadows. Rows of 60; words start 40 in, after the leading mark; as wide as the
-longest answer shown needs (240 at least, the speech window's span at most), 16 over the speech window and inside the
-field's bar. Selected row: pale cyan with a stronger cyan outline, dark text, a cyan leading mark. Marks at the top
-and bottom edges when rows lie beyond; an answer too long for the widest row ends in three dots. Every visible
-answer takes a click, on the rectangle that is drawn.
+Choice list: the same frame, type and shadows. Rows of 60; words start 40 in, after the leading mark; as wide as
+the longest answer shown needs (240 at least, the speech window's span at most), 16 over the speech window (over
+the screen's foot when that window is at the top) and inside the field's bar. Selected row: pale cyan with a
+stronger cyan outline, dark text, a cyan leading mark. Marks at the top and bottom edges when rows lie beyond; an
+answer too long for the widest row ends in three dots. Every visible answer takes a click, on the rectangle that is
+drawn. Answers to the game's own voice (a system message, a sign) stand in its dark panel: light words, the
+selected row in the accent's dark fill with its pale edge and mark.
 
 ## 15. Starter choice
 
-The case fills the wide screen; the three balls stay clear. Resting centres near 25 %, 50 % and 75 % of the width.
-Perspective and animations are the game's.
+The case fills the scene; the three balls stay clear. Perspective, animations and the light around the chosen ball are
+the game's: nothing else marks the ball.
 
-Information panel `(160, 552, 960, 120)`, padding 16, 16 clear of the footer: at its left the Pokémon's own front
-picture at three times its size, its feet 8 above the panel's foot; then name, type and description in clear order, never
-over a ball. A pointer in the type's colour over the chosen ball. Shared left-aligned footer, to the scene's edges.
+A band across the foot of the scene, from edge to edge, 172 high over the footer (held to the bottom, so that nothing of
+the scene shows under it at any window shape), its upper edge 6 in the type's colour. In it the Pokémon's own front
+picture at four times its size, its feet 8 above the footer; its name, type and category on one line; under them what
+the Pokédex says of it. While the game asks, its question takes that text's place and the two answers stand at the
+right, one over the other (up and down move between them). The footer's hints are left-aligned.
 
 ## 16. Modal windows
 
@@ -409,7 +445,7 @@ Geometry and text placement live in shared helpers; no second drawing system.
 | Measure text | `PcUi_RoleTextWidth`, `PcUi_RoleLabelWidth`, `PcUi_FitText` |
 | Centred text | `PcUi_BoxText`, `PcUi_BoxLabel`, `PcUi_RoleLineTop` |
 | Right-aligned text | `PcUi_RightLabel` |
-| Footer | `PcUiFrame_*HintAt`, `PcUiFrame_Footer` |
+| Footer | `PcUiFrame_*HintAt`, `PcUiFrame_Footer`, `PcUiFrame_FooterLeft`, `PcUiFrame_FooterCenter` |
 | Panels and hit shapes | `PcUi_CutPanel`, `PcUi_CutShape`, `PcUi_Control` |
 
 To be removed wherever found: hand-set text offsets, guessed centring, arbitrary button widths, uneven margins,
@@ -474,10 +510,10 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 
 | Area | Deviation | Why it stands today |
 | --- | --- | --- |
-| 13 Full-screen menus | All nine are drawn to section 13, each in its category's colour. The Pokédex divides its left column into list and stage and keeps its search and filters in the header. The PC Box is drawn by the port from the game's state in the game's own arrangement: the tray at three times its size (cells of 72, icons of 64), the ways of moving over it, the bottom row under it, and at its right 142 for the party, a menu or the box list, empty until one comes in | The Box keeps the game's arrangement so that every touch, drag and animation is the game's own (`PcBoxUi_Touch` is the one measure) |
-| 13 / 1 Window shapes | The menus stay in the 16:9 frame: bands of the canvas above and below on 16:10 and 4:3, at the sides on ultrawide (seen at 1024 × 768, 1280 × 800, 2560 × 1080) | The panel's numbers are for 1280 × 720 |
+| 13 Full-screen menus | All nine are drawn to section 13, each in its category's colour. The Pokédex divides its left column into list and stage and keeps its search and filters in the header. The PC Box is drawn by the port from the game's state in three columns, not two: the party's cards (186 wide), the tray under its bar and over its buttons (530), the chosen Pokémon's details (396), 20 apart | The party, the whole box and the details show at once. The game's own arrangement runs underneath, so that every touch, drag and animation is still the game's (`PcBoxUi_Touch` and `Shown` translate) |
+| 13 / 1 Window shapes | The menus stay in the 16:9 frame: bands of the canvas above and below on 16:10 and 4:3, at the sides on ultrawide (seen at 1024 × 768, 1280 × 800, 2560 × 1080). The footer alone leaves the frame, for the window's foot and left edge | The panel's numbers are for 1280 × 720 |
 | 13 Categories | Town Map takes the version's colour; phrases take Mail's or the Trainer Card's by where they were opened from | Not named in the list of categories: the owner may want others |
-| 14 Dialogue and choices | Speech, system messages, signs and choice lists are the port's windows, to the numbers, in the game's font, wrapped to the window. Words a message colours keep their colour (theme tokens for the light and the dark window); a word wider than a line is broken inside it; a sign keeps its own lines, two a page, with the page mark. Choice lists keep between the field's bar and the speech window at every size and interface scale (25 combinations seen), follow the cursor, mark rows above or below (the port's and the game's own scrolling) and cut an over-long answer with three dots. Still the game's: the place-name banner on entering a map (an animated picture, not a window) | None |
+| 14 Dialogue and choices | Speech, system messages, signs and choice lists are the port's windows, to the numbers, in the game's font, with the game's own lines, broken again only where the window is too narrow. Words a message colours keep their colour (theme tokens for the light and the dark window); a word wider than a line is broken inside it; a sign keeps its own lines, two a page, with the key that reads on. Choice lists keep between the field's bar and the speech window at every size and interface scale (25 combinations seen), follow the cursor, mark rows above or below (the port's and the game's own scrolling) and cut an over-long answer with three dots. Still the game's: the place-name banner on entering a map (an animated picture, not a window) | None |
 | 10 Battle, wider formats | The panels of a triple battle are 304 wide, three in a row; a triple level-up was not seen | Compact so that three fit |
 | 15 Starter | The balls rest near 26 %, 50 % and 74 %: the game's camera, which is not altered | The game's own scene |
 | 5 / 6 Pictures | Category pictures (headers, bodies, icons) keep their drawn colours where no token is within reach; only neutrals, the cyan family and the shared controls were moved to tokens. White 2 has never been built or seen | Needs a look at each picture in both versions |

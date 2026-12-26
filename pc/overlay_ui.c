@@ -11,6 +11,7 @@
 #include "gfl/bmp.h"
 #include "ui_space.h"
 #include "overlay_ui.h"
+#include "app/pokedex_info.h"
 #include "app/psel.h"
 #include "constants/species.h"
 #include "constants/types.h"
@@ -58,8 +59,11 @@ static bool cgearOpen;
 static bool choiceShown;
 // Its rows: the one the cursor is on, how many show and how far apart, for clicks on the others
 static int choiceCursor, choiceCount;
+// Words are up that a click reads on, and the mouse's button is held on them, which hurries them as the held key does
+static bool speechShown, speechHeld;
 // Where the speech window's top is while one shows (the frame's bottom otherwise): the choices stand over it
-static float speechTop;
+static float speechTop, speechFoot;
+static bool speechDark;
 // The shop's menu, read once a tick
 static ShopNativeState shop;
 static bool shopOpen;
@@ -257,7 +261,12 @@ Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
     keys = FieldKeys(keys, overlay == LAYER_FIELD_MENU);
     if (overlay == LAYER_STARTER)
         keys = StarterKeys(keys);
+    // A click that is held reads on while its message is there, and not the next one it finds
+    speechHeld = speechHeld && speechShown && overlay == LAYER_NONE && (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK);
     if (overlay == LAYER_NONE) {
+        if (speechShown) {
+            keys |= pendingKeys | (speechHeld ? PAD_BUTTON_A : 0);
+        }
         pendingKeys = 0;
         pendingRow = -1;
         return keys;
@@ -320,6 +329,12 @@ bool PcOverlayUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     // The wheel moves the cursor of a list and changes an amount, as the arrows do
     if (event->type == SDL_EVENT_MOUSE_WHEEL && (overlay == LAYER_SHOP || overlay == LAYER_CHOICE)) {
         pendingKeys |= PcUi_EventKey(event);
+        return true;
+    }
+    // A click anywhere reads on
+    if (overlay == LAYER_NONE && speechShown && event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
+        pendingKeys |= PAD_BUTTON_A;
+        speechHeld = true;
         return true;
     }
     if (overlay == LAYER_NONE || event->type != SDL_EVENT_MOUSE_BUTTON_DOWN ||
@@ -411,12 +426,12 @@ static void DrawFieldMenu(void) {
         y += COMMAND_HEIGHT + COMMAND_GAP;
     }
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
-    float hints = PcUiFrame_DirectionHintAt(menu.font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_A, "Open", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
+    float hints = PcUiFrame_DirectionHintAt(menu.font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_A, "Open", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
     // Leaving for the title screen, or leaving altogether, is asked about first; its group follows the others
-    float leave = PcUiFrame_KeyHintAt(menu.font, "F10", "Title screen / Quit", hints, PC_UI_FOOTER_HINT_CENTER, 44, 0);
-    PcUi_Control((PcUiShape){ .rect = { hints, PC_UI_FOOTER_HINT_CENTER - PC_UI_KEY_HEIGHT / 2, leave - hints, PC_UI_KEY_HEIGHT } },
+    float leave = PcUiFrame_KeyHintAt(menu.font, "F10", "Title screen / Quit", hints, PcUiFrame_FooterCenter(), 44, 0);
+    PcUi_Control((PcUiShape){ .rect = { hints, PcUiFrame_FooterCenter() - PC_UI_KEY_HEIGHT / 2, leave - hints, PC_UI_KEY_HEIGHT } },
                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
     PcUiSpace_Anchor(before);
 }
@@ -433,7 +448,9 @@ static void DrawShop(void) {
     const char *sign = shop.currency ? "" : "$";
     Font *font = shop.font;
     char text[32];
-    PcMenuSkin_Add(PC_MENU_FIELD_SHADE, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    PcMenuSkin_Add(PC_MENU_FIELD_SHADE, bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], 0);
     PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 40, 320, 52, 0);
     PcUi_RoleLabel(font, titles[shop.currency], 44, 50, 330, 90, PC_UI_CYAN, PC_UI_TEXT_CARD_TITLE);
     PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 100, 320, 52, 0);
@@ -470,7 +487,9 @@ static void DrawShop(void) {
         PcUi_Control((PcUiShape){ .rect = more[1] }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
     }
 
-    PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 1);
+    // What it says stands on the window's own foot, with the hints
+    PcUi_Origin(0, PcUiFrame_FooterDrop());
+    PcMenuSkin_Add(PC_BATTLE_NOTICE, bounds[0], 570, bounds[2] - bounds[0], 150, 1);
     u32 item = shop.message ? shop.item : cursor < (u32)shop.count - 1 ? shop.items[cursor] : 0;
     float left = 30;
     if (item && shop.listMode != 2) {
@@ -499,11 +518,12 @@ static void DrawShop(void) {
                           shop.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
-    float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) +
+    PcUi_Origin(0, 0);
+    float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) +
                   PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", hints, PC_UI_FOOTER_HINT_CENTER) +
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", hints, PcUiFrame_FooterCenter()) +
             PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
+    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PcUiFrame_FooterCenter());
 }
 
 // A slim bar along the top of the field: where the player is, the time, and the keys of the two things the lower
@@ -625,15 +645,23 @@ static int StarterChoice(const u16 *text, bool *named) {
     return starterChoice;
 }
 
-// The choice of the first Pokémon: the case fills the screen, and what the lower screen said stands in a panel
-// under the three balls, in the colour of the one the cursor is on.
+// A line of one of the banks that hold a line for each species
+static const u16 *StarterText(MsgData **bank, u32 bankId, u16 species) {
+    static u16 text[256];
+    if (!*bank)
+        *bank = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, bankId, HEAPID_SYSTEM);
+    GFL_MsgDataLoadRawStr(*bank, species, text, SDL_arraysize(text));
+    return text;
+}
+
+// The choice of the first Pokémon (pc/UI_DESIGN.md, section 15): the case fills the screen, and a band across its
+// foot tells of the one the cursor is on, as the Pokédex does. The game's own light says which ball that is.
 static void DrawStarter(void) {
     static const u16 species[3] = { SPECIES_SNIVY, SPECIES_TEPIG, SPECIES_OSHAWOTT };
     static const u8 types[3] = { TYPE_GRASS, TYPE_FIRE, TYPE_WATER };
     static const u32 accents[3] = { PC_UI_TYPE_GRASS, PC_UI_TYPE_FIRE, PC_UI_TYPE_WATER };
-    // Where the three balls rest across the screen, in the middle part that the console showed
-    static const float ballX[3] = { 328, 640, 952 };
-    const PcUiRect panel = { 160, 552, 960, 120 };
+    static MsgData *names, *categories, *entries;
+    enum { TOP = 516, TEXT_LEFT = 420, TEXT_RIGHT = 1160, ANSWER_LEFT = 900 };
     const u16 *text;
     Font *font;
     AppTaskMenu *yesNo;
@@ -642,46 +670,40 @@ static void DrawStarter(void) {
         starterChoice = -1;
         return;
     }
+    u16 namesBank, categoryBank, entryBank;
+    PokedexInfo_GetNativeLanguageBanks(6, &namesBank, &categoryBank, &entryBank); // English
     bool asking = yesNo && AppTaskMenu_GetNativeState(yesNo, &answers) && answers.count;
     if (text[0] == 0xffff && !asking)
         return;
     bool named;
-    int choice = StarterChoice(text, &named);
-    u32 accent = choice >= 0 ? accents[choice] : PC_UI_ACCENT;
-    PcUi_CutPanel(panel.x, panel.y, panel.width, panel.height, 10, PC_UI_PANEL, 0.94f, PC_UI_PANEL_LINE, 2, -0.40f);
-    PcUi_Fill(panel.x + 2, panel.y + 12, 6, panel.height - 14, -0.42f, accent, 1);
-    // The Pokémon stands at the left of the panel, a little out of its top
-    float textLeft = panel.x + (choice >= 0 ? 184 : 28), textRight = asking ? panel.x + panel.width - 16 - 2 * 168 - 12 - 16
-                                                      : panel.x + panel.width - 16;
+    const int choice = StarterChoice(text, &named);
+    float bounds[4];
+    PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM);
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM, bounds);
+    const float wide = bounds[2] - bounds[0];
+    PcUi_Fill(bounds[0], TOP, wide, PC_UI_FOOTER_BAR_TOP - TOP, -0.40f, PC_UI_PANEL, 1);
+    PcUi_Fill(bounds[0], TOP, wide, 6, -0.42f, choice >= 0 ? accents[choice] : PC_UI_ACCENT, 1);
     if (choice >= 0) {
-        static MsgData *names;
-        u16 name[16];
-        if (!names)
-            names = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_SPECIES_NAMES, HEAPID_SYSTEM);
-        GFL_MsgDataLoadRawStr(names, species[choice], name, SDL_arraysize(name));
-        float scale = PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale;
-        float top = PcUi_RoleLineTop(font, PC_UI_TEXT_CARD_TITLE, scale, panel.y + 36);
-        PcUi_RoleText(font, name, textLeft, top, textLeft + 300, top + 16 * scale + 1, PC_UI_WHITE,
-                      PC_UI_TEXT_CARD_TITLE);
-        float width = PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE);
-        PcUi_TypeBadge(types[choice], 0, 6, textLeft + width + 16, panel.y + 23, 96, 26);
-        PcUi_PokemonPicture(species[choice], panel.x + 96, panel.y + panel.height - 8, 3, -0.43f);
-        // Over the ball it belongs to, in its colour in a dark outline: a pointer cut in steps, in place of the
-        // console's hand. Not once the question is up: the view closes in on the ball then, and stays there after it
-        if (named) {
-            PcUi_Fill(ballX[choice] - 22, 172, 44, 4, -0.42f, PC_UI_BORDER, 1);
-            for (unsigned i = 0; i < 6; i++) {
-                PcUi_Fill(ballX[choice] - 22 + i * 3, 176 + i * 4, 44 - i * 6, 4, -0.42f, PC_UI_BORDER, 1);
-                PcUi_Fill(ballX[choice] - 18 + i * 3, 176 + i * 4, 36 - i * 6, 4, -0.425f, accent, 1);
-            }
-            PcUi_Fill(ballX[choice] - 4, 200, 8, 4, -0.42f, PC_UI_BORDER, 1);
-        }
+        PcUi_PokemonPicture(species[choice], 270, PC_UI_FOOTER_BAR_TOP - 8, 4, -0.43f);
+        const float nameScale = PcUi_Style(PC_UI_TEXT_HERO_VALUE)->scale;
+        const float top = PcUi_RoleLineTop(font, PC_UI_TEXT_HERO_VALUE, nameScale, TOP + 42);
+        const u16 *name = StarterText(&names, namesBank, species[choice]);
+        const float width = PcUi_RoleTextWidth(font, name, PC_UI_TEXT_HERO_VALUE);
+        PcUi_RoleText(font, name, TEXT_LEFT, top, TEXT_LEFT + 320, top + 16 * nameScale + 1, PC_UI_WHITE, PC_UI_TEXT_HERO_VALUE);
+        PcUi_TypeBadge(types[choice], 0, 6, TEXT_LEFT + width + 20, TOP + 29, 96, 26);
+        const float kindScale = PcUi_Style(PC_UI_TEXT_BODY)->scale;
+        const float kindTop = PcUi_RoleLineTop(font, PC_UI_TEXT_BODY, kindScale, TOP + 43);
+        PcUi_RoleText(font, StarterText(&categories, categoryBank, species[choice]), TEXT_LEFT + width + 136, kindTop,
+                      TEXT_RIGHT, kindTop + 16 * kindScale + 1, PC_UI_SECONDARY, PC_UI_TEXT_BODY);
     }
-    if (text[0] != 0xffff)
-        PcUi_RoleParagraph(font, text, textLeft, panel.y + (choice >= 0 ? 62 : 40), textRight, panel.y + panel.height - 8,
-                           choice >= 0 ? PC_UI_SECONDARY : PC_UI_WHITE, PC_UI_TEXT_BODY);
+    // What the Pokédex says of it; the game's own words while it asks, or before any was looked at
+    const bool own = asking || !named || choice < 0;
+    const u16 *words = own ? text : StarterText(&entries, entryBank, species[choice]);
+    if (words[0] != 0xffff)
+        PcUi_RoleParagraph(font, words, TEXT_LEFT, TOP + (choice >= 0 ? 76 : 40), asking ? ANSWER_LEFT - 24 : TEXT_RIGHT, PC_UI_FOOTER_BAR_TOP - 8,
+                           PC_UI_WHITE, PC_UI_TEXT_BODY);
     for (u32 i = 0; asking && i < answers.count && i < 2; i++) {
-        PcUiRect rect = { panel.x + panel.width - 16 - (2 - i) * 168 - (1 - i) * 12 + 0.0f, panel.y + 34, 168, 52 };
+        const PcUiRect rect = { ANSWER_LEFT, TOP + 26 + i * 64.0f, TEXT_RIGHT - ANSWER_LEFT, 56 };
         bool chosen = answers.cursor == i;
         PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED, 1,
                       chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, -0.43f);
@@ -689,11 +711,9 @@ static void DrawStarter(void) {
                      (PcUiAction){ answers.ready ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
         PcUi_BoxText(font, answers.labels[i], rect, 12, PC_UI_WHITE, PC_UI_TEXT_VALUE);
     }
-    // The keys, as the player bound them
-    float bounds[4];
-    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
-    PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, 0);
-    float hints = PC_UI_FOOTER_HINT_LEFT;
+    // The keys, as the player bound them, along the foot of what shows
+    PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP, wide, bounds[3] - PC_UI_FOOTER_BAR_TOP, 0);
+    float hints = bounds[0] + PC_UI_FOOTER_HINT_LEFT;
     if (asking) {
         hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
         PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Cancel", hints, PC_UI_FOOTER_HINT_CENTER);
@@ -701,6 +721,7 @@ static void DrawStarter(void) {
         hints = PcUiFrame_SidewaysHintAt(font, "Choose", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
         PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER);
     }
+    PcUiSpace_Anchor(before);
 }
 
 static void DrawCGear(void) {
@@ -755,6 +776,21 @@ static void StreamRange(PrintStream *stream, PcDialogueSpec *spec) {
     spec->to = state.cursor;
 }
 
+// A window of tiles: its words, its place on the console's screen (24 tiles high) and how many lines it has
+static void WindowRange(const MsgWinNativeState *state, Speech *say) {
+    say->window = state->window;
+    say->spec.atTop = BmpWin_GetPosY(state->window) < 12;
+    say->spec.maxLines = BmpWin_GetSizeY(state->window) / 2;
+    if (state->stream) {
+        StreamRange(state->stream, &say->spec);
+    } else {
+        say->spec.from = say->spec.to = state->text;
+        while (*say->spec.to != 0xffff)
+            say->spec.to++;
+    }
+    say->spec.waiting |= state->waiting != 0;
+}
+
 static u32 Speeches(Speech *out, u32 max) {
     u32 count = 0;
     const GameProcFunctions *process = GCTX_ProcMgrCurrentFunctions();
@@ -764,7 +800,7 @@ static u32 Speeches(Speech *out, u32 max) {
         IntroMsgNativeState intro;
         if (max && IntroMsg_GetNativeState(&intro) && intro.font)
             out[count++] = (Speech){ .spec = { .font = intro.font, .style = PC_DIALOGUE_SPEECH, .from = intro.page, .to = intro.cursor,
-                                               .maxLines = 2, .sourceWidth = BmpWin_GetSizeX(intro.window) * 8.0f - 8, .open = true,
+                                               .open = true,
                                                .waiting = intro.printState == PRINT_STREAM_PAUSED, .busy = intro.busy != 0,
                                                .click = confirm },
                                      .window = intro.window };
@@ -772,6 +808,8 @@ static u32 Speeches(Speech *out, u32 max) {
     }
     if (process != &FIELDMAP_PROC_FUNCS)
         return 0;
+    Field *field = GSYS_GetField(g_GameSystem);
+    FieldMsgBG *printer = field ? Field_GetMsgBGSys(field) : NULL;
     // The field's own font is asked for only once something is to be said: between maps there is no field to ask
     Font *font = NULL;
     for (u32 i = 0; i < 32 && count < max; i++) {
@@ -780,30 +818,25 @@ static u32 Speeches(Speech *out, u32 max) {
             continue;
         Speech *say = &out[count++];
         *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SPEECH, .open = state.opening >= 8, .click = confirm,
-                                   .sourceWidth = state.bitmap ? GFL_BitmapGetWidth(state.bitmap) - 8.0f : 0 },
+                                   .atTop = state.shape == 1, .maxLines = state.bitmap ? (u32)GFL_BitmapGetHeight(state.bitmap) / 16 : 0 },
                          .target = state.hasTarget ? state.target : NULL };
         if (state.stream)
             StreamRange(state.stream, &say->spec);
+        say->spec.waiting |= printer && MsgBGPrinter_IsNativeTalkWaiting(printer, i);
     }
-    PrintStream *streams[4];
-    BmpWin *windows[4];
-    u32 systems = MsgBGPrinter_GetNativeSysWins(streams, windows, 4);
+    MsgWinNativeState windows[4];
+    u32 systems = MsgBGPrinter_GetNativeSysWins(windows, 4);
     for (u32 i = 0; i < systems && count < max; i++) {
         Speech *say = &out[count++];
-        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SYSTEM, .open = true, .click = confirm,
-                                   .sourceWidth = BmpWin_GetSizeX(windows[i]) * 8.0f - 8 },
-                         .window = windows[i] };
-        if (streams[i])
-            StreamRange(streams[i], &say->spec);
+        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SYSTEM, .open = true, .click = confirm } };
+        WindowRange(&windows[i], say);
     }
     // The framed message windows: what a PC, a bookshelf or a notice says. A person's window without a speaker.
-    u32 plain = MsgBGPrinter_GetNativePlainWins(streams, windows, 4);
+    u32 plain = MsgBGPrinter_GetNativePlainWins(windows, 4);
     for (u32 i = 0; i < plain && count < max; i++) {
         Speech *say = &out[count++];
-        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SPEECH, .open = true, .click = confirm,
-                                   .sourceWidth = BmpWin_GetSizeX(windows[i]) * 8.0f - 8 },
-                         .window = windows[i], .framed = true };
-        StreamRange(streams[i], &say->spec);
+        *say = (Speech){ .spec = { .font = font, .style = PC_DIALOGUE_SPEECH, .open = true, .click = confirm }, .framed = true };
+        WindowRange(&windows[i], say);
     }
     // A sign: two lines of its text a page, printed at once
     SignMsgWinNativeState sign;
@@ -824,8 +857,6 @@ static u32 Speeches(Speech *out, u32 max) {
         out[count++] = say;
     }
     if (count) {
-        Field *field = GSYS_GetField(g_GameSystem);
-        FieldMsgBG *printer = field ? Field_GetMsgBGSys(field) : NULL;
         font = printer ? MsgBGPrinter_GetFont(printer) : NULL;
         if (!font)
             return 0;
@@ -839,10 +870,11 @@ static bool SpeechShown(void) {
     return Speeches(speech, PC_DIALOGUE_WINDOWS) != 0;
 }
 
-// Where the one who speaks stands across the dialogue's group of logical pixels: the actor PcSpeakerPoint_Choose
-// names (held for as long as the game's point stays with them), through the field's camera and projection as they
-// are this frame, the port's widening of the projection and the scene's rectangle. Nothing here knows a screen size.
-// gameX is where the game's own projection puts the same actor, carried to the same units: a second opinion for the
+// Where the game ends the tail, in the dialogue's group of logical pixels: its own point beside the one who speaks
+// (attached), while any of them shows. They are the actor the game names, or the one PcSpeakerPoint_Choose does (held
+// for as long as the game's point stays with them). Both go through the field's camera and projection as they are
+// this frame, the port's widening of the projection and the scene's rectangle. Nothing here knows a screen size.
+// gameX is where the game's own projection puts the same point, carried to the same units: a second opinion for the
 // diagnostic view, which shares only the last step with the first.
 static bool SpeakerPoint(const VecFx32 *attached, float *x, float *y, float *gameX) {
     enum { ACTORS = 96 };
@@ -891,7 +923,6 @@ static bool SpeakerPoint(const VecFx32 *attached, float *x, float *y, float *gam
         camera[i] = NNS_G3dGlb.cameraMtx.m[i / 3][i % 3] / 4096.0f;
     for (int i = 0; i < 16; i++)
         projection[i] = NNS_G3dGlb.projMtx.m[i / 4][i % 4] / 4096.0f;
-    // The speaker's own middle, where they stand on the ground: the tail ends at their feet and covers none of them
     if (!PcSpeakerPoint_Clip(camera, projection, world, &clip, &clipY))
         return false;
     const PcUiSpace *space = PcUiSpace_Get();
@@ -903,28 +934,30 @@ static bool SpeakerPoint(const VecFx32 *attached, float *x, float *y, float *gam
     if (!PcSpeakerPoint_Clip(camera, projection, head, &headX, &headY) ||
         !PcSpeakerPoint_Shows(footX, footY, PcSpeakerPoint_PixelY(headY, space->scene, PcGx.projection_scale_y), space->scene))
         return false;
-    PcUiSpace_ToLogical(space, PcUiSpace_Current(), footX, footY, x, y);
+    if (!PcSpeakerPoint_Clip(camera, projection, target, &clip, &clipY))
+        return false;
+    PcUiSpace_ToLogical(space, PcUiSpace_Current(), PcSpeakerPoint_Pixel(clip, space->scene, PcGx.projection_scale_x),
+                        PcSpeakerPoint_PixelY(clipY, space->scene, PcGx.projection_scale_y), x, y);
     if (gameX) {
         // The game's own answer for its 256 by 192 screen, widened and placed as the scene is
-        const VecFx32 place = { (fx32)(world[0] * 4096), (fx32)(world[1] * 4096), (fx32)(world[2] * 4096) };
         int screenX = 0, screenY = 0;
         float unused;
-        NNS_G3dWorldPosToScrPos(&place, &screenX, &screenY);
+        NNS_G3dWorldPosToScrPos(attached, &screenX, &screenY);
         PcUiSpace_ToLogical(space, PcUiSpace_Current(), PcSpeakerPoint_Pixel(screenX / 128.0f - 1, space->scene, PcGx.projection_scale_x), 0,
                             gameX, &unused);
     }
     return true;
 }
 
-// The diagnostic view (POKEBW2_UI_DEBUG_SPEAKER): a line down the speaker's projected middle, a mark on the tail's
-// tip, a second line where the game's own projection puts the speaker, and how far apart they are
+// The diagnostic view (POKEBW2_UI_DEBUG_SPEAKER): a line down the game's point beside the speaker, a mark on the tail's
+// tip, a second line where the game's own projection puts that point, and how far apart they are
 static void SpeakerDiagnostic(Font *font, const PcDialogueTail *tail, float speakerX, float gameX) {
     static float logged = -1e9f;
     char text[96];
     float bounds[4];
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM, bounds);
-    PcUi_Fill(speakerX - 0.5f, bounds[1], 1, tail->top - bounds[1], -0.69f, PC_UI_DEBUG_HIT, 1);
-    PcUi_Fill(gameX - 0.5f, bounds[1], 1, (tail->top - bounds[1]) / 2, -0.69f, PC_UI_DEBUG_FOOTER, 1);
+    PcUi_Fill(speakerX - 0.5f, bounds[1], 1, bounds[3] - bounds[1], -0.69f, PC_UI_DEBUG_HIT, 1);
+    PcUi_Fill(gameX - 0.5f, bounds[1], 1, (bounds[3] - bounds[1]) / 2, -0.69f, PC_UI_DEBUG_FOOTER, 1);
     PcUi_Fill(tail->tipX - 6, tail->tipY, 12, 1, -0.69f, PC_UI_DEBUG_TEXT, 1);
     PcUi_Fill(tail->tipX - 0.5f, tail->tipY - 6, 1, 12, -0.69f, PC_UI_DEBUG_TEXT, 1);
     SDL_snprintf(text, sizeof(text), "speaker %.1f  tip %.1f  error %.1f  game %.1f", speakerX, tail->tipX, tail->tipX - speakerX, gameX);
@@ -941,8 +974,11 @@ static void DrawSpeech(void) {
     Speech speech[PC_DIALOGUE_WINDOWS];
     u32 count = Speeches(speech, PC_DIALOGUE_WINDOWS);
     PcDialogue_Begin();
-    float bottom = PcDialogue_Floor();
+    // Where the next window at the bottom and the next at the top go
+    float edges[2] = { PcDialogue_Edge(false), PcDialogue_Edge(true) };
     speechTop = PC_UI_HEIGHT;
+    speechFoot = 0;
+    speechDark = false;
     for (u32 i = 0; i < count; i++) {
         Speech *say = &speech[i];
         // The game's own picture of the window is kept off its screen: only while the port's stands in for it
@@ -957,11 +993,19 @@ static void DrawSpeech(void) {
         float gameX = 0;
         say->spec.hasSpeaker = say->target && SpeakerPoint(say->target, &say->spec.speakerX, &say->spec.speakerY, &gameX);
         PcDialogueTail tail;
-        float top = PcDialogue_Window(&say->spec, i, bottom, &tail);
+        // While a list asks, a click on the words is no answer
+        if (choiceShown)
+            say->spec.click = (PcUiAction){ PC_UI_ACTION_NONE, 0 };
+        float *edge = &edges[say->spec.atTop];
+        const float end = PcDialogue_Window(&say->spec, i, *edge, &tail);
         if (tail.drawn && SDL_getenv("POKEBW2_UI_DEBUG_SPEAKER"))
             SpeakerDiagnostic(say->spec.font, &tail, say->spec.speakerX, gameX);
-        speechTop = top;
-        bottom = top - PC_UI_SPACE_SM;
+        *edge = say->spec.atTop ? end + PC_UI_SPACE_SM : end - PC_UI_SPACE_SM;
+        if (say->spec.atTop)
+            speechFoot = end;
+        else
+            speechTop = end;
+        speechDark = say->spec.style != PC_DIALOGUE_SPEECH;
     }
     PcDialogue_End();
     // The introduction fades its whole screen with the console's master brightness, its window with it. The port's
@@ -979,7 +1023,7 @@ static void DrawSpeech(void) {
 
 // The choices of the game's list, handed to the dialogue's own list
 static void DrawChoices(void) {
-    PcDialogueChoices choices = { .count = SDL_min(choiceCount, PC_DIALOGUE_CHOICES), .cursor = choiceCursor };
+    PcDialogueChoices choices = { .count = SDL_min(choiceCount, PC_DIALOGUE_CHOICES), .cursor = choiceCursor, .dark = speechDark };
     for (int i = 0; i < choices.count; i++) {
         BOOL isLabel = FALSE;
         choices.labels[i] = BmpMenuList_GetNativeOption(i, &isLabel, &choices.font);
@@ -993,7 +1037,7 @@ static void DrawChoices(void) {
     choices.moreAbove = gameTop > 0;
     choices.moreBelow = gameTop + choices.count < gameTotal;
     PcDialogue_Begin();
-    PcDialogue_Choices(&choices, speechTop);
+    PcDialogue_Choices(&choices, speechTop, speechFoot);
     PcDialogue_End();
 }
 
@@ -1014,11 +1058,14 @@ bool PcOverlayUi_Draw(void) {
         BmpMenuList_HideNative();
     Overlay overlay = Current();
     bool speech = (overlay == LAYER_NONE || overlay == LAYER_BAR || overlay == LAYER_CHOICE) && SpeechShown();
+    speechShown = speech;
     if ((overlay == LAYER_NONE && !speech) || !PcUi_Begin())
         return false;
     PcGx.battle_ui = true; // drawn over the scene, which stays
     PcUi_BeginControls(&pendingRow, overlay);
     speechTop = PC_UI_HEIGHT;
+    speechFoot = 0;
+    speechDark = false;
     if (speech)
         DrawSpeech();
     if (overlay == LAYER_NONE)

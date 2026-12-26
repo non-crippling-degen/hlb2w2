@@ -93,6 +93,22 @@ float PcUiFrame_ButtonHint(Font *font, u16 button, const char *label, float righ
     return PcUiFrame_KeyHint(font, key, label, right, centerY, ButtonKeyWidth(font, key), button);
 }
 
+float PcUiFrame_ReadOnKey(Font *font, u16 button, float right, float centerY, bool light) {
+    enum { HEIGHT = 32, TRAVEL = 4 };
+    const char *mark = PcSettings_UsingController() ? PcSettings_ControllerMark(button) : NULL;
+    const char *key = mark ? mark : PcSettings_KeyLabel(button);
+    const bool shape = mark && mark[0] >= 1 && mark[0] <= 4;
+    const float width = shape ? (float)HEIGHT : SDL_max(PcUi_RoleLabelWidth(font, key, PC_UI_TEXT_KEY_HINT) + 2 * PC_UI_SPACE_MD, (float)HEIGHT);
+    const float left = right - width, top = centerY - (HEIGHT + TRAVEL) / 2.0f, down = PcUi_Blink(500) ? 0 : TRAVEL;
+    PcUi_CutPanel(left, top + TRAVEL, width, HEIGHT, 6, light ? PC_UI_SYSTEM_SHADOW : PC_UI_DIALOGUE_SHADOW, 1, light ? PC_UI_SYSTEM_SHADOW : PC_UI_DIALOGUE_SHADOW, 1, -0.47f);
+    PcUi_CutPanel(left, top + down, width, HEIGHT, 6, PC_UI_DIALOGUE_INK, 1, light ? PC_UI_SYSTEM_INK : PC_UI_SPEECH_BORDER, 2, -0.48f);
+    if (shape)
+        PadShape(mark[0], left + (HEIGHT - PC_UI_KEY_HEIGHT) / 2.0f, top + down + (HEIGHT - PC_UI_KEY_HEIGHT) / 2.0f);
+    else
+        PcUi_BoxLabel(font, key, (PcUiRect){ left, top + down, width, HEIGHT }, PC_UI_SPACE_XS, PC_UI_WHITE, PC_UI_TEXT_KEY_HINT);
+    return left;
+}
+
 // The arrows a hint shows: all four, or the two of one line
 static float ArrowsHintAt(Font *font, const char *label, float left, float centerY, unsigned first, unsigned count) {
     static const u16 buttons[] = { PAD_KEY_UP, PAD_KEY_DOWN, PAD_KEY_LEFT, PAD_KEY_RIGHT };
@@ -165,13 +181,29 @@ const char *PcUi_Hint(const char *words) {
     return out;
 }
 
+// The footer stands on the foot of the window, whatever its shape, and its hints start at the window's left edge: how
+// far below its place in the 16:9 frame that is, and where the hints go. A group held to an edge is there already.
+float PcUiFrame_FooterDrop(void) {
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PcUiSpace_Current(), bounds);
+    return SDL_max(bounds[3] - PC_UI_HEIGHT, 0.0f);
+}
+float PcUiFrame_FooterCenter(void) {
+    return PC_UI_FOOTER_HINT_CENTER + PcUiFrame_FooterDrop();
+}
+float PcUiFrame_FooterLeft(void) {
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PcUiSpace_Current(), bounds);
+    return bounds[0] + PC_UI_FOOTER_HINT_LEFT;
+}
+
 // A footer too narrow for all its groups says so: a mark where the next would stand, and one line in the log for
 // each such footer (a layout check), so that none is dropped unnoticed
 static void FooterOverflow(Font *font, const char *hint, float x, float center) {
     static const char *reported[16];
     static unsigned count;
     float scale = PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_KEY_HINT, scale, center);
-    PcUi_RoleLabel(font, "...", x, top, PC_UI_WIDTH, top + 16 * scale + 1, PC_UI_MUTED, PC_UI_TEXT_KEY_HINT);
+    PcUi_RoleLabel(font, "...", x, top, x + 40, top + 16 * scale + 1, PC_UI_MUTED, PC_UI_TEXT_KEY_HINT);
     for (unsigned i = 0; i < count; i++)
         if (reported[i] == hint)
             return;
@@ -185,8 +217,10 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
     // then what else the screen takes. The screen's own words name the default keys ("Q/W: Page   T: Sort"); each
     // is shown with the key or button bound now. What only repeats the first groups is left out, and so is a key
     // the controller in use has no button for.
-    float x = PC_UI_FOOTER_HINT_LEFT;
-    const float center = PC_UI_FOOTER_HINT_CENTER, limit = PC_UI_WIDTH - PC_UI_FOOTER_HINT_LEFT;
+    float x = PcUiFrame_FooterLeft();
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PcUiSpace_Current(), bounds);
+    const float center = PcUiFrame_FooterCenter(), limit = bounds[2] - PC_UI_FOOTER_HINT_LEFT;
     if (browse)
         x = PcUiFrame_DirectionHintAt(font, "Browse", x, center) + PC_UI_KEY_GROUP_GAP;
     if (enabled) {
@@ -281,6 +315,13 @@ static void Shade(PcUiRect rect, float inset, float depth) {
     PcUi_Fill(rect.x + inset, rect.y + rect.height - inset - 2, rect.width - 2 * inset - 8, 2, depth - 0.001f, PC_UI_PURE_BLACK, 0.22f);
 }
 
+void PcUiFrame_FooterStrip(void) {
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP + PcUiFrame_FooterDrop(), bounds[2] - bounds[0],
+                   PC_UI_FOOTER_BAR_HEIGHT, 0);
+}
+
 PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section, const char *counter,
                               PcUiCategory category, const char *hint) {
     PcUiMenuFrame frame = PcUiFrame_MenuLayout();
@@ -290,10 +331,11 @@ PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section
     // whatever the window's shape, so nothing of the game shows round a menu
     float bounds[4];
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
-    PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, 0);
+    const float footer = PC_UI_FOOTER_BAR_TOP + PcUiFrame_FooterDrop();
+    PcUiFrame_FooterStrip();
     // Behind the panel, two restrained diagonals in the category's colour across the canvas
-    PcUi_Slant(bounds[2] - 520, 0, 150, PC_UI_FOOTER_BAR_TOP, 230, -0.30f, colors->accent, 0.045f);
-    PcUi_Slant(bounds[2] - 330, 0, 60, PC_UI_FOOTER_BAR_TOP, 230, -0.30f, colors->accent, 0.035f);
+    PcUi_Slant(bounds[2] - 520, bounds[1], 150, footer - bounds[1], 230, -0.30f, colors->accent, 0.045f);
+    PcUi_Slant(bounds[2] - 330, bounds[1], 60, footer - bounds[1], 230, -0.30f, colors->accent, 0.035f);
     // The panel: a stroke of 2, a highlight of 1 inside it, corners cut by 10, shaded in two tones
     const PcUiRect p = frame.panel;
     PcUi_CutPanel(p.x, p.y, p.width, p.height, 10, PC_UI_PANEL, 1, PC_UI_BORDER, 2, -0.32f);

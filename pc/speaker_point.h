@@ -20,8 +20,8 @@ float PcSpeakerPoint_PixelY(float clipY, PcViewport scene, float projectionScale
 // pixels, and a third of its height to either side
 bool PcSpeakerPoint_Shows(float footX, float footY, float headY, PcViewport scene);
 // The tail of a dialogue window from left to left + width: the game's own long one, rise tall, from a base baseWidth
-// wide on the window's upper edge, inset from the window's end on the speaker's side, slanting to the speaker's own
-// place across (kept inside what can be seen). side is the end the base stands at, -1 or 1: 0 chooses it and is
+// wide on the window's upper edge, inset from the window's end on the speaker's side, slanting to speakerX, the
+// game's point beside the speaker (kept inside what can be seen). side is the end the base stands at, -1 or 1: 0 chooses it and is
 // written back; given again, it is kept, so that the base does not change ends as a speaker crosses the middle. A
 // speaker so low that the tail would lie on the window (PC_SPEAKER_LEAN times as far across as it is tall) has the
 // base brought nearer. Gives the tip and the middle of the base.

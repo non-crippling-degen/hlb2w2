@@ -8,12 +8,20 @@
 
 // Words with the game's buttons in braces ("{A}: Choose", "{L}/{R}: Page"), with what is bound now in their place
 const char *PcUi_Hint(const char *words);
+// The footer's strip at the foot of the window, for a screen that has no panel of PcUiFrame_Panel's
+void PcUiFrame_FooterStrip(void);
+float PcUiFrame_FooterDrop(void);
+float PcUiFrame_FooterCenter(void);
+float PcUiFrame_FooterLeft(void);
 void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool browse, bool enabled);
 float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float right, float centerY, float keyWidth,
                         u16 button);
 
 // A hint for one of the game's buttons where the game itself reads the keys: it names the key the player bound to it.
 float PcUiFrame_ButtonHint(Font *font, u16 button, const char *label, float right, float centerY);
+// The key (or the pad's button) that reads on, by itself, for a window of words: a cap that goes down and up. Drawn as
+// shapes, over the window it stands in; light on a dark window.
+float PcUiFrame_ReadOnKey(Font *font, u16 button, float right, float centerY, bool light);
 // The same hints from a left edge, as a footer's stand: each gives back where it ends, and the next starts
 // PC_UI_KEY_GROUP_GAP after it
 float PcUiFrame_KeyHintAt(Font *font, const char *key, const char *label, float left, float centerY, float keyWidth,

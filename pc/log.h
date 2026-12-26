@@ -5,7 +5,7 @@
 #include <stdbool.h>
 
 // What this version calls itself in its log, for a report to say which it was
-#define PC_VERSION "alpha 1"
+#define PC_VERSION "alpha 3"
 
 // Keeps what the game logs in log.txt beside the saves, and the run before it in log-previous.txt, so that a player has
 // something to send when it goes wrong. A crash writes where it was. If the last run crashed the player is told where

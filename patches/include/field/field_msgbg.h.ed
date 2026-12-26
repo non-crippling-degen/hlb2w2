@@ -13,11 +13,20 @@ typedef struct {
     BmpWin *window;
 } SignMsgWinNativeState;
 BOOL MsgBGPrinter_GetNativeSign(SignMsgWinNativeState *out);
-// The streams and windows of the system windows that are up and printing, for a host that draws them
-u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 max);
-// The same for the framed message windows (a PC, a bookshelf, a notice) that are up and printing through a stream.
-// Read only.
-u32 MsgBGPrinter_GetNativePlainWins(PrintStream **streams, BmpWin **windows, u32 max);
+// A window that is up with words in it, for a host that draws it: the stream that prints them, or, with no stream, the
+// whole text, there at once; and whether the game's mark is up that waits for a key. Read only.
+typedef struct {
+    BmpWin *window;
+    PrintStream *stream;
+    const u16 *text;
+    BOOL waiting;
+} MsgWinNativeState;
+// The system windows: how many of max were filled in
+u32 MsgBGPrinter_GetNativeSysWins(MsgWinNativeState *out, u32 max);
+// The framed message windows (a PC, a bookshelf, a notice)
+u32 MsgBGPrinter_GetNativePlainWins(MsgWinNativeState *out, u32 max);
+// Whether that mark is up in the talk window at index
+BOOL MsgBGPrinter_IsNativeTalkWaiting(FieldMsgBG *sys, u32 index);
 #endif
 
 .

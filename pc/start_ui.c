@@ -646,11 +646,12 @@ bool PcStartUi_Draw(void) {
     Font *font = menu.font;
     PcUi_BeginControls(&menuOpened, saves.open ? OWNER_SAVES : OWNER_MENU);
     PcMenuSkin_Add(PC_MENU_START, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
+    PcUiFrame_FooterStrip();
     if (saves.open) {
         DrawSaves(font);
-        float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
-        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
-        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
+        float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PcUiFrame_FooterCenter());
         return true;
     }
     // The version's heading, in the space above the card
@@ -726,12 +727,14 @@ bool PcStartUi_Draw(void) {
                                            .depth = -0.40f });
     }
     // The game reads these keys itself, so the hints name the ones the player bound
-    float hints = PcUiFrame_DirectionHintAt(font, "Move", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PC_UI_FOOTER_HINT_CENTER);
+    float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PcUiFrame_FooterCenter());
     // The title leaves through white, and the menu comes in from it
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
     Uint64 since = SDL_GetTicks() - menuOpened;
     if (!ReducedMotion() && since < 2 * PC_UI_TRANSITION_MS)
-        PcUi_Solid(0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, PC_UI_PURE_WHITE, 1 - (float)since / (2 * PC_UI_TRANSITION_MS));
+        PcUi_Solid(bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], PC_UI_PURE_WHITE, 1 - (float)since / (2 * PC_UI_TRANSITION_MS));
     return true;
 }

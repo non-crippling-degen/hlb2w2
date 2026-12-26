@@ -42,6 +42,7 @@
 #include "constants/items.h"
 #include "constants/pokemon.h"
 #include "constants/species.h"
+#include "constants/zones.h"
 #include "demo/evolution_demo.h"
 #include "demo/intro.h"
 #include "dex_ui.h"
@@ -68,6 +69,7 @@
 #include "gfl/overlay.h"
 #include "gfl/proc.h"
 #include "gfl/rtc_cache.h"
+#include "gfl/g3d.h"
 #include "gfl/sound.h"
 #include "gfl/std.h"
 #include "gfl/tcb.h"
@@ -79,6 +81,7 @@
 #include "overlay_ui.h"
 #include "nitro/host_gx.h"
 #include "nitro/os.h"
+#include "nnsys/g3d.h"
 #include "nnsys/gfd.h"
 #include "party_ui.h"
 #include "pml/personal.h"
@@ -95,6 +98,7 @@
 #include "settings.h"
 #include "system/season.h"
 #include "field/event_mapchange.h"
+#include "field/field_camera.h"
 #include "side_fill.h"
 #include "field/event_fly.h"
 #include "demo/hall_of_fame_demo.h"
@@ -222,6 +226,81 @@ static void WidenBand(void) {
     }
 }
 
+// A place that looks out over far country has it on standing pictures, which end just past the sides of the console's
+// screen. A wider scene goes on past them: there each is drawn again, turned over about the line it ends on, so that it
+// carries on without a seam. The game looks straight along Z in such a place, so only X changes.
+// fresh: the vertices are this tick's, and not the last ones shown again, for which the camera has moved on already.
+static void CarryPanoramaOn(bool fresh) {
+    // Where the pictures stand, set by set: between left and right, and from the farthest to the nearest. Behind the
+    // lookout's mountains, clouds and trees there is a wider plain sky.
+    static const struct {
+        u16 zone;
+        float left, right, farthest, nearest;
+    } sets[] = { { ZONE_ASPERTIA_CITY, 66, 1066, 10660, 10670 }, { ZONE_ASPERTIA_CITY, 112, 1031, 10684, 10692 },
+                 { ZONE_ASPERTIA_CITY, 112, 1031, 10705, 10713 }, { ZONE_ASPERTIA_CITY, 112, 1031, 10723, 10731 },
+                 { ZONE_ASPERTIA_CITY, 112, 1031, 10780, 10788 } };
+    // A sheet of haze hangs before them, leaning away, its ends cut to the console's screen: these are drawn out
+    enum { HAZE_LEFT = 112, HAZE_RIGHT = 865, HAZE_END = 992, HAZE_FARTHEST = 10740, HAZE_NEAREST = 11057, HAZE_REACH = 1000 };
+    const u32 zone = PlayerState_GetZoneID(GSYS_GetPlayerState(g_GameSystem));
+    FieldCamera *camera = Field_GetCameraSystem(GSYS_GetField(g_GameSystem));
+    bool any = false;
+    for (u32 set = 0; set < SDL_arraysize(sets); set++)
+        any = any || sets[set].zone == zone;
+    static float view[4][3], across, up;
+    if (!any || !camera) {
+        across = 0;
+        return;
+    }
+    if (fresh) {
+        GFL_G3DCameraFlush(FieldCamera_GetG3DCamera(camera));
+        for (int i = 0; i < 12; i++)
+            view[i / 3][i % 3] = NNS_G3dGlb.cameraMtx.m[i / 3][i % 3] / 4096.0f;
+        across = NNS_G3dGlb.projMtx.m[0][0] / 4096.0f * PcGx.projection_scale_x;
+        up = NNS_G3dGlb.projMtx.m[1][1] / 4096.0f * PcGx.projection_scale_y;
+    }
+    if (view[0][0] < 0.999f || across <= 0 || up <= 0)
+        return;
+    const u32 count = PcGx.vertex_count;
+    for (u32 i = 0; i + 2 < count; i += 3) {
+        PcGxVertex *from = &PcGx.vertices[i];
+        float x[3], left = 1e9f, right = -1e9f, bottom = 1e9f, top = -1e9f, farthest = 1e9f, nearest = -1e9f;
+        for (int corner = 0; corner < 3; corner++) {
+            const float *clip = from[corner].clip;
+            const float eyeY = (clip[1] - clip[3] * PcGx.projection_shift_y) / up - view[3][1], eyeZ = -clip[3] - view[3][2];
+            const float y = view[1][1] * eyeY + view[1][2] * eyeZ;
+            x[corner] = clip[0] / across - view[3][0];
+            left = SDL_min(left, x[corner]);
+            right = SDL_max(right, x[corner]);
+            bottom = SDL_min(bottom, y);
+            top = SDL_max(top, y);
+            const float z = view[2][1] * eyeY + view[2][2] * eyeZ;
+            farthest = SDL_min(farthest, z);
+            nearest = SDL_max(nearest, z);
+        }
+        if (zone == ZONE_ASPERTIA_CITY && farthest > HAZE_FARTHEST && nearest < HAZE_NEAREST && right - left > 70 && top - bottom > 30 &&
+            nearest - farthest > 30 && left > HAZE_LEFT - 1 && right < HAZE_END + 1) {
+            for (int corner = 0; corner < 3; corner++)
+                if (x[corner] < HAZE_LEFT + 1 || x[corner] > HAZE_RIGHT)
+                    from[corner].clip[0] += (x[corner] > HAZE_RIGHT ? HAZE_REACH : -HAZE_REACH) * across;
+            continue;
+        }
+        // The pictures are the only things so wide and so high where they stand: the ground is flat, a tree narrow
+        u32 set = 0;
+        while (set < SDL_arraysize(sets) && (sets[set].zone != zone || farthest < sets[set].farthest || nearest > sets[set].nearest))
+            set++;
+        if (set == SDL_arraysize(sets) || right - left < 64 || top - bottom < 20 || left < sets[set].left - 1 || right > sets[set].right + 1)
+            continue;
+        for (int side = 0; side < 2 && PcGx.vertex_count + 3 <= PC_GX_MAX_VERTICES; side++) {
+            const float edge = side ? sets[set].right : sets[set].left;
+            for (int corner = 2; corner >= 0; corner--) { // turned over, so wound the other way
+                PcGxVertex *to = &PcGx.vertices[PcGx.vertex_count++];
+                *to = from[corner];
+                to->clip[0] += 2 * (edge - x[corner]) * across;
+            }
+        }
+    }
+}
+
 // The place's name comes in on two bands, one at the console's top and one at its bottom. In a window taller than the
 // frame each stands at the scene's own edge: what is drawn from first on goes up from the middle, or down.
 static float BannerRise(void) {
@@ -278,12 +357,14 @@ static void DrawScene(void) {
     } else if (fieldCaptureGrace) {
         fieldCaptureGrace--;
     }
+    bool fresh = false;
     if (fieldReady) {
         // The 3D list briefly loses field actors as the captured building scene is released.
         bool sparse = fieldVertexCount && PcGx.vertex_count < fieldVertexCount &&
                       (fieldCaptureGrace || PcGx.vertex_count * 2 < fieldVertexCount) &&
                       fieldSparseFrames < (fieldCaptureGrace ? 4u : 2u);
-        if (PcGx.vertex_count && !sparse) {
+        fresh = PcGx.vertex_count && !sparse;
+        if (fresh) {
             fieldSparseFrames = 0;
             if (PcGx.vertex_count > fieldVertexCapacity) {
                 PcGxVertex *vertices = SDL_realloc(fieldVertices, PcGx.vertex_count * sizeof(*fieldVertices));
@@ -306,6 +387,8 @@ static void DrawScene(void) {
         fieldVertexCount = 0;
         fieldSparseFrames = 0;
     }
+    if (fieldReady && PcGx.vertex_count)
+        CarryPanoramaOn(fresh);
     PcGx.composite_scene = true;
     PcGx.scene_viewport = PcGx.wide_scene || PcGx.edge_extend ? (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT } : scene;
     BOOL battleScene = PcBattleUi_IsActive();

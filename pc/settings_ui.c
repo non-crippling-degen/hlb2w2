@@ -882,8 +882,8 @@ bool PcSettingsUi_Draw(void) {
     }
     // The footer's groups stand at the left, one after another (the settings take these keys themselves, whatever
     // the game's are bound to)
-    float hints = PcUiFrame_KeyHintAt(font, "Enter", "Select", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER, 64, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_KeyHintAt(font, "Esc", "Back", hints, PC_UI_FOOTER_HINT_CENTER, 44, PAD_BUTTON_B) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_KeyHintAt(font, "Tab", "Categories", hints, PC_UI_FOOTER_HINT_CENTER, 42, 0);
+    float hints = PcUiFrame_KeyHintAt(font, "Enter", "Select", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter(), 64, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_KeyHintAt(font, "Esc", "Back", hints, PcUiFrame_FooterCenter(), 44, PAD_BUTTON_B) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_KeyHintAt(font, "Tab", "Categories", hints, PcUiFrame_FooterCenter(), 42, 0);
     return true;
 }

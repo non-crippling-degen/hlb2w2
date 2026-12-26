@@ -74,7 +74,7 @@ BOOL MsgBGPrinter_GetNativeSign(SignMsgWinNativeState *out) {
 // The framed message windows that are up, for a host that draws them
 static InfoMsgWin *sNativePlainWins[4];
 
-u32 MsgBGPrinter_GetNativePlainWins(PrintStream **streams, BmpWin **windows, u32 max) {
+u32 MsgBGPrinter_GetNativePlainWins(MsgWinNativeState *out, u32 max) {
     u32 count = 0;
     u32 i;
 
@@ -82,8 +82,10 @@ u32 MsgBGPrinter_GetNativePlainWins(PrintStream **streams, BmpWin **windows, u32
         InfoMsgWin *win = sNativePlainWins[i];
 
         if (win != NULL && win->stream != NULL && win->stream->stream != NULL) {
-            streams[count] = win->stream->stream;
-            windows[count] = win->window;
+            out[count].window = win->window;
+            out[count].stream = win->stream->stream;
+            out[count].text = NULL;
+            out[count].waiting = win->cursor.shown;
             count++;
         }
     }
@@ -92,31 +94,43 @@ u32 MsgBGPrinter_GetNativePlainWins(PrintStream **streams, BmpWin **windows, u32
 #endif
 
 .
+1146a
+#ifdef POKEBW2_PC
+    // The host reads the words after the caller's own copy may be gone; longer ones than fit stay the game's to draw
+    win->nativeAtOnce = GFL_StrBufGetCharCount(strbuf) < MSGBG_STRBUF_LEN;
+    if (win->nativeAtOnce) {
+        GFL_StrBufCopy(win->strbuf, strbuf);
+    }
+#endif
+.
+1102a
+#ifdef POKEBW2_PC
+    win->nativeAtOnce = FALSE;
+#endif
+.
+1094a
+#ifdef POKEBW2_PC
+    win->nativeAtOnce = FALSE;
+#endif
+.
+1075a
+#ifdef POKEBW2_PC
+    MsgBGPrinter_RemoveNativeSysWin(win);
+#endif
+.
+1071a
+#ifdef POKEBW2_PC
+    MsgBGPrinter_AddNativeSysWin(win);
+#endif
+.
 992a
 #ifdef POKEBW2_PC
-    {
-        u32 slot;
-
-        for (slot = 0; slot < NELEMS(sNativeSysWins); slot++) {
-            if (sNativeSysWins[slot] == win) {
-                sNativeSysWins[slot] = NULL;
-            }
-        }
-    }
+    MsgBGPrinter_RemoveNativeSysWin(win);
 #endif
 .
 988a
 #ifdef POKEBW2_PC
-    {
-        u32 slot;
-
-        for (slot = 0; slot < NELEMS(sNativeSysWins); slot++) {
-            if (sNativeSysWins[slot] == NULL) {
-                sNativeSysWins[slot] = win;
-                break;
-            }
-        }
-    }
+    MsgBGPrinter_AddNativeSysWin(win);
 #endif
 .
 975a
@@ -124,16 +138,43 @@ u32 MsgBGPrinter_GetNativePlainWins(PrintStream **streams, BmpWin **windows, u32
 // The system windows that are up, for a host that draws them
 static FieldMsgWin *sNativeSysWins[4];
 
-u32 MsgBGPrinter_GetNativeSysWins(PrintStream **streams, BmpWin **windows, u32 max) {
+static void MsgBGPrinter_AddNativeSysWin(FieldMsgWin *win) {
+    u32 slot;
+
+    for (slot = 0; slot < NELEMS(sNativeSysWins); slot++) {
+        if (sNativeSysWins[slot] == NULL) {
+            sNativeSysWins[slot] = win;
+            break;
+        }
+    }
+}
+
+static void MsgBGPrinter_RemoveNativeSysWin(FieldMsgWin *win) {
+    u32 slot;
+
+    for (slot = 0; slot < NELEMS(sNativeSysWins); slot++) {
+        if (sNativeSysWins[slot] == win) {
+            sNativeSysWins[slot] = NULL;
+        }
+    }
+}
+
+BOOL MsgBGPrinter_IsNativeTalkWaiting(FieldMsgBG *sys, u32 index) {
+    return index < ACTOR_MSG_WIN_COUNT && sys->actorWins[index].talk != NULL && sys->actorWins[index].cursor.shown;
+}
+
+u32 MsgBGPrinter_GetNativeSysWins(MsgWinNativeState *out, u32 max) {
     u32 count = 0;
     u32 i;
 
     for (i = 0; i < NELEMS(sNativeSysWins) && count < max; i++) {
         FieldMsgWin *win = sNativeSysWins[i];
 
-        if (win != NULL && win->stream != NULL && win->stream->stream != NULL) {
-            streams[count] = win->stream->stream;
-            windows[count] = win->window;
+        if (win != NULL && (win->nativeAtOnce || (win->stream != NULL && win->stream->stream != NULL))) {
+            out[count].window = win->window;
+            out[count].stream = win->nativeAtOnce ? NULL : win->stream->stream;
+            out[count].text = win->nativeAtOnce ? GFL_StrBufGetStringPtr(win->strbuf) : NULL;
+            out[count].waiting = win->cursor.shown;
             count++;
         }
     }
@@ -177,6 +218,12 @@ ListMenuUI *MsgBGPrinter_CreateTestMenu(FieldMsgBG *sys, u32 count, BOOL awkward
 }
 #endif
 
+.
+211a
+#ifdef POKEBW2_PC
+    // The words are all there at once, in strbuf, and no stream prints them
+    BOOL nativeAtOnce;
+#endif
 .
 33a
 #ifdef POKEBW2_PC

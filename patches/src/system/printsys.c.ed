@@ -11,8 +11,10 @@
 623a
 #ifdef POKEBW2_PC
 void PrintStream_GetNativeState(PrintStream *stream, PrintStreamNativeState *out) {
-    out->page = stream->nativePage;
-    out->cursor = stream->cursor;
+    const NativeText *kept = NativeText_Find(stream);
+
+    out->page = kept != NULL ? kept->text + (stream->nativePage - kept->source) : stream->nativePage;
+    out->cursor = kept != NULL ? kept->text + (stream->cursor - kept->source) : stream->cursor;
     out->state = stream->state;
     out->window = stream->window;
 }
@@ -29,7 +31,52 @@ void PrintStream_GetNativeState(PrintStream *stream, PrintStreamNativeState *out
 572a
 #ifdef POKEBW2_PC
     stream->nativePage = stream->cursor;
+    NativeText_Keep(stream);
 #endif
+.
+552a
+#ifdef POKEBW2_PC
+// The words of the last streams made, copied as each one began. The game reuses a string once its stream has printed it,
+// while the window with the words is still up, and a host that draws the window goes on reading them.
+#define NATIVE_TEXT_LEN 1024
+typedef struct {
+    const PrintStream *stream;
+    const u16 *source;
+    u16 text[NATIVE_TEXT_LEN];
+} NativeText;
+static NativeText sNativeTexts[8];
+
+static NativeText *NativeText_Find(const PrintStream *stream) {
+    u32 i;
+
+    for (i = 0; i < NELEMS(sNativeTexts); i++) {
+        if (sNativeTexts[i].stream == stream) {
+            return &sNativeTexts[i];
+        }
+    }
+    return NULL;
+}
+
+static void NativeText_Keep(const PrintStream *stream) {
+    static u32 next;
+    NativeText *kept = NativeText_Find(stream);
+    u32 length = 0;
+
+    if (kept == NULL) {
+        kept = &sNativeTexts[next];
+        next = (next + 1) % NELEMS(sNativeTexts);
+    }
+    while (stream->cursor[length] != CHAR_EOM && length < NATIVE_TEXT_LEN - 1) {
+        kept->text[length] = stream->cursor[length];
+        length++;
+    }
+    kept->text[length] = CHAR_EOM;
+    kept->source = stream->cursor;
+    // A string too long to keep is read where it is
+    kept->stream = stream->cursor[length] == CHAR_EOM ? stream : NULL;
+}
+#endif
+
 .
 131a
 #ifdef POKEBW2_PC

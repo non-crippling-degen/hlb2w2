@@ -205,22 +205,28 @@ void PcUi_RibbonIcon(u32 chars, u32 palette, u32 slot, float x, float y, float s
     ArchiveIcon(ARCID_P_STATUS, chars, 8, palette, slot, x, y, size);
 }
 
-void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, float depth) {
+// scale is the picture's, or with 0 the most that room allows
+static void FrontPicture(u32 species, u32 form, u32 sex, bool rare, bool egg, float center, float floor, float scale, float room, float depth) {
     // 96 by 96, and a blank column and row after them for a quad's edge to fall on
     enum { SIDE = 96, STORED = SIDE + 1 };
     static struct {
         u16 pixels[STORED * STORED];
-        u32 species, left, top, right, bottom;
+        u32 species, form, sex, left, top, right, bottom;
+        bool rare, egg;
     } picture;
-    if (picture.species != species) {
+    if (picture.species != species || picture.form != form || picture.sex != sex || picture.rare != rare || picture.egg != egg) {
         NNSG2dCharacterData *chars;
         NNSG2dPaletteData *palette;
         const u32 arc = GetPokemonGraphicsARCID();
-        void *charFile = GFL_G2DIOReadOBJNCGR(arc, GetPokemonSingleCellCharacterDataNo(arc, species, 0, 0, FALSE, POKEGRA_DIR_FRONT, FALSE),
+        void *charFile = GFL_G2DIOReadOBJNCGR(arc, GetPokemonSingleCellCharacterDataNo(arc, species, form, sex, rare, POKEGRA_DIR_FRONT, egg),
                                               TRUE, &chars, HEAPID_USER);
-        void *paletteFile = GFL_G2DIOReadNCLR(arc, GetPokemonPaletteDataNo(arc, species, 0, 0, FALSE, POKEGRA_DIR_FRONT, FALSE), &palette, HEAPID_USER);
+        void *paletteFile = GFL_G2DIOReadNCLR(arc, GetPokemonPaletteDataNo(arc, species, form, sex, rare, POKEGRA_DIR_FRONT, egg), &palette, HEAPID_USER);
         SDL_zero(picture);
         picture.species = species;
+        picture.form = form;
+        picture.sex = sex;
+        picture.rare = rare;
+        picture.egg = egg;
         picture.left = picture.top = SIDE;
         if (charFile && paletteFile && chars->szByte >= SIDE * SIDE / 2 && palette->szByte >= 32) {
             PokeGra_CellCharsToImage(chars, HEAPID_USER);
@@ -250,8 +256,17 @@ void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, fl
     for (u32 row = 0; row < STORED; row++)
         SDL_memcpy(atlas + row * PC_UI_PICTURE_SIDE, picture.pixels + row * STORED, STORED * sizeof(u16));
     const float width = (float)(picture.right - picture.left), height = (float)(picture.bottom - picture.top);
+    if (!scale)
+        scale = SDL_clamp(SDL_floorf(room / SDL_max(width, height)), 2.0f, 4.0f);
     PcUi_Quad(center - width * scale / 2, floor - height * scale, width * scale, height * scale, depth, 1, 1, 1, PcUi_PictureTexture(),
               (float)picture.left, (float)picture.top, width, height);
+}
+
+void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, float depth) {
+    FrontPicture(species, 0, 0, false, false, center, floor, scale, 0, depth);
+}
+void PcUi_PokemonFront(u32 species, u32 form, u32 sex, bool rare, bool egg, float center, float floor, float room, float depth) {
+    FrontPicture(species, form, sex, rare, egg, center, floor, 0, room, depth);
 }
 
 void PcUi_PokemonIcon(PartyPkm *pkm, u32 slot, float x, float y, float size) {

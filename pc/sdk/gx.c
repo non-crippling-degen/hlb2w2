@@ -198,6 +198,29 @@ static void Triangle(PcGxVertex a, PcGxVertex b, PcGxVertex c) {
     PcGx.vertices[PcGx.vertex_count++] = b;
     PcGx.vertices[PcGx.vertex_count++] = c;
 }
+// The bands behind the boy and the girl of the introduction reach a little past the sides of its 4:3 picture. In a
+// wider scene each end moves on outwards, so that it leaves the scene when it left the picture, and the checks keep
+// their size. An end's corner is 1.012 from the middle where the band comes to its point and 3.495 where it does not.
+static void ReachSceneEdge(const float local[4], PcGxVertex *v) {
+    const float scale = gx.position.m[0][0], sceneHalf = 1 / (gx.projection.m[0][0] * PcGx.projection_scale_x);
+    const float pictureHalf = 1 / gx.projection.m[0][0], side = local[0] < 0 ? -1 : 1;
+    if (sceneHalf <= pictureHalf || scale <= 0)
+        return;
+    const bool point = fabsf(local[0]) < 2;
+    const float corner = gx.position.m[3][0] + side * scale * (point ? 1.012f : 3.495f);
+    float shift;
+    if (point) {
+        // Where the two bands stand side by side their points keep their places; from there they gain on the picture
+        const float still = pictureHalf / 2;
+        shift = fmaxf(fabsf(corner) - still, 0) / (pictureHalf - still) * (sceneHalf - pictureHalf);
+        shift = corner < 0 ? -shift : shift;
+    } else {
+        shift = side * fmaxf(sceneHalf - side * corner, 0);
+    }
+    v->clip[0] += shift / sceneHalf;
+    if (fabsf(v->uv[0]) > 128) // the checks, 75 texels to a unit; the outlines' texture runs across their line
+        v->uv[0] += shift / scale * 75.05f;
+}
 static void Vertex(void) {
     PcGxVertex v = { .texture = gx.texparam, .palette = gx.palette, .polygon = gx.polygon };
     float local[4] = { gx.position_xyz[0], gx.position_xyz[1], gx.position_xyz[2], 1 }, eye[4];
@@ -219,6 +242,10 @@ static void Vertex(void) {
         v.uv[0] += tex[0];
         v.uv[1] += tex[1];
     }
+    // The introduction's bands are three units from the camera (near 1, far 1024, no perspective). The boy and the girl
+    // stand in front of them, one unit from it, and the pieces of the professor and her Pokémon some seventy behind.
+    if (PcGx.edge_extend && v.clip[2] > v.clip[3] * (2.0f / 1023 - 1) && v.clip[2] < v.clip[3] * (18.0f / 1023 - 1))
+        ReachSceneEdge(local, &v);
     memcpy(v.color, gx.color, sizeof(gx.color));
     v.color[3] = ((gx.polygon >> 16) & 31) / 31.0f;
     unsigned n = gx.primitive_count++;

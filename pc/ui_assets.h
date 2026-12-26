@@ -1,6 +1,8 @@
 #ifndef POKEBW2_PC_UI_ASSETS_H
 #define POKEBW2_PC_UI_ASSETS_H
 
+#include <stdbool.h>
+
 #include "types.h"
 #include "struct_decls.h"
 
@@ -14,6 +16,8 @@ void PcUi_PokemonIcon(PartyPkm *pkm, u32 slot, float x, float y, float size);
 // The species' front picture, trimmed to what shows of it: its middle at center, its feet on floor, scale times the
 // game's size. One at a time, in the screen's own picture.
 void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, float depth);
+// The same of one Pokémon as it is, twice to four times the game's size: the most that keeps it within room each way
+void PcUi_PokemonFront(u32 species, u32 form, u32 sex, bool rare, bool egg, float center, float floor, float room, float depth);
 void PcUi_BattleGender(u32 sex, float x, float y, float height);
 
 void PcUi_TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float width, float height);

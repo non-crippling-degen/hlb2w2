@@ -236,6 +236,7 @@ bool PcNamingUi_Draw(void) {
     Font *font = state.font;
     PcUi_BeginControls(&owner, 0);
     PcMenuSkin_Add(PC_MENU_NAMING, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
+    PcUiFrame_FooterStrip();
 
     // Section 11's numbers, from pc/ui_theme.h: everything stands between the same two edges
     enum { LEFT = PC_UI_KEYBOARD_LEFT, RIGHT = PC_UI_KEYBOARD_RIGHT, GAP = PC_UI_KEYBOARD_GAP };
@@ -391,12 +392,12 @@ bool PcNamingUi_Draw(void) {
         PC_UI_TEXT_VALUE, row);
     cursor = SDL_min(cursor, keyCount - 1);
 
-    float hints = PC_UI_FOOTER_HINT_LEFT;
+    float hints = PcUiFrame_FooterLeft();
     if (PcSettings_UsingController())
-        hints = PcUiFrame_KeyHintAt(font, "A", "Type", hints, PC_UI_FOOTER_HINT_CENTER, 28, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_KeyHintAt(font, "Bksp", "Delete", hints, PC_UI_FOOTER_HINT_CENTER, 48, PAD_BUTTON_B) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_KeyHintAt(font, "Enter", "OK", hints, PC_UI_FOOTER_HINT_CENTER, 54, PAD_BUTTON_START) + PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_KeyHintAt(font, "Tab", "Page", hints, PC_UI_FOOTER_HINT_CENTER, 42, PAD_BUTTON_SELECT) + PC_UI_KEY_GROUP_GAP;
-    PcUiFrame_DirectionHintAt(font, "Move", hints, PC_UI_FOOTER_HINT_CENTER);
+        hints = PcUiFrame_KeyHintAt(font, "A", "Type", hints, PcUiFrame_FooterCenter(), 28, PAD_BUTTON_A) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_KeyHintAt(font, "Bksp", "Delete", hints, PcUiFrame_FooterCenter(), 48, PAD_BUTTON_B) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_KeyHintAt(font, "Enter", "OK", hints, PcUiFrame_FooterCenter(), 54, PAD_BUTTON_START) + PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_KeyHintAt(font, "Tab", "Page", hints, PcUiFrame_FooterCenter(), 42, PAD_BUTTON_SELECT) + PC_UI_KEY_GROUP_GAP;
+    PcUiFrame_DirectionHintAt(font, "Move", hints, PcUiFrame_FooterCenter());
     return true;
 }

@@ -1,4 +1,5 @@
 #include "../dialogue_window.h"
+#include "../ui_frame.h"
 #include "check.h"
 #include "system/gf_font.h"
 #include "system/printsys.h"
@@ -54,6 +55,10 @@ void PcUi_CutPanel(float x, float y, float width, float height, float cut, u32 f
 void PcUi_Fill(float x, float y, float width, float height, float depth, u32 color, float alpha) {
     (void)x, (void)y, (void)width, (void)height, (void)depth, (void)color, (void)alpha;
 }
+float PcUiFrame_ReadOnKey(Font *font, u16 button, float right, float centerY, bool light) {
+    (void)font, (void)button, (void)centerY, (void)light;
+    return right;
+}
 void PcUi_Control(PcUiShape shape, PcUiAction action) {
     (void)shape, (void)action;
 }
@@ -82,56 +87,23 @@ int main(void) {
     Font *font = (Font *)&fontObject;
     u16 text[400], words[400];
     u8 tint[400];
-    // The console's window is 232 of the font's pixels wide: 38 characters of this font. A line is short when it
-    // is no wider than 0.55 of that: 21 characters.
-    const float source = 232;
-
-    // Prose broken to fit the console's window is one paragraph again
+    // The game's own lines, as they are written
     u32 n = Text(text, "Well, that's enough from me...\nCould you tell me about yourself?");
-    u32 length = PcDialogue_Words(font, text, text + n, words, tint, 400, false, source);
-    CHECK(Same(words, length, "Well, that's enough from me... Could you tell me about yourself?"));
-    // Two short lines one after the other were meant: the break stays
-    n = Text(text, "Are you a boy?\nOr a girl?");
-    length = PcDialogue_Words(font, text, text + n, words, tint, 400, false, source);
-    CHECK(Same(words, length, "Are you a boy?\nOr a girl?"));
-    // A list
-    n = Text(text, "Choose one:\n- Snivy\n- Tepig\n- Oshawott");
-    length = PcDialogue_Words(font, text, text + n, words, tint, 400, false, source);
-    CHECK(Same(words, length, "Choose one:\n- Snivy\n- Tepig\n- Oshawott"));
-    // A long line and its short last line are prose; so is a short line before a long one
-    n = Text(text, "This is a long line of ordinary prose\nto read.");
-    length = PcDialogue_Words(font, text, text + n, words, tint, 400, false, source);
-    CHECK(Same(words, length, "This is a long line of ordinary prose to read."));
-    n = Text(text, "Oh.\nThat is quite a long thing to say here.");
-    length = PcDialogue_Words(font, text, text + n, words, tint, 400, false, source);
-    CHECK(Same(words, length, "Oh. That is quite a long thing to say here."));
-    // With no width known nothing is kept; a sign keeps everything
-    n = Text(text, "Are you a boy?\nOr a girl?");
-    CHECK(Same(words, PcDialogue_Words(font, text, text + n, words, tint, 400, false, 0), "Are you a boy? Or a girl?"));
-    CHECK(Same(words, PcDialogue_Words(font, text, text + n, words, tint, 400, true, 0), "Are you a boy?\nOr a girl?"));
-    // The answer does not change while the words are printed: what has appeared so far is always the beginning of
-    // what appears in the end, so no letter moves
-    static const char *const messages[] = { "Are you a boy?\nOr a girl?", "Well, that's enough from me...\nCould you tell me about yourself?",
-                                            "Wow! A Pokedex...\nFor my child?", "One.\nTwo.\nThree, which is a much longer line than the others.\nFour." };
-    for (unsigned m = 0; m < 4; m++) {
-        u16 whole[400];
-        n = Text(text, messages[m]);
-        u32 all = PcDialogue_Words(font, text, text + n, whole, tint, 400, false, source);
-        for (u32 shown = 0; shown <= n; shown++) {
-            length = PcDialogue_Words(font, text, text + shown, words, tint, 400, false, source);
-            // A break just reached may be the last thing shown; everything before it is settled
-            CHECK(length <= all);
-            for (u32 i = 0; i + 1 < length; i++)
-                CHECK(words[i] == whole[i]);
-        }
+    u32 length = PcDialogue_Words(text, text + n, words, tint, 400);
+    CHECK(Same(words, length, "Well, that's enough from me...\nCould you tell me about yourself?"));
+    // What has appeared so far is always the beginning of what appears in the end, so no letter moves
+    for (u32 shown = 0; shown <= n; shown++) {
+        u16 part[400];
+        length = PcDialogue_Words(text, text + shown, part, tint, 400);
+        CHECK(length == shown && !memcmp(part, words, length * sizeof(u16)));
     }
     // A colour command colours the words after it and takes no room; 0xff gives the window's own ink back
     u16 coloured[] = { 'a', ' ', MARK, 0xff00, 1, 2, 'r', 'e', 'd', MARK, 0xff00, 1, 0xff, ' ', 'b', 0xffff };
-    length = PcDialogue_Words(font, coloured, coloured + 15, words, tint, 400, false, source);
+    length = PcDialogue_Words(coloured, coloured + 15, words, tint, 400);
     CHECK(Same(words, length, "a red b") && tint[0] == 0 && tint[2] == 2 && tint[4] == 2 && tint[5] == 0 && tint[6] == 0);
     // A buffer too small keeps what fits and ends it
     n = Text(text, "abcdefghij");
-    length = PcDialogue_Words(font, text, text + n, words, tint, 5, false, source);
+    length = PcDialogue_Words(text, text + n, words, tint, 5);
     CHECK(length == 4 && words[4] == 0xffff);
 
     // Lines no wider than the window: 6 * 3.75 a character, so 10 characters in 225

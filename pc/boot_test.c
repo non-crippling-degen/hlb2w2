@@ -661,6 +661,8 @@ static void TestShop(void) {
                          .playerInfo = GetGameDataPlayerInfo(gameData),
                          .trainerData = getTrainerDataBlkAddress(GameData_GetSaveControl(gameData)),
                          .mode = mode ? (u32)SDL_atoi(mode) : BOX2_MODE_MOVE_POKEMON };
+    if (param.mode == BOX2_MODE_BATTLE_BOX) // its own six, not the party
+        param.party = convertBoxedPokeSetToParty(getBattleBox(GameData_GetSaveControl(gameData)), HEAPID_GAMEEVENT);
     Field *field = GSYS_GetField(g_GameSystem);
     GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(
                                        g_GameSystem, field, OVERLAY_BOX2, GAME_PROC_REFERENCE(BOX2_PROC_FUNCTIONS),

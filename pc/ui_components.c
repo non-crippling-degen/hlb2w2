@@ -101,7 +101,7 @@ void PcUi_BeginControls(const void *owner, unsigned phase) {
                 PcUi_Fill(0, y, PC_UI_WIDTH, 1, -0.694f, PC_UI_PURE_WHITE, y == 352 ? 0.2f : 0.07f);
             PcUi_DebugRect(PC_UI_EDGE_MARGIN, PC_UI_EDGE_MARGIN, PC_UI_WIDTH - 2 * PC_UI_EDGE_MARGIN,
                            PC_UI_HEIGHT - 2 * PC_UI_EDGE_MARGIN, PC_UI_DEBUG_MARGIN, false);
-            PcUi_DebugRect(bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, PC_UI_DEBUG_FOOTER, true);
+            PcUi_DebugRect(bounds[0], bounds[3] - PC_UI_FOOTER_BAR_HEIGHT, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, PC_UI_DEBUG_FOOTER, true);
             PcUiSpace_Anchor(before);
         }
     }

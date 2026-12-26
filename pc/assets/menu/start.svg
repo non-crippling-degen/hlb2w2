@@ -25,7 +25,4 @@
  <path fill="#8fa3b8" opacity=".05" d="M330 186L420 0H450L352 186Z"/>
  <path fill="#8fa3b8" opacity=".03" d="M366 186L462 0H472L376 186Z"/>
  <path fill="url(#cells)" opacity=".045" d="M0 0H640V186H0Z"/>
- <!-- The foot of the screen, where the key hints sit -->
- <path fill="#07090d" d="M0 340H640V360H0Z"/>
- <path fill="{divider}" d="M0 340H640V341H0Z"/>
 </svg>

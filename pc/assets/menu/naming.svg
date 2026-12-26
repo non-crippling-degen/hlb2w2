@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
  <!-- One unit is two logical pixels. The panel is (100, 80, 1080, 528) with a header of 40 and corners cut by 10;
-      the footer's strip is (0, 688, 1280, 32). pc/UI_DESIGN.md, sections 7 and 11. Colours in braces are the theme's
+      the footer's strip is footer.svg. pc/UI_DESIGN.md, sections 7 and 11. Colours in braces are the theme's
       tokens, put in by dex_skin.c as the picture is loaded. -->
  <defs>
   <pattern id="cells" patternUnits="userSpaceOnUse" width="42" height="24">
@@ -17,6 +17,4 @@
  <path d="M51.5 59H588.5V60H51.5Z" fill="{accent}"/>
  <path d="M51.5 60H112L110 61H51.5Z" fill="{accent}"/>
  <path d="M588.5 288V298L584 302.5H574Z" fill="{accent}" opacity=".22"/>
- <path fill="{panel}" fill-opacity=".95" d="M0 344H640V360H0Z"/>
- <path fill="{divider}" d="M0 344H640V345H0Z"/>
 </svg>

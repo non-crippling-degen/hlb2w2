@@ -144,10 +144,6 @@ static int DrawLayer(const PcGxVertex *vertex, float sceneDepth) {
         float depth = (vertex->clip[2] / vertex->clip[3] + 1) * 0.5f;
         return PcGx.composite_scene && depth < sceneDepth ? 2 : 0;
     }
-    // The introduction's bands lie two units behind its figures, whose own plane is one unit from the camera (near 1,
-    // far 1024, no perspective): what is past the middle of the two belongs to the picture that is carried outwards
-    if (PcGx.edge_extend && vertex->clip[2] > vertex->clip[3] * (2.0f / 1023 - 1))
-        return 0;
     return 1;
 }
 

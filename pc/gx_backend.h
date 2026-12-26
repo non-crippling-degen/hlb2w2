@@ -34,8 +34,8 @@ typedef struct {
     float first_projection[4][4];
     bool wide_scene;
     // What stands farthest back in the 4:3 picture is carried straight out to the scene's edges (the introduction: a
-    // gradient, flat ground and bands that run off the picture's sides), and the figures in front of it are drawn
-    // over the scene's whole width, at the picture's size
+    // gradient, flat ground and the rival's band, which run off the picture's sides), and the 3D layer in front of it
+    // is drawn over the scene's whole width, at the picture's size
     bool edge_extend;
     float projection_scale_x;
     // A wide scene can also be drawn smaller and raised, to stand clear of panels along the bottom of the canvas.
