@@ -335,8 +335,50 @@ int main(void) {
         CHECK(place.overridden && (verdict.slots[0] & (1u << PC_BW_FAULT_SLOT_UNSEEN)));
         PcBwSnapshot_Free(snapshot);
     }
+    // A rotation battle's commands are chosen from further back than the others'. Ground that stands right before that
+    // camera (a wood is part of the ground's mesh) is no fault in a single battle at the same place. In a rotation
+    // battle the judge names it, and another place is found.
+    {
+        PcBwLayout single, formation;
+        PcBwVerdict verdict;
+        PcBwPlacement blocked;
+        PcBwView view;
+        PcBwLayout_For(&single, PC_BW_SINGLE, false);
+        PcBwLayout_For(&formation, PC_BW_ROTATION, false);
+        snapshot = Field();
+        snapshot->encounter.rule = PC_BW_ROTATION;
+        PcBwPlace_Solve(snapshot, &formation, NULL, &blocked);
+        CHECK(!PcBwValidate_Run(snapshot, &formation, &blocked, &verdict));
+        PcBwPlace_View(&formation, &blocked, 0, &view);
+        float at[3], ahead[2] = { view.target[0] - view.from[0], view.target[2] - view.from[2] };
+        float length = hypotf(ahead[0], ahead[1]), side[2] = { -ahead[1] / length * 12, ahead[0] / length * 12 };
+        for (int i = 0; i < 3; i++)
+            at[i] = view.from[i] + (view.target[i] - view.from[i]) * 0.15f;
+        PcGxVertex wood[6];
+        SDL_zeroa(wood);
+        static const float corners[6][2] = { { -1, 0 }, { 1, 0 }, { 1, 90 }, { -1, 0 }, { 1, 90 }, { -1, 90 } };
+        for (int i = 0; i < 6; i++) {
+            wood[i].clip[0] = at[0] + side[0] * corners[i][0];
+            wood[i].clip[1] = corners[i][1];
+            wood[i].clip[2] = at[2] + side[1] * corners[i][0];
+            wood[i].clip[3] = 1;
+        }
+        PcBwSnapshot_AddVertices(snapshot, wood, 6);
+        snapshot->objects[0].vertexCount = 12;
+        CHECK(PcBwValidate_Run(snapshot, &formation, &blocked, &verdict) & (1u << PC_BW_FAULT_EYE_BLOCKED));
+        CHECK(verdict.eyes[0] & (1u << PC_BW_FAULT_EYE_BLOCKED));
+        snapshot->encounter.rule = PC_BW_SINGLE;
+        PcBwValidate_Run(snapshot, &single, &blocked, &verdict);
+        CHECK(!verdict.eyes[0]);
+        snapshot->encounter.rule = PC_BW_ROTATION;
+        u32 gone, tries;
+        CHECK(PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, NULL, &tries));
+        CHECK(!PcBwValidate_Run(snapshot, &formation, &place, &verdict));
+        CHECK(place.x != blocked.x || place.z != blocked.z || place.angle != blocked.angle);
+        PcBwSnapshot_Free(snapshot);
+    }
     puts("Battle placement, levels, trainers, fallback, whole-object visibility, chunk objects, every rule, later "
-         "Pokémon, the camera's whole way and the judge passed");
+         "Pokémon, the camera's whole way, a rotation battle's own view and the judge passed");
     // Tall grass stands up inside its bed, whichever way the battle is turned: no corner past the bed's edge, and no
     // part of the sheet's picture taken from past it, where it would begin again
     for (int turn = 0; turn < 16; turn++) {

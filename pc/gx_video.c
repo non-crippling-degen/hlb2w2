@@ -144,6 +144,10 @@ static int DrawLayer(const PcGxVertex *vertex, float sceneDepth) {
         float depth = (vertex->clip[2] / vertex->clip[3] + 1) * 0.5f;
         return PcGx.composite_scene && depth < sceneDepth ? 2 : 0;
     }
+    // The introduction's bands lie two units behind its figures, whose own plane is one unit from the camera (near 1,
+    // far 1024, no perspective): what is past the middle of the two belongs to the picture that is carried outwards
+    if (PcGx.edge_extend && vertex->clip[2] > vertex->clip[3] * (2.0f / 1023 - 1))
+        return 0;
     return 1;
 }
 
@@ -426,21 +430,22 @@ void PcGxVideo_TargetSize(PcVideo *video, Uint32 *width, Uint32 *height) {
 }
 
 // What is at the sides of the introduction's 4:3 picture goes on to the edges of the scene: the whole drawable
-// from 4:3 to 12:5, so an ultrawide window has no bars either. Called between the scene and the layers drawn in
-// front of it, so that nothing drawn over the picture is carried out with it.
+// from 4:3 to 12:5, so an ultrawide window has no bars either. Called between what stands farthest back and the
+// figures and text in front of it, so that nothing drawn over the picture is carried out with it.
 static void EdgeExtend(SDL_GPUCommandBuffer *commands, PcViewport fitted, PcViewport whole) {
     // The 4:3 picture stands in the middle of the 16:9 frame (PC_PICTURE_X, PC_PICTURE_WIDTH of the canvas). What
     // is at its sides goes on outwards: the strip of the picture next to each side, 16 of the game's pixels wide,
     // is repeated. Level lines and flat or graded ground run straight on, and a pattern that repeats within 16
     // pixels (the checks of the bands) continues unbroken. The strips go by way of a picture of their own,
     // since a picture cannot be copied onto itself.
-    const float left = fitted.x + fitted.width * (float)PC_PICTURE_X / PC_CANVAS_WIDTH;
-    const float right = fitted.x + fitted.width * (float)(PC_PICTURE_X + PC_PICTURE_WIDTH) / PC_CANVAS_WIDTH;
+    // Only whole pixels are taken: where a side falls inside a pixel, that pixel is part picture and part black
+    const float left = SDL_ceilf(fitted.x + fitted.width * (float)PC_PICTURE_X / PC_CANVAS_WIDTH);
+    const float right = SDL_floorf(fitted.x + fitted.width * (float)(PC_PICTURE_X + PC_PICTURE_WIDTH) / PC_CANVAS_WIDTH);
     const float period = fitted.width * (float)PC_PICTURE_WIDTH / PC_CANVAS_WIDTH / 256 * 16;
     const float edgeLeft = (float)SDL_min(whole.x, fitted.x), edgeRight = (float)SDL_max(whole.x + whole.width, fitted.x + fitted.width);
     const Uint32 strip = (Uint32)SDL_roundf(period);
     if (strip >= 2 && strip <= EDGE_STRIP) {
-        const Uint32 from[2] = { (Uint32)SDL_roundf(left), (Uint32)SDL_roundf(right) - strip };
+        const Uint32 from[2] = { (Uint32)left, (Uint32)right - strip };
         for (int side = 0; side < 2; side++) {
             SDL_GPUBlitInfo out = { .source = { .texture = renderer.color, .x = from[side], .y = fitted.y, .w = strip, .h = fitted.height },
                                     .destination = { .texture = renderer.edge, .x = (Uint32)side * EDGE_STRIP, .y = fitted.y, .w = strip,
@@ -723,6 +728,10 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     SDL_GPUViewport ui_viewport = { .x = (float)whole.x, .y = (float)whole.y, .w = (float)whole.width,
                                     .h = (float)whole.height, .min_depth = 0, .max_depth = 1 };
     PcViewport sceneBase = PcGx.wide_scene ? whole : fitted;
+    if (PcGx.edge_extend) {
+        sceneBase.x = whole.x;
+        sceneBase.width = whole.width;
+    }
     SDL_GPUViewport scene_viewport = viewport;
     if (PcGx.composite_scene) {
         scene_viewport.x = sceneBase.x + (float)PcGx.scene_viewport.x * sceneBase.width / PC_CANVAS_WIDTH;
@@ -738,9 +747,9 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     renderer.batchCount = 0;
     renderer.sceneMinDepth = scene_viewport.min_depth;
     renderer.sceneMaxDepth = scene_viewport.max_depth;
-    renderer.sceneProjectionScaleX = PcGx.wide_scene ? PcGx.projection_scale_x : 1.0f;
+    renderer.sceneProjectionScaleX = PcGx.wide_scene || PcGx.edge_extend ? PcGx.projection_scale_x : 1.0f;
     for (int layer = 0; layer < 4; layer++) {
-        const bool extend = layer == 2 && PcGx.edge_extend && renderer.edge;
+        const bool extend = layer == 1 && PcGx.edge_extend && renderer.edge;
         // The pass is ended before the last layer to resolve the samples or to lay the skins' pictures under the
         // port's text; with neither to do (a dialogue window alone, which has no skin), it goes straight on
         if (extend || (layer == 3 && (samples || (PcGx.battle_ui && PcGx.menu_layer_count)))) {

@@ -16,13 +16,18 @@ bool PcSpeakerPoint_Clip(const float camera[12], const float projection[16], con
 // That place in drawable pixels: from the middle of the scene, by the scaled half of the scene's width or height
 float PcSpeakerPoint_Pixel(float clipX, PcViewport scene, float projectionScaleX);
 float PcSpeakerPoint_PixelY(float clipY, PcViewport scene, float projectionScaleY);
-// The tail of a dialogue window from left to left + width: a short pointer, rise tall. Its base, baseWidth wide on
-// the window's upper edge, stands under the speaker, inset from the window's ends (clear of the cut corners). Its
-// tip is the speaker's own place across whenever the base can stand under it; when the speaker is past the window's
-// straight edge the tip leans towards them by no more than the rise, and stays inside what can be seen. One rule the
-// whole way across: nothing jumps as the speaker moves. Gives the tip and the middle of the base.
+// Whether any of a figure shows in the scene: its feet at footX, footY and the top of its head at headY, in drawable
+// pixels, and a third of its height to either side
+bool PcSpeakerPoint_Shows(float footX, float footY, float headY, PcViewport scene);
+// The tail of a dialogue window from left to left + width: the game's own long one, rise tall, from a base baseWidth
+// wide on the window's upper edge, inset from the window's end on the speaker's side, slanting to the speaker's own
+// place across (kept inside what can be seen). side is the end the base stands at, -1 or 1: 0 chooses it and is
+// written back; given again, it is kept, so that the base does not change ends as a speaker crosses the middle. A
+// speaker so low that the tail would lie on the window (PC_SPEAKER_LEAN times as far across as it is tall) has the
+// base brought nearer. Gives the tip and the middle of the base.
+enum { PC_SPEAKER_LEAN = 2 };
 void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float rise, float visibleLeft,
-                         float visibleRight, float *tipX, float *baseX);
+                         float visibleRight, int *side, float *tipX, float *baseX);
 // One row of the tail, a triangle from its base (baseX wide baseWidth at baseY) to its tip: where the row at y
 // starts and ends. False outside the tail.
 bool PcSpeakerPoint_TailRow(float baseX, float baseWidth, float baseY, float tipX, float tipY, float y, float *from, float *to);

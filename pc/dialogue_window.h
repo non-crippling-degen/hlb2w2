@@ -48,8 +48,8 @@ typedef struct {
     PcUiAction click;
 } PcDialogueSpec;
 
-// The tail: at most this tall, on a base this wide (logical pixels at the full interface scale)
-enum { PC_DIALOGUE_TAIL_HEIGHT = 32, PC_DIALOGUE_TAIL_BASE = 40 };
+// The tail's base: how wide, and how far in from the window's end (16 and 64 of the game's pixels)
+enum { PC_DIALOGUE_TAIL_BASE = 60, PC_DIALOGUE_TAIL_INSET = 240 };
 // Where the tail stood, for the diagnostic view
 typedef struct {
     bool drawn;

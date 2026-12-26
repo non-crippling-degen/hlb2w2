@@ -23,6 +23,7 @@
 #include "nnsys/g3d.h"
 #include "party_ui.h"
 #include "save.h"
+#include "save/save_table.h"
 #include "save_ui.h"
 #include "settings.h"
 #include "start_ui.h"
@@ -897,7 +898,7 @@ cleanup:
     PcHeap_Shutdown();
     if (restart) {
         // A copy of the save goes back only now, with the save closed, and the game starts again at its menu
-        if (restore_number && !PcCard_RestoreBackup(restore_save, restore_number))
+        if (restore_number && !PcCard_RestoreBackup(restore_save, restore_number, &save_block_data))
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Putting back copy %u of %s: %s", restore_number, restore_save,
                          SDL_GetError());
         const char **arguments = SDL_calloc((size_t)argc + 1, sizeof(*arguments));

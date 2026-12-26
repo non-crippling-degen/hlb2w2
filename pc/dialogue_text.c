@@ -18,6 +18,8 @@ static struct {
     u32 generation;
     u16 code;
     u8 advance, top, bottom;
+    // The columns and rows its two masks reach to
+    u8 across, down;
     bool loaded, hasShadow;
     Uint32 used;
 } cells[PC_DIALOGUE_GLYPHS];
@@ -85,12 +87,17 @@ static u32 Cell(Font *font, u16 code) {
     u16 *picture = (u16 *)(PcUiTextures + PC_UI_DIALOGUE_BASE);
     const u32 tx = (slot % ACROSS) * CELL, ty = (slot / ACROSS) * CELL;
     bool hasShadow = false;
+    u32 across = 0, down = 0;
     for (u32 y = 0; y < CELL; y++)
         for (u32 x = 0; x < CELL; x++) {
             u8 pixel = glyph.pixels[y * CELL + x];
             picture[(ty + y) * PC_UI_DIALOGUE_SIDE + tx + x] = pixel == PC_GLYPH_LETTER ? 0xffff : 0;
             picture[(SHADOW_ROW + ty + y) * PC_UI_DIALOGUE_SIDE + tx + x] = pixel == PC_GLYPH_SHADOW ? 0xffff : 0;
             hasShadow |= pixel == PC_GLYPH_SHADOW;
+            if (pixel == PC_GLYPH_LETTER || pixel == PC_GLYPH_SHADOW) {
+                across = SDL_max(across, x + 1);
+                down = y + 1;
+            }
         }
     cells[slot].font = font;
     cells[slot].generation = generation;
@@ -98,6 +105,8 @@ static u32 Cell(Font *font, u16 code) {
     cells[slot].advance = glyph.advance;
     cells[slot].top = glyph.top;
     cells[slot].bottom = glyph.bottom;
+    cells[slot].across = (u8)across;
+    cells[slot].down = (u8)down;
     cells[slot].hasShadow = hasShadow;
     cells[slot].loaded = true;
     cells[slot].used = frame;
@@ -124,9 +133,12 @@ float PcDialogueText_Width(Font *font, const u16 *text, u32 count) {
 
 static void Mask(u32 slot, bool shadowMask, float x, float y, u32 colour, float depth) {
     const u32 texture = (7u << 26) | (5u << 23) | (5u << 20) | (PC_UI_DIALOGUE_BASE / 8);
-    PcUi_Quad(x, y, CELL * PC_DIALOGUE_SCALE, CELL * PC_DIALOGUE_SCALE, depth, ((colour >> 16) & 255) / 255.0f, ((colour >> 8) & 255) / 255.0f,
-              (colour & 255) / 255.0f, texture, (float)((slot % ACROSS) * CELL), (float)((slot / ACROSS) * CELL + (shadowMask ? SHADOW_ROW : 0)), CELL,
-              CELL);
+    // Only as far as the glyph goes: a pixel whose middle lies on the quad's edge is read from just past it, which
+    // is then a blank column of its own cell and not the glyph in the next one. One that fills its cell stops short.
+    const float across = SDL_min((float)cells[slot].across, CELL - 0.0625f), down = SDL_min((float)cells[slot].down, CELL - 0.0625f);
+    PcUi_Quad(x, y, across * PC_DIALOGUE_SCALE, down * PC_DIALOGUE_SCALE, depth, ((colour >> 16) & 255) / 255.0f, ((colour >> 8) & 255) / 255.0f,
+              (colour & 255) / 255.0f, texture, (float)((slot % ACROSS) * CELL), (float)((slot / ACROSS) * CELL + (shadowMask ? SHADOW_ROW : 0)), across,
+              down);
 }
 
 void PcDialogueText_Draw(Font *font, const u16 *text, u32 count, float x, float y, u32 ink, u32 shadow, float depth) {

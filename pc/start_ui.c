@@ -15,6 +15,7 @@
 #include "pml/poke_party.h"
 #include "save/player_info.h"
 #include "save/save_control.h"
+#include "save/save_table.h"
 #include "save/trainer_data_savedata.h"
 #include "settings.h"
 #include "settings_ui.h"
@@ -208,7 +209,7 @@ static bool FileDate(const char *path, char *text, size_t size) {
 // save over reads the whole of it.
 static struct {
     unsigned profiles, copyCount, copies[PC_CARD_BACKUPS];
-    bool exists[PC_SAVE_PROFILES], unusable[PC_SAVE_PROFILES];
+    bool exists[PC_SAVE_PROFILES], unusable[PC_SAVE_PROFILES], damaged[PC_CARD_BACKUPS];
     char dates[PC_SAVE_PROFILES][32], copyDates[PC_CARD_BACKUPS][32];
 } listing;
 
@@ -229,8 +230,10 @@ static void ReadListing(void) {
         return;
     for (unsigned number = 1; number <= PC_CARD_BACKUPS; number++) {
         if (PcCard_BackupPath(played, number, path, sizeof(path)) &&
-            FileDate(path, listing.copyDates[listing.copyCount], sizeof(listing.copyDates[0])))
+            FileDate(path, listing.copyDates[listing.copyCount], sizeof(listing.copyDates[0]))) {
+            listing.damaged[listing.copyCount] = !PcCard_LoadableImage(path, &save_block_data);
             listing.copies[listing.copyCount++] = number;
+        }
     }
 }
 
@@ -273,7 +276,9 @@ static void SavesKeys(Uint16 pressed, PcUiAction action) {
     if (!(pressed & PAD_BUTTON_A))
         return;
     if (saves.row >= profiles) {
-        saves.asking = copies[saves.row - profiles];
+        // A copy the game could not load is shown and not offered
+        if (!listing.damaged[saves.row - profiles])
+            saves.asking = copies[saves.row - profiles];
         saves.answer = 0;
     } else if (PcSave_HasProfiles() && saves.row != PcSettings_Get()->profile && !listing.unusable[saves.row]) {
         // Another save: nothing of this one changes, the game starts again with that one
@@ -330,7 +335,7 @@ static void DrawSaves(Font *font) {
                        PC_UI_MUTED, PC_UI_TEXT_LABEL);
     for (unsigned i = 0; i < rows - profiles && !saves.asking; i++, y += 52) {
         SDL_snprintf(label, sizeof(label), "COPY %u", copies[i]);
-        SDL_snprintf(detail, sizeof(detail), "Kept %s", listing.copyDates[i]);
+        SDL_snprintf(detail, sizeof(detail), "%s %s", listing.damaged[i] ? "Damaged  -  kept" : "Kept", listing.copyDates[i]);
         Row(font, label, detail, y, !saves.asking && saves.row == profiles + i, false,
             (PcUiAction){ saves.asking ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)(profiles + i) });
     }

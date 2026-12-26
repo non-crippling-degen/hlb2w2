@@ -13,8 +13,12 @@
 .
 107a
 #ifdef POKEBW2_PC
-static BmpMenuList *sNativeList;
-static u32 sNativeFrames;
+BOOL BmpMenuList_IsNativeOpening(void) {
+    BmpMenuList *list = sNativeList;
+
+    return list != NULL && sNativeFrames != 0 && list->wait != 0 &&
+           list->header.cursorDisplay == BMPMENULIST_CURSOR_SHOW && list->header.font != NULL;
+}
 
 BOOL BmpMenuList_GetNativeCursor(u8 *bg, int rect[4]) {
     BmpMenuList *list = sNativeList;
@@ -110,6 +114,19 @@ void BmpMenuList_HideNative(void) {
     GFL_BGSysFillScrArea(bg, 0, (u8)x, (u8)y, (u8)width, (u8)height, 0);
     GFL_BGSysLoadScr(bg);
 }
+#endif
+
+.
+104a
+#ifdef POKEBW2_PC
+    sNativeList = list;
+    sNativeFrames = 60; // until its first update, which waits for its words to be printed
+#endif
+.
+69a
+#ifdef POKEBW2_PC
+static BmpMenuList *sNativeList;
+static u32 sNativeFrames;
 #endif
 
 .

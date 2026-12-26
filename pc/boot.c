@@ -211,6 +211,10 @@ void PcBoot_Update(void) {
     // The game's 3D is made for 4:3; a wide scene fills the scene's own shape, so that nothing is stretched at
     // any window from 4:3 to 21:9
     PcGx.projection_scale_x = (4.0f / 3) / PcUiSpace_SceneAspect(PcUiSpace_Get()) * PcGx.projection_scale_y;
+    // The introduction's figures keep the size of its picture, which goes by the frame's height
+    const PcUiSpace *space = PcUiSpace_Get();
+    if (PcGx.edge_extend && space->scene.height)
+        PcGx.projection_scale_x *= (float)space->frame.height / space->scene.height;
     bool mouseDown = !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
                      ((SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0 || PcBootTest_Touch(NULL, NULL) ||
                       PcBootTest_Press(NULL, NULL));

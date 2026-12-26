@@ -207,7 +207,7 @@ static void Vertex(void) {
         memcpy(PcGx.first_projection, gx.projection.m, sizeof(PcGx.first_projection));
     if (PcGx.eye_capture) {
         memcpy(v.clip, eye, sizeof(v.clip));
-    } else if (PcGx.wide_scene) {
+    } else if (PcGx.wide_scene || PcGx.edge_extend) {
         v.clip[0] *= PcGx.projection_scale_x;
         v.clip[1] = v.clip[1] * PcGx.projection_scale_y + v.clip[3] * PcGx.projection_shift_y;
     }
@@ -499,7 +499,7 @@ static void Execute(u32 op, const u32 *a) {
                   eye[4], clip[4];
             Transform(local, gx.position, eye);
             Transform(eye, gx.projection, clip);
-            if (PcGx.wide_scene) {
+            if (PcGx.wide_scene || PcGx.edge_extend) {
                 clip[0] *= PcGx.projection_scale_x;
                 clip[1] = clip[1] * PcGx.projection_scale_y + clip[3] * PcGx.projection_shift_y;
             }
