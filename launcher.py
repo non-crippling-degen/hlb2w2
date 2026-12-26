@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import queue
 import re
 import shutil
@@ -56,6 +57,9 @@ FILES = HOME / "files"
 OBJECTS = HOME / "objects"
 BUILD = HOME / "game"
 STAMP = HOME / "installed"
+# What a player sends when it goes wrong: what the last install said, and what the game logs as it runs
+INSTALL_LOG = HOME / "install-log.txt"
+GAME_LOG = HOME / "log.txt"
 EXECUTABLE = BUILD / ("pokebw2-pc.exe" if SYSTEM == "windows" else "pokebw2-pc")
 
 GAME_CODE = "IREO"
@@ -329,10 +333,11 @@ def build(log):
     shutil.copytree(APP / "made" / "assets", BUILD / "assets", dirs_exist_ok=True)
     listing = HOME / "objects.txt"
     listing.write_text("\n".join('"' + path.as_posix() + '"' for path in objects), encoding="utf-8")
-    link = {"windows": ["-Wl,--gc-sections", "-Wl,--subsystem,windows", *(APP / "lib").glob("*.a")],
+    link = {"windows": ["-Wl,--gc-sections", "-Wl,--subsystem,windows", "-ldbghelp", *(APP / "lib").glob("*.a")],
             "macos": ["-Wl,-dead_strip", "-Wl,-rpath,@loader_path", *BUILD.glob("libSDL3*")],
-            "linux": ["-Wl,--gc-sections", "-Wl,-rpath,$ORIGIN", *BUILD.glob("libSDL3*"), "-lm"]}[SYSTEM]
-    tool([*compiler(), "-O3", "-s", f"@{listing}", *link, "-o", EXECUTABLE], "Linking the game")
+            "linux": ["-Wl,--gc-sections", "-Wl,-rpath,$ORIGIN", "-rdynamic", *BUILD.glob("libSDL3*"), "-lm"]}[SYSTEM]
+    # The names of the functions stay in, for the log of a crash to say where it was
+    tool([*compiler(), "-O3", f"@{listing}", *link, "-o", EXECUTABLE], "Linking the game")
 
 
 # ---- install and play ------------------------------------------------------------------------------------------------
@@ -342,9 +347,27 @@ def installed() -> bool:
             STAMP.read_text(encoding="utf-8") == app_version())
 
 
-def install(rom, step, log):
-    """Does what is left to do. rom may be None once the game's data is there."""
+def install(rom, show_step, show):
+    """Does what is left to do, and keeps what it says. rom may be None once the game's data is there."""
     HOME.mkdir(parents=True, exist_ok=True)
+    with open(INSTALL_LOG, "w", encoding="utf-8") as kept:
+        def log(line):
+            print(line, file=kept, flush=True)
+            show(line)
+
+        def step(line):
+            print("==", line, file=kept, flush=True)
+            show_step(line)
+
+        print(f"{platform.platform()}, {os.cpu_count()} processors", file=kept)
+        try:
+            install_steps(rom, step, log)
+        except Exception:
+            traceback.print_exc(file=kept)
+            raise
+
+
+def install_steps(rom, step, log):
     if rom:
         step("Taking the game's data out of the ROM")
         if not extract(rom, FILES):
@@ -364,7 +387,7 @@ def install(rom, step, log):
 
 
 def start_game() -> subprocess.Popen:
-    env = dict(os.environ)
+    env = {**os.environ, "POKEBW2_LOG_FILE": str(GAME_LOG)}
     if SYSTEM == "macos":
         env.setdefault("SDL_VULKAN_LIBRARY", str(BUILD / "libMoltenVK.dylib"))
     return subprocess.Popen([str(EXECUTABLE), "--boot", "--data-root", str(FILES)], cwd=BUILD, env=env)
@@ -375,7 +398,7 @@ def terminal(rom, play: bool) -> int:
         if rom or not installed():
             install(rom, lambda text: print(f"== {text}", flush=True), lambda line: print(line, flush=True))
     except (LauncherError, OSError) as error:
-        print(f"\n{error}", file=sys.stderr)
+        print(f"\n{error}\n\nTo report this, send {INSTALL_LOG}", file=sys.stderr)
         return 1
     return start_game().wait() if play else 0
 
@@ -458,7 +481,7 @@ def window(rom):
             else:
                 refresh()
                 status.set("It did not work")
-                say("\n" + line)
+                say("\n" + line + f"\n\nTo report this, send {INSTALL_LOG}")
         root.after(100, poll)
 
     def watch(game):
@@ -468,7 +491,8 @@ def window(rom):
             root.destroy()
         else:
             root.deiconify()
-            status.set(f"The game stopped with status {game.returncode}")
+            status.set("The game crashed. Your last save is kept.")
+            say(f"The game stopped with status {game.returncode}. To report this, send {GAME_LOG}")
 
     def act():
         if action["text"] == "Play":
