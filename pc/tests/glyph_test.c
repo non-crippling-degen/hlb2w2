@@ -64,8 +64,16 @@ static Quad quads[2048];
 static unsigned quadCount;
 void PcUi_Quad(float x, float y, float width, float height, float depth, float red, float green, float blue, u32 texture, float u, float v,
                float textureWidth, float textureHeight) {
-    CHECK(width == 16 * PC_DIALOGUE_SCALE && height == 16 * PC_DIALOGUE_SCALE && textureWidth == 16 && textureHeight == 16);
+    CHECK(width == textureWidth * PC_DIALOGUE_SCALE && height == textureHeight * PC_DIALOGUE_SCALE);
     CHECK((texture & 0xffff) == PC_UI_DIALOGUE_BASE / 8);
+    // It ends inside its own cell, so that its last column and row never show the next glyph's first (the light line
+    // after a text), and what it leaves out of the cell is blank
+    CHECK(textureWidth > 0 && textureWidth < 16 && textureHeight > 0 && textureHeight < 16);
+    const u16 *picture = (const u16 *)(PcUiTextures + PC_UI_DIALOGUE_BASE);
+    for (unsigned row = 0; row < 16; row++)
+        for (unsigned column = 0; column < 16; column++)
+            if ((float)column >= textureWidth || (float)row >= textureHeight)
+                CHECK(!picture[((unsigned)v + row) * PC_UI_DIALOGUE_SIDE + (unsigned)u + column]);
     CHECK(quadCount < SDL_arraysize(quads));
     quads[quadCount++] = (Quad){ x, y, depth, red, green, blue, u, v };
 }
