@@ -379,7 +379,9 @@ def bring_runtime(folder: Path):
         else:
             if (runtime / path.name).exists():
                 sys.exit(f"Two files of the Windows C library are called {path.name}")
-            shutil.copy2(path, runtime)
+            # Its notes for a debugger name this computer's folders
+            home = str(Path.home()).encode()
+            (runtime / path.name).write_bytes(path.read_bytes().replace(home, b"/" + b"x" * (len(home) - 1)))
             words.append("{runtime}/" + path.name)
     (runtime / "link.json").write_text(json.dumps(words, indent=1))
     launcher.EXECUTABLE.unlink()
