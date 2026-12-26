@@ -379,15 +379,21 @@ int main(void) {
     }
     puts("Battle placement, levels, trainers, fallback, whole-object visibility, chunk objects, every rule, later "
          "Pokémon, the camera's whole way, a rotation battle's own view and the judge passed");
-    // Tall grass stands up inside its bed, whichever way the battle is turned: no corner past the bed's edge, and no
-    // part of the sheet's picture taken from past it, where it would begin again
+    // Tall grass stands up inside its bed, whichever way the battle is turned: no corner past the bed's edge. Its
+    // leaves have pictures of their own, in the sheet's colours, where no picture of the map lies
     for (int turn = 0; turn < 16; turn++) {
         const float bed[4] = { (middle - 2) * PC_BW_TILE, (middle - 6) * PC_BW_TILE, (middle + 3) * PC_BW_TILE, (middle - 1) * PC_BW_TILE };
         PcBwSnapshot *grassy = Field();
         for (int row = middle - 6; row < middle - 1; row++)
             for (int column = middle - 2; column < middle + 3; column++)
                 grassy->grid.tiles[row * SIZE + column] |= PC_BW_TILE_ENCOUNTER;
-        // A sheet 5 over the ground whose picture is as many pixels wide as the bed is units
+        // A sheet 5 over the ground whose picture, of 8 pixels a side, has a dark colour (2), a light one (1) and holes
+        grassy->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        grassy->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        SDL_memset(grassy->textures, 0x21, 16);
+        grassy->palettes[2] = 0xff;
+        grassy->palettes[3] = 0x7f;
+        grassy->palettes[4] = 0x21;
         const u32 leaves = (3u << 26) | (1u << 29);
         const float size = 5 * PC_BW_TILE;
         PcGxVertex sheet[6] = { { .clip = { bed[0], 5, bed[1], 1 }, .uv = { 0, 0 } },       { .clip = { bed[2], 5, bed[1], 1 }, .uv = { size, 0 } },
@@ -412,14 +418,48 @@ int main(void) {
             const PcGxVertex *v = &grassy->vertices[i];
             CHECK(v->clip[0] >= bed[0] - 0.01f && v->clip[0] <= bed[2] + 0.01f && v->clip[2] >= bed[1] - 0.01f && v->clip[2] <= bed[3] + 0.01f);
             CHECK(v->clip[1] >= 0 && v->clip[1] < PC_BW_TILE);
-            CHECK(v->uv[0] >= -0.01f && v->uv[0] <= size + 0.01f && v->uv[1] >= -0.01f && v->uv[1] <= size + 0.01f);
+            CHECK(v->uv[0] >= 0 && v->uv[0] <= 8 && v->uv[1] >= 0 && v->uv[1] <= 16);
+            // Eight by sixteen of sixteen colours: past the sheet's 32 bytes, holes, and both of its colours
+            CHECK((v->texture >> 20 & 0x3ff) == (1u << 3 | 3u << 6 | 1u << 9) && (v->texture & 0xffff) >= 4);
+            const u8 *leaf = grassy->textures + (v->texture & 0xffff) * 8;
+            bool colors[16] = { false };
+            for (int pixel = 0; pixel < 128; pixel++)
+                colors[leaf[pixel / 2] >> (pixel % 2 * 4) & 15] = true;
+            CHECK(colors[0] && colors[1] && colors[2] && !colors[3]);
         }
+        // The sheet is let down onto the ground, out of the bushes' way, and the ground stays
+        CHECK(grassy->vertices[0].clip[1] == 0 && grassy->vertices[added->firstVertex - 1].clip[1] > 0 &&
+              grassy->vertices[added->firstVertex - 1].clip[1] < 1);
         // In a room or on water nothing is stood up
         const u32 standing = grassy->vertexCount;
         grassy->encounter.environment = PC_BW_INDOOR;
         PcBwGrass_Stand(grassy, &far, &turned);
         CHECK(grassy->vertexCount == standing);
+        // Nor where the map's pictures leave no room for the leaves': one of 1024 by 512 fills the memory
+        grassy->encounter.environment = PC_BW_LAND;
+        grassy->vertices[0].texture = 7u << 20 | 6u << 23 | 4u << 26;
+        PcBwGrass_Stand(grassy, &far, &turned);
+        CHECK(grassy->vertexCount == standing);
         PcBwSnapshot_Free(grassy);
     }
+    // No bush comes to a camera's eye: one low over the bed clears a place, and one well above it does not
+    u32 bushes[2];
+    for (int high = 0; high < 2; high++) {
+        PcBwSnapshot *grassy = Field();
+        Tiles(grassy, middle - 2, middle - 2, middle + 2, middle + 2, PC_BW_FLOOR | PC_BW_TILE_ENCOUNTER, 0);
+        grassy->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        grassy->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        SDL_memset(grassy->textures, 0x21, 16);
+        for (int i = 0; i < 6; i++)
+            grassy->vertices[i].texture = 3u << 26 | 1u << 29;
+        PcBwPlacement here = { .x = grassy->encounter.player[0], .z = grassy->encounter.player[2] };
+        PcBwLayout seen = layout;
+        seen.eyeCount = 1;
+        SDL_memcpy(seen.eyes[0][0], (float[3]){ seen.slots[0][0], high ? 7 : 2.5f, seen.slots[0][2] }, sizeof(seen.eyes[0][0]));
+        PcBwGrass_Stand(grassy, &seen, &here);
+        bushes[high] = grassy->vertexCount;
+        PcBwSnapshot_Free(grassy);
+    }
+    CHECK(bushes[0] > 6 && bushes[0] < bushes[1]);
     return EXIT_SUCCESS;
 }

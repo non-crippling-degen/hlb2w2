@@ -163,9 +163,17 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 
 ## Tall grass and the sky
 
-`grass.c` stands the tall grass up once the place is found: over every encounter square within reach, rows across the
-view folded up from the field's own flat sheet of leaves, never past the bed's edge (tested for every sixteenth of a
-turn). The place is found without it. Out of doors `PcBattleWorld_Compose` gives the frame a sky of the hour and the
+`grass.c` stands the tall grass up once the place is found: over every encounter square within reach, a bush of
+seventeen separate leaves in three rings. The leaves are the port's own drawings (`drawings`, eight pixels by sixteen,
+in eight shades). At each battle they are painted in the sheet's own format with the colours its picture uses, ranked
+from dark to light, into a free part of the battle's copy of the texture memory; so they are the normal grass's green,
+the dark grass's teal or winter's snow with nothing said about any of them. No leaf passes the bed's edge (tested for
+every sixteenth of a turn). The field's sheets lie 6 and 8 map units over the ground, where they hid the bushes: they
+are let down onto it. A bush is left out only where its top comes within 3 battle units of a camera's eye. A sheet
+whose format is not one of the plain palette ones, or a map that leaves no room for the leaves, keeps its flat sheet.
+The place is found without any of it. The technique is Eidos's; the leaves are not.
+
+Out of doors `PcBattleWorld_Compose` gives the frame a sky of the hour and the
 weather and the height of the horizon, which takes the colour of the field's fog where it has one; it is kept in the
 upper third of the picture where the camera would lose it. Rooms and caves keep the field's clear colour.
 
