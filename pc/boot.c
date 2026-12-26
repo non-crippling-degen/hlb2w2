@@ -3,6 +3,7 @@
 #include "save/box.h"
 #include "app/local_tvt/local_tvt_common.h"
 #include "save/hollow_rival_savedata.h"
+#include "field/field_g3d_mapper.h"
 #include "field/player_state.h"
 #include "constants/arc.h"
 #include "constants/text_banks.h"
@@ -198,6 +199,11 @@ bool PcBoot_Start(const char *root, PcBootEntry entry) {
 void PcBoot_Update(void) {
     const GameProcFunctions *current = GCTX_ProcMgrCurrentFunctions();
     PcBootTest_Update();
+    // The console drew a frame of the field in two halves, and with every piece of ground in view one of them in the
+    // first. The port draws the second half's list alone: all the ground belongs in it.
+    Field *field = current == &FIELDMAP_PROC_FUNCS && g_GameSystem ? GSYS_GetField(g_GameSystem) : NULL;
+    if (field && Field_GetG3DMapper(field))
+        Field_GetG3DMapper(field)->phase1MaxChunkCount = 0;
     BOOL battleScene = current == &BATTLE_PROC_FUNCTIONS;
     PcGx.wide_scene = current == &FIELDMAP_PROC_FUNCS || current == &gDemo3DProcFunctions || battleScene ||
                       current == &TITLE_PROC_FUNCTIONS || current == &PselProcFunctions;
