@@ -1,9 +1,0 @@
-#!/bin/sh
-# Opens launcher.py, which is beside this app, with the first Python that is new enough and has a window toolkit.
-HERE=$(cd "$(dirname "$0")/../../.." && pwd)
-for python in /usr/local/bin/python3 /opt/homebrew/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3; do
-    if "$python" -c 'import sys, tkinter; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
-        exec "$python" "$HERE/launcher.py"
-    fi
-done
-osascript -e 'display alert "hlb2w2 needs Python" message "Install Python 3.11 or newer from python.org, then open hlb2w2 again."'

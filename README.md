@@ -13,7 +13,8 @@ Only the port's own code:
 - `pc/` is the host layer (C99, SDL3 GPU): renderer, input, audio, save handling and the one-screen menus.
 - `patches/` holds line edits to 77 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
   nothing else.
-- `launcher.py` installs and starts the game from your ROM. `hlb2w2.app` opens it on a Mac.
+- `launcher.py` and `fetch.py` are the app that installs and starts the game from your ROM, and `package/` makes the
+  self-contained versions of it.
 - `setup.sh` fetches the decompilation at the commit these edits were written against and lays the port over it, for
   working on the port.
 
@@ -22,23 +23,32 @@ dumped from a cartridge you own. The decompilation's README explains how it buil
 
 ## Playing
 
-Open `launcher.py` (on a Mac, `hlb2w2.app`), choose your dump of Black 2 (USA, Europe) and press Install, then Play.
-It needs Python 3.11 or newer; in a terminal it is `python3 launcher.py`, or `python3 launcher.py --terminal ROM` for
-no window at all.
+There is a version for each system. Each has all it needs inside it, a compiler included, and installs nothing on the
+computer. Open it, choose your dump of Black 2 (USA, Europe) and press Install, then Play.
+
+| Version | Open | State |
+| --- | --- | --- |
+| `hlb2w2-macos-arm64.dmg`: Apple silicon, macOS 13 or newer | `hlb2w2.app` | Installed from a ROM and run |
+| `hlb2w2-windows-x64.zip`: Windows 10 and 11, 64-bit Intel or AMD | `hlb2w2.exe`, once the archive is extracted | The game compiles and links for it with the version's own files; never run there |
+| `hlb2w2-linux-x64.tar.xz`: 64-bit Intel or AMD, glibc 2.31 or newer (Ubuntu 20.04, Debian 11) | `hlb2w2` | The same |
 
 An install takes the game's data files out of the ROM, fetches the part of the decompilation the port is built from
-(about 36 MB), lays the port over it and compiles the game. If the compiler or a library is missing, it shows the
-command that installs it, with Homebrew, MSYS2 or your distribution's package manager, and asks before running it. All
-it makes is in `game/`, under 500 MB; delete that to start over. Saves are kept elsewhere. After an update of this
-repository the button says Update, and only what changed is compiled again.
+(about 11 MB, the only thing that needs the internet), lays the port over it and compiles the game on your computer.
+No version contains any of the game, compiled or not. A newer version's button says Update, and only what changed is
+compiled again. Everything an install makes is in one folder, about 520 MB; delete it to start over. Saves are kept
+elsewhere.
 
-| System | State |
+| System | Folder |
 | --- | --- |
-| macOS on Apple silicon | Installed from a ROM and run |
-| Linux | Every file but the SVG loader type-checked for it; not yet built or run there |
-| Windows 10 and 11, 64-bit Intel or AMD | The same; the link and the install of the tools are untested too |
+| macOS | `~/Library/Application Support/hlb2w2` |
+| Windows | `%LOCALAPPDATA%\hlb2w2` |
+| Linux | `~/.local/share/hlb2w2` |
 
-Linux needs a distribution that packages SDL3, such as Debian 13, Ubuntu 25.04, Fedora or Arch.
+The versions are not signed by a registered developer, so the first start needs your consent: on a Mac, Open Anyway
+under System Settings > Privacy & Security; on Windows, More info, then Run anyway.
+
+To make them, run `package/make.py` on an Apple silicon Mac that has the tools listed under "Building by hand". They
+land in `build/versions`. `python3 tests/test_launcher.py` tests the app.
 
 ## Building by hand
 
@@ -149,7 +159,9 @@ Not test aids, but useful with them: `POKEBW2_SAVE_FILE` names a single save (it
   generation can feel like, real-map battles above all. No code was taken from it.
 - [swan](https://github.com/ds-pokemon-hacking/swan), which the decompilation draws its names from.
 - [SDL](https://libsdl.org), [FreeType](https://freetype.org), [librsvg](https://gitlab.gnome.org/GNOME/librsvg) and
-  MoltenVK.
+  MoltenVK. The self-contained versions also carry [Zig](https://ziglang.org), for its C compiler, and
+  [Python](https://python.org), as [built by Astral](https://github.com/astral-sh/python-build-standalone); the
+  licences are in each version's `app/licenses`.
 - Pixel Operator by Jayvee Enaguas, the fallback font, released under CC0.
 
 This project is not affiliated with or endorsed by the owners of the game it runs.

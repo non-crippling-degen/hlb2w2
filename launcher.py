@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Installs and starts the port from your own Black 2 ROM, on Windows, macOS and Linux.
+"""The app: installs and starts the port from your own Black 2 ROM.
 
-    python3 launcher.py                   a window: choose the ROM, Install, Play
-    python3 launcher.py --terminal ROM    the same without a window
-    python3 launcher.py --terminal        once installed: bring it up to date if the port changed, and play
+It runs inside a self-contained version that package/make.py makes, which has this file, a Python, a C compiler (Zig),
+SDL, the port's pc/ and patches/, and made/, what make.py prepared. Nothing has to be installed on the computer.
 
 An install takes the game's data files out of the ROM, fetches the part of the decompilation the port is built from,
-lays the port over it and builds the game, after asking to install any tools the build is missing. Everything it makes
-is under game/ beside this file. The checkout there is the launcher's own: changes made in it are overwritten
-(setup.sh is the way to a checkout of yours). Saves are elsewhere and are never touched. The ROM is only read.
+lays the port over it and compiles the game, all in the player's data folder. Saves are elsewhere and are never
+touched. The ROM is only read.
 """
 import argparse
 import hashlib
+import json
 import os
 import queue
 import re
@@ -21,17 +20,43 @@ import subprocess
 import sys
 import threading
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-GAME = HERE / "game"
-SOURCE = GAME / "source"
-FILES = GAME / "files"
-BUILD = GAME / "build"
-STAMP = GAME / "installed"
-EXECUTABLE = BUILD / ("pokebw2-pc.exe" if sys.platform == "win32" else "pokebw2-pc")
+import fetch
 
-UPSTREAM = os.environ.get("HLB2W2_UPSTREAM", "https://github.com/fuddlesworth/pokebw2.git")
+# The oldest systems a built game runs on: Zig's own floor on a Mac, and Ubuntu 20.04's C library
+TARGETS = {"windows": "x86_64-windows-gnu", "macos": "aarch64-macos.13.0", "linux": "x86_64-linux-gnu.2.31"}
+
+
+def use(system: str, app: Path):
+    """Which system's version this is, and where it lies. package/make.py builds for the others too."""
+    global SYSTEM, APP
+    SYSTEM, APP = system, app
+
+
+use({"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux"), Path(__file__).resolve().parent)
+
+
+def data_folder() -> Path:
+    if "HLB2W2_HOME" in os.environ:
+        return Path(os.environ["HLB2W2_HOME"]).resolve()
+    if SYSTEM == "windows":
+        return Path(os.environ["LOCALAPPDATA"]) / "hlb2w2"
+    if SYSTEM == "macos":
+        return Path.home() / "Library" / "Application Support" / "hlb2w2"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hlb2w2"
+
+
+HOME = data_folder()
+SOURCE = HOME / "source"
+ORIGINALS = HOME / "originals"
+LIBNTR = HOME / "libntr"
+FILES = HOME / "files"
+OBJECTS = HOME / "objects"
+BUILD = HOME / "game"
+STAMP = HOME / "installed"
+EXECUTABLE = BUILD / ("pokebw2-pc.exe" if SYSTEM == "windows" else "pokebw2-pc")
 
 GAME_CODE = "IREO"
 # Every file of an intact dump: names and contents, as extract() digests them
@@ -43,102 +68,16 @@ OTHER_GAMES = {
 }
 
 # What the build reads of the decompilation: its code, and the names and texts its headers are generated from. The
-# rest, over a hundred thousand files, is data that comes out of the ROM here. pc/ is among them although the port
-# replaces it: git would remove the files left as they were from a place it is told to keep empty.
-SOURCE_PARTS = ["/configure.py", "/generated/", "/include/", "/lib/", "/pc/", "/src/", "/tools/",
-                "/config/deadstrip.toml", "/config/compiler_flags.toml",
-                "/config/b2_us/arm9/ltd_autoload_0/symbols.txt",
-                "/res/text/", "/res/field/places/", "/res/field/trades/", "/res/pokemon/*/*.json",
-                *(f"/res/{kind}/**/*.json" for kind in ("abilities", "items", "moves", "natures", "trainers", "types"))]
-
-PROGRAMS = ["git", "clang", "cmake", "ninja", "glslc", "pkg-config"]
-LIBRARIES = {"SDL3": "sdl3 >= 3.2", "FreeType": "freetype2", "librsvg": "librsvg-2.0 >= 2.52"}
-MSYS2 = Path(r"C:\msys64")
-LINUX_PACKAGES = {
-    "apt-get": "install -y git clang cmake ninja-build glslc pkg-config libsdl3-dev libfreetype-dev librsvg2-dev "
-               "libvulkan1 mesa-vulkan-drivers",
-    "dnf": "install -y git clang cmake ninja-build glslc pkgconf-pkg-config SDL3-devel freetype-devel librsvg2-devel "
-           "vulkan-loader mesa-vulkan-drivers",
-    "pacman": "-S --needed --noconfirm git clang cmake ninja shaderc pkgconf sdl3 freetype2 librsvg "
-              "vulkan-icd-loader",
-}
+# rest, over a hundred thousand files, is data that comes out of the ROM here, and a pc/ that the port replaces.
+SOURCE_PARTS = re.compile(
+    r"configure\.py|(generated|include|lib|src|tools|res/text|res/field/(places|trades))/.*|"
+    r"res/(abilities|items|moves|natures|trainers|types|pokemon)/.*\.json|"
+    r"config/(deadstrip\.toml|compiler_flags\.toml|b2_us/arm9/ltd_autoload_0/symbols\.txt)")
+LIBNTR_PARTS = re.compile(r"include/.*|LICENSE.*|libraries/(sim7/src/snd/snd_(seq|exchannel)|snd/src/snd_util)\.c")
 
 
 class LauncherError(Exception):
     """Something the player can act on; its text is shown as it is."""
-
-
-# ---- the computer ----------------------------------------------------------------------------------------------------
-
-def environment() -> dict:
-    """The environment of everything the launcher starts. A program opened by a double click does not have the package
-    manager's directories on its PATH, and on Windows the game finds its libraries in MSYS2's."""
-    env = dict(os.environ)
-    places = {"win32": [MSYS2 / "clang64" / "bin", MSYS2 / "usr" / "bin"],
-              "darwin": [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]}.get(sys.platform, [])
-    env["PATH"] = os.pathsep.join([*map(str, places), env.get("PATH", "")])
-    # The edits are against the files as committed: git on Windows must not change their line ends
-    count = int(env.get("GIT_CONFIG_COUNT", "0"))
-    env.update({"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.autocrlf",
-                f"GIT_CONFIG_VALUE_{count}": "false", "GIT_TERMINAL_PROMPT": "0"})
-    return env
-
-
-def missing_tools() -> list:
-    env = environment()
-    missing = [name for name in PROGRAMS if not shutil.which(name, path=env["PATH"])]
-    if "pkg-config" in missing:
-        return missing + list(LIBRARIES)
-    return missing + [name for name, wanted in LIBRARIES.items()
-                      if subprocess.run([shutil.which("pkg-config", path=env["PATH"]), "--exists", wanted],
-                                        env=env, capture_output=True).returncode]
-
-
-def tool_commands() -> list:
-    """The commands that install everything the build needs, with this computer's package manager."""
-    if sys.platform == "win32":
-        pacman = MSYS2 / "usr" / "bin" / "pacman.exe"
-        names = ["clang", "cmake", "ninja", "shaderc", "pkgconf", "sdl3", "freetype", "librsvg"]
-        packages = [str(pacman), "-Sy", "--needed", "--noconfirm", "git",
-                    *("mingw-w64-clang-x86_64-" + name for name in names)]
-        if pacman.exists():
-            return [packages]
-        if shutil.which("winget"):
-            return [["winget", "install", "--exact", "--id", "MSYS2.MSYS2", "--accept-package-agreements",
-                     "--accept-source-agreements"], packages]
-        raise LauncherError("Install MSYS2 from https://www.msys2.org in its default folder, then try again.")
-    if sys.platform == "darwin":
-        if not shutil.which("brew", path=environment()["PATH"]):
-            raise LauncherError("Install Homebrew from https://brew.sh, then try again.")
-        return [["brew", "install", "cmake", "ninja", "shaderc", "pkgconf", "sdl3", "freetype", "librsvg", "molten-vk",
-                 "vulkan-loader"]]
-    for manager, packages in LINUX_PACKAGES.items():
-        if shutil.which(manager):
-            # pkexec asks for the password in a window of its own
-            return [["pkexec" if shutil.which("pkexec") else "sudo", manager, *packages.split()]]
-    raise LauncherError("Install them with your distribution's package manager, then try again.")
-
-
-def tools_question(missing: list) -> str:
-    """What to ask before installing the missing tools; raises when they have to be installed by hand."""
-    try:
-        commands = tool_commands()
-    except LauncherError as error:
-        raise LauncherError(f"The build needs: {', '.join(missing)}.\n{error}") from None
-    return (f"The build needs: {', '.join(missing)}.\n\nInstall them now? This runs:\n\n" +
-            "\n".join(" ".join(command) for command in commands))
-
-
-def run(command: list, env: dict, log, cwd: Path = HERE):
-    """Runs a program, passing on each line it prints."""
-    program = shutil.which(str(command[0]), path=env["PATH"]) or str(command[0])
-    process = subprocess.Popen([program, *map(str, command[1:])], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
-    with process:
-        for line in process.stdout:
-            log(line.rstrip())
-    if process.returncode:
-        raise LauncherError(f"{Path(program).stem} failed (status {process.returncode}); the log says why.")
 
 
 # ---- the ROM ---------------------------------------------------------------------------------------------------------
@@ -236,133 +175,204 @@ def apply_ed(text: bytes, script: bytes) -> bytes:
     return b"\n".join(lines)
 
 
-def commit_wanted() -> str:
-    """The decompilation's commit the port is written against. setup.sh names it."""
-    return re.search(r"^COMMIT=([0-9a-f]{40})$", (HERE / "setup.sh").read_text(encoding="utf-8"), re.M)[1]
+def put(path: Path, data: bytes):
+    """Writes a file unless it is already right, so that an update compiles only what changed."""
+    if not path.is_file() or path.read_bytes() != data:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
 
 
-def port_files() -> list:
-    return sorted(path for path in (HERE / "pc").rglob("*") if path.is_file() and path.name != ".DS_Store")
+def files_under(directory: Path) -> dict:
+    return {path.relative_to(directory).as_posix(): path.read_bytes() for path in sorted(directory.rglob("*"))
+            if path.is_file() and path.name != ".DS_Store"}
 
 
-def port_version() -> str:
+def plan() -> dict:
+    """How the game is built: the sources' addresses and commits, and what to compile with which flags."""
+    return json.loads((APP / "made" / "build.json").read_text(encoding="utf-8"))
+
+
+def app_version() -> str:
     """Changes whenever what an install would build does."""
-    digest = hashlib.sha256(commit_wanted().encode())
-    for path in port_files() + sorted((HERE / "patches").rglob("*.ed")):
-        data = path.read_bytes()
-        digest.update(f"{path.relative_to(HERE).as_posix()}\0{len(data)}\0".encode() + data)
+    digest = hashlib.sha256(Path(__file__).read_bytes())
+    for part in ("pc", "patches", "made", "lib"):
+        for name, data in files_under(APP / part).items():
+            digest.update(f"{part}/{name}\0{len(data)}\0".encode() + data)
     return digest.hexdigest()
 
 
-def git(env: dict, *arguments: str, check: bool = True) -> bytes:
-    result = subprocess.run([shutil.which("git", path=env["PATH"]), "-C", str(SOURCE), *arguments], env=env,
-                            capture_output=True)
-    if check and result.returncode:
-        raise LauncherError(f"git {arguments[0]} failed: {result.stderr.decode(errors='replace').strip()}")
-    return result.stdout
-
-
-def fetch_source(env: dict, log):
-    """Makes SOURCE a checkout of the wanted commit with SOURCE_PARTS alone, fetching nothing else."""
-    commit = commit_wanted()
-    if not (SOURCE / ".git").exists():
-        SOURCE.mkdir(parents=True, exist_ok=True)
-        git(env, "init", "--quiet")
-    for name, value in {"url": UPSTREAM, "promisor": "true", "partialclonefilter": "blob:none"}.items():
-        git(env, "config", f"remote.origin.{name}", value)
-    git(env, "sparse-checkout", "set", "--no-cone", *SOURCE_PARTS)
-    if git(env, "rev-parse", "--verify", "--quiet", "HEAD", check=False).decode().strip() != commit:
-        run(["git", "-C", SOURCE, "fetch", "--depth", "1", "--filter=blob:none", "origin", commit], env, log)
-        run(["git", "-C", SOURCE, "checkout", "--quiet", "--force", "--detach", commit], env, log)
-
-
-def lay_port(env: dict):
-    """Makes the checkout the decompilation's commit with the port over it. A file already right is not written, so that
-    an update rebuilds only what changed."""
-    commit = commit_wanted()
-    wanted = {path.relative_to(HERE).as_posix(): path.read_bytes() for path in port_files()}
-    for name in (HERE / "patches" / "FILES").read_text(encoding="utf-8").split():
-        script = (HERE / "patches" / (name + ".ed")).read_bytes()
+def fetch_sources(log):
+    for name, folder, parts in ("decompilation", SOURCE, SOURCE_PARTS), ("libntr", LIBNTR, LIBNTR_PARTS):
+        wanted = plan()[name]
+        stamp = folder / ".fetched"
+        mark = f"{wanted['commit']} {parts.pattern}"
+        if stamp.is_file() and stamp.read_text(encoding="utf-8") == mark:
+            continue
+        for old in (folder, ORIGINALS / name, HOME / "native-include"):
+            shutil.rmtree(old, ignore_errors=True)
+        log(f"{wanted['url']} at {wanted['commit'][:9]}")
         try:
-            wanted[name] = apply_ed(git(env, "show", f"{commit}:{name}"), script)
-        except ValueError as error:
-            raise LauncherError(f"The edit for {name} did not apply: {error}.") from error
-
-    # Back to the commit's own: what an earlier version of the port edited and this one does not
-    changed = git(env, "diff", "--name-only", "-z", commit).decode().split("\0")
-    stale = [name for name in changed if name and name not in wanted and not name.startswith("pc/")]
-    if stale:
-        git(env, "checkout", commit, "--", *stale)
-    for path in (SOURCE / "pc").rglob("*"):
-        if path.is_file() and path.relative_to(SOURCE).as_posix() not in wanted:
-            path.unlink()
-    for name, data in wanted.items():
-        target = SOURCE / name
-        if not target.is_file() or target.read_bytes() != data:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            fetch.checkout(wanted["url"], wanted["commit"], parts.fullmatch, folder, log)
+        except OSError as error:
+            raise LauncherError(f"Could not fetch the {name}: {error}. Check the internet connection.") from error
+        stamp.write_text(mark, encoding="utf-8")
 
 
-def build(env: dict, log):
-    options = []
-    if sys.platform == "win32":
-        # clang defines __stdcall itself there, as pc/sequence.cmake does too; and its linker names the console's own
-        # functions as missing even though nothing the port keeps calls them, where the others drop the callers first
-        options = ["-DCMAKE_C_FLAGS=-Wno-macro-redefined", "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-Xlink=/force:unresolved"]
-    run(["cmake", "-S", SOURCE / "pc", "-B", BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-         "-DCMAKE_C_COMPILER=clang", "-DBUILD_TESTING=OFF", f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}",
-         *options], env, log)
-    run(["cmake", "--build", BUILD, "--target", "pokebw2-pc"], env, log)
+def lay_port():
+    """Puts the port's files over the decompilation, and its edits into both sources."""
+    for name, folder, scripts in ("decompilation", SOURCE, APP / "patches"), ("libntr", LIBNTR, APP / "made/libntr"):
+        originals = ORIGINALS / name
+        edits = {path[:-3]: data for path, data in files_under(scripts).items() if path.endswith(".ed")}
+        for path in edits:
+            if not (originals / path).is_file():
+                put(originals / path, (folder / path).read_bytes())
+        # A file that an earlier version edited and this one does not goes back to its original
+        for path, original in files_under(originals).items():
+            try:
+                put(folder / path, apply_ed(original, edits.get(path, b"")))
+            except ValueError as error:
+                raise LauncherError(f"The edit for {path} did not apply: {error}.") from error
+    port = files_under(APP / "pc")
+    for path in files_under(SOURCE / "pc") if (SOURCE / "pc").is_dir() else ():
+        if path not in port:
+            (SOURCE / "pc" / path).unlink()
+    for path, data in port.items():
+        put(SOURCE / "pc" / path, data)
+    # The headers the port takes from the game's own, apart from those that would stand in for the system's
+    for name in plan()["native_include"]:
+        source = SOURCE / "include" / name
+        for path, data in files_under(source).items() if source.is_dir() else [("", source.read_bytes())]:
+            put(HOME / "native-include" / name / path, data)
+    for path, data in files_under(APP / "made" / "include").items():
+        put(HOME / "include" / path, data)
+
+
+# ---- the compiler ----------------------------------------------------------------------------------------------------
+
+def quiet() -> dict:
+    # Windows opens a console for each program that a windowed one starts
+    return {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+
+
+def tool(command: list, what: str, cwd: Path = HOME):
+    cache = str(HOME / "zig-cache")
+    env = {**os.environ, "ZIG_GLOBAL_CACHE_DIR": cache, "ZIG_LOCAL_CACHE_DIR": cache, "PYTHONDONTWRITEBYTECODE": "1",
+           "PYTHONUTF8": "1"}
+    result = subprocess.run([str(word) for word in command], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, encoding="utf-8", errors="replace", **quiet())
+    if result.returncode:
+        raise LauncherError(f"{what} failed:\n{(result.stderr or result.stdout).strip()[-3000:]}")
+
+
+def compiler() -> list:
+    return [APP / "zig" / ("zig.exe" if sys.platform == "win32" else "zig"), "cc", "-target", TARGETS[SYSTEM]]
+
+
+def up_to_date(output: Path, command: str, times: dict) -> bool:
+    """Whether an object is newer than every file it was made of, and was made by the same command.
+
+    The compiler's own headers are left out: they are in the app, which may move, and the command names its version.
+    """
+    listing, made_by = output.with_suffix(".d"), output.with_suffix(".cmd")
+    if not (output.is_file() and listing.is_file() and made_by.is_file()):
+        return False
+    if made_by.read_text(encoding="utf-8") != command:
+        return False
+    # Make's rule: the output, a colon, and the files, with spaces in names escaped and lines continued
+    text = listing.read_text(encoding="utf-8").replace("\\\n", " ").replace("\\\r\n", " ")
+    made = output.stat().st_mtime_ns
+    for name in re.findall(r"(?:\\ |\S)+", text.split(": ", 1)[1]):
+        name = name.replace("\\ ", " ")
+        if Path(name).is_relative_to(APP):
+            continue
+        if name not in times:
+            times[name] = os.stat(name).st_mtime_ns if os.path.exists(name) else sys.maxsize
+        if times[name] > made:
+            return False
+    return True
+
+
+def build(log):
+    tool([sys.executable, "tools/decomp/compile_all.py", "--generate-headers-only"], "Generating the headers", SOURCE)
+    places = {"source": SOURCE, "home": HOME, "libntr": LIBNTR}
+    work, objects, times = [], [], {}
+    for group in plan()["groups"]:
+        flags = [flag.format(**places) for flag in group["flags"]]
+        made_by = " ".join([plan()["zig"], TARGETS[SYSTEM], *flags])
+        for name in group["sources"]:
+            output = OBJECTS / (re.sub(r"[^A-Za-z0-9]+", "_", name) + ".o")
+            objects.append(output)
+            if not up_to_date(output, made_by, times):
+                work.append((name.split("}/")[-1], made_by, output,
+                             [*compiler(), *flags, "-MD", "-MF", output.with_suffix(".d"), "-c", name.format(**places),
+                              "-o", output]))
+    OBJECTS.mkdir(exist_ok=True)
+
+    def compile_one(item):
+        name, made_by, output, command = item
+        output.with_suffix(".cmd").unlink(missing_ok=True)
+        tool(command, f"Compiling {name}")
+        output.with_suffix(".cmd").write_text(made_by, encoding="utf-8")
+        return name
+
+    with ThreadPoolExecutor(int(os.environ.get("HLB2W2_JOBS") or os.cpu_count() or 2)) as pool:
+        try:
+            for count, name in enumerate(pool.map(compile_one, work), 1):
+                log(f"[{count}/{len(work)}] {name}")
+        except BaseException:
+            pool.shutdown(cancel_futures=True)
+            raise
+
+    log("Linking")
+    BUILD.mkdir(exist_ok=True)
+    libraries = [Path(shutil.copy2(path, BUILD)) for path in sorted((APP / "lib").iterdir()) if path.suffix != ".a"]
+    shutil.copytree(APP / "made" / "assets", BUILD / "assets", dirs_exist_ok=True)
+    listing = HOME / "objects.txt"
+    listing.write_text("\n".join('"' + path.as_posix() + '"' for path in objects), encoding="utf-8")
+    link = {"windows": ["-Wl,--gc-sections", "-Wl,--subsystem,windows", *(APP / "lib").glob("*.a")],
+            "macos": ["-Wl,-dead_strip", "-Wl,-rpath,@loader_path", *BUILD.glob("libSDL3*")],
+            "linux": ["-Wl,--gc-sections", "-Wl,-rpath,$ORIGIN", *BUILD.glob("libSDL3*"), "-lm"]}[SYSTEM]
+    tool([*compiler(), "-O3", "-s", f"@{listing}", *link, "-o", EXECUTABLE], "Linking the game")
 
 
 # ---- install and play ------------------------------------------------------------------------------------------------
 
 def installed() -> bool:
     return (FILES.is_dir() and EXECUTABLE.is_file() and STAMP.is_file() and
-            STAMP.read_text(encoding="utf-8") == port_version())
+            STAMP.read_text(encoding="utf-8") == app_version())
 
 
 def install(rom, step, log):
-    """Does what is left to do, installing missing tools too: the caller has asked. rom may be None once the game's
-    data is there."""
-    if sys.version_info < (3, 11):
-        raise LauncherError(f"Python 3.11 or newer is needed; this is {sys.version.split()[0]}.")
+    """Does what is left to do. rom may be None once the game's data is there."""
+    HOME.mkdir(parents=True, exist_ok=True)
     if rom:
         step("Taking the game's data out of the ROM")
-        GAME.mkdir(exist_ok=True)
         if not extract(rom, FILES):
             log("Note: this ROM's data is not the original game's. It is a modified game or a damaged dump, and the "
                 "port may misbehave with it.")
     elif not FILES.is_dir():
         raise LauncherError("Choose your Black 2 ROM first.")
-    env = environment()
-    if missing_tools():
-        step("Installing the build's tools")
-        for command in tool_commands():
-            run(command, env, log)
-        if missing := missing_tools():
-            raise LauncherError(f"Still missing after the install: {', '.join(missing)}.")
-    version = port_version()
+    version = app_version()
     step("Fetching the decompilation")
-    fetch_source(env, log)
+    fetch_sources(log)
     step("Laying the port over it")
-    lay_port(env)
+    lay_port()
     step("Building the game")
-    build(env, log)
+    build(log)
     STAMP.write_text(version, encoding="utf-8")
     step("Ready to play")
 
 
 def start_game() -> subprocess.Popen:
-    return subprocess.Popen([str(EXECUTABLE), "--boot", "--data-root", str(FILES)], cwd=GAME, env=environment())
+    env = dict(os.environ)
+    if SYSTEM == "macos":
+        env.setdefault("SDL_VULKAN_LIBRARY", str(BUILD / "libMoltenVK.dylib"))
+    return subprocess.Popen([str(EXECUTABLE), "--boot", "--data-root", str(FILES)], cwd=BUILD, env=env)
 
 
 def terminal(rom, play: bool) -> int:
     try:
         if rom or not installed():
-            missing = missing_tools()
-            if missing and input(tools_question(missing) + "\n\n[y/N] ").strip().lower() not in ("y", "yes"):
-                return 1
             install(rom, lambda text: print(f"== {text}", flush=True), lambda line: print(line, flush=True))
     except (LauncherError, OSError) as error:
         print(f"\n{error}", file=sys.stderr)
@@ -370,7 +380,10 @@ def terminal(rom, play: bool) -> int:
     return start_game().wait() if play else 0
 
 
-def window(tk, ttk, filedialog, messagebox, rom):
+def window(rom):
+    import tkinter as tk
+    from tkinter import filedialog, ttk
+
     root = tk.Tk()
     root.title("hlb2w2")
     root.minsize(560, 360)
@@ -407,7 +420,7 @@ def window(tk, ttk, filedialog, messagebox, rom):
         elif installed():
             label, line = "Play", "Ready to play"
         else:
-            label, line = "Update", "The port has changed since it was built"
+            label, line = "Update", "This version is newer than the game it built"
         action.configure(text=label, state="normal" if chosen.get() or FILES.is_dir() else "disabled")
         choose.configure(state="normal")
         status.set(line)
@@ -462,13 +475,6 @@ def window(tk, ttk, filedialog, messagebox, rom):
             root.withdraw()
             watch(start_game())
             return
-        try:
-            missing = missing_tools()
-            if missing and not messagebox.askokcancel("hlb2w2", tools_question(missing)):
-                return
-        except LauncherError as error:
-            messagebox.showerror("hlb2w2", str(error))
-            return
         action.configure(state="disabled")
         choose.configure(state="disabled")
         threading.Thread(target=work, args=(Path(chosen.get()) if chosen.get() else None,), daemon=True).start()
@@ -481,22 +487,16 @@ def window(tk, ttk, filedialog, messagebox, rom):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="Installs and starts the port from your own Black 2 ROM.")
     parser.add_argument("rom", nargs="?", type=Path, help="your dump of Black 2 (USA, Europe); needed the first time")
     parser.add_argument("--terminal", action="store_true", help="do not open a window")
     parser.add_argument("--no-play", action="store_true", help="with --terminal: install only")
     arguments = parser.parse_args()
     rom = arguments.rom.resolve() if arguments.rom else None
-    if not arguments.terminal:
-        try:
-            import tkinter
-            from tkinter import filedialog, messagebox, ttk
-        except ImportError:
-            print("This Python has no tkinter, so there is no window; going on in the terminal.")
-        else:
-            window(tkinter, ttk, filedialog, messagebox, rom)
-            return 0
-    return terminal(rom, not arguments.no_play)
+    if arguments.terminal:
+        return terminal(rom, not arguments.no_play)
+    window(rom)
+    return 0
 
 
 if __name__ == "__main__":
