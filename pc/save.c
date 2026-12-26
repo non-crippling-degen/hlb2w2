@@ -79,6 +79,13 @@ bool PcSave_HostFilePath(char *path, size_t size) {
     return Directory(directory, sizeof(directory)) && SDL_snprintf(path, size, "%shost.cfg", directory) < (int)size;
 }
 
+bool PcSave_LogPath(char *path, size_t size) {
+    char directory[900];
+    if (SDL_getenv("POKEBW2_SAVE_FILE") || Scripted() || !Directory(directory, sizeof(directory)))
+        return false;
+    return SDL_snprintf(path, size, "%slog.txt", directory) < (int)size;
+}
+
 bool PcSave_ScreenshotPath(char *path, size_t size) {
     const char *single = SDL_getenv("POKEBW2_SAVE_FILE");
     char directory[900], folder[960];

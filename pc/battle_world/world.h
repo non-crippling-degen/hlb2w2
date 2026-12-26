@@ -146,10 +146,22 @@ float PcBwGrid_Height(const PcBwGrid *grid, float x, float z, float fallback);
 // placement.c
 void PcBwPlace_ToMap(const PcBwLayout *layout, const PcBwPlacement *place, const float battle[3], float map[3]);
 void PcBwPlace_ToBattle(const PcBwLayout *layout, const PcBwPlacement *place, const float map[3], float battle[3]);
-// Whether the line a..b, in map space, crosses a triangle of an object that is not hidden; which object, if asked
+typedef struct {
+    float ownZ, foeZ;
+} PcBwGroundSpan;
+PcBwGroundSpan PcBwLayout_GroundSpan(const PcBwLayout *layout);
+
+enum { PC_BW_BODY_POINTS = 5, PC_BW_LENS_RAYS = 5 };
+typedef struct {
+    float from[3], target[3], nearPoint[PC_BW_LENS_RAYS][3];
+} PcBwView;
+void PcBwPlace_View(const PcBwLayout *layout, const PcBwPlacement *place, u32 eye, PcBwView *view);
+void PcBwPlace_BodyPoint(const PcBwLayout *layout, const PcBwPlacement *place, u32 slot, u32 point, float to[3]);
+
 typedef struct PcBwIndex PcBwIndex;
 PcBwIndex *PcBwIndex_Create(const PcBwSnapshot *snapshot);
 void PcBwIndex_Destroy(PcBwIndex *index);
+// Whether the line a..b, in map space, crosses a triangle of an object that is not hidden; which object, if asked
 bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32 *object);
 // Whether Crossed passes through faces drawn plain black (the skirt round a room), as the eye does
 void PcBwIndex_SkipBlank(PcBwIndex *index, bool skip);
@@ -174,6 +186,7 @@ enum {
     PC_BW_FAULT_SLOT_UNSEEN,  // the ground between the command camera and a Pokémon
     PC_BW_FAULT_EYE_BURIED,   // a camera under the ground
     PC_BW_FAULT_VOID,         // too much of a view shows nothing: past the map's edge, or a room's missing sides
+    PC_BW_FAULT_INDEX,        // the map could not be indexed
     PC_BW_FAULT_COUNT
 };
 typedef struct {
@@ -207,6 +220,9 @@ PcBwOverride PcBwOverride_Find(const PcBwEncounter *encounter);
 void PcBwOverride_Free(void);
 
 // visibility.c: marks the objects that go. Returns how many.
+u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, PcBwIndex *index);
+bool PcBwValidate_Reuse(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
+                        u32 *hidden, PcBwVerdict *verdict);
 u32 PcBwVisibility_Decide(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
 
 // repair.c: mends the snapshot in place, before it is placed

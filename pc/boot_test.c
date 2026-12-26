@@ -114,6 +114,7 @@
 #include <SDL3/SDL.h>
 
 #include "boot_internal.h"
+#include "app/wifi_login.h"
 #include "field/field_actor.h"
 #include "field/field_script.h"
 
@@ -665,6 +666,26 @@ static void TestShop(void) {
                                        g_GameSystem, field, OVERLAY_BOX2, GAME_PROC_REFERENCE(BOX2_PROC_FUNCTIONS),
                                        &param, NULL, NULL));
 }
+// Test aids for what stops the game: POKEBW2_TEST_SCREEN=TICK:NAME opens a screen by its name from the field (one the
+// port does not have, or the online login), POKEBW2_TEST_CRASH=TICK is a bad memory access and POKEBW2_TEST_FATAL=TICK
+// a stop of the game's own.
+static void TestStops(void) {
+    static bool done;
+    static WifiLoginParam param;
+    static char name[64];
+    const char *crash = SDL_getenv("POKEBW2_TEST_CRASH"), *fatal = SDL_getenv("POKEBW2_TEST_FATAL"), *screen = SDL_getenv("POKEBW2_TEST_SCREEN");
+    if (crash && PcBoot_Ticks() >= SDL_strtoull(crash, NULL, 10))
+        *(volatile int *)16 = 1;
+    if (fatal && PcBoot_Ticks() >= SDL_strtoull(fatal, NULL, 10))
+        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Test aid: asked to stop");
+    unsigned long long tick;
+    if (done || !screen || SDL_sscanf(screen, "%llu:%63s", &tick, name) != 2 || PcBoot_Ticks() < tick ||
+        GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem || GSYS_CheckNowEvent(g_GameSystem))
+        return;
+    done = true;
+    GSYS_SetNowEvent(g_GameSystem, EventFieldSubprocessCall_CreateWithCallback(g_GameSystem, GSYS_GetField(g_GameSystem), OVERLAY_BOX2,
+                                                                               PcProc_Find(name), &param, NULL, NULL));
+}
 // Test aids: POKEBW2_TEST_CALL=TICK opens the Xtransceiver from the field as its menu entry does, and
 // POKEBW2_TEST_MAP=TICK the Town Map, to look at.
 static void TestCallMap(void) {
@@ -850,6 +871,7 @@ static void TestTalk(void) {
 }
 
 void PcBootTest_Update(void) {
+    TestStops();
     TestTalk();
     TestWarp();
     TestFly();

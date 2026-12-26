@@ -3,6 +3,7 @@
 #include "battle_ui.h"
 #include "boot.h"
 #include "box_ui.h"
+#include "log.h"
 #include "dex_ui.h"
 #include "filesystem.h"
 #include "gfl/arc.h"
@@ -520,6 +521,8 @@ int main(int argc, char **argv) {
         fputs("--boot requires --data-root and cannot be combined with resource previews\n", stderr);
         return EXIT_FAILURE;
     }
+    if (boot)
+        PcLog_Open();
     if (data_root && !sprite_archive && !boot) {
         if (SDL_snprintf(intro_path, sizeof(intro_path), "%s/%s", data_root,
                          hardware_sprites ? "a/0/2/6" : "a/1/6/8") >= (int)sizeof(intro_path))
@@ -545,6 +548,7 @@ int main(int argc, char **argv) {
         SDL_Quit();
         return EXIT_FAILURE;
     }
+    PcLog_Machine(video.device);
     SDL_Log("BW2 PC: backend=%s; one %dx%d canvas", SDL_GetGPUDeviceDriver(video.device), PC_CANVAS_WIDTH,
             PC_CANVAS_HEIGHT);
     int result = EXIT_FAILURE;
@@ -908,6 +912,7 @@ cleanup:
             SDL_DestroyProcess(process);
         SDL_free(arguments);
     }
+    PcLog_Close();
     SDL_Quit();
     return result;
 }

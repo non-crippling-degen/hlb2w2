@@ -9,28 +9,31 @@ static bool Inside(const PcBwObject *object, const float at[3], float margin) {
            at[1] < object->max[1] + margin && at[2] > object->min[2] - margin && at[2] < object->max[2] + margin;
 }
 
-u32 PcBwVisibility_Decide(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place) {
-    u32 hidden = 0;
-    // The still cameras, and the close-up each side's first Pokémon gets when it is spoken of
-    float eyes[PC_BW_EYES][3], looks[PC_BW_EYES][3];
-    u32 eyeCount = layout->eyeCount;
-    for (u32 eye = 0; eye < eyeCount; eye++) {
-        float from[3] = { layout->eyes[eye][0][0], layout->eyes[eye][0][1], layout->eyes[eye][0][2] };
-        float to[3] = { layout->eyes[eye][1][0], layout->eyes[eye][1][1], layout->eyes[eye][1][2] };
-        if (to[2] < -4) {
-            from[1] += place->foeLift;
-            to[1] += place->foeLift;
-        }
-        PcBwPlace_ToMap(layout, place, from, eyes[eye]);
-        PcBwPlace_ToMap(layout, place, to, looks[eye]);
+static u32 ClearLine(PcBwSnapshot *snapshot, PcBwIndex *index, const float from[3], const float to[3]) {
+    u32 hit, hidden = 0;
+    // Each successful iteration removes one whole prop from subsequent queries.
+    while (PcBwIndex_Crossed(index, from, to, &hit)) {
+        if (snapshot->objects[hit].kind == PC_BW_TERRAIN)
+            break;
+        snapshot->objects[hit].flags |= PC_BW_OBJECT_HIDDEN;
+        hidden++;
     }
+    return hidden;
+}
+
+u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, PcBwIndex *index) {
+    u32 hidden = 0;
+    PcBwView views[PC_BW_EYES];
+    u32 eyeCount = layout->eyeCount;
+    for (u32 eye = 0; eye < eyeCount; eye++)
+        PcBwPlace_View(layout, place, eye, &views[eye]);
     for (u32 i = 0; i < snapshot->objectCount; i++) {
         PcBwObject *object = &snapshot->objects[i];
         if (object->kind == PC_BW_TERRAIN || (object->flags & PC_BW_OBJECT_HIDDEN))
             continue;
         bool goes = false;
         for (u32 eye = 0; eye < eyeCount && !goes; eye++)
-            goes = Inside(object, eyes[eye], 4);
+            goes = Inside(object, views[eye].from, 4);
         // A Pokémon stands in it
         for (u32 slot = 0; slot < layout->slotCount && !goes; slot++) {
             float battle[3] = { layout->slots[slot][0],
@@ -46,41 +49,32 @@ u32 PcBwVisibility_Decide(PcBwSnapshot *snapshot, const PcBwLayout *layout, cons
             hidden++;
         }
     }
-    // The command camera's lines to each Pokémon: whatever object crosses one goes, until none does
+    for (u32 eye = 0; eye < eyeCount; eye++) {
+        const PcBwView *view = &views[eye];
+        for (u32 ray = 0; ray < PC_BW_LENS_RAYS; ray++)
+            hidden += ClearLine(snapshot, index, view->from, view->nearPoint[ray]);
+        if (eye >= 2) {
+            float near[3];
+            for (int i = 0; i < 3; i++)
+                near[i] = view->from[i] + (view->target[i] - view->from[i]) * 0.9f;
+            hidden += ClearLine(snapshot, index, view->from, near);
+            continue;
+        }
+        for (u32 slot = 0; slot < layout->slotCount; slot++)
+            for (u32 point = 0; point < PC_BW_BODY_POINTS; point++) {
+                float to[3];
+                PcBwPlace_BodyPoint(layout, place, slot, point, to);
+                hidden += ClearLine(snapshot, index, view->from, to);
+            }
+    }
+    return hidden;
+}
+
+u32 PcBwVisibility_Decide(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place) {
     PcBwIndex *index = PcBwIndex_Create(snapshot);
     if (!index)
-        return hidden;
-    for (u32 slot = 0; slot < layout->slotCount; slot++) {
-        for (int point = 0; point < 3; point++) {
-            static const float heights[3] = { 0.15f, 0.5f, 0.95f };
-            float battle[3] = { layout->slots[slot][0],
-                                layout->slots[slot][1] + heights[point] * layout->bodyHeight +
-                                    (slot >= layout->ownCount ? place->foeLift : 0),
-                                layout->slots[slot][2] },
-                  to[3];
-            PcBwPlace_ToMap(layout, place, battle, to);
-            u32 hit;
-            for (int tries = 0; tries < 16 && PcBwIndex_Crossed(index, eyes[0], to, &hit); tries++) {
-                if (snapshot->objects[hit].kind == PC_BW_TERRAIN)
-                    break;
-                snapshot->objects[hit].flags |= PC_BW_OBJECT_HIDDEN;
-                hidden++;
-            }
-        }
-    }
-    // Along the camera's way: what stands between a view and what it looks at, in the near third, goes too
-    for (u32 eye = 1; eye < eyeCount; eye++) {
-        float near[3];
-        for (int i = 0; i < 3; i++)
-            near[i] = eyes[eye][i] + (looks[eye][i] - eyes[eye][i]) * (eye >= 2 ? 0.9f : 0.34f);
-        u32 hit;
-        for (int tries = 0; tries < 16 && PcBwIndex_Crossed(index, eyes[eye], near, &hit); tries++) {
-            if (snapshot->objects[hit].kind == PC_BW_TERRAIN)
-                break;
-            snapshot->objects[hit].flags |= PC_BW_OBJECT_HIDDEN;
-            hidden++;
-        }
-    }
+        return 0;
+    u32 hidden = PcBwVisibility_Clear(snapshot, layout, place, index);
     PcBwIndex_Destroy(index);
     return hidden;
 }

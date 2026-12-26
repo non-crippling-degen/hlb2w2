@@ -5,9 +5,11 @@
 #include "gfl/std.h"
 #include "nitro/std.h"
 #include "system/main.h"
+#include "fatal.h"
 
 /* The host has no wireless or internet service. Screens that can go online link against these so that their offline
-   paths run; reaching one of them stops the game with the name of what was asked for. */
+   paths run. The login says so and answers as if the player had given up, which every caller of it goes back from; what
+   can only be reached past a login stops the game with the name of what was asked for. */
 #define UNAVAILABLE(name) GFL_DebugAssertFailEx(__FILE__, __LINE__, "The host has no network service: %s", name)
 
 void DWC_ClearError(void) {
@@ -100,16 +102,25 @@ void NHttpRap_ResetAnswerBuffer(NHttpRap *rap) {
     (void)rap;
 }
 
-static BOOL OnlineScreen(GameProc *process, u32 *state, void *param, void *work) {
+static BOOL Nothing(GameProc *process, u32 *state, void *param, void *work) {
     (void)process;
     (void)state;
     (void)param;
     (void)work;
-    UNAVAILABLE("the online login screens");
     return TRUE;
 }
-const GameProcFunctions WIFILOGIN_PROC_FUNCTIONS = { OnlineScreen, OnlineScreen, OnlineScreen };
-const GameProcFunctions WIFILOGOUT_PROC_FUNCTIONS = { OnlineScreen, OnlineScreen, OnlineScreen };
+static BOOL GiveUp(GameProc *process, u32 *state, void *param, void *work) {
+    WifiLoginParam *login = param;
+    (void)process;
+    (void)state;
+    (void)work;
+    login->result = 1;
+    if (PcTell)
+        PcTell("No connection", "Online play is not in this version of the game.");
+    return TRUE;
+}
+const GameProcFunctions WIFILOGIN_PROC_FUNCTIONS = { Nothing, GiveUp, Nothing };
+const GameProcFunctions WIFILOGOUT_PROC_FUNCTIONS = { Nothing, Nothing, Nothing };
 
 int STD_CompareString(const char *a, const char *b) {
     while (*a && *a == *b) {

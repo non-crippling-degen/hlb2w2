@@ -17,6 +17,8 @@ bool PcSave_ProfilePath(unsigned profile, char *path, size_t size);
 bool PcSave_Path(char *path, size_t size);
 // Where the host's settings are kept, for the saves' directory
 bool PcSave_HostFilePath(char *path, size_t size);
+// Where the game keeps its log: beside the saves. False for a test's run and for a save named by itself.
+bool PcSave_LogPath(char *path, size_t size);
 // A new file for a screenshot, named for the moment it is taken, in a directory beside the saves
 bool PcSave_ScreenshotPath(char *path, size_t size);
 #endif

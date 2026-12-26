@@ -308,9 +308,24 @@ int main(void) {
     oam[1].x = 200;
     PcGx_DrawBannerObjects(0, (PcViewport){ 48, 0, 288, 216 });
     CHECK(PcGx.vertex_count == 12);
-    CHECK(PcGx.vertices[0].clip[0] == -1.0f);
-    CHECK(fabsf(PcGx.vertices[6].clip[0] - 0.671875f) < 0.000001f);
+    CHECK((PcGx.vertices[0].texture & 127u) == 1);
+    CHECK((PcGx.vertices[6].texture & 127u) == 0);
+    CHECK(PcGx.vertices[6].clip[0] == -1.0f);
+    CHECK(fabsf(PcGx.vertices[0].clip[0] - 0.671875f) < 0.000001f);
     CHECK(fabsf(PcGx.vertices[1].clip[0] - PcGx.vertices[0].clip[0] - 0.046875f) < 0.000001f);
+    // All three overlap. Priority wins first, then the lower OAM index is nearest.
+    PcGx.vertex_count = 0;
+    oam[0].priority = 3;
+    oam[1].x = 0;
+    oam[1].y = 8;
+    oam[127] = oam[1];
+    PcGx_DrawObjects(0, (PcViewport){ 48, 0, 288, 216 });
+    CHECK(PcGx.vertex_count == 18);
+    CHECK((PcGx.vertices[0].texture & 127u) == 0);
+    CHECK((PcGx.vertices[6].texture & 127u) == 127);
+    CHECK((PcGx.vertices[12].texture & 127u) == 1);
+    CHECK(PcGx.vertices[0].clip[2] > PcGx.vertices[6].clip[2]);
+    CHECK(PcGx.vertices[6].clip[2] > PcGx.vertices[12].clip[2]);
     puts("Native fixed-point math, geometry state, and original GFL backgrounds passed");
     return EXIT_SUCCESS;
 }

@@ -10,7 +10,12 @@
 #include "gfl/str.h"
 #include "ui_space.h"
 #include "boot.h"
+#include "log.h"
 #include "boot_internal.h"
+#include "app/ircbattlematch.h"
+#include "app/wifi_bsubway.h"
+#include "app/wifi_login.h"
+#include "field/event_irc.h"
 #include "start_ui.h"
 #include "box_ui.h"
 #include "app/bag.h"
@@ -540,6 +545,34 @@ extern const GameProcFunctions MARINE_TUBE_BOARD_PROC_FUNCTIONS;
 extern const GameProcFunctions NATIONAL_POKEDEX_AWARD_PROC_FUNCTIONS;
 extern const GameProcFunctions REGIONAL_POKEDEX_AWARD_PROC_FUNCTIONS;
 extern const GameProcFunctions TH_AWARD_PROC_FUNCTIONS;
+// A screen the port does not have. It opens, says so and closes at once, so that the game goes on from where it asked for
+// it; stopping lost the player what they had not saved. Most callers clear the answer first and take that for "nothing
+// chosen". The three in AbsentAnswer do not, and are given the answer of a player who left.
+static const char *absent;
+static BOOL AbsentStep(GameProc *process, u32 *state, void *param, void *work) {
+    (void)process;
+    (void)state;
+    (void)param;
+    (void)work;
+    return TRUE;
+}
+static void AbsentAnswer(void *param) {
+    if (SDL_strcmp(absent, "IRC_MENU_PROC") == 0)
+        ((EventIRCWork *)param)->mode = IRCBATTLEMATCH_RESULT_QUIT;
+    else if (SDL_strcmp(absent, "IRCBATTLEMATCH_PROC_FUNCTIONS") == 0)
+        ((IrcBattleMatchParam *)param)->result = IRCBATTLEMATCH_RESULT_QUIT;
+    else if (SDL_strcmp(absent, "WIFI_BSUBWAY_PROC_FUNCTIONS") == 0)
+        ((WifiBSubwayParam *)param)->result = WIFI_BSUBWAY_RESULT_CANCEL;
+}
+static BOOL AbsentMain(GameProc *process, u32 *state, void *param, void *work) {
+    char text[256];
+    AbsentAnswer(param);
+    SDL_snprintf(text, sizeof(text), "This part of the game is not in this version yet, so it was skipped.\n\n(%s)", absent);
+    PcLog_Tell("Not here yet", text);
+    return AbsentStep(process, state, param, work);
+}
+static const GameProcFunctions absentFunctions = { AbsentStep, AbsentMain, AbsentStep };
+
 const GameProcFunctions *PcProc_Find(const char *name) {
     SDL_Log("Starting original application %s at tick %llu", name, (unsigned long long)ticks);
     if (SDL_strcmp(name, "gDemo3DProcFunctions") == 0)
@@ -638,8 +671,12 @@ const GameProcFunctions *PcProc_Find(const char *name) {
         return &BOOT_SCREENS_PROC_FUNCTIONS;
     if (SDL_strcmp(name, "CDEMO_PROC_FUNCTIONS") == 0)
         return &CDEMO_PROC_FUNCTIONS;
-    GFL_DebugAssertFailEx(__FILE__, __LINE__, "Native application %s has not been linked", name);
-    return NULL;
+    if (SDL_strcmp(name, "WIFILOGIN_PROC_FUNCTIONS") == 0)
+        return &WIFILOGIN_PROC_FUNCTIONS;
+    if (SDL_strcmp(name, "WIFILOGOUT_PROC_FUNCTIONS") == 0)
+        return &WIFILOGOUT_PROC_FUNCTIONS;
+    absent = name;
+    return &absentFunctions;
 }
 BOOL GFL_OvlLoad(u32 overlayId) {
     // Native function references are resolved by the linker; overlay code stays resident.

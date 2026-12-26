@@ -30,6 +30,41 @@ void PcBwPlace_ToMap(const PcBwLayout *layout, const PcBwPlacement *place, const
     map[1] = place->ground + (battle[1] - layout->slots[0][1]) / layout->scale;
 }
 
+// Placement and prop removal must inspect the same lines in map space.
+void PcBwPlace_View(const PcBwLayout *layout, const PcBwPlacement *place, u32 eye, PcBwView *view) {
+    float eyeBattle[3] = { layout->eyes[eye][0][0], layout->eyes[eye][0][1], layout->eyes[eye][0][2] };
+    float lookBattle[3] = { layout->eyes[eye][1][0], layout->eyes[eye][1][1], layout->eyes[eye][1][2] };
+    // A view of the foe's side stands on the foe's ground
+    if (lookBattle[2] < -4) {
+        eyeBattle[1] += place->foeLift;
+        lookBattle[1] += place->foeLift;
+    }
+    PcBwPlace_ToMap(layout, place, eyeBattle, view->from);
+    PcBwPlace_ToMap(layout, place, lookBattle, view->target);
+    const float *eyeAt = eyeBattle, *lookAt = lookBattle;
+    float forward[3] = { lookAt[0] - eyeAt[0], lookAt[1] - eyeAt[1], lookAt[2] - eyeAt[2] };
+    float flat = sqrtf(forward[0] * forward[0] + forward[2] * forward[2]);
+    if (flat < 0.00001f)
+        flat = 0.00001f;
+    float side[3] = { forward[2] / flat, 0, -forward[0] / flat };
+    float reach = sqrtf(flat * flat + forward[1] * forward[1]);
+    for (int ray = 0; ray < PC_BW_LENS_RAYS; ray++) {
+        static const float across[5] = { 0, -0.36f, 0.36f, -0.2f, 0.2f }, up[5] = { 0, 0, 0, 0.16f, 0.16f };
+        float battle[3];
+        for (int i = 0; i < 3; i++)
+            battle[i] = eyeAt[i] + 0.34f * (forward[i] + across[ray] * reach * side[i] + (i == 1 ? up[ray] * reach : 0));
+        PcBwPlace_ToMap(layout, place, battle, view->nearPoint[ray]);
+    }
+}
+
+void PcBwPlace_BodyPoint(const PcBwLayout *layout, const PcBwPlacement *place, u32 slot, u32 point, float to[3]) {
+    static const float heights[PC_BW_BODY_POINTS] = { 0.15f, 0.5f, 0.95f, 0.5f, 0.5f };
+    float lift = slot < layout->ownCount ? 0 : place->foeLift;
+    float battle[3] = { layout->slots[slot][0] + (point == 3 ? -1 : point == 4 ? 1 : 0) * layout->bodyHalfWidth,
+                        layout->slots[slot][1] + lift + heights[point] * layout->bodyHeight, layout->slots[slot][2] };
+    PcBwPlace_ToMap(layout, place, battle, to);
+}
+
 void PcBwPlace_ToBattle(const PcBwLayout *layout, const PcBwPlacement *place, const float map[3], float battle[3]) {
     float c = cosf(place->angle), s = sinf(place->angle);
     float ux = map[0] - place->x, uz = map[2] - place->z;
@@ -355,16 +390,10 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
 
     // The cameras: under the ground or in something, and their lines to each Pokémon's feet, middle, head and sides
     for (u32 eye = 0; eye < layout->eyeCount; eye++) {
-        float from[3], target[3], counts = layout->eyeWeights[eye];
-        float eyeBattle[3] = { layout->eyes[eye][0][0], layout->eyes[eye][0][1], layout->eyes[eye][0][2] };
-        float lookBattle[3] = { layout->eyes[eye][1][0], layout->eyes[eye][1][1], layout->eyes[eye][1][2] };
-        // A view of the foe's side stands on the foe's ground
-        if (lookBattle[2] < -4) {
-            eyeBattle[1] += place->foeLift;
-            lookBattle[1] += place->foeLift;
-        }
-        PcBwPlace_ToMap(layout, place, eyeBattle, from);
-        PcBwPlace_ToMap(layout, place, lookBattle, target);
+        float counts = layout->eyeWeights[eye];
+        PcBwView view;
+        PcBwPlace_View(layout, place, eye, &view);
+        const float *from = view.from, *target = view.target;
         u8 tile = PcBwGrid_Tile(grid, from[0], from[2]);
         float under = PcBwGrid_Height(grid, from[0], from[2], place->ground);
         if ((tile & PC_BW_TILE_KIND) != PC_BW_OUTSIDE && from[1] < under + 1 / layout->scale)
@@ -383,18 +412,8 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
         // What is right in front of the lens fills the screen: lines through the middle of the picture and toward
         // its sides, a third of the way to what the camera looks at
         u32 hit;
-        const float *eyeAt = eyeBattle, *lookAt = lookBattle;
-        float forward[3] = { lookAt[0] - eyeAt[0], lookAt[1] - eyeAt[1], lookAt[2] - eyeAt[2] };
-        float flat = sqrtf(forward[0] * forward[0] + forward[2] * forward[2]);
-        float side[3] = { forward[2] / flat, 0, -forward[0] / flat };
-        float reach = sqrtf(flat * flat + forward[1] * forward[1]);
-        for (int ray = 0; ray < 5; ray++) {
-            static const float across[5] = { 0, -0.36f, 0.36f, -0.2f, 0.2f }, up[5] = { 0, 0, 0, 0.16f, 0.16f };
-            float battle[3], nearPoint[3];
-            for (int i = 0; i < 3; i++)
-                battle[i] = eyeAt[i] + 0.34f * (forward[i] + across[ray] * reach * side[i] + (i == 1 ? up[ray] * reach : 0));
-            PcBwPlace_ToMap(layout, place, battle, nearPoint);
-            if (PcBwIndex_Crossed(search->index, from, nearPoint, &hit))
+        for (int ray = 0; ray < PC_BW_LENS_RAYS; ray++) {
+            if (PcBwIndex_Crossed(search->index, from, view.nearPoint[ray], &hit))
                 parts[PC_BW_COST_LENS] += costLens * counts * (ray ? 0.5f : 1);
         }
         // A view on the camera's way sees what it looks at, or the place is poorer for it
@@ -402,15 +421,9 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
             parts[PC_BW_COST_SIGHT] += costSightCommand * counts *
                                        (snapshot->objects[hit].kind == PC_BW_TERRAIN ? costSightTerrain : costSightObject);
         for (u32 slot = 0; eye < 2 && slot < layout->slotCount; slot++) {
-            float lift = slot < layout->ownCount ? 0 : place->foeLift;
-            for (int point = 0; point < 5; point++) {
-                // Feet, middle, head, then the two sides at the middle's height
-                static const float heights[5] = { 0.15f, 0.5f, 0.95f, 0.5f, 0.5f };
-                float battle[3] = { layout->slots[slot][0] + (point == 3 ? -1 : point == 4 ? 1 : 0) * layout->bodyHalfWidth,
-                                    layout->slots[slot][1] + lift + heights[point] * layout->bodyHeight,
-                                    layout->slots[slot][2] };
+            for (u32 point = 0; point < PC_BW_BODY_POINTS; point++) {
                 float to[3];
-                PcBwPlace_ToMap(layout, place, battle, to);
+                PcBwPlace_BodyPoint(layout, place, slot, point, to);
                 if (!PcBwIndex_Crossed(search->index, from, to, &hit))
                     continue;
                 float weight = point >= 3 ? costSightSide : eye ? costSightOpening : costSightCommand;
