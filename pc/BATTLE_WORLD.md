@@ -158,13 +158,21 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
   before and 4.47 ms (7.2) after; Aspertia City against unova-ui's later backdrop, 5.08 ms (7.4) before and
   5.13 ms (7.3) after, 395 MB at most in both. One run each: the differences are within what a run varies by.
 
+## Tall grass and the sky
+
+`grass.c` stands the tall grass up once the place is found: over every encounter square within reach, rows across the
+view folded up from the field's own flat sheet of leaves, never past the bed's edge (tested for every sixteenth of a
+turn). The place is found without it. Out of doors `PcBattleWorld_Compose` gives the frame a sky of the hour and the
+weather and the height of the horizon, which takes the colour of the field's fog where it has one; it is kept in the
+upper third of the picture where the camera would lose it. Rooms and caves keep the field's clear colour.
+
 ## Not done
 
-- Tall grass is still the field's flat sheets; Eidos stands tufts up.
-- No model is rebuilt as a body, no ledge gets a side, and the map ends at the loaded chunks with sky beyond: no sea
-  to the horizon, no clouds.
+- No model is rebuilt as a body, and the map ends at the loaded chunks with sky beyond: no sea to the horizon, no
+  clouds.
 - The foe's side is levelled by leaning the map, not by moving the game's slot tables.
 - Field actors are not in the map.
-- The map follows the fade of the game's background model. No move that fades it was among those played in the
-  tests, so that path was not seen working; fades of the sprites' and the 2D layers' palettes are the game's own.
-- A battle begun by a surfing player was not run.
+- Captures the game takes in a battle leave the map out.
+
+Seen since: a move that fades the background (Dark Pulse) does the same to the map; a battle begun by a surfing player
+stands on the water (`POKEBW2_TEST_MOVE`, `POKEBW2_TEST_SURF`).
