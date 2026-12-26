@@ -1,5 +1,6 @@
 #include "nitro/fs.h"
 #include "../filesystem.h"
+#include "fatal.h"
 #include "../heap.h"
 #include "gfl/heap.h"
 #include "gfl/heapsys.h"
@@ -268,15 +269,21 @@ void *GFL_HeapDTCMAllocate(u32 size) {
 void _freeBlkFromDTCM(void *ptr) {
     GFL_HeapFree(ptr);
 }
+void (*PcFatal)(const char *text);
+void (*PcTell)(const char *title, const char *text);
+
 void GFL_DebugAssertFail(const char *file, u32 line, const char *expression) {
     GFL_DebugAssertFailEx(file, line, "%s", expression);
 }
 void GFL_DebugAssertFailEx(const char *file, u32 line, const char *format, ...) {
+    char text[1024];
     va_list args;
-    fprintf(stderr, "BW2 assertion %s:%u: ", file, line);
+    int length = SDL_snprintf(text, sizeof(text), "BW2 assertion %s:%u: ", file, line);
     va_start(args, format);
-    vfprintf(stderr, format, args);
+    SDL_vsnprintf(text + length, sizeof(text) - (size_t)length, format, args);
     va_end(args);
-    fputc('\n', stderr);
+    fprintf(stderr, "%s\n", text);
+    if (PcFatal)
+        PcFatal(text);
     abort();
 }

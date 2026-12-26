@@ -91,7 +91,10 @@ target_sources(bw2_g3d PRIVATE
     sdk/rtc.c sdk/wireless.c sdk/network.c sdk/math.c)
 target_link_libraries(bw2_g3d PUBLIC SDL3::SDL3)
 include(game_sources.cmake)
-if(NOT WIN32)
+if(WIN32)
+    # The names of the functions in a crash's log
+    target_link_libraries(bw2_g3d PUBLIC dbghelp)
+else()
     target_link_libraries(bw2_g3d PUBLIC m)
 endif()
 target_include_directories(bw2_g3d PUBLIC include)
@@ -157,7 +160,7 @@ endfunction()
 add_library(pc_layout STATIC layout.c ui_space.c)
 include(sequence.cmake)
 target_include_directories(pc_layout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-add_executable(pokebw2-pc main.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/scene.c battle_world/debug.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c audio.c bgm.c save.c save_guard.c timing.c
+add_executable(pokebw2-pc main.c log.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/scene.c battle_world/debug.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c audio.c bgm.c save.c save_guard.c timing.c
     ${CMAKE_CURRENT_BINARY_DIR}/skin_vert.h ${CMAKE_CURRENT_BINARY_DIR}/skin_frag.h
     ${CMAKE_CURRENT_BINARY_DIR}/gx_vert.h ${CMAKE_CURRENT_BINARY_DIR}/gx_frag.h)
 target_include_directories(pokebw2-pc PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
