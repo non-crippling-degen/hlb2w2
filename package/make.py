@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import urllib.request
@@ -65,6 +66,10 @@ ZIG_UNUSED = ["docs", "init", "build-web", "libcxx", "libcxxabi", "libtsan", "fu
 PYTHON_UNUSED = ["include", "share", "libs", "Scripts", "bin/*-config", "bin/pip*", "bin/idle*", "bin/pydoc*",
                  "lib/pkgconfig", "lib/itcl*", "lib/thread*", "tcl/tix*", "tcl/*.lib", "tcl/nmake", "tcl/dde*",
                  "tcl/reg*",
+                 # The program holds its own copy of libpython; nothing in the folder asks for the library
+                 "lib/libpython3*",
+                 "DLLs/_test*", "DLLs/*sqlite3*", "Lib/sqlite3", "lib/python3.13/sqlite3",
+                 "lib/python3.13/lib-dynload/_sqlite3*",
                  *(f"{lib}/{name}" for lib in ("lib/python3.13", "Lib")
                    for name in ("site-packages/*", "ensurepip", "idlelib", "turtledemo", "test", "pydoc_data",
                                 "config-*"))]
@@ -275,7 +280,9 @@ def assemble(system: str, prepared: Path) -> Path:
     shutil.copytree(source / "lib", app / "zig" / "lib", ignore=lambda directory, names: (
         ZIG_UNUSED + ["libc"] if Path(directory) == source / "lib" else []))
     for name in ZIG_LIBC[system]:
-        shutil.copytree(source / "lib" / "libc" / name, app / "zig" / "lib" / "libc" / name)
+        # mingw's lists of what is in Windows' libraries, for processors that the port is not built for
+        shutil.copytree(source / "lib" / "libc" / name, app / "zig" / "lib" / "libc" / name,
+                        ignore=shutil.ignore_patterns("lib32", "libarm32"))
 
     lib = app / "lib"
     lib.mkdir()
@@ -315,12 +322,12 @@ def pack(system: str, folder: Path) -> Path:
     elif system == "windows":
         run("zip", "-q", "-r", "-9", archive, folder.name, cwd=folder.parent)
     else:
-        run("tar", "--uid", "0", "--gid", "0", "--options", "xz:threads=2", "-cJf", archive, "-C", folder.parent,
-            folder.name)
+        run("tar", "--uid", "0", "--gid", "0", "--options", "xz:compression-level=9", "-cJf", archive, "-C",
+            folder.parent, folder.name)
     return archive
 
 
-def build_game(system: str, folder: Path):
+def build_game(system: str, folder: Path) -> str:
     """Builds the game as the version in folder will, but with this computer's Zig program."""
     app = folder / ("Contents/Resources/app" if system == "macos" else "app")
     launcher.use(system, app)
@@ -331,8 +338,50 @@ def build_game(system: str, folder: Path):
                                  launcher.TARGETS[system]]
     os.environ["ZIG_LIB_DIR"] = str(app / "zig" / "lib")
     launcher.lay_port()
-    launcher.build(lambda line: print(f"\r{system}: {line[:100]:<100}", end="", flush=True))
+    said = launcher.build(lambda line: print(f"\r{system}: {line[:100]:<100}", end="", flush=True))
     print()
+    return said
+
+
+def without_ids(program: bytes) -> bytes:
+    """A Windows program without its build's ids, which are hashes that the libraries' paths go into."""
+    stamp_at = struct.unpack_from("<I", program, 0x3C)[0] + 8
+    return re.sub(rb"RSDS.{16}", b"RSDS", program.replace(program[stamp_at:stamp_at + 4], bytes(4)), flags=re.S)
+
+
+def bring_runtime(folder: Path):
+    """Puts the Windows C library that Zig built for the game's link into the version, with the words of that link.
+
+    Building it takes a player's computer about a third as long as compiling the game.
+    """
+    os.environ["ZIG_VERBOSE_LINK"] = "1"
+    said = build_game("windows", folder)
+    del os.environ["ZIG_VERBOSE_LINK"]
+    game = without_ids(launcher.EXECUTABLE.read_bytes())
+    runtime = folder / "app" / "made" / "runtime"
+    runtime.mkdir()
+    words = []
+    for word in next(line for line in said.splitlines() if line.startswith("lld-link ")).split(" ")[1:]:
+        path = launcher.HOME / word
+        if option := re.fullmatch(r"(-(?:PDB|OUT|IMPLIB):)(.+)", word):
+            words.append(option[1] + "{game}/" + Path(option[2]).name)
+        elif word.startswith("-"):
+            words.append(word)
+        elif path.parent == launcher.OBJECTS:
+            if "objects" not in words:
+                words.append("objects")
+        elif path.parent == folder / "app" / "lib":
+            words.append("{app}/lib/" + path.name)
+        else:
+            if (runtime / path.name).exists():
+                sys.exit(f"Two files of the Windows C library are called {path.name}")
+            shutil.copy2(path, runtime)
+            words.append("{runtime}/" + path.name)
+    (runtime / "link.json").write_text(json.dumps(words, indent=1))
+    launcher.EXECUTABLE.unlink()
+    build_game("windows", folder)
+    if without_ids(launcher.EXECUTABLE.read_bytes()) != game:
+        sys.exit("The link with the Windows C library brought along makes another game than Zig's own")
 
 
 def unported() -> list:
@@ -375,7 +424,9 @@ def main():
         folder = assemble(system, prepared)
         if system == "windows":
             stand_ins(folder / "app", names)
-        build_game(system, folder)
+            bring_runtime(folder)
+        else:
+            build_game(system, folder)
         report(pack(system, folder))
 
 

@@ -259,7 +259,7 @@ def quiet() -> dict:
     return {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
 
-def tool(command: list, what: str, cwd: Path = HOME):
+def tool(command: list, what: str, cwd: Path = HOME) -> str:
     cache = str(HOME / "zig-cache")
     env = {**os.environ, "ZIG_GLOBAL_CACHE_DIR": cache, "ZIG_LOCAL_CACHE_DIR": cache, "PYTHONDONTWRITEBYTECODE": "1",
            "PYTHONUTF8": "1"}
@@ -267,6 +267,7 @@ def tool(command: list, what: str, cwd: Path = HOME):
                             capture_output=True, encoding="utf-8", errors="replace", **quiet())
     if result.returncode:
         raise LauncherError(f"{what} failed:\n{(result.stderr or result.stdout).strip()[-3000:]}")
+    return result.stderr
 
 
 def compiler() -> list:
@@ -276,7 +277,8 @@ def compiler() -> list:
 def up_to_date(output: Path, command: str, times: dict) -> bool:
     """Whether an object is newer than every file it was made of, and was made by the same command.
 
-    The compiler's own headers are left out: they are in the app, which may move, and the command names its version.
+    The compiler's own headers are left out: they are in the app, which moves and is replaced, so that an object may
+    name those of an earlier version's folder, now gone. The command names the compiler's version.
     """
     listing, made_by = output.with_suffix(".d"), output.with_suffix(".cmd")
     if not (output.is_file() and listing.is_file() and made_by.is_file()):
@@ -288,7 +290,7 @@ def up_to_date(output: Path, command: str, times: dict) -> bool:
     made = output.stat().st_mtime_ns
     for name in re.findall(r"(?:\\ |\S)+", text.split(": ", 1)[1]):
         name = name.replace("\\ ", " ")
-        if Path(name).is_relative_to(APP):
+        if "/app/zig/lib/" in Path(name).as_posix():
             continue
         if name not in times:
             times[name] = os.stat(name).st_mtime_ns if os.path.exists(name) else sys.maxsize
@@ -297,7 +299,8 @@ def up_to_date(output: Path, command: str, times: dict) -> bool:
     return True
 
 
-def build(log):
+def build(log) -> str:
+    """Compiles what changed and links the game. Returns what the linker said."""
     tool([sys.executable, "tools/decomp/compile_all.py", "--generate-headers-only"], "Generating the headers", SOURCE)
     places = {"source": SOURCE, "home": HOME, "libntr": LIBNTR}
     work, objects, times = [], [], {}
@@ -337,8 +340,22 @@ def build(log):
     link = {"windows": ["-Wl,--gc-sections", "-Wl,--subsystem,windows", "-ldbghelp", *(APP / "lib").glob("*.a")],
             "macos": ["-Wl,-dead_strip", "-Wl,-rpath,@loader_path", *BUILD.glob("libSDL3*")],
             "linux": ["-Wl,--gc-sections", "-Wl,-rpath,$ORIGIN", *BUILD.glob("libSDL3*"), "-lm"]}[SYSTEM]
+    # Zig builds the Windows C library before its first link, 440 files. The app brings it built, with the words of the
+    # link that Zig would make; if that link does not work here, Zig makes it all.
+    runtime = APP / "made" / "runtime"
+    if runtime.is_dir():
+        places = {"runtime": runtime.as_posix(), "app": APP.as_posix(), "game": BUILD.as_posix()}
+        words = [word.format(**places) for word in json.loads((runtime / "link.json").read_text(encoding="utf-8"))]
+        linking = HOME / "link.txt"
+        linking.write_text("\n".join([*(f'"{word}"' for word in words[:words.index("objects")]),
+                                      listing.read_text(encoding="utf-8"),
+                                      *(f'"{word}"' for word in words[words.index("objects") + 1:])]), encoding="utf-8")
+        try:
+            return tool([compiler()[0], "lld-link", f"@{linking}"], "Linking the game")
+        except LauncherError as error:
+            log(f"{error}\nLinking again, with a C library built here")
     # The names of the functions stay in, for the log of a crash to say where it was
-    tool([*compiler(), "-O3", f"@{listing}", *link, "-o", EXECUTABLE], "Linking the game")
+    return tool([*compiler(), "-O3", f"@{listing}", *link, "-o", EXECUTABLE], "Linking the game")
 
 
 # ---- install and play ------------------------------------------------------------------------------------------------

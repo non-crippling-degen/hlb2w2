@@ -164,7 +164,9 @@ class Port(unittest.TestCase):
         self.assertFalse(launcher.up_to_date(output, "cc", {}))
         self.write(output.with_suffix(".cmd"), "cc")
         spaced = str(source).replace(" ", "\\ ")
-        self.write(output.with_suffix(".d"), f"{output}: {spaced} \\\n  {header} \\\n  {self.app / 'zig/gone.h'}\n")
+        # The compiler's header is in the folder of an earlier version, which is gone
+        self.write(output.with_suffix(".d"),
+                   f"{output}: {spaced} \\\n  {header} \\\n  /Volumes/older/app/zig/lib/include/gone.h\n")
         now = output.stat().st_mtime_ns
         for path in source, header:
             os.utime(path, ns=(now - 10**9, now - 10**9))
