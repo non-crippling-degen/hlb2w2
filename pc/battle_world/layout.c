@@ -23,6 +23,8 @@ void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer) {
     // the trainer, who stands behind the foe's line; the close-up of the foe that moves use; and the views halfway
     // along the opening's two legs.
     static const float command[2][3] = { { 6.7f, 6.7f, 17.3f }, { 0, 2.6f, 0 } };
+    // A rotation battle's commands are chosen from further back, where all three of the player's show
+    static const float rotationCommand[2][3] = { { 8.7f, 7.7f, 27.3f }, { 2, 3.6f, 10 } };
     static const float pulledBack[2][3] = { { 16.7f, 7.7f, 33.3f }, { 6, 4.6f, 16 } };
     static const float wildStart[2][3] = { { 16.8f, 7.2f, -2.9f }, { -0.1f, 2.9f, -10.4f } };
     static const float trainerStart[2][3] = { { 10.8f, 5.5f, -24.2f }, { 0.3f, 3.5f, -24.8f } };
@@ -40,13 +42,19 @@ void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer) {
     static const float weights[6] = { 1, 0.8f, 0.8f, 0.6f, 0.35f, 0.5f };
     SDL_memcpy(layout->eyeWeights, weights, sizeof(weights));
     layout->eyeCount = 6;
+    if (rule == PC_BW_ROTATION) {
+        SDL_memcpy(layout->eyes[PC_BW_EYE_TURNS], command, sizeof(command));
+        SDL_memcpy(layout->eyes[0], rotationCommand, sizeof(rotationCommand));
+        layout->eyeWeights[PC_BW_EYE_TURNS] = 0.8f;
+        layout->eyeCount = 7;
+    }
     layout->bodyHeight = 3.2f;
     layout->bodyHalfWidth = 1.5f;
 }
 
 // The command view also holds through switching, fainting, the level-up panel and the battle's end
 const char *PcBwLayout_EyeName(const PcBwLayout *layout, u32 eye, bool trainer) {
-    static const char *const names[] = { "command", "send-out", NULL, "attack", "opening", "settling" };
+    static const char *const names[] = { "command", "send-out", NULL, "attack", "opening", "settling", "turns" };
     (void)layout;
     return eye == 2 ? (trainer ? "trainer" : "encounter") : eye < SDL_arraysize(names) ? names[eye] : "other";
 }

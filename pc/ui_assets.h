@@ -11,6 +11,9 @@ void PcUi_DecodeIconTiles(const u8 *tiles, const u16 *colors, u32 rows, u16 *out
 void PcUi_ItemIcon(u32 item, u32 slot, float x, float y, float size);
 void PcUi_RibbonIcon(u32 chars, u32 palette, u32 slot, float x, float y, float size);
 void PcUi_PokemonIcon(PartyPkm *pkm, u32 slot, float x, float y, float size);
+// The species' front picture, trimmed to what shows of it: its middle at center, its feet on floor, scale times the
+// game's size. One at a time, in the screen's own picture.
+void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, float depth);
 void PcUi_BattleGender(u32 sex, float x, float y, float height);
 
 void PcUi_TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float width, float height);

@@ -82,6 +82,8 @@ typedef struct {
 
 // The battle view's own measures, in battle units, for the rule being played
 enum { PC_BW_MAX_SLOTS = 6, PC_BW_EYES = 8 };
+// The seventh camera of a rotation battle: the view its turns are played in
+enum { PC_BW_EYE_TURNS = 6 };
 typedef struct {
     // Battle units to a map unit
     float scale;
@@ -185,6 +187,7 @@ enum {
     PC_BW_FAULT_SLOT_FLOOR,   // no drawn ground under a Pokémon: the map's geometry is not loaded there
     PC_BW_FAULT_SLOT_UNSEEN,  // the ground between the command camera and a Pokémon
     PC_BW_FAULT_EYE_BURIED,   // a camera under the ground
+    PC_BW_FAULT_EYE_BLOCKED,  // something that stays right before the lens
     PC_BW_FAULT_VOID,         // too much of a view shows nothing: past the map's edge, or a room's missing sides
     PC_BW_FAULT_INDEX,        // the map could not be indexed
     PC_BW_FAULT_COUNT

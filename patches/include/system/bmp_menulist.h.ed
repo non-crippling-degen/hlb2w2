@@ -1,5 +1,7 @@
 100a
 #ifdef POKEBW2_PC
+// Whether a list whose rows the host draws is still opening: its box is up, but not yet its cursor
+BOOL BmpMenuList_IsNativeOpening(void);
 // The row the cursor of the list that is taking input is on: its BG and, in the BG's pixels, its left, top, width and
 // height. FALSE when no list has taken input for a few frames.
 BOOL BmpMenuList_GetNativeCursor(u8 *bg, int rect[4]);

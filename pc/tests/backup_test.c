@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #ifndef _WIN32
+#include <signal.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -31,12 +32,6 @@ static int FirstByte(const char *path) {
     SDL_free(data);
     return value;
 }
-static BOOL WriteFirstByte(const char *path, u8 value) {
-    BOOL written = PcCard_OpenBackup(path) && writeFlashWaitSuccess(0, &value, 1, NULL);
-    PcCard_CloseBackup();
-    return written;
-}
-
 static unsigned read_errors;
 static void ReadError(void) {
     read_errors++;
@@ -49,6 +44,30 @@ static void InitBlock(void *data) {
 }
 static const SaveBlockDef blocks[] = { { 0, BlockSize, InitBlock }, { 1, BlockSize, InitBlock } };
 static const SaveDataParams save_params = { blocks, 2, 0, 0x1000, 0x1000, 0x31053527 };
+
+// Saves as the game does, with a first block that starts with the value
+static BOOL Save(const char *path, u8 value) {
+    if (!PcCard_OpenBackup(path))
+        return FALSE;
+    SaveData *save = SaveData_InitMain(&save_params, HEAPID_SYSTEM);
+    SaveData_Load(save, HEAPID_SYSTEM);
+    *(u8 *)SaveData_GetBlockPtr(save, 0) = value;
+    SaveData_SaveStart(save);
+    u32 status = SAVE_RESULT_CONTINUE;
+    for (unsigned i = 0; i < 10000 && status != SAVE_RESULT_OK && status != SAVE_RESULT_NG; i++)
+        status = SaveData_SaveStep(save);
+    freeSaveBlocks(save);
+    PcCard_CloseBackup();
+    return status == SAVE_RESULT_OK;
+}
+static BOOL Damage(const char *path, u32 offset) {
+    u8 value = 0;
+    SDL_IOStream *file = SDL_IOFromFile(path, "r+b");
+    BOOL done = file && SDL_SeekIO(file, offset, SDL_IO_SEEK_SET) >= 0 && SDL_ReadIO(file, &value, 1) == 1;
+    value ^= 0x40;
+    done = done && SDL_SeekIO(file, offset, SDL_IO_SEEK_SET) >= 0 && SDL_WriteIO(file, &value, 1) == 1;
+    return file && SDL_CloseIO(file) && done;
+}
 
 int main(void) {
     u8 source[4096], restored[4096];
@@ -158,7 +177,6 @@ int main(void) {
     save = SaveData_InitMain(&save_params, HEAPID_SYSTEM);
     CHECK(SaveData_Load(save, HEAPID_SYSTEM) == SAVE_LOAD_RESULT_BROKEN);
     freeSaveBlocks(save);
-    GFL_HeapDelete(HEAPID_SYSTEM);
     PcCard_CloseBackup();
     CHECK(SDL_RemovePath(path));
     SDL_IOStream *invalid = SDL_IOFromFile(path, "wb");
@@ -185,11 +203,11 @@ int main(void) {
     CHECK(!PcCard_BackupPath(path, PC_CARD_BACKUPS + 1, named, sizeof(named)));
     CHECK(!PcCard_ValidImage(path));
     // A save's first write has nothing to keep
-    CHECK(WriteFirstByte(path, 1) && FirstByte(path) == 1 && FirstByte(copies[0]) == -1);
-    CHECK(PcCard_ValidImage(path));
+    CHECK(Save(path, 1) && FirstByte(path) == 1 && FirstByte(copies[0]) == -1);
+    CHECK(PcCard_ValidImage(path) && PcCard_LoadableImage(path, &save_params));
     // Each later save keeps the one before it, and the sixth copy is never made
     for (u8 value = 2; value <= 7; value++)
-        CHECK(WriteFirstByte(path, value));
+        CHECK(Save(path, value));
     CHECK(FirstByte(path) == 7 && FirstByte(copies[0]) == 6 && FirstByte(copies[4]) == 2);
     CHECK(FirstByte(copies[PC_CARD_BACKUPS]) == -1);
     // Writes that follow one another at once are one save, with one copy
@@ -199,11 +217,11 @@ int main(void) {
     burst = 9;
     CHECK(writeFlashWaitSuccess(0, &burst, 1, NULL));
     // An open save is not replaced under the game
-    CHECK(!PcCard_RestoreBackup(path, 1));
+    CHECK(!PcCard_RestoreBackup(path, 1, &save_params));
     PcCard_CloseBackup();
     CHECK(FirstByte(path) == 9 && FirstByte(copies[0]) == 7 && FirstByte(copies[1]) == 6);
     // Putting a copy back keeps the save it replaces as the newest copy
-    CHECK(PcCard_RestoreBackup(path, 3) && FirstByte(path) == 5);
+    CHECK(PcCard_RestoreBackup(path, 3, &save_params) && FirstByte(path) == 5);
     CHECK(FirstByte(copies[0]) == 9 && FirstByte(copies[1]) == 7 && FirstByte(copies[3]) == 5);
     CHECK(PcCard_OpenBackup(path));
     CHECK(readFlashWaitSuccess(0, restored, 1, ReadError) && restored[0] == 5);
@@ -211,8 +229,43 @@ int main(void) {
     // A copy that is no save is refused, and the save stays as it is
     SDL_IOStream *broken = SDL_IOFromFile(copies[1], "wb");
     CHECK(broken && SDL_WriteIO(broken, source, 3) == 3 && SDL_CloseIO(broken));
-    CHECK(!PcCard_ValidImage(copies[1]) && !PcCard_RestoreBackup(path, 2) && FirstByte(path) == 5);
-    CHECK(!PcCard_RestoreBackup(path, 0) && !PcCard_RestoreBackup(path, PC_CARD_BACKUPS + 1));
+    CHECK(!PcCard_ValidImage(copies[1]) && !PcCard_RestoreBackup(path, 2, &save_params) && FirstByte(path) == 5);
+    CHECK(!PcCard_RestoreBackup(path, 0, &save_params) &&
+          !PcCard_RestoreBackup(path, PC_CARD_BACKUPS + 1, &save_params));
+    // One of a save's two copies can be damaged and the save still loads; with the same block damaged in both it
+    // does not, though the file is of the right size and holds something
+    CHECK(PcCard_LoadableImage(copies[2], &save_params));
+    CHECK(Damage(copies[2], 5) && PcCard_LoadableImage(copies[2], &save_params));
+    CHECK(Damage(copies[2], 0x1000 + 5) && PcCard_ValidImage(copies[2]));
+    CHECK(!PcCard_LoadableImage(copies[2], &save_params) && !PcCard_RestoreBackup(path, 3, &save_params));
+    CHECK(FirstByte(path) == 5 && FirstByte(copies[0]) == 9);
+#ifndef _WIN32
+    {
+        // A write to a save that fails part of the way fails, and leaves the file and the image in memory as they were
+        size_t beforeSize, afterSize;
+        u8 garbage[4096], marked = 0x33;
+        SDL_memset(garbage, 0x77, sizeof(garbage));
+        CHECK(PcCard_OpenBackup(path) && writeFlashWaitSuccess(0x40000, &marked, 1, NULL));
+        u8 *before = SDL_LoadFile(path, &beforeSize);
+        signal(SIGXFSZ, SIG_IGN);
+        CHECK(setrlimit(RLIMIT_FSIZE, &short_limit) == 0);
+        short_write = writeFlashWaitSuccess(512, garbage, sizeof(garbage), NULL);
+        CHECK(setrlimit(RLIMIT_FSIZE, &original_limit) == 0);
+        CHECK(!short_write);
+        u8 *after = SDL_LoadFile(path, &afterSize);
+        CHECK(before && after && beforeSize == afterSize && SDL_memcmp(before, after, beforeSize) == 0);
+        CHECK(readFlashWaitSuccess(512, restored, sizeof(restored), ReadError));
+        CHECK(SDL_memcmp(restored, before + 512, sizeof(restored)) == 0);
+        // ...and the next one is written
+        CHECK(writeFlashWaitSuccess(512, garbage, sizeof(garbage), NULL));
+        CHECK(readFlashWaitSuccess(512, restored, sizeof(restored), ReadError));
+        CHECK(SDL_memcmp(restored, garbage, sizeof(restored)) == 0);
+        PcCard_CloseBackup();
+        SDL_free(before);
+        SDL_free(after);
+    }
+#endif
+    GFL_HeapDelete(HEAPID_SYSTEM);
     for (unsigned i = 0; i <= PC_CARD_BACKUPS; i++)
         SDL_RemovePath(copies[i]);
     CHECK(SDL_RemovePath(path));
@@ -226,7 +279,7 @@ int main(void) {
     CHECK(PcSave_ScriptedRun(test) && PcSave_ScriptedRun(replay));
     CHECK(!PcSave_ScriptedRun(testWithFile) && !PcSave_ScriptedRun(testWithDirectory));
     SDL_Quit();
-    puts("Original backup callbacks, 64-bit buffers, persistence, save bounds, kept copies and the test-run guard "
+    puts("Original backup callbacks, 64-bit buffers, persistence, save bounds, failed writes, kept copies and the test-run guard "
          "passed");
     {
         char lock[300];

@@ -1,6 +1,7 @@
 #ifndef POKEBW2_HOST_CARD_H
 #define POKEBW2_HOST_CARD_H
 #include "types.h"
+#include "gfl/backup_system.h"
 BOOL PcCard_OpenBackup(const char *path);
 void PcCard_CloseBackup(void);
 BOOL PcCard_ReadSettings(void *data, u32 size);
@@ -13,9 +14,12 @@ BOOL PcCard_HasFile(void);
 BOOL PcCard_BackupPath(const char *save, unsigned number, char *path, u32 size);
 // Whether the file is a save this port could open, and holds anything
 BOOL PcCard_ValidImage(const char *path);
+// Whether the game could load the save that params describes from the file: each of its blocks is right, by the game's
+// own checksums, in one of the save's two copies
+BOOL PcCard_LoadableImage(const char *path, const SaveDataParams *params);
 // Puts a kept copy back as the save, which must not be open. The save it replaces becomes the newest copy first, so
-// nothing is lost by it.
-BOOL PcCard_RestoreBackup(const char *save, unsigned number);
+// nothing is lost by it. A copy the game could not load is refused.
+BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParams *params);
 // Puts a file on the disk before it is moved over another, so that losing power leaves one of the two whole
 void PcCard_SyncFile(const char *path);
 #endif

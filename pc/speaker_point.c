@@ -22,6 +22,11 @@ float PcSpeakerPoint_PixelY(float clipY, PcViewport scene, float projectionScale
     return scene.y + scene.height * 0.5f * (1 - clipY * projectionScaleY);
 }
 
+bool PcSpeakerPoint_Shows(float footX, float footY, float headY, PcViewport scene) {
+    const float side = (footY - headY) / 3;
+    return footX + side > scene.x && footX - side < (float)scene.x + scene.width && footY > scene.y && headY < (float)scene.y + scene.height;
+}
+
 static float Clamp(float value, float low, float high) {
     return value < low ? low : value > high ? high : value;
 }

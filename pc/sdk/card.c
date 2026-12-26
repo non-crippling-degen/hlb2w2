@@ -4,6 +4,7 @@
 #include "nitro/card.h"
 #include "gfl/std.h"
 #include "nitro/host_card.h"
+#include "nitro/math.h"
 #include "nitro/os.h"
 #include <SDL3/SDL.h>
 #include <errno.h>
@@ -27,6 +28,8 @@ static SDL_Mutex *backup_mutex;
 // When the save was last written to, to tell one save by the game from the next
 static Uint64 last_write;
 static bool written;
+// Whether the save's file was open and could not be opened again after a failed write
+static bool lost;
 
 static bool PathMissing(const char *path) {
 #ifdef _WIN32
@@ -117,6 +120,49 @@ BOOL PcCard_ValidImage(const char *path) {
     }
     SDL_CloseIO(file);
     return holds;
+}
+
+// What the game's loader asks of a save (backup_system.c, SaveData_LoadWithBackup): a footer that is right in one of
+// the two copies, and every block that footer's checksums name, right in either copy.
+BOOL PcCard_LoadableImage(const char *path, const SaveDataParams *params) {
+    enum { FOOTER_SIZE = 16, BLOCK_FOOTER_SIZE = 4 };
+    if (!PcCard_ValidImage(path))
+        return FALSE;
+    size_t fileSize;
+    u8 *image = SDL_LoadFile(path, &fileSize);
+    if (!image)
+        return FALSE;
+    u32 crcsSize = (params->count * sizeof(u16) + 3) & ~3u, crcsAt = 0;
+    for (u32 i = 0; i < params->count; i++)
+        crcsAt += (((params->table[i].getSize() + 3) & ~3u) + BLOCK_FOOTER_SIZE + 0xff) & ~0xffu;
+    const u8 *copies[2] = { image + params->mainOffset, image + params->backupOffset };
+    MATHCRC16Table table;
+    MATHi_CRC16InitTable(&table, 0x1021);
+    BOOL loadable = FALSE;
+    for (int copy = 0; copy < 2 && !loadable; copy++) {
+        const u8 *crcs = copies[copy] + crcsAt, *footer = crcs + crcsSize;
+        u32 size, magic;
+        u16 crc;
+        SDL_memcpy(&size, footer + 4, sizeof(size));
+        SDL_memcpy(&magic, footer + 8, sizeof(magic));
+        SDL_memcpy(&crc, footer + 14, sizeof(crc));
+        loadable = size == crcsAt + crcsSize + FOOTER_SIZE && magic == params->magic &&
+                   crc == MATH_CalcCRC16CCITT(&table, crcs, crcsSize);
+        u32 at = 0;
+        for (u32 i = 0; i < params->count && loadable; i++) {
+            u32 blockSize = (params->table[i].getSize() + 3) & ~3u;
+            u16 wanted;
+            SDL_memcpy(&wanted, crcs + i * sizeof(u16), sizeof(wanted));
+            loadable = FALSE;
+            for (int from = 0; from < 2 && !loadable; from++) {
+                SDL_memcpy(&crc, copies[from] + at + blockSize + 2, sizeof(crc));
+                loadable = crc == wanted && crc == MATH_CalcCRC16CCITT(&table, copies[from] + at, blockSize);
+            }
+            at += (blockSize + BLOCK_FOOTER_SIZE + 0xff) & ~0xffu;
+        }
+    }
+    SDL_free(image);
+    return loadable;
 }
 
 // A copy that is about to be moved into place is on the disk first, so that losing power cannot leave an empty file
@@ -235,12 +281,12 @@ static void KeepBeforeWrite(void) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Keeping a copy of the save before writing: %s", SDL_GetError());
 }
 
-BOOL PcCard_RestoreBackup(const char *save, unsigned number) {
+BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParams *params) {
     char chosen[1024], staged[1024];
     if (backup_path)
         return SDL_SetError("The save is open");
-    if (!PcCard_BackupPath(save, number, chosen, sizeof(chosen)) || !PcCard_ValidImage(chosen))
-        return SDL_SetError("That copy of the save cannot be used");
+    if (!PcCard_BackupPath(save, number, chosen, sizeof(chosen)) || !PcCard_LoadableImage(chosen, params))
+        return SDL_SetError("That copy of the save is damaged");
     // The chosen copy is set aside first: keeping the present save moves every copy down a place
     if (SDL_snprintf(staged, sizeof(staged), "%s.restore", save) >= (int)sizeof(staged) ||
         !SDL_CopyFile(chosen, staged))
@@ -262,7 +308,7 @@ BOOL PcCard_OpenBackup(const char *path) {
     SDL_PathInfo info;
     PcCard_CloseBackup();
     SDL_memset(backup, 0xff, sizeof(backup));
-    written = false;
+    written = lost = false;
     backup_path = SDL_strdup(path);
     backup_mutex = SDL_CreateMutex();
     if (!backup_path || !backup_mutex) {
@@ -334,10 +380,42 @@ BOOL CARD_IdentifyBackup(CARDBackupType type) {
 CARDResult CARD_GetResultCode(void) {
     return result;
 }
+static BOOL FileHolds(uptr offset, const u8 *data, u32 size) {
+    u8 block[4096];
+    if (SDL_SeekIO(backup_file, (Sint64)offset, SDL_IO_SEEK_SET) < 0)
+        return FALSE;
+    for (u32 at = 0; at < size; at += sizeof(block)) {
+        u32 part = SDL_min(size - at, (u32)sizeof(block));
+        if (SDL_ReadIO(backup_file, block, part) != part || SDL_memcmp(block, data + at, part) != 0)
+            return FALSE;
+    }
+    return TRUE;
+}
+static BOOL WriteFile(uptr offset, const u8 *data, u32 size) {
+    return SDL_SeekIO(backup_file, (Sint64)offset, SDL_IO_SEEK_SET) >= 0 &&
+           SDL_WriteIO(backup_file, data, size) == size && SDL_FlushIO(backup_file) && FileHolds(offset, data, size);
+}
+// After a write that failed part of the way: the file goes back to what it held, which the image in memory still
+// has. It is opened anew first, since the stream may be left with an error or with bytes it never wrote.
+static void UndoWrite(uptr offset, u32 size) {
+    char *error = SDL_strdup(SDL_GetError());
+    BOOL whole = FALSE;
+    for (int tries = 0; tries < 2 && !whole; tries++) {
+        if (backup_file)
+            SDL_CloseIO(backup_file);
+        backup_file = SDL_IOFromFile(backup_path, "r+b");
+        lost = backup_file == NULL;
+        whole = !lost && (FileHolds(offset, backup + offset, size) || WriteFile(offset, backup + offset, size));
+    }
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Writing the save: %s. %s", error ? error : "",
+                 whole ? "The save is as it was before." : "What it held there before could not be put back.");
+    SDL_free(error);
+}
 BOOL CARDi_RequestStreamCommand(uptr src, uptr dest, u32 size, MIDmaCallback callback, void *arg, BOOL async,
                                 CARDRequest request, int retries, CARDRequestMode mode) {
     (void)async;
     (void)retries;
+    (void)mode; // Every write is read back
     uptr offset = request == CARD_REQ_READ_BACKUP ? src : dest;
     result = CARD_RESULT_INVALID_PARAM;
     if (backup_path && offset <= BACKUP_SIZE && size <= BACKUP_SIZE - offset) {
@@ -347,19 +425,16 @@ BOOL CARDi_RequestStreamCommand(uptr src, uptr dest, u32 size, MIDmaCallback cal
         } else if (request == CARD_REQ_WRITE_BACKUP && src) {
             KeepBeforeWrite();
             // A short initial write must not leave a truncated save at the final path.
-            if (!backup_file)
+            if (!backup_file && lost)
+                backup_file = SDL_IOFromFile(backup_path, "r+b");
+            else if (!backup_file)
                 CreateBackup();
             result = CARD_RESULT_FAILURE;
-            if (backup_file && SDL_SeekIO(backup_file, (Sint64)offset, SDL_IO_SEEK_SET) >= 0 &&
-                SDL_WriteIO(backup_file, (const void *)src, size) == size && SDL_FlushIO(backup_file)) {
+            if (backup_file && WriteFile(offset, (const u8 *)src, size)) {
                 SDL_memcpy(backup + offset, (const void *)src, size);
                 result = CARD_RESULT_SUCCESS;
-                if (mode == CARD_REQUEST_MODE_SEND_VERIFY) {
-                    if (SDL_SeekIO(backup_file, (Sint64)offset, SDL_IO_SEEK_SET) < 0 ||
-                        SDL_ReadIO(backup_file, backup + offset, size) != size ||
-                        SDL_memcmp(backup + offset, (const void *)src, size) != 0)
-                        result = CARD_RESULT_FAILURE;
-                }
+            } else if (backup_file) {
+                UndoWrite(offset, size);
             }
         }
     }

@@ -1,3 +1,9 @@
+2055a
+#ifdef POKEBW2_PC
+    // The host goes on drawing until PselProc_Exit, some frames from here
+    sNativeFont = NULL;
+#endif
+.
 1497a
 #ifdef POKEBW2_PC
     sNativeYesNo = NULL;

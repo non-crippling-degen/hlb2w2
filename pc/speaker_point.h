@@ -16,6 +16,9 @@ bool PcSpeakerPoint_Clip(const float camera[12], const float projection[16], con
 // That place in drawable pixels: from the middle of the scene, by the scaled half of the scene's width or height
 float PcSpeakerPoint_Pixel(float clipX, PcViewport scene, float projectionScaleX);
 float PcSpeakerPoint_PixelY(float clipY, PcViewport scene, float projectionScaleY);
+// Whether any of a figure shows in the scene: its feet at footX, footY and the top of its head at headY, in drawable
+// pixels, and a third of its height to either side
+bool PcSpeakerPoint_Shows(float footX, float footY, float headY, PcViewport scene);
 // The tail of a dialogue window from left to left + width: a short pointer, rise tall. Its base, baseWidth wide on
 // the window's upper edge, stands under the speaker, inset from the window's ends (clear of the cut corners). Its
 // tip is the speaker's own place across whenever the base can stand under it; when the speaker is past the window's

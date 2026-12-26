@@ -6,6 +6,7 @@
 #include "gfl/heap.h"
 #include "gx_backend.h"
 #include "pml/item.h"
+#include "pml/poke_graphic.h"
 #include "pml/poke_party.h"
 #include "system/app_menu_common.h"
 #include "system/poke_icon.h"
@@ -202,6 +203,55 @@ void PcUi_ItemIcon(u32 item, u32 slot, float x, float y, float size) {
 
 void PcUi_RibbonIcon(u32 chars, u32 palette, u32 slot, float x, float y, float size) {
     ArchiveIcon(ARCID_P_STATUS, chars, 8, palette, slot, x, y, size);
+}
+
+void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, float depth) {
+    // 96 by 96, and a blank column and row after them for a quad's edge to fall on
+    enum { SIDE = 96, STORED = SIDE + 1 };
+    static struct {
+        u16 pixels[STORED * STORED];
+        u32 species, left, top, right, bottom;
+    } picture;
+    if (picture.species != species) {
+        NNSG2dCharacterData *chars;
+        NNSG2dPaletteData *palette;
+        const u32 arc = GetPokemonGraphicsARCID();
+        void *charFile = GFL_G2DIOReadOBJNCGR(arc, GetPokemonSingleCellCharacterDataNo(arc, species, 0, 0, FALSE, POKEGRA_DIR_FRONT, FALSE),
+                                              TRUE, &chars, HEAPID_USER);
+        void *paletteFile = GFL_G2DIOReadNCLR(arc, GetPokemonPaletteDataNo(arc, species, 0, 0, FALSE, POKEGRA_DIR_FRONT, FALSE), &palette, HEAPID_USER);
+        SDL_zero(picture);
+        picture.species = species;
+        picture.left = picture.top = SIDE;
+        if (charFile && paletteFile && chars->szByte >= SIDE * SIDE / 2 && palette->szByte >= 32) {
+            PokeGra_CellCharsToImage(chars, HEAPID_USER);
+            const u8 *tiles = chars->pRawData;
+            const u16 *colors = palette->pRawData;
+            for (u32 y = 0; y < SIDE; y++)
+                for (u32 x = 0; x < SIDE; x++) {
+                    const u32 offset = ((y / 8) * (SIDE / 8) + x / 8) * 32 + (y & 7) * 4 + (x & 7) / 2;
+                    const u32 index = (tiles[offset] >> ((x & 1) * 4)) & 15;
+                    if (!index)
+                        continue;
+                    picture.pixels[y * STORED + x] = colors[index] | 0x8000;
+                    picture.left = SDL_min(picture.left, x);
+                    picture.top = SDL_min(picture.top, y);
+                    picture.right = SDL_max(picture.right, x + 1);
+                    picture.bottom = SDL_max(picture.bottom, y + 1);
+                }
+        }
+        if (charFile)
+            GFL_HeapFree(charFile);
+        if (paletteFile)
+            GFL_HeapFree(paletteFile);
+    }
+    if (picture.right <= picture.left)
+        return;
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
+    for (u32 row = 0; row < STORED; row++)
+        SDL_memcpy(atlas + row * PC_UI_PICTURE_SIDE, picture.pixels + row * STORED, STORED * sizeof(u16));
+    const float width = (float)(picture.right - picture.left), height = (float)(picture.bottom - picture.top);
+    PcUi_Quad(center - width * scale / 2, floor - height * scale, width * scale, height * scale, depth, 1, 1, 1, PcUi_PictureTexture(),
+              (float)picture.left, (float)picture.top, width, height);
 }
 
 void PcUi_PokemonIcon(PartyPkm *pkm, u32 slot, float x, float y, float size) {

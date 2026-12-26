@@ -359,7 +359,7 @@ an earlier one, the reference decided.
   window and becomes a space, and the paragraph is wrapped to this window. The answer is taken from the whole
   message, so no letter moves while it is printed. A sign keeps all its breaks.
 - Framed messages (a PC, a bookshelf, a notice): the same pale window and type, without a tail.
-- No tail on system messages, signs or anything without a speaker.
+- No tail on system messages, signs or anything without a speaker, or while nothing of the speaker is on screen.
 - `POKEBW2_UI_DEBUG_SPEAKER=1` draws the speaker's projected middle, the tip, the distance between them and, as a
   second opinion, where the game's own projection puts the speaker, and logs them; `pc-speaker-point` tests the
   transformation, the tail's rule and the choice of speaker.
@@ -381,8 +381,9 @@ answer takes a click, on the rectangle that is drawn.
 The case fills the wide screen; the three balls stay clear. Resting centres near 25 %, 50 % and 75 % of the width.
 Perspective and animations are the game's.
 
-Information panel `(64, 552, 1152, 120)`, padding 16, 16 clear of the footer: name, type and description in clear
-order, never over a ball. Shared left-aligned footer.
+Information panel `(160, 552, 960, 120)`, padding 16, 16 clear of the footer: at its left the Pokémon's own front
+picture at three times its size, its feet 8 above the panel's foot; then name, type and description in clear order, never
+over a ball. A pointer in the type's colour over the chosen ball. Shared left-aligned footer, to the scene's edges.
 
 ## 16. Modal windows
 

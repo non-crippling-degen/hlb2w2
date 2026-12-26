@@ -604,9 +604,10 @@ bool PcOverlayUi_HasStarterPrompt(void) {
 // Which of the three the game's own line names, by the Pokémon's name as the game spells it: 0 to 2, or the one
 // named last while the line is a question about it. -1 before any was named.
 static int starterChoice = -1;
-static int StarterChoice(const u16 *text) {
+static int StarterChoice(const u16 *text, bool *named) {
     static const u16 species[3] = { SPECIES_SNIVY, SPECIES_TEPIG, SPECIES_OSHAWOTT };
     static MsgData *names;
+    *named = true;
     if (!names)
         names = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_SPECIES_NAMES, HEAPID_SYSTEM);
     for (int i = 0; i < 3; i++) {
@@ -620,6 +621,7 @@ static int StarterChoice(const u16 *text) {
                 return starterChoice = i;
         }
     }
+    *named = false;
     return starterChoice;
 }
 
@@ -630,8 +632,8 @@ static void DrawStarter(void) {
     static const u8 types[3] = { TYPE_GRASS, TYPE_FIRE, TYPE_WATER };
     static const u32 accents[3] = { PC_UI_TYPE_GRASS, PC_UI_TYPE_FIRE, PC_UI_TYPE_WATER };
     // Where the three balls rest across the screen, in the middle part that the console showed
-    static const float ballX[3] = { 330, 640, 950 };
-    const PcUiRect panel = { 64, 552, 1152, 120 };
+    static const float ballX[3] = { 328, 640, 952 };
+    const PcUiRect panel = { 160, 552, 960, 120 };
     const u16 *text;
     Font *font;
     AppTaskMenu *yesNo;
@@ -643,12 +645,13 @@ static void DrawStarter(void) {
     bool asking = yesNo && AppTaskMenu_GetNativeState(yesNo, &answers) && answers.count;
     if (text[0] == 0xffff && !asking)
         return;
-    int choice = StarterChoice(text);
+    bool named;
+    int choice = StarterChoice(text, &named);
     u32 accent = choice >= 0 ? accents[choice] : PC_UI_ACCENT;
     PcUi_CutPanel(panel.x, panel.y, panel.width, panel.height, 10, PC_UI_PANEL, 0.94f, PC_UI_PANEL_LINE, 2, -0.40f);
     PcUi_Fill(panel.x + 2, panel.y + 12, 6, panel.height - 14, -0.42f, accent, 1);
-    PcUi_Fill(panel.x + 12, panel.y + 2, panel.width - 24, 2, -0.42f, accent, 1);
-    float textLeft = panel.x + 28, textRight = asking ? panel.x + panel.width - 16 - 2 * 168 - 12 - 16
+    // The Pokémon stands at the left of the panel, a little out of its top
+    float textLeft = panel.x + (choice >= 0 ? 184 : 28), textRight = asking ? panel.x + panel.width - 16 - 2 * 168 - 12 - 16
                                                       : panel.x + panel.width - 16;
     if (choice >= 0) {
         static MsgData *names;
@@ -662,14 +665,21 @@ static void DrawStarter(void) {
                       PC_UI_TEXT_CARD_TITLE);
         float width = PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE);
         PcUi_TypeBadge(types[choice], 0, 6, textLeft + width + 16, panel.y + 23, 96, 26);
-        // Over the ball it belongs to, in its colour: a pointer cut in steps, in place of the console's hand
-        if (!asking)
-            for (unsigned i = 0; i < 6; i++)
-                PcUi_Fill(ballX[choice] - 18 + i * 3, 168 + i * 4, 36 - i * 6, 4, -0.42f, i ? accent : PC_UI_WHITE, 1);
+        PcUi_PokemonPicture(species[choice], panel.x + 96, panel.y + panel.height - 8, 3, -0.43f);
+        // Over the ball it belongs to, in its colour in a dark outline: a pointer cut in steps, in place of the
+        // console's hand. Not once the question is up: the view closes in on the ball then, and stays there after it
+        if (named) {
+            PcUi_Fill(ballX[choice] - 22, 172, 44, 4, -0.42f, PC_UI_BORDER, 1);
+            for (unsigned i = 0; i < 6; i++) {
+                PcUi_Fill(ballX[choice] - 22 + i * 3, 176 + i * 4, 44 - i * 6, 4, -0.42f, PC_UI_BORDER, 1);
+                PcUi_Fill(ballX[choice] - 18 + i * 3, 176 + i * 4, 36 - i * 6, 4, -0.425f, accent, 1);
+            }
+            PcUi_Fill(ballX[choice] - 4, 200, 8, 4, -0.42f, PC_UI_BORDER, 1);
+        }
     }
     if (text[0] != 0xffff)
         PcUi_RoleParagraph(font, text, textLeft, panel.y + (choice >= 0 ? 62 : 40), textRight, panel.y + panel.height - 8,
-                           choice >= 0 ? PC_UI_MUTED : PC_UI_WHITE, PC_UI_TEXT_BODY);
+                           choice >= 0 ? PC_UI_SECONDARY : PC_UI_WHITE, PC_UI_TEXT_BODY);
     for (u32 i = 0; asking && i < answers.count && i < 2; i++) {
         PcUiRect rect = { panel.x + panel.width - 16 - (2 - i) * 168 - (1 - i) * 12 + 0.0f, panel.y + 34, 168, 52 };
         bool chosen = answers.cursor == i;
@@ -680,7 +690,9 @@ static void DrawStarter(void) {
         PcUi_BoxText(font, answers.labels[i], rect, 12, PC_UI_WHITE, PC_UI_TEXT_VALUE);
     }
     // The keys, as the player bound them
-    PcMenuSkin_Add(PC_MENU_FOOTER, 0, PC_UI_FOOTER_BAR_TOP, PC_UI_WIDTH, PC_UI_FOOTER_BAR_HEIGHT, 0);
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, 0);
     float hints = PC_UI_FOOTER_HINT_LEFT;
     if (asking) {
         hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
@@ -883,8 +895,15 @@ static bool SpeakerPoint(const VecFx32 *attached, float *x, float *y, float *gam
     if (!PcSpeakerPoint_Clip(camera, projection, world, &clip, &clipY))
         return false;
     const PcUiSpace *space = PcUiSpace_Get();
-    PcUiSpace_ToLogical(space, PcUiSpace_Current(), PcSpeakerPoint_Pixel(clip, space->scene, PcGx.projection_scale_x),
-                        PcSpeakerPoint_PixelY(clipY, space->scene, PcGx.projection_scale_y), x, y);
+    const float footX = PcSpeakerPoint_Pixel(clip, space->scene, PcGx.projection_scale_x);
+    const float footY = PcSpeakerPoint_PixelY(clipY, space->scene, PcGx.projection_scale_y);
+    // A speaker of whom nothing shows gets no tail. An actor's picture stands 32 high.
+    const float head[3] = { world[0], world[1] + 32, world[2] };
+    float headX, headY;
+    if (!PcSpeakerPoint_Clip(camera, projection, head, &headX, &headY) ||
+        !PcSpeakerPoint_Shows(footX, footY, PcSpeakerPoint_PixelY(headY, space->scene, PcGx.projection_scale_y), space->scene))
+        return false;
+    PcUiSpace_ToLogical(space, PcUiSpace_Current(), footX, footY, x, y);
     if (gameX) {
         // The game's own answer for its 256 by 192 screen, widened and placed as the scene is
         const VecFx32 place = { (fx32)(world[0] * 4096), (fx32)(world[1] * 4096), (fx32)(world[2] * 4096) };
@@ -991,7 +1010,7 @@ bool PcOverlayUi_Draw(void) {
     // A list the port is about to draw (the field's and the introduction's, the shop's apart) is kept off the game's
     // screen from its first frame, while it is still opening: the game's own box never shows for a frame
     const GameProcFunctions *process = GCTX_ProcMgrCurrentFunctions();
-    if (listUp && !choiceShown && !shopOpen && (process == &FIELDMAP_PROC_FUNCS || process == &INTRO_PROC_FUNCTIONS))
+    if (BmpMenuList_IsNativeOpening() && !shopOpen && (process == &FIELDMAP_PROC_FUNCS || process == &INTRO_PROC_FUNCTIONS))
         BmpMenuList_HideNative();
     Overlay overlay = Current();
     bool speech = (overlay == LAYER_NONE || overlay == LAYER_BAR || overlay == LAYER_CHOICE) && SpeechShown();

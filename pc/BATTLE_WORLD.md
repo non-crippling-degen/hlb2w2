@@ -56,7 +56,9 @@ battle within an eighth of a turn of the player's facing). A place costs, in `pl
 - the rest of the camera's way, read from the game's own camera through whole battles
   (`POKEBW2_BATTLE_WORLD_CAMERA=1`): where the opening starts (beside a wild Pokémon, or before a trainer, who
   stands behind the foe's line), the close-up of the foe that moves use, and the views halfway along the opening's two
-  legs. Each is tested for what stands at its lens, in its own place and between it and what it looks at;
+  legs. Each is tested for what stands at its lens, in its own place and between it and what it looks at. A rotation
+  battle's commands are chosen from a view of its own, further back, and its turns played in the others' command
+  view: both count;
 - a camera under the ground or in an object;
 - little open ground ahead of and behind the player's side;
 - distance from the encounter (6 a square) and turn from the player's facing (18 an eighth of a turn).
@@ -70,7 +72,8 @@ held to them, not only each side's first. The last 32 placements are kept by enc
 The search weighs; `validate.c` judges, by tests of its own, the place the search took, after `visibility.c` has
 decided what goes: every Pokémon on open ground of the right kind and level, with ground drawn under it (the walk
 grid reaches further than the loaded chunks); each Pokémon in the command camera's view with no ground between; no
-camera under the ground; and no view that is mostly nothing. A view is sampled with twenty lines. In a room or a
+camera under the ground; nothing that stays (the ground's mesh, which holds woods and cliffs too) right before a
+lens; and no view that is mostly nothing. A view is sampled with twenty lines. In a room or a
 cave there is no sky, and the plain black faces that skirt a room count as nothing: more than 12 % of the command
 view empty, or 40 % of a view the camera passes through, and the place cannot be shown. In the open the nothing is
 sky past the edge of the loaded map, counted only where a line would have met the ground, and borne up to 30 % and

@@ -307,7 +307,7 @@ static void DrawScene(void) {
         fieldSparseFrames = 0;
     }
     PcGx.composite_scene = true;
-    PcGx.scene_viewport = PcGx.wide_scene ? (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT } : scene;
+    PcGx.scene_viewport = PcGx.wide_scene || PcGx.edge_extend ? (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT } : scene;
     BOOL battleScene = PcBattleUi_IsActive();
     bool seasonBanner = EventSeasonBanner_IsNativeActive();
     bool placeBanner = fieldReady && FieldPlaceName_IsNativeActive(Field_GetPlaceName(GSYS_GetField(g_GameSystem)));
@@ -378,7 +378,7 @@ static void DrawScene(void) {
     } else {
         u32 first = PcGx.vertex_count;
         PcGx_DrawBackgroundsInViewport(0, scene, 256, 192);
-        // The introduction's picture is carried to the frame's edges after it is drawn (PcGx.edge_extend); the port
+        // The introduction's picture is carried to the scene's edges as it is drawn (PcGx.edge_extend); the port
         // fills the sides that a film leaves
         if (Film()) {
             EnlargeFilm(first);
