@@ -131,6 +131,7 @@ def prepare() -> Path:
     made.mkdir(parents=True)
     for name in ("launcher.py", "fetch.py"):
         shutil.copy2(PORT / name, app)
+    shutil.copy2(HERE / "start/hlb2w2.png", app)
     for name in ("pc", "patches"):
         shutil.copytree(PORT / name, app / name, ignore=shutil.ignore_patterns(".DS_Store", "tests"))
 
@@ -288,13 +289,14 @@ def assemble(system: str, prepared: Path) -> Path:
         (folder / "Contents/MacOS").mkdir()
         shutil.copy2(HERE / "start/Info.plist", folder / "Contents")
         shutil.copy2(HERE / "start/macos.sh", folder / "Contents/MacOS/hlb2w2")
+        shutil.copy2(HERE / "start/hlb2w2.icns", folder / "Contents/Resources")
         run("codesign", "-f", "-s", "-", folder, stderr=subprocess.DEVNULL)
     elif system == "windows":
         sdl = part("sdl-windows") / "SDL3-3.4.22/x86_64-w64-mingw32"
         shutil.copy2(sdl / "bin/SDL3.dll", lib)
         shutil.copy2(sdl / "lib/libSDL3.dll.a", lib)
-        zig(system, "-Os", "-s", "-municode", "-Wl,--subsystem,windows", HERE / "start/windows.c", "-o",
-            folder / "hlb2w2.exe")
+        zig(system, "-Os", "-s", "-municode", "-Wl,--subsystem,windows", HERE / "start/windows.c",
+            HERE / "start/windows.rc", "-o", folder / "hlb2w2.exe")
     else:
         shutil.copy2(part("sdl-linux") / "lib/libSDL3.so.0", lib / "libSDL3.so.0")
         zig(system, "-Os", "-s", "-shared", "-Wl,-soname,libiconv.so.2", HERE / "shim/iconv.c", "-o",

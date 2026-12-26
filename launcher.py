@@ -444,6 +444,9 @@ def window(rom):
 
     root = tk.Tk()
     root.title("hlb2w2")
+    # A Mac shows the bundle's own icon
+    if SYSTEM != "macos":
+        root.iconphoto(True, tk.PhotoImage(file=APP / "hlb2w2.png"))
     root.minsize(560, 360)
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
