@@ -9,6 +9,7 @@ lays the port over it and compiles the game, all in the player's data folder. Sa
 touched. The ROM is only read.
 """
 import argparse
+import bisect
 import hashlib
 import json
 import os
@@ -335,7 +336,7 @@ def build(log):
     listing.write_text("\n".join('"' + path.as_posix() + '"' for path in objects), encoding="utf-8")
     link = {"windows": ["-Wl,--gc-sections", "-Wl,--subsystem,windows", "-ldbghelp", *(APP / "lib").glob("*.a")],
             "macos": ["-Wl,-dead_strip", "-Wl,-rpath,@loader_path", *BUILD.glob("libSDL3*")],
-            "linux": ["-Wl,--gc-sections", "-Wl,-rpath,$ORIGIN", "-rdynamic", *BUILD.glob("libSDL3*"), "-lm"]}[SYSTEM]
+            "linux": ["-Wl,--gc-sections", "-Wl,-rpath,$ORIGIN", *BUILD.glob("libSDL3*"), "-lm"]}[SYSTEM]
     # The names of the functions stay in, for the log of a crash to say where it was
     tool([*compiler(), "-O3", f"@{listing}", *link, "-o", EXECUTABLE], "Linking the game")
 
@@ -393,6 +394,37 @@ def start_game() -> subprocess.Popen:
     return subprocess.Popen([str(EXECUTABLE), "--boot", "--data-root", str(FILES)], cwd=BUILD, env=env)
 
 
+def functions(program: bytes) -> list:
+    """The functions in a Linux program's own table of symbols, as (address, name), in order."""
+    sections_at, = struct.unpack_from("<Q", program, 0x28)
+    count, = struct.unpack_from("<H", program, 0x3C)
+    # Each section: name, type, flags, address, offset, size, link
+    sections = [struct.unpack_from("<IIQQQQI", program, sections_at + 64 * i) for i in range(count)]
+    found = []
+    for _, kind, _, _, start, size, link in sections:
+        if kind == 2:
+            names = sections[link][4]
+            for at in range(start, start + size, 24):
+                name, info, _, _, address = struct.unpack_from("<IBBHQ", program, at)
+                if info & 15 == 2 and address:
+                    found.append((address, program[names + name:program.index(b"\0", names + name)].decode()))
+    return sorted(found)
+
+
+def name_places():
+    """Puts the functions' names into the log of a crash on Linux, where it has only the places in the program."""
+    if SYSTEM != "linux" or not GAME_LOG.is_file():
+        return
+    known = functions(EXECUTABLE.read_bytes())
+
+    def name(match):
+        at = bisect.bisect(known, int(match[1], 16), key=lambda function: function[0]) - 1
+        return f"{match[0]} {known[at][1]}" if at >= 0 else match[0]
+
+    text = GAME_LOG.read_text(encoding="utf-8", errors="replace")
+    GAME_LOG.write_text(re.sub(r"pokebw2-pc\(\+0x([0-9a-f]+)\)", name, text), encoding="utf-8")
+
+
 def terminal(rom, play: bool) -> int:
     try:
         if rom or not installed():
@@ -400,7 +432,10 @@ def terminal(rom, play: bool) -> int:
     except (LauncherError, OSError) as error:
         print(f"\n{error}\n\nTo report this, send {INSTALL_LOG}", file=sys.stderr)
         return 1
-    return start_game().wait() if play else 0
+    status = start_game().wait() if play else 0
+    if status:
+        name_places()
+    return status
 
 
 def window(rom):
@@ -490,6 +525,7 @@ def window(rom):
         elif game.returncode == 0:
             root.destroy()
         else:
+            name_places()
             root.deiconify()
             status.set("The game crashed. Your last save is kept.")
             say(f"The game stopped with status {game.returncode}. To report this, send {GAME_LOG}")

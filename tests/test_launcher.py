@@ -227,5 +227,18 @@ class Fetch(unittest.TestCase):
                 fetch.checkout("", self.commit, lambda name: True, self.folder / "out", print)
 
 
+class CrashNames(unittest.TestCase):
+    def test_a_place_gets_its_function(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log, program = Path(folder) / "log.txt", Path(folder) / "game"
+            log.write_text("x pokebw2-pc(+0x1f) [0x5]\npokebw2-pc(+0x20) [0x6]\nlibc.so(+0x20)\n")
+            program.write_bytes(b"")
+            with mock.patch.multiple(launcher, SYSTEM="linux", GAME_LOG=log, EXECUTABLE=program,
+                                     functions=lambda _: [(0x10, "First"), (0x20, "Second")]):
+                launcher.name_places()
+            self.assertEqual(log.read_text(), "x pokebw2-pc(+0x1f) First [0x5]\npokebw2-pc(+0x20) Second [0x6]\n"
+                                              "libc.so(+0x20)\n")
+
+
 if __name__ == "__main__":
     unittest.main()
