@@ -93,15 +93,41 @@ map's edge, which is laid before a place is looked for.
 A place that cannot be shown gives way to the next best of the 64 that the search kept, and then to those of a second
 search from seven to twelve squares off. In all of these the ground may also not hide the two leads from the view the
 player's Pokémon is sent out in, nor what the opening and the close-up of the foe look at; where every place has that
-fault (a small round tower, a walled pond), the best of them is taken all the same. When none can be shown, the battle uses the game's own background, platforms and all:
-that is the fallback, and it is the same every time. A place fixed by hand is never overruled.
+fault (a small round tower, a walled pond), the best of them is taken all the same. When none can be shown at any scale
+(below), the battle uses the game's own background, platforms and all: that is the fallback, and it is the same every
+time. A place fixed by hand is never overruled.
 
 Every battle on the game's own background says so in the log, once, with nothing to turn on:
-`Battle background: the game's own, not the map: zone 496, square (1, 1), trainer single battle; none of the 58 places
-judged could be shown (empty view 58)`. The numbers count the places with each fault, the commonest first. The other
-reasons are no open ground near, none of the places searched holding the battle, the setting, a row of
+`Battle background: the game's own, not the map: zone 496, square (1, 1), trainer single battle; at 0.18 none of the 58
+places judged could be shown (empty view 58); at 0.22 ...`. The numbers count the places with each fault, the commonest
+first. The other reasons are no open ground near, none of the places searched holding the battle, the setting, a row of
 `placements.tsv`, a field that could not be read, no memory, and a battle that did not begin on the field (the subway's,
 recorded ones, link battles), which is said once until the field's next.
+
+## A larger scale
+
+Where nothing can be shown at 0.18, all of it is done again with the map at 0.22 battle units to a map unit, and then at
+0.26 (`PcBwScales`, `PcBwValidate_SettleScales`): the two sides are then nearly five and four grid squares apart in place of
+six, the camera's way shrinks on the map as much, and the map's things stand that much larger beside the Pokémon. 0.18 is
+gone through first, near and far, so a battle that has a place there never changes. The judge's limits are the same at each
+scale, but a larger one is taken only for a clean picture. Two things are asked of it that are not asked at 0.18: the ground
+may never hide what a passing view is there to show, which 0.18 bears for want of better, and the waiting camera has to see
+both leads past the ground from everywhere it turns back (thirteen places, `PcBwLayout_SetScale`; at 0.18 only four of
+them count, and only towards the cost). Trees and things before its lens there are left out.
+Without the first, trainers' battles on Reversal Mountain had rock over a third of the command view; without the second, the waiting camera slid behind the wall of a Twist Mountain hut for seconds.
+
+What follows the scale is what belongs to the battle: the Pokémon's places and bodies, every camera and line of sight, the
+room round a lens, the foe's lift, the lean, the fog's distances, the sea's end, tufts before a lens. What belongs to the
+map stays in map units: how far the search goes, what a level is, how high a thing lies over the ground, how far off trees
+and grass are fine. The shadows are the Pokémon's own size. The place kept for a square keeps its scale, and a facing fixed
+by hand is kept at each scale; a spot fixed by hand stands at 0.18.
+
+A room's floor can be drawn a little under the height the field walks at (2 map units in the huts, 0.5 of a battle unit at
+0.26). Once the place is chosen each side is let down to what is drawn under it (`PcBwRebuild_Settle`), so that the feet meet
+their shadows at every scale; a deck or a mat holds them up, and water is left alone, its surface being over that height. The
+cameras go down too, so the place is judged once more, and stays at the field's height if it would not do.
+
+The battle's line in the log has the scale, and a larger one is followed by why the smaller would not do.
 
 ## What goes, and what is mended
 
@@ -151,7 +177,7 @@ A tree or a length of fence is an object of its own, so what is in a camera's wa
   ground, and whether it was made here or left out. That is where a new row of `repairs.tsv` comes from.
 - `POKEBW2_BATTLE_WORLD_DUMP=DIR`: a picture of each battle's map from above (grid kinds and heights, object bounds,
   chunk edges, candidates, the encounter, each Pokémon, the cameras and their views). `debug.c` has the key.
-- `POKEBW2_BATTLE_WORLD_SCALE=K`, `POKEBW2_TEST_SHADOWS=0..3`.
+- `POKEBW2_BATTLE_WORLD_SCALE=K` (that scale and no other), `POKEBW2_TEST_SHADOWS=0..3`.
 - `POKEBW2_TEST_BALL=RESULT[:ITEM]`: what a ball thrown from the Bag at a wild Pokémon comes to: `0`, `1` or `3` shakes
   and out, `caught`, `critical`, `critical-out`. The game works the capture out itself from the numbers it is dealt.
   ITEM (4, a Poké Ball) is put into the Bag. The log gives the tick of every sound.
@@ -159,7 +185,8 @@ A tree or a length of fence is an object of its own, so what is in a camera's wa
   sixteen squares at a time with the chunks the field would have loaded there, and places a battle from a third of the
   encounter squares: single, wild and against a trainer, and wild double. `2` tries every rule, `3` every encounter
   square in all four facings. A line for each kind of ground and battle says how many fall back, why, the first four
-  squares that do and what placing costs. A zone without encounter squares is gone through by its open ones.
+  squares that do, how many stand at each scale and what placing costs. A zone without encounter squares is gone through by its
+  open ones.
 - A battle that took another place than the search's own first logs why and how many places were judged.
 - Every battle logs one line: objects, triangles, capture and placement times, cache hits.
 
@@ -179,7 +206,8 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 
 ## Checked
 
-- `pc-battle-world` (CTest): open ground, a wall, a trainer's limit, nowhere to stand, levels, a hand-fixed place,
+- `pc-battle-world` (CTest): open ground, a wall, a trainer's limit, nowhere to stand, passages too short for each scale in turn, levels,
+  a hand-fixed place,
   whole-object visibility, objects in a chunk's mesh; a trainer's battle that has to turn about, a place eight squares
   off, a ledge behind the trainer with ground under it and without, a bank before the send-out's view, the log's reason; every rule, wild and against a trainer, on open ground; a
   wall, water or another level under a Pokémon that is not its side's first; a camera under the ground at the

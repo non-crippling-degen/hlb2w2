@@ -200,6 +200,59 @@ int main(void) {
         PcBwSnapshot_Free(snapshot);
     }
 
+    // A passage one square wide. A single battle's sides are six squares apart at the battle's own scale, five at the
+    // next and four at the last: where the passage is too short for one the next is tried, and none for less than that
+    for (int length = 7; length >= 4; length--) {
+        PcBwLayout formation;
+        PcBwVerdict verdict;
+        PcBwPlacement alone;
+        char why[640];
+        u32 gone = 0, tries;
+        const u32 scale = 7 - length;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        CHECK(formation.scale == 0.18f && !formation.scaleFixed);
+        snapshot = Field();
+        Tiles(snapshot, 0, 0, SIZE - 1, SIZE - 1, PC_BW_WALL, 0);
+        Tiles(snapshot, middle, middle - length + 1, middle, middle, PC_BW_FLOOR, 0);
+        // Something in the camera's way at either end, whichever scale it is
+        const float end = middle + 1 - length;
+        Box(snapshot, (middle + 1.2f) * PC_BW_TILE, (middle + 1) * PC_BW_TILE, (middle + 2.5f) * PC_BW_TILE, (middle + 3) * PC_BW_TILE, 60);
+        Box(snapshot, (middle - 1.5f) * PC_BW_TILE, (end - 2) * PC_BW_TILE, (middle - 0.2f) * PC_BW_TILE, end * PC_BW_TILE, 60);
+        const bool stands = PcBwValidate_SettleScales(snapshot, &formation, NULL, &place, &gone, &verdict, &tries, why, sizeof(why));
+        CHECK(stands == (length > 4) && place.unfit == !stands);
+        CHECK(!stands == !gone && !stands == !((snapshot->objects[1].flags | snapshot->objects[2].flags) & PC_BW_OBJECT_HIDDEN));
+        CHECK(formation.scale == (stands ? PcBwScales[scale] : 0.18f) && place.scale == formation.scale);
+        // The scales that would not do are told, each with its reason
+        CHECK(!SDL_strstr(why, "at 0.18 none of the ") == !scale && !SDL_strstr(why, "at 0.22 none of the ") == (scale < 2) &&
+              !SDL_strstr(why, "at 0.26 none of the ") == (scale < 3));
+        if (stands) {
+            CHECK(!verdict.faults && SlotsOnFloor(snapshot, &formation, &place));
+            // It holds at its own scale, and not at the one before
+            snapshot->objects[1].flags = snapshot->objects[2].flags = 0;
+            CHECK(PcBwValidate_Reuse(snapshot, &formation, &place, &gone, &verdict) && gone);
+            PcBwLayout other = formation;
+            PcBwLayout_SetScale(&other, PcBwScales[SDL_max(scale, 1u) - 1]);
+            CHECK(PcBwValidate_Reuse(snapshot, &other, &place, &gone, &verdict) == !scale && (!scale || !gone));
+            snapshot->objects[1].flags = snapshot->objects[2].flags = 0;
+        }
+        // With one scale asked for no other is tried
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        CHECK(PcBwValidate_Settle(snapshot, &formation, NULL, &alone, &gone, &verdict, &tries) == !scale);
+        CHECK(scale || (alone.x == place.x && alone.z == place.z && alone.angle == place.angle && alone.cost == place.cost));
+        snapshot->objects[1].flags = snapshot->objects[2].flags = 0;
+        PcBwLayout_SetScale(&formation, 0.22f);
+        formation.scaleFixed = true;
+        CHECK(PcBwValidate_SettleScales(snapshot, &formation, NULL, &alone, &gone, &verdict, &tries, why, sizeof(why)) == (length >= 6));
+        CHECK(formation.scale == 0.22f && !SDL_strstr(why, "0.18") && !SDL_strstr(why, "0.26"));
+        snapshot->objects[1].flags = snapshot->objects[2].flags = 0;
+        // A facing fixed by hand is kept at every scale
+        PcBwOverride along = { .found = true, .hasAngle = true, .angle = pi };
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        CHECK(PcBwValidate_SettleScales(snapshot, &formation, &along, &alone, &gone, &verdict, &tries, why, sizeof(why)) == stands);
+        CHECK(!stands || (alone.overridden && fabsf(remainderf(alone.angle - pi, 2 * pi)) < 1e-4f && formation.scale == PcBwScales[scale]));
+        PcBwSnapshot_Free(snapshot);
+    }
+
     // Nowhere to stand: the game's own background
     snapshot = Field();
     Tiles(snapshot, 0, 0, SIZE - 1, SIZE - 1, PC_BW_WALL, 0);
@@ -219,6 +272,45 @@ int main(void) {
     PcBwPlace_Solve(snapshot, &layout, &fixed, &place);
     CHECK(place.hard);
     PcBwSnapshot_Free(snapshot);
+
+    // A floor drawn a little under the height the field walks at: both sides stand on it. A deck under the foe keeps it up,
+    // and one over the feet or taken away is nothing to stand on
+    {
+        snapshot = Field();
+        for (u32 v = 0; v < snapshot->vertexCount; v++)
+            snapshot->vertices[v].color[3] = 1;
+        Tiles(snapshot, 0, 0, SIZE - 1, SIZE - 1, PC_BW_FLOOR, 2);
+        PcBwPlace_Solve(snapshot, &layout, &fixed, &place);
+        const PcBwPlacement walks = place;
+        PcBwRebuild_Settle(snapshot, &layout, &place);
+        CHECK(walks.ground == 2 && fabsf(place.ground) < 1e-3f && fabsf(place.foeLift) < 1e-4f);
+        const float extent = SIZE * PC_BW_TILE, end = place.z - 2 * PC_BW_TILE;
+        PcGxVertex deck[6] = { { .clip = { 0, 2, 0, 1 } }, { .clip = { extent, 2, 0, 1 } }, { .clip = { extent, 2, end, 1 } },
+                               { .clip = { 0, 2, 0, 1 } }, { .clip = { extent, 2, end, 1 } }, { .clip = { 0, 2, end, 1 } } };
+        for (int v = 0; v < 6; v++)
+            deck[v].color[3] = 1;
+        PcBwObject *object = PcBwSnapshot_AddObject(snapshot, PC_BW_BUILDING, 1);
+        object->firstVertex = snapshot->vertexCount;
+        object->vertexCount = 6;
+        SDL_memcpy(object->min, (float[3]){ 0, 2, 0 }, sizeof(object->min));
+        SDL_memcpy(object->max, (float[3]){ extent, 2, end }, sizeof(object->max));
+        PcBwSnapshot_AddVertices(snapshot, deck, 6);
+        place = walks;
+        PcBwRebuild_Settle(snapshot, &layout, &place);
+        CHECK(fabsf(place.ground) < 1e-3f && fabsf(place.foeLift - 2 * layout.scale) < 1e-3f);
+        for (int v = 0; v < 6; v++)
+            snapshot->vertices[snapshot->vertexCount - 6 + v].clip[1] = 20;
+        place = walks;
+        PcBwRebuild_Settle(snapshot, &layout, &place);
+        CHECK(fabsf(place.ground) < 1e-3f && fabsf(place.foeLift) < 1e-3f);
+        for (int v = 0; v < 6; v++)
+            snapshot->vertices[snapshot->vertexCount - 6 + v].clip[1] = 2;
+        snapshot->objects[1].flags |= PC_BW_OBJECT_HIDDEN;
+        place = walks;
+        PcBwRebuild_Settle(snapshot, &layout, &place);
+        CHECK(fabsf(place.foeLift) < 1e-3f);
+        PcBwSnapshot_Free(snapshot);
+    }
 
     // Something tall between the command camera and the player's Pokémon. A place fixed there by hand keeps it, and
     // the object goes: whole, with every triangle, and the ground stays. Afterwards no line to a Pokémon is crossed.
@@ -422,12 +514,13 @@ int main(void) {
     }
 
     // A bank low enough for the command camera to look over, between the player's Pokémon and the view it is sent out in:
-    // such a place is borne, and another without one is taken first
-    {
+    // such a place is borne, but not at a larger scale, and another without one is taken first
+    for (u32 scale = 0; scale < PC_BW_SCALES; scale++) {
         PcBwLayout formation;
         PcBwVerdict verdict;
         u32 gone, tries;
         PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        PcBwLayout_SetScale(&formation, PcBwScales[scale]);
         snapshot = Field();
         PcBwPlacement here = { .x = snapshot->encounter.player[0], .z = snapshot->encounter.player[2] };
         static const float bank[6][2] = { { 3.8f, 0.4f }, { 5.3f, 0.4f }, { 5.3f, 4 }, { 3.8f, 0.4f }, { 5.3f, 4 }, { 3.8f, 4 } };
@@ -440,9 +533,33 @@ int main(void) {
         PcBwSnapshot_AddVertices(snapshot, wall, 6);
         snapshot->objects[1].vertexCount = 6;
         CHECK(PcBwValidate_Run(snapshot, &formation, &here, &verdict) == 1u << PC_BW_FAULT_VIEW_HIDDEN && verdict.eyes[1]);
-        CHECK(PcBwValidate_Reuse(snapshot, &formation, &here, &gone, &verdict));
+        CHECK(PcBwValidate_Reuse(snapshot, &formation, &here, &gone, &verdict) == !scale);
         CHECK(PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, &verdict, &tries));
         CHECK(!PcBwValidate_Run(snapshot, &formation, &place, NULL));
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // A bank before one place where the waiting camera turns back and no other view: at a larger scale it will not do
+    static const u32 turns[] = { 2, 4, 9 };
+    for (u32 step = 0; step < PC_BW_SCALES * SDL_arraysize(turns); step++) {
+        const u32 scale = step % PC_BW_SCALES, turn = turns[step / PC_BW_SCALES];
+        PcBwLayout formation;
+        PcBwView waiting;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        PcBwLayout_SetScale(&formation, PcBwScales[scale]);
+        snapshot = Field();
+        PcBwPlacement here = { .x = snapshot->encounter.player[0], .z = snapshot->encounter.player[2] };
+        PcBwPlace_View(&formation, &here, formation.eyeCount + turn, &waiting);
+        PcGxVertex wall[6] = { { .clip = { 0 } } };
+        for (int i = 0; i < 6; i++) {
+            wall[i].clip[0] = waiting.from[0] + (i == 1 || i == 2 || i == 4 ? 6 : -6);
+            wall[i].clip[1] = waiting.from[1] + (i == 2 || i == 4 || i == 5 ? 6 : -6);
+            wall[i].clip[2] = waiting.from[2] + (waiting.target[2] > waiting.from[2] ? 4 : -4);
+        }
+        PcBwSnapshot_AddObject(snapshot, PC_BW_TERRAIN, 1);
+        PcBwSnapshot_AddVertices(snapshot, wall, 6);
+        snapshot->objects[1].vertexCount = 6;
+        CHECK(PcBwValidate_Run(snapshot, &formation, &here, NULL) == (scale ? 1u << PC_BW_FAULT_VIEW_HIDDEN : 0));
         PcBwSnapshot_Free(snapshot);
     }
 

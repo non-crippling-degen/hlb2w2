@@ -32,6 +32,8 @@ static struct {
     // What was wrong with the search's own choice, and how many places were judged before one could be shown
     PcBwVerdict verdict;
     u32 tries;
+    // Why the scales before the one taken would not do, or none at all
+    char scales[640];
     double placeMs;
     bool seaward[PC_BW_BEARINGS];
     float seaLevel;
@@ -58,12 +60,12 @@ static bool SameEncounter(const PcBwEncounter *a, const PcBwEncounter *b) {
            a->season == b->season;
 }
 
-// The battle view's measures for a rule; POKEBW2_BATTLE_WORLD_SCALE=K tries another scale
+// The battle view's measures for a rule; POKEBW2_BATTLE_WORLD_SCALE=K has it at that scale and no other
 static void Layout(PcBwLayout *layout, u32 rule, bool trainer) {
     PcBwLayout_For(layout, rule, trainer);
     const char *scale = SDL_getenv("POKEBW2_BATTLE_WORLD_SCALE");
     if (scale && SDL_atof(scale) > 0.01)
-        layout->scale = (float)SDL_atof(scale);
+        PcBwLayout_SetScale(layout, (float)SDL_atof(scale)), layout->scaleFixed = true;
 }
 
 static int Pipeline(const PcGxVertex *vertex) {
@@ -196,11 +198,15 @@ static int SDLCALL Work(void *unused) {
     for (u32 i = 0; i < CACHE && !fixed.found; i++) {
         if (cache[i].used && SameEncounter(&cache[i].encounter, &snapshot->encounter)) {
             scene.place = cache[i].place;
-            // The tile can be the same while the loaded geometry has changed.
-            cached = PcBwValidate_Reuse(snapshot, &scene.layout, &scene.place, &scene.hidden, &scene.verdict);
+            // The tile can be the same while the loaded geometry has changed. A place holds at the scale it was found at.
+            PcBwLayout layout = scene.layout;
+            PcBwLayout_SetScale(&layout, scene.place.scale);
+            cached = PcBwValidate_Reuse(snapshot, &layout, &scene.place, &scene.hidden, &scene.verdict);
             cache[i].used = cached ? ++cacheClock : 0;
-            if (cached)
+            if (cached) {
+                scene.layout = layout;
                 scene.tries = 1;
+            }
             break;
         }
     }
@@ -211,7 +217,8 @@ static int SDLCALL Work(void *unused) {
         cacheHits++;
     } else {
         cacheMisses++;
-        PcBwValidate_Settle(snapshot, &scene.layout, &fixed, &scene.place, &scene.hidden, &scene.verdict, &scene.tries);
+        PcBwValidate_SettleScales(snapshot, &scene.layout, &fixed, &scene.place, &scene.hidden, &scene.verdict, &scene.tries,
+                                  scene.scales, sizeof(scene.scales));
     }
     if (!cached && !fixed.found && !scene.place.unfit) {
         u32 oldest = 0;
@@ -224,6 +231,22 @@ static int SDLCALL Work(void *unused) {
     }
     scene.standing = false;
     if (!scene.place.unfit) {
+        // On water the surface lies over the height the field gives
+        PcBwPlacement drawn = scene.place;
+        if (snapshot->encounter.environment != PC_BW_SURF)
+            PcBwRebuild_Settle(snapshot, &scene.layout, &drawn);
+        // The cameras go down with the Pokémon, so it is judged again; where that will not do, it stays at the field's height
+        if (drawn.ground != scene.place.ground || drawn.foeLift != scene.place.foeLift) {
+            PcBwVerdict verdict;
+            u32 more;
+            if (PcBwValidate_Reuse(snapshot, &scene.layout, &drawn, &more, &verdict)) {
+                scene.place = drawn;
+                scene.hidden += more;
+            } else {
+                SDL_Log("Battle world: kept at the field's height, over the floor that is drawn");
+                PcBwValidate_Reuse(snapshot, &scene.layout, &scene.place, &scene.hidden, &verdict);
+            }
+        }
         PcBwRebuild_Dress(snapshot, &scene.layout, &scene.place);
         PcBwGrass_Stand(snapshot, &scene.layout, &scene.place);
         scene.standing = PlaceMap();
@@ -252,19 +275,21 @@ static void Join(void) {
     scene.generation++;
     PcBwDebug_Report(scene.snapshot, &scene.layout, &scene.place);
     SDL_Log("Battle world: zone %u, %u objects, %u triangles drawn; capture %.1f ms, placing %.1f ms (search %.1f ms over %u "
-            "places, cache %u hits %u misses); %s, cost %.0f, %u objects left out",
+            "places, cache %u hits %u misses); %s, scale %.2f, cost %.0f, %u objects left out",
             (unsigned)scene.snapshot->encounter.zone, (unsigned)scene.snapshot->objectCount,
             (unsigned)(scene.vertexCount / 3), scene.snapshot->captureMs, scene.placeMs,
             scene.place.solveMs, (unsigned)scene.place.searched, (unsigned)cacheHits, (unsigned)cacheMisses,
             scene.standing ? (scene.place.overridden ? "placed by hand" : "placed") : "the game's own background",
-            scene.place.cost, (unsigned)scene.hidden);
+            scene.layout.scale, scene.place.cost, (unsigned)scene.hidden);
+    if (scene.standing && *scene.scales)
+        SDL_Log("Battle world: a larger scale was taken: %s", scene.scales);
     if (!scene.standing) {
         const PcBwEncounter *encounter = &scene.snapshot->encounter;
-        char why[256];
+        char why[640];
         if (scene.place.overridden && scene.place.unfit)
             SDL_strlcpy(why, "placements.tsv asks for it here", sizeof(why));
         else if (scene.place.unfit)
-            PcBwValidate_Reason(&scene.place, why, sizeof(why));
+            SDL_strlcpy(why, scene.scales, sizeof(why));
         else
             SDL_strlcpy(why, "no memory for the placed map", sizeof(why));
         Fallback(encounter->rule, encounter->trainer, why);
@@ -316,6 +341,16 @@ void PcBattleWorld_SetShadowVanish(BtlvMcss *work, int pos, u8 value) {
     if (pos >= 0 && pos < BTLV_MCSS_POS_TRAINER)
         shadowGone[pos] = value != 0;
     BtlvMcss_SetShadowVanish(work, pos, value);
+}
+
+// BtlvMcss_GetNativePos asks for this of the sprite it is about, which only the game's file can reach: how large that
+// is for its own size is noted by the way. btlv_mcss.c calls it in place of the game's function (CMakeLists.txt).
+static float spriteSize;
+void PcBattleWorld_GetPositionOffset(MCSS *sprite, VecFx32 *out) {
+    VecFx32 scale;
+    MCSS_GetScaleOffset(sprite, &scale);
+    spriteSize = fabsf(scale.x / 4096.0f);
+    MCSS_GetPositionOffset(sprite, out);
 }
 
 void PcBattleWorld_Begin(u32 rule, BOOL trainer) {
@@ -504,8 +539,7 @@ void PcBattleWorld_Compose(void) {
     if (light->fog) {
         SDL_memcpy(frame->fog, light->fogColor, sizeof(light->fogColor));
         frame->fog[3] = 1;
-        frame->fogRange[0] = light->fogNear;
-        frame->fogRange[1] = light->fogFar;
+        PcBwLight_FogRange(light, scene.layout.scale, frame->fogRange);
     }
     // A move that darkens or colours the game's background does the same to the map; one that hides it hides the map
     u32 evy = 0;
@@ -519,9 +553,13 @@ void PcBattleWorld_Compose(void) {
         frame->tint[3] = SDL_min(evy, 16u) / 16.0f;
     }
     // Soft and Sharp lay a shadow on whatever ground is under each Pokémon, where the Pokémon is this frame: it
-    // follows a lunge, a switch and a faint, shrinks under one that leaves the ground, and goes when the sprite does.
-    // Original leaves the game's own.
+    // follows a lunge, a switch and a faint, shrinks with one that shrinks or leaves the ground, and goes when the
+    // sprite does. Original leaves the game's own.
     unsigned quality = ShadowQuality();
+    // A wild foe is there before the game is told to draw no shadows, and kept its own through the opening
+    for (int position = 0; quality != 1 && BtlvEffect_GetWork() && position < BTLV_MCSS_POS_TRAINER; position++)
+        if (BtlvMcss_Exists(BtlvEffect_GetMcss(), position))
+            BtlvMcss_SetShadowVanish(BtlvEffect_GetMcss(), position, 1);
     if (quality >= 2 && BtlvEffect_GetWork()) {
         const PcBwLayout *layout = &scene.layout;
         BtlvMcss *sprites = BtlvEffect_GetMcss();
@@ -533,12 +571,15 @@ void PcBattleWorld_Compose(void) {
             }
             if (shadowGone[position] || !BtlvMcss_GetNativePos(sprites, position, &at))
                 continue;
-            float height = SDL_max(at.y / 4096.0f - layout->slots[0][1], 0.0f);
+            // One that digs itself in takes its shadow along. Measured in the game's own steps, so one that stands is at 0
+            float height = (at.y - (int)(layout->slots[0][1] * 4096)) / 4096.0f;
+            if (height <= -1 || spriteSize == 0)
+                continue;
             float *shadow = frame->shadows[frame->shadowCount++];
             shadow[0] = at.x / 4096.0f;
             shadow[1] = layout->slots[0][1];
             shadow[2] = at.z / 4096.0f;
-            shadow[3] = 1.35f / (1 + height * 0.25f);
+            shadow[3] = 1.35f * spriteSize * (height < 0 ? 1 + height : 1 / (1 + height * 0.25f));
         }
         frame->shadowSoftness = quality == 2 ? 0.75f : 0.08f;
         frame->shadowStrength = 0.42f;

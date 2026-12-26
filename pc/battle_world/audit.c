@@ -18,6 +18,8 @@ enum { CELL = 16, EXAMPLES = 4 };
 typedef struct {
     // Placed; not shown; of those, by the search alone; another place taken than the search's own first
     u32 places, lost, unfit, moved;
+    // Taken at each of PcBwScales
+    u32 scales[PC_BW_SCALES];
     u32 faults[PC_BW_FAULT_COUNT];
     double cost, milliseconds, slowest, hidden;
     struct {
@@ -25,12 +27,13 @@ typedef struct {
     } examples[EXAMPLES];
 } Tally;
 
-static void Place(PcBwSnapshot *snapshot, const PcBwLayout *layout, int x, int z, int facing, Tally *tally) {
+static void Place(PcBwSnapshot *snapshot, PcBwLayout *layout, int x, int z, int facing, Tally *tally) {
     PcBwPlacement place;
     PcBwVerdict first;
     u32 gone = 0, tries = 0;
     Uint64 start = SDL_GetPerformanceCounter();
-    bool stands = PcBwValidate_Settle(snapshot, layout, NULL, &place, &gone, &first, &tries);
+    char why[640];
+    bool stands = PcBwValidate_SettleScales(snapshot, layout, NULL, &place, &gone, &first, &tries, why, sizeof(why));
     double took = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();
     for (u32 i = 0; i < snapshot->objectCount; i++)
         snapshot->objects[i].flags &= ~PC_BW_OBJECT_HIDDEN;
@@ -42,6 +45,8 @@ static void Place(PcBwSnapshot *snapshot, const PcBwLayout *layout, int x, int z
         tally->cost += place.cost;
         tally->hidden += gone;
         tally->moved += tries > 1;
+        for (u32 scale = 0; scale < PC_BW_SCALES; scale++)
+            tally->scales[scale] += place.scale == PcBwScales[scale];
         return;
     }
     if (tally->lost < EXAMPLES) {
@@ -72,9 +77,10 @@ static void Report(u32 zone, const char *ground, const char *rule, bool trainer,
                      tally->examples[i].z, tally->examples[i].facing);
     u32 standing = tally->places - tally->lost;
     SDL_Log("Battle world audit: zone %u %s %s %s: %u places, %u on the game's background (%u found no place), %u moved to a "
-            "later choice, mean cost %.0f, %.2f objects left out, %.1f ms a battle (slowest %.1f);%s%s%s",
+            "later choice, %u/%u/%u at each scale, mean cost %.0f, %.2f objects left out, %.1f ms a battle (slowest %.1f);%s%s%s",
             (unsigned)zone, ground, rule, trainer ? "trainer" : "wild", (unsigned)tally->places, (unsigned)tally->lost,
-            (unsigned)tally->unfit, (unsigned)tally->moved, standing ? tally->cost / standing : 0,
+            (unsigned)tally->unfit, (unsigned)tally->moved, (unsigned)tally->scales[0],
+            (unsigned)tally->scales[1], (unsigned)tally->scales[2], standing ? tally->cost / standing : 0,
             standing ? tally->hidden / standing : 0, tally->milliseconds / tally->places, tally->slowest, why,
             tally->lost ? " at" : "", where);
 }

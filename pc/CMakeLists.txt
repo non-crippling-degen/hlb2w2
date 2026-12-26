@@ -159,6 +159,8 @@ set_source_files_properties(../src/ov012/field_g3d_map.c ../src/ov036/field_buil
 set_property(SOURCE ../lib/nitro/src/fx/fx_mtx43.c APPEND PROPERTY COMPILE_DEFINITIONS MTX_MultVec43=PcMatrix_MultVec43Apart)
 # What an effect asks of a Pokémon's shadow also goes to the shadows of the real map.
 set_property(SOURCE ../src/ov168/btlv_effvm.c APPEND PROPERTY COMPILE_DEFINITIONS BtlvMcss_SetShadowVanish=PcBattleWorld_SetShadowVanish)
+# Where a Pokémon is comes with how large it is: its shadow on the map shrinks as it goes into a ball.
+set_property(SOURCE ../src/ov168/btlv_mcss.c APPEND PROPERTY COMPILE_DEFINITIONS MCSS_GetPositionOffset=PcBattleWorld_GetPositionOffset)
 # These recovered files keep locals, helpers and flat initializers that the original compiler accepted silently.
 if(NOT MSVC)
     set_source_files_properties(../src/ov332/key_system_util.c ../src/ov332/key_system_net.c
@@ -344,6 +346,12 @@ if(BUILD_TESTING)
     pc_warnings(pc-battle-world-test)
     add_test(NAME pc-battle-world COMMAND pc-battle-world-test)
     set_tests_properties(pc-battle-world PROPERTIES LABELS "cpu")
+    add_executable(pc-battle-bag-test tests/battle_bag_test.c ../src/ov286/b_bag_item.c)
+    target_link_libraries(pc-battle-bag-test PRIVATE bw2_g3d)
+    pc_dead_strip(pc-battle-bag-test)
+    pc_warnings(pc-battle-bag-test)
+    add_test(NAME pc-battle-bag COMMAND pc-battle-bag-test)
+    set_tests_properties(pc-battle-bag PROPERTIES LABELS "cpu")
     add_executable(pc-texture-detail-test tests/texture_detail_test.c)
     target_link_libraries(pc-texture-detail-test PRIVATE bw2_g3d)
     pc_dead_strip(pc-texture-detail-test)

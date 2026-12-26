@@ -347,8 +347,13 @@ only list of pockets, each with the number of kinds it holds; the game's own pag
 - Right column: the item's panel (268 high), and under it what the moment needs: the item used last with its key and
   `Back to battle`, or `USE THIS ITEM?` with Use and Back 8 apart, or the game's message.
 - Left, Right, L and R turn to another pocket, SELECT takes the item used last, B goes back one step: from the
-  question to the item it was about, from the items to the battle. The Bag opens on the pocket of the item used last.
-- The footer names only what works at that moment.
+  question to the item it was about, from the items to the battle. The Bag opens on the pocket of the item used last,
+  also when none of that item is left.
+- On its way from one pocket, page or question to the next (under half a second) the Bag takes no click and no key, but
+  for another pocket while it turns to one; what is pressed then is dropped, not kept. Its controls keep their look, so
+  that nothing blinks. `BagTakes` is the only place that says what is live. A question and a message take a click only
+  after 15 ticks, and a message a key too: the second of two quick clicks must not answer what came up under it.
+- The footer names only what works at that moment: in an empty pocket neither Select nor Up and Down.
 
 The PC Box has three columns in the same panel, all from y = 102 to 632:
 

@@ -174,10 +174,10 @@ void PcBwDebug_Report(const PcBwSnapshot *snapshot, const PcBwLayout *layout, co
             (int)floorf(encounter->player[0] / PC_BW_TILE), (int)floorf(encounter->player[2] / PC_BW_TILE),
             encounter->facing * 57.29578f, (unsigned)encounter->zone, encounter->season, encounter->timeZone,
             encounter->weather, encounter->environment, encounter->rule, encounter->trainer ? "trainer" : "wild");
-    SDL_Log("Battle world: placed at (%.0f, %.0f) square (%d, %d) facing %.1f deg, ground %.1f, foe lift %.2f, cost "
-            "%.1f%s%s",
+    SDL_Log("Battle world: placed at (%.0f, %.0f) square (%d, %d) facing %.1f deg, ground %.1f, foe lift %.2f, scale "
+            "%.2f, cost %.1f%s%s",
             place->x, place->z, (int)floorf(place->x / PC_BW_TILE), (int)floorf(place->z / PC_BW_TILE),
-            place->angle * 57.29578f, place->ground, place->foeLift, place->cost, place->unfit ? " UNFIT" : "",
+            place->angle * 57.29578f, place->ground, place->foeLift, layout->scale, place->cost, place->unfit ? " UNFIT" : "",
             place->overridden ? " (by hand)" : "");
     char line[256] = "";
     for (int i = 0; i < PC_BW_COST_COUNT; i++)
@@ -208,11 +208,10 @@ void PcBwDebug_Report(const PcBwSnapshot *snapshot, const PcBwLayout *layout, co
 void PcBwDebug_Draw(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place) {
     if (!SDL_getenv("POKEBW2_BATTLE_WORLD_DEBUG") || !snapshot || !PcUi_Started())
         return;
-    (void)layout;
-    char text[160];
-    SDL_snprintf(text, sizeof(text), "zone %u  spot %d,%d  %.0f deg  cost %.0f  %u obj  %u tri  cap %.1f ms  solve %.1f ms",
+    char text[176];
+    SDL_snprintf(text, sizeof(text), "zone %u  spot %d,%d  %.0f deg  scale %.2f  cost %.0f  %u obj  %u tri  cap %.1f ms  solve %.1f ms",
                  (unsigned)snapshot->encounter.zone, (int)floorf(place->x / PC_BW_TILE),
-                 (int)floorf(place->z / PC_BW_TILE), place->angle * 57.29578f, place->cost,
+                 (int)floorf(place->z / PC_BW_TILE), place->angle * 57.29578f, layout->scale, place->cost,
                  (unsigned)snapshot->objectCount, (unsigned)(snapshot->vertexCount / 3), snapshot->captureMs,
                  place->solveMs);
     PcUi_Fill(8, 40, 760, 22, -0.69f, 0x000000, 0.6f);

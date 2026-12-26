@@ -52,13 +52,15 @@ static float High(const PcGxVertex t[3]) {
     return fmaxf(t[0].clip[1], fmaxf(t[1].clip[1], t[2].clip[1]));
 }
 
-// How far under a point the ground is, up to most; -1 where there is none so near
-static float Drop(const PcBwSnapshot *snapshot, const float at[3], float most) {
+// How far under a point the ground, or anything at all, is, up to most; -1 where there is none so near
+static float DropOnto(const PcBwSnapshot *snapshot, const float at[3], float most, bool anything) {
     float drop = most;
     bool found = false;
     for (u32 i = 0; i < snapshot->objectCount; i++) {
         const PcBwObject *object = &snapshot->objects[i];
-        if (object->kind != PC_BW_TERRAIN || at[0] < object->min[0] || at[0] > object->max[0] || at[2] < object->min[2] || at[2] > object->max[2])
+        if (anything ? object->flags & PC_BW_OBJECT_HIDDEN : object->kind != PC_BW_TERRAIN)
+            continue;
+        if (at[0] < object->min[0] || at[0] > object->max[0] || at[2] < object->min[2] || at[2] > object->max[2])
             continue;
         for (u32 v = object->firstVertex; v + 2 < object->firstVertex + object->vertexCount; v += 3) {
             const PcGxVertex *t = &snapshot->vertices[v];
@@ -77,6 +79,31 @@ static float Drop(const PcBwSnapshot *snapshot, const float at[3], float most) {
         }
     }
     return found ? fmaxf(drop, 0) : -1;
+}
+
+static float Drop(const PcBwSnapshot *snapshot, const float at[3], float most) {
+    return DropOnto(snapshot, at, most, false);
+}
+
+void PcBwRebuild_Settle(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place) {
+    // A mat a little over the feet is what they stand on
+    const float over = 1;
+    float sinks[2] = { LIFT, LIFT };
+    bool known[2] = { false, false };
+    for (u32 slot = 0; slot < layout->slotCount; slot++) {
+        const bool foe = slot >= layout->ownCount;
+        float at[3];
+        PcBwPlace_ToMap(layout, place, layout->slots[slot], at);
+        at[1] = place->ground + (foe ? place->foeLift / layout->scale : 0) + over;
+        const float drop = DropOnto(snapshot, at, LIFT + over, true);
+        if (drop >= 0) {
+            sinks[foe] = fminf(sinks[foe], fmaxf(drop - over, 0));
+            known[foe] = true;
+        }
+    }
+    const float own = known[0] ? sinks[0] : 0, foes = known[1] ? sinks[1] : 0;
+    place->ground -= own;
+    place->foeLift += (own - foes) * layout->scale;
 }
 
 static void Bound(const PcBwSnapshot *snapshot, PcBwObject *object) {

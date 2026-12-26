@@ -449,6 +449,7 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
     }
 
     // The cameras: under the ground or in something, and their lines to each Pokémon's feet, middle, head and sides
+    const float margin = PcBwLayout_Margin(layout, 6);
     for (u32 eye = 0; eye < layout->eyeCount; eye++) {
         float counts = layout->eyeWeights[eye];
         PcBwView view;
@@ -463,7 +464,6 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
         }
         for (u32 i = 0; i < snapshot->objectCount; i++) {
             const PcBwObject *object = &snapshot->objects[i];
-            const float margin = 6;
             if (object->kind == PC_BW_TERRAIN || (object->flags & PC_BW_OBJECT_HIDDEN))
                 continue;
             if (from[0] > object->min[0] - margin && from[0] < object->max[0] + margin &&

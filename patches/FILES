@@ -108,6 +108,7 @@ src/ov259/local_tvt_person_mother.c
 src/ov259/local_tvt_util.c
 src/ov265/hall_of_fame_demo_main.c
 src/ov280/name_input.c
+src/ov286/b_bag_item.c
 src/ov294/intro_msg.c
 src/ov307/egg_demo.c
 src/ov307/egg_demo_view.c

@@ -7,7 +7,7 @@
 #include <SDL3/SDL.h>
 #include <math.h>
 
-void PcBwLight_Read(PcBwLight *light, float scale, float toTarget) {
+void PcBwLight_Read(PcBwLight *light, float toTarget) {
     SDL_zerop(light);
     u32 clear = reg_G3X_CLEAR_COLOR;
     for (int i = 0; i < 3; i++)
@@ -41,8 +41,13 @@ void PcBwLight_Read(PcBwLight *light, float scale, float toTarget) {
     light->fog = true;
     for (int i = 0; i < 3; i++)
         light->fogColor[i] = ((color >> (i * 5)) & 31) / 31.0f * densest / 127.0f;
+    light->fogNear = distances[0] - toTarget;
+    light->fogFar = distances[1] - toTarget;
+}
+
+void PcBwLight_FogRange(const PcBwLight *light, float scale, float range[2]) {
     const float battleMiddle = 20;
     // Never nearer than the far side of the battle itself
-    light->fogNear = SDL_max((distances[0] - toTarget) * scale + battleMiddle, 34.0f);
-    light->fogFar = SDL_max((distances[1] - toTarget) * scale + battleMiddle, light->fogNear + 24);
+    range[0] = SDL_max(light->fogNear * scale + battleMiddle, 34.0f);
+    range[1] = SDL_max(light->fogFar * scale + battleMiddle, range[0] + 24);
 }

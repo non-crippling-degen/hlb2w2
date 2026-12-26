@@ -115,14 +115,15 @@ static float Empty(PcBwIndex *index, const PcBwSnapshot *snapshot, const PcBwLay
 }
 
 // Whether the ground, which cannot go, stands between a camera and what it is there to show: the two leads for the view
-// the Pokémon are sent out in, what it looks at for the opening's start and the close-up of the foe
+// the Pokémon are sent out in and for the waiting camera, what it looks at for the opening's start and the close-up of the foe
 static bool Hides(PcBwIndex *index, const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
                   u32 eye, const PcBwView *view) {
     float to[2][3];
-    u32 count = eye == 1 ? 2 : eye == 2 || eye == 3 ? 1 : 0, hit;
+    const bool leads = eye == 1 || eye >= layout->eyeCount;
+    u32 count = leads ? 2 : eye == 2 || eye == 3 ? 1 : 0, hit;
     PcBwPlace_BodyPoint(layout, place, 0, 1, to[0]);
     PcBwPlace_BodyPoint(layout, place, layout->ownCount, 1, to[1]);
-    if (eye != 1)
+    if (!leads)
         SDL_memcpy(to[0], view->target, sizeof(to[0]));
     for (u32 i = 0; i < count; i++)
         if (PcBwIndex_Crossed(index, view->from, to[i], &hit) && snapshot->objects[hit].kind == PC_BW_TERRAIN)
@@ -221,6 +222,19 @@ static u32 Judge(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const P
         verdict->eyes[eye] = faults;
         verdict->faults |= faults;
     }
+    // Where a larger scale is needed the walls are near, and the waiting camera would slide behind one: wherever it
+    // turns back it has to see both leads past the ground
+    for (u32 eye = layout->eyeCount; eye < layout->eyeCount + layout->driftCount && PcBwLayout_Larger(layout); eye++) {
+        PcBwView view;
+        PcBwPlace_View(layout, place, eye, &view);
+        u32 hit;
+        int blocked = 0;
+        for (int ray = 0; ray < PC_BW_LENS_RAYS; ray++)
+            blocked += PcBwIndex_Crossed(index, view.from, view.nearPoint[ray], &hit) &&
+                       snapshot->objects[hit].kind == PC_BW_TERRAIN;
+        if (blocked > blockedCommand || Hides(index, snapshot, layout, place, eye, &view))
+            verdict->faults |= 1u << PC_BW_FAULT_VIEW_HIDDEN;
+    }
     return verdict->faults;
 }
 
@@ -240,6 +254,13 @@ static void ShowAll(PcBwSnapshot *snapshot) {
     PcBwRepair_Run(snapshot);
 }
 
+// What is borne for want of better. A larger scale than the battle's own is no reason to bear anything: a view that ground
+// hides there has rock across the lens for much of the battle (Reversal Mountain's ledges), and the game's own background
+// is the better picture.
+static u32 Borne(const PcBwLayout *layout) {
+    return layout->scaleFixed || !PcBwLayout_Larger(layout) ? 1u << PC_BW_FAULT_VIEW_HIDDEN : 0;
+}
+
 // Whether a place can be shown; verdict->faults then has nothing worse than PC_BW_FAULT_VIEW_HIDDEN.
 // Hidden flags are read at query time. One index serves the search's costs, visibility and validation.
 static bool Shown(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, PcBwIndex *index,
@@ -248,7 +269,7 @@ static bool Shown(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPl
         PcBwIndex_SkipBlank(index, false);
     *hidden = index ? PcBwVisibility_Clear(snapshot, layout, place, index) : 0;
     u32 faults = Judge(snapshot, layout, place, verdict, index);
-    if (index && (!(faults & ~(1u << PC_BW_FAULT_VIEW_HIDDEN)) || place->overridden))
+    if (index && (!(faults & ~Borne(layout)) || place->overridden))
         return true;
     ShowAll(snapshot);
     *hidden = 0;
@@ -353,4 +374,40 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
     place->judged = judged;
     SDL_memcpy(place->refused, judged ? refused : unplaced, sizeof(place->refused));
     return false;
+}
+
+bool PcBwValidate_SettleScales(PcBwSnapshot *snapshot, PcBwLayout *layout, const PcBwOverride *fixed,
+                               PcBwPlacement *place, u32 *hidden, PcBwVerdict *first, u32 *tries, char *why, size_t size) {
+    const float own = layout->scale;
+    // What was found at the first scale, for the report should none do
+    PcBwPlacement choice;
+    u32 searched = 0;
+    double solveMs = 0;
+    *why = 0;
+    for (u32 next = 0;;) {
+        const bool found = PcBwValidate_Settle(snapshot, layout, fixed, place, hidden, first, tries);
+        place->scale = layout->scale;
+        searched += place->searched;
+        solveMs += place->solveMs;
+        if (!found) {
+            char reason[192];
+            PcBwValidate_Reason(place, reason, sizeof(reason));
+            const size_t length = SDL_strlen(why);
+            if (!length)
+                choice = *place;
+            SDL_snprintf(why + length, size - length, "%sat %.2f %s", length ? "; " : "", layout->scale, reason);
+        }
+        while (next < PC_BW_SCALES && PcBwScales[next] <= layout->scale)
+            next++;
+        if (found || layout->scaleFixed || next == PC_BW_SCALES) {
+            if (!found) {
+                *place = choice;
+                PcBwLayout_SetScale(layout, own);
+            }
+            place->searched = searched;
+            place->solveMs = solveMs;
+            return found;
+        }
+        PcBwLayout_SetScale(layout, PcBwScales[next]);
+    }
 }

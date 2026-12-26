@@ -1,0 +1,63 @@
+115a
+#endif
+.
+111a
+#ifdef POKEBW2_PC
+    if (i >= work->itemCount[work->pocket]) {
+        return 0;
+    }
+    return work->items[work->pocket + i / BBAG_POCKET_SLOTS][i % BBAG_POCKET_SLOTS].item;
+#else
+.
+105a
+#ifdef POKEBW2_PC
+    // The other lists bring the page the pocket was left on within their own; this one has only the first
+    work->param->pages[2] = 0;
+#endif
+.
+93a
+#endif
+.
+91a
+#ifdef POKEBW2_PC
+            // The Launcher has more items than a pocket has slots: its list runs on through the pockets after the first
+            BagItem *slot = &work->items[work->itemCount[0] / BBAG_POCKET_SLOTS][work->itemCount[0] % BBAG_POCKET_SLOTS];
+
+            slot->item = ShooterItem_GetItem(i);
+            slot->count = 1;
+#else
+.
+65a
+#ifdef POKEBW2_PC
+                    // or an item in many slots, more than a battle pocket has room for
+                    if (work->itemCount[pocket] >= BBAG_POCKET_SLOTS) {
+                        continue;
+                    }
+#endif
+.
+61a
+#ifdef POKEBW2_PC
+            // A changed save can hold what is no item
+            if (slot->item > ITEM_LAST) {
+                continue;
+            }
+#endif
+.
+22a
+#ifdef POKEBW2_PC
+    if (work->lastPocket >= BBAG_POCKET_MAX) {
+        work->lastItem = 0;
+        work->lastPocket = 0;
+        return FALSE;
+    }
+#endif
+.
+17a
+#ifdef POKEBW2_PC
+#define BBAG_POCKET_MAX (sizeof(((BBagWork *)0)->items) / sizeof(((BBagWork *)0)->items[0]))
+#define BBAG_POCKET_SLOTS (sizeof(((BBagWork *)0)->items[0]) / sizeof(BagItem))
+#endif
+
+.
+w
+q

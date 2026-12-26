@@ -2,6 +2,18 @@
 #include "world.h"
 #include <SDL3/SDL.h>
 
+// Eidos's measure for Black and White, whose maps and battle view these are: 0.18 battle units to a map unit, which makes
+// a grid square 2.88 wide and puts the two sides of a single battle six squares apart. At 0.22 they are nearly five squares
+// apart, at 0.26 four.
+const float PcBwScales[PC_BW_SCALES] = { 0.18f, 0.22f, 0.26f };
+
+enum { OWN_DRIFTS = 4, FAR_DRIFTS = 9 };
+SDL_COMPILE_TIME_ASSERT(eyes, PC_BW_EYE_TURNS + 1 + OWN_DRIFTS + FAR_DRIFTS <= PC_BW_EYES);
+
+float PcBwLayout_Margin(const PcBwLayout *layout, float units) {
+    return units * (PcBwScales[0] / layout->scale);
+}
+
 void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer) {
     static const float single[2][3] = { { 0.5f, 0.4f, 7 }, { 0.3f, 0.4f, -10 } };
     static const float doubles[4][3] = { { -1.6875f, 0.4f, 6.375f }, { 2.5f, 0.4f, 7.625f },
@@ -15,9 +27,7 @@ void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer) {
     layout->slotCount = rule == PC_BW_SINGLE ? 2 : rule == PC_BW_DOUBLE ? 4 : 6;
     layout->ownCount = layout->slotCount / 2;
     SDL_memcpy(layout->slots, slots, layout->slotCount * sizeof(layout->slots[0]));
-    // Eidos's measure for Black and White, whose maps and battle view these are: 0.18 battle units to a map unit,
-    // which makes a grid square 2.88 wide and puts the two sides of a single battle six squares apart.
-    layout->scale = 0.18f;
+    layout->scale = PcBwScales[0];
     // The camera's way, read from the game's camera through whole battles (POKEBW2_BATTLE_WORLD_CAMERA=1): the
     // command view; the view the opening pulls back to; where the opening starts, beside the wild Pokémon or before
     // the trainer, who stands behind the foe's line; the close-up of the foe that moves use; and the views halfway
@@ -48,15 +58,33 @@ void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer) {
         layout->eyeWeights[PC_BW_EYE_TURNS] = 0.8f;
         layout->eyeCount = 7;
     }
-    // The furthest the waiting camera slides from the command view, without turning
-    static const float drifts[4][3] = { { -3.3f, -1.5f, 0 }, { -2, -2.5f, 1.9f }, { 3.8f, 1.4f, 2 }, { 3.8f, 1.8f, -1 } };
-    layout->driftCount = SDL_arraysize(drifts);
-    for (u32 drift = 0; drift < layout->driftCount; drift++)
+    // How far the waiting camera slides from the command view, and what it looks at along with it. The first four are what
+    // a battle at its own scale is held to; the rest are everywhere else it turns back (POKEBW2_BATTLE_WORLD_CAMERA=1).
+    static const float drifts[OWN_DRIFTS + FAR_DRIFTS][2][3] = {
+        { { -3.3f, -1.5f, 0 }, { -3.3f, -1.5f, 0 } },   { { -2, -2.5f, 1.9f }, { -2, -2.5f, 1.9f } },
+        { { 3.8f, 1.4f, 2 }, { 3.8f, 1.4f, 2 } },       { { 3.8f, 1.8f, -1 }, { 3.8f, 1.8f, -1 } },
+        { { -6, -1, 3 }, { -1, -1, 3 } },               { { -6, -1, 0 }, { -4, -1, 0 } },
+        { { -6, -1.5f, 0 }, { -6, -1.5f, 0 } },         { { -5, -0.5f, 3 }, { -5, -0.5f, 3 } },
+        { { 0, -0.5f, 3 }, { 5, -0.5f, 3 } },           { { 2, -2.5f, 0 }, { 2, -2.5f, 0 } },
+        { { -4, -0.5f, 0.5f }, { -3, -0.5f, 0.5f } },   { { 1, -1.5f, 1.5f }, { 1, -0.5f, 1.5f } },
+        { { 5, 2.5f, 2 }, { 5, 2.5f, 2 } },
+    };
+    for (u32 drift = 0; drift < SDL_arraysize(drifts); drift++)
         for (int end = 0; end < 2; end++)
             for (int i = 0; i < 3; i++)
-                layout->eyes[layout->eyeCount + drift][end][i] = layout->eyes[0][end][i] + drifts[drift][i];
+                layout->eyes[layout->eyeCount + drift][end][i] = layout->eyes[0][end][i] + drifts[drift][end][i];
+    PcBwLayout_SetScale(layout, layout->scale);
     layout->bodyHeight = 3.2f;
     layout->bodyHalfWidth = 1.5f;
+}
+
+void PcBwLayout_SetScale(PcBwLayout *layout, float scale) {
+    layout->scale = scale;
+    layout->driftCount = PcBwLayout_Larger(layout) ? OWN_DRIFTS + FAR_DRIFTS : OWN_DRIFTS;
+}
+
+bool PcBwLayout_Larger(const PcBwLayout *layout) {
+    return layout->scale > PcBwScales[0];
 }
 
 // The command view also holds through switching, fainting, the level-up panel and the battle's end

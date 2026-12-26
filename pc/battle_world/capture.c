@@ -246,7 +246,7 @@ PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer, const float *at, const ch
     ReadCamera();
     float ahead = -(encounter->player[0] * camera.rotation[0][2] + encounter->player[1] * camera.rotation[1][2] +
                     encounter->player[2] * camera.rotation[2][2] + camera.translation[2]);
-    PcBwLight_Read(&snapshot->light, 0.18f, ahead);
+    PcBwLight_Read(&snapshot->light, ahead);
     FieldPropSystem *props = FieldG3DMapper_GetBMSystem(mapper);
     // The field reads the map a little each frame as the player walks: a battle begun just past the middle of a chunk
     // has up to half of its map still to come. It is read to its end now, as the field does when it opens.

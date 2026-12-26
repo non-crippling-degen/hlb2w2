@@ -47,6 +47,7 @@ static u32 ClearDoors(PcBwSnapshot *snapshot) {
 
 u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, PcBwIndex *index) {
     u32 hidden = 0;
+    const float lens = PcBwLayout_Margin(layout, 4);
     PcBwView views[PC_BW_EYES];
     const u32 eyeCount = layout->eyeCount + layout->driftCount;
     for (u32 eye = 0; eye < eyeCount; eye++)
@@ -57,7 +58,7 @@ u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
             continue;
         bool goes = false;
         for (u32 eye = 0; eye < eyeCount && !goes; eye++)
-            goes = Inside(object, views[eye].from, 4);
+            goes = Inside(object, views[eye].from, lens);
         // A Pokémon stands in it
         for (u32 slot = 0; slot < layout->slotCount && !goes; slot++) {
             float battle[3] = { layout->slots[slot][0],
@@ -76,8 +77,9 @@ u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
     for (u32 eye = 0; eye < eyeCount; eye++) {
         const PcBwView *view = &views[eye];
         const bool drifts = eye >= layout->eyeCount;
-        // The waiting camera passes by: what is only at the side of its view stays, or a fence would lose one length
-        for (u32 ray = 0; ray < (drifts ? 1 : PC_BW_LENS_RAYS); ray++)
+        // The waiting camera passes by: what is only at the side of its view stays, or a fence would lose one length. At a
+        // larger scale it is nearer to all of it, and a tree at the side would fill half the picture
+        for (u32 ray = 0; ray < (drifts && !PcBwLayout_Larger(layout) ? 1 : PC_BW_LENS_RAYS); ray++)
             hidden += ClearLine(snapshot, index, view->from, view->nearPoint[ray]);
         if (eye >= 2 && !drifts) {
             float near[3];

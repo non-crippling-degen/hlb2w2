@@ -79,6 +79,7 @@ typedef struct {
 typedef struct {
     float sky[3];
     bool fog;
+    // Where the fog begins and is thickest: map units past what the field's camera looks at
     float fogColor[3], fogNear, fogFar;
 } PcBwLight;
 
@@ -104,11 +105,15 @@ typedef struct {
 } PcBwSnapshot;
 
 // The battle view's own measures, in battle units, for the rule being played
-enum { PC_BW_MAX_SLOTS = 6, PC_BW_EYES = 11 };
+enum { PC_BW_MAX_SLOTS = 6, PC_BW_EYES = 20 };
 // The seventh camera of a rotation battle: the view its turns are played in
 enum { PC_BW_EYE_TURNS = 6 };
+// The scales a battle may stand at, battle units to a map unit. The first is the battle's own; the others, where a
+// battle takes less of the map, are for where nothing can be shown at the ones before
+enum { PC_BW_SCALES = 3 };
+extern const float PcBwScales[PC_BW_SCALES];
 typedef struct {
-    // Battle units to a map unit
+    // Battle units to a map unit, one of PcBwScales unless a developer fixed it (scaleFixed)
     float scale;
     // Where each Pokémon stands; the first ownCount are the player's
     float slots[PC_BW_MAX_SLOTS][3];
@@ -125,6 +130,8 @@ typedef struct {
     u32 driftCount;
     // How tall and how wide a Pokémon is taken to be
     float bodyHeight, bodyHalfWidth;
+    // No other scale is tried
+    bool scaleFixed;
 } PcBwLayout;
 
 enum {
@@ -177,6 +184,8 @@ typedef struct {
     // judged and none could be shown: how many had each fault, and how many were judged.
     u32 refused[PC_BW_FAULT_COUNT], judged;
     double solveMs;
+    // The layout's scale that this place was found at: it holds at no other
+    float scale;
 } PcBwPlacement;
 
 // A place fixed by hand: assets/battle_world/placements.tsv
@@ -233,6 +242,11 @@ void PcBwPlace_EvaluateWith(const PcBwSnapshot *snapshot, const PcBwLayout *layo
 
 // layout.c: the battle view's own places (btlv_mcss.c's default positions) and cameras (btlv_camera.c) for a rule
 void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer);
+// The margin, in map units, for one that is map units at the battle's own scale but is there for a lens
+float PcBwLayout_Margin(const PcBwLayout *layout, float units);
+// Puts the battle at another scale. A larger one than its own is held to all of the waiting camera's way
+void PcBwLayout_SetScale(PcBwLayout *layout, float scale);
+bool PcBwLayout_Larger(const PcBwLayout *layout);
 // What each camera of a layout is for, for reports
 const char *PcBwLayout_EyeName(const PcBwLayout *layout, u32 eye, bool trainer);
 
@@ -256,14 +270,20 @@ void PcBwValidate_Reason(const PcBwPlacement *place, char *text, size_t size);
 // verdict on the search's own choice, and tries how many places were judged.
 bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed,
                          PcBwPlacement *place, u32 *hidden, PcBwVerdict *first, u32 *tries);
+// Settles at the layout's scale and, where nothing can be shown, at each larger one of PcBwScales in turn, everything
+// anew; at those PC_BW_FAULT_VIEW_HIDDEN is not borne. Leaves the layout at the scale taken, or as it was when there is
+// none. why, "" if the first scale did, says for each scale that did not why not.
+bool PcBwValidate_SettleScales(PcBwSnapshot *snapshot, PcBwLayout *layout, const PcBwOverride *fixed,
+                               PcBwPlacement *place, u32 *hidden, PcBwVerdict *first, u32 *tries, char *why, size_t size);
 
 // chunk.c: makes objects of the things built into a chunk's mesh. Returns how many.
 u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex);
 
-// lighting.c: the field's clear colour and fog, read while its frame's state is set. scale is battle units to a
-// map unit.
+// lighting.c: the field's clear colour and fog, read while its frame's state is set.
 // toTarget is how far in front of the field's camera the player stands.
-void PcBwLight_Read(PcBwLight *light, float scale, float toTarget);
+void PcBwLight_Read(PcBwLight *light, float toTarget);
+// Where the fog begins and is thickest in a battle at this scale, in battle units from the battle's camera
+void PcBwLight_FogRange(const PcBwLight *light, float scale, float range[2]);
 
 // overrides.c
 // Stands the tall grass up for the place found (grass.c)
@@ -287,7 +307,10 @@ u32 PcBwVisibility_Decide(PcBwSnapshot *snapshot, const PcBwLayout *layout, cons
 
 // repair.c: mends the snapshot in place, before it is placed
 void PcBwRepair_Run(PcBwSnapshot *snapshot);
-// rebuild.c: once it is placed, gives each tree that stays its boughs, more of them the closer a camera comes to it
+// rebuild.c: lets each side down to the floor that is drawn, by the least any of its Pokémon stands over it: a room's can lie a
+// little under the height the field walks at
+void PcBwRebuild_Settle(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place);
+// Once it is placed, gives each tree that stays its boughs, more of them the closer a camera comes to it
 void PcBwRebuild_Dress(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
 
 // capture.c, on the game's thread, while the field is up. NULL when the field cannot be read, and why. at, if given,
