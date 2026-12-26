@@ -93,17 +93,20 @@ You need CMake, Ninja, Python 3.11+, SDL3 3.2+, FreeType, librsvg and glslc, plu
 
 ## Status
 
-Checked with scripted runs: a new game through the opening, saving and loading, every field-menu screen, an
-Xtransceiver call, single, double, triple and rotation battles, losing a battle, and the ending from the Hall of
-Fame to the title screen.
+An alpha. Expect crashes, keep more than one save, and see [TESTING.md](TESTING.md) for what to send when it goes wrong.
 
-Not checked: anything past the first town in normal play. Most of the newly built screens have never been opened.
-The shop, the naming keyboard, the main menu and the Save Data screen were driven by scripted clicks; lists of
-choices in the field still take keys only, and the PC Box keeps the game's own tray. Importing a save from the original hardware does not work.
-Wireless, Wi-Fi, trading and battle videos are absent and stop the game if reached.
+Checked with scripted runs on a Mac: a new game through the opening to the first town, saving and loading, every
+field-menu screen, PC boxes, an Xtransceiver call, single, double, triple and rotation battles, losing a battle, and
+the ending from the Hall of Fame to the title screen.
 
-Rotation battles, PC boxes and anything wireless are the least trodden paths. White 2 has never been built here:
-its accent colours are chosen when the game is built, and nothing else about it has been looked at.
+Not checked: anything past the first town in normal play. Most of the newly built screens have never been opened, and
+the ending was only reached by a shortcut. Importing a save from the original hardware does not work.
+
+Wireless, Wi-Fi, trading with other players and battle videos are absent. So are some fifty screens, nearly all of them
+for those; the game says so and goes on without them.
+
+White 2 has never been built here: its accent colours are chosen when the game is built, and nothing else about it has
+been looked at.
 
 ## Test switches
 
