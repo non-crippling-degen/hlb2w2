@@ -391,7 +391,7 @@ static BOOL FileHolds(uptr offset, const u8 *data, u32 size) {
     }
     return TRUE;
 }
-static BOOL WriteFile(uptr offset, const u8 *data, u32 size) {
+static BOOL WriteBackup(uptr offset, const u8 *data, u32 size) {
     return SDL_SeekIO(backup_file, (Sint64)offset, SDL_IO_SEEK_SET) >= 0 &&
            SDL_WriteIO(backup_file, data, size) == size && SDL_FlushIO(backup_file) && FileHolds(offset, data, size);
 }
@@ -405,7 +405,7 @@ static void UndoWrite(uptr offset, u32 size) {
             SDL_CloseIO(backup_file);
         backup_file = SDL_IOFromFile(backup_path, "r+b");
         lost = backup_file == NULL;
-        whole = !lost && (FileHolds(offset, backup + offset, size) || WriteFile(offset, backup + offset, size));
+        whole = !lost && (FileHolds(offset, backup + offset, size) || WriteBackup(offset, backup + offset, size));
     }
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Writing the save: %s. %s", error ? error : "",
                  whole ? "The save is as it was before." : "What it held there before could not be put back.");
@@ -430,7 +430,7 @@ BOOL CARDi_RequestStreamCommand(uptr src, uptr dest, u32 size, MIDmaCallback cal
             else if (!backup_file)
                 CreateBackup();
             result = CARD_RESULT_FAILURE;
-            if (backup_file && WriteFile(offset, (const u8 *)src, size)) {
+            if (backup_file && WriteBackup(offset, (const u8 *)src, size)) {
                 SDL_memcpy(backup + offset, (const void *)src, size);
                 result = CARD_RESULT_SUCCESS;
             } else if (backup_file) {
