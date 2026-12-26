@@ -340,13 +340,14 @@ an earlier one, the reference decided.
   in the window, counted as two lines at least so that a first line stays where it is while a second is printed.
 - Colours in a message: letter and shadow pairs (red, blue, green) for the pale window; light letters over the dark
   shadow on the dark panel.
-- Speaker tail (revised in T014.1): a short pointer on the window's upper edge, under the speaker. At most 32 tall
-  (16 at least), on a base 40 wide that stands under the speaker and never nearer a window end than its cut corner
-  and frame (26). Its tip is the speaker's own place across, within one logical pixel, wherever the base can stand
-  under them; past the window's straight edge it leans towards them by no more than its height. It is the window's
-  frame turned upwards: border 3 and inner edge 2 measured across its slanted sides, in rows of 4, and where it
-  leaves the window its paper and edge replace the window's top line, so no line crosses its base and none shows
-  beside it. It does not reach up to the speaker and covers none of the scene but its own 32 rows.
+- Speaker tail (the game's own long one, back in T024 at the owner's word after T014.1's short pointer): a thin
+  triangle from a base 60 wide on the window's upper edge, 240 in from the window's end on the speaker's side,
+  slanting up to 8 under the speaker's feet. Its tip is the speaker's own place across, within one logical pixel
+  while they are in view. The base keeps its end for as long as the tail shows, so it does not jump when a speaker
+  crosses the middle; for a speaker just over the window it comes nearer, never more than 2 across to 1 up. It is
+  the window's frame turned upwards: border 3 and inner edge 2 measured across its slanted sides, in rows of 4, the
+  point never broken into dots, and where it leaves the window its paper and edge replace the window's top line, so
+  no line crosses its base.
 - Who speaks: the game names the actor its script gave the balloon to (`ActorMsgWin_GetNativeSpeaker`), and the
   tail is theirs. A balloon the game has no name for goes to the nearest actor (another before the player), kept
   while the game's point stays with them.

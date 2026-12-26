@@ -32,10 +32,12 @@ static float Clamp(float value, float low, float high) {
 }
 
 void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float rise, float visibleLeft,
-                         float visibleRight, float *tipX, float *baseX) {
-    const float reach = rise > 0 ? rise : 0;
-    *baseX = Clamp(speakerX, left + inset + baseWidth / 2, left + width - inset - baseWidth / 2);
-    *tipX = Clamp(Clamp(speakerX, *baseX - reach, *baseX + reach), visibleLeft + 4, visibleRight - 4);
+                         float visibleRight, int *side, float *tipX, float *baseX) {
+    if (!*side)
+        *side = speakerX < left + width / 2 ? -1 : 1;
+    const float end = *side < 0 ? left + inset + baseWidth / 2 : left + width - inset - baseWidth / 2;
+    *tipX = Clamp(speakerX, visibleLeft + 4, visibleRight - 4);
+    *baseX = Clamp(end, *tipX - PC_SPEAKER_LEAN * rise, *tipX + PC_SPEAKER_LEAN * rise);
 }
 
 static float Far(const float a[3], const float b[3]) {

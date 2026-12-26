@@ -49,42 +49,43 @@ int main(void) {
     // The same point lands at the same fraction of the picture at every size: no fixed 256 by 192 or 16:9 in it
     Near("half way at 1024 x 768", (PcSpeakerPoint_Pixel(0.5f, classic, 1) - 512) / 512, 0.5f, 1e-6f);
     Near("half way at 16:9", (PcSpeakerPoint_Pixel(0.5f, wide, 0.75f) - 640) / 480, 0.5f, 1e-6f);
-    // The tail (window 112 to 1168, base 40 wide, kept 26 from the ends, 32 tall): the base under the speaker, the
-    // tip on the speaker
+    // The tail (window 112 to 1168, base 60 wide, 240 in from the end on the speaker's side, 120 tall): the tip on the
+    // speaker, the base at their end of the window
     float tip, base, from, to;
-    PcSpeakerPoint_Tail(640, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
-    Near("tip on a speaker in the middle", tip, 640, 1e-4f);
-    Near("base under a speaker in the middle", base, 640, 1e-4f);
-    PcSpeakerPoint_Tail(500.25f, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
-    Near("tip on the speaker", tip, 500.25f, 1e-4f);
-    Near("base under the speaker", base, 500.25f, 1e-4f);
-    // All the way across, past both ends: neither the base nor the tip jumps, and the tip is never farther across
-    // from the base than the tail is tall
+    int side = 0;
+    PcSpeakerPoint_Tail(500.25f, 112, 1056, 240, 60, 120, 0, 1280, &side, &tip, &base);
+    Near("tip on a speaker in the left half", tip, 500.25f, 1e-4f);
+    Near("base at the left end", base, 112 + 240 + 30, 1e-4f);
+    Whole("the left end chosen", side, -1);
+    side = 0;
+    PcSpeakerPoint_Tail(800, 112, 1056, 240, 60, 120, 0, 1280, &side, &tip, &base);
+    Near("tip on a speaker in the right half", tip, 800, 1e-4f);
+    Near("base at the right end", base, 112 + 1056 - 240 - 30, 1e-4f);
+    Whole("the right end chosen", side, 1);
+    // A speaker who walks all the way across while they speak: the end is kept and neither base nor tip jumps
     float before = 0, tipBefore = 0;
+    side = 0;
     for (int step = 0; step <= 1400; step++) {
         float speaker = -60 + step;
-        PcSpeakerPoint_Tail(speaker, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
+        PcSpeakerPoint_Tail(speaker, 112, 1056, 240, 60, 120, 0, 1280, &side, &tip, &base);
         if (step && (base - before < 0 || base - before > 1.0001f || tip - tipBefore < 0 || tip - tipBefore > 1.0001f)) {
             printf("the tail jumps at speaker %.0f\n", speaker);
             failures++;
         }
-        if (fabsf(tip - base) > 32.0001f) {
+        if (fabsf(tip - base) > PC_SPEAKER_LEAN * 120 + 0.001f) {
             printf("the tail leans %.1f at speaker %.0f\n", tip - base, speaker);
             failures++;
         }
-        // On the speaker to the pixel wherever the base can stand under them
-        if (speaker >= 112 + 26 + 20 && speaker <= 112 + 1056 - 26 - 20)
-            Near("tip on the speaker over the window", tip, speaker, 1e-4f);
+        if (speaker >= 4 && speaker <= 1276)
+            Near("tip on the speaker", tip, speaker, 1e-4f);
         before = base;
         tipBefore = tip;
     }
-    // At the ends: the base stays clear of the cut corners, the tip leans towards the speaker and stays on screen
-    PcSpeakerPoint_Tail(20, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
-    Near("base held at the left end", base, 112 + 26 + 20, 1e-4f);
-    Near("tip leaning to a speaker left of the window", tip, 112 + 26 + 20 - 32, 1e-4f);
-    PcSpeakerPoint_Tail(1400, 112, 1056, 26, 40, 32, 0, 1280, &tip, &base);
-    Near("base held at the right end", base, 112 + 1056 - 26 - 20, 1e-4f);
-    Near("tip leaning to a speaker right of the window", tip, 112 + 1056 - 26 - 20 + 32, 1e-4f);
+    Whole("the end kept", side, -1);
+    // A speaker just over the window: the base comes nearer, so that the tail does not lie along it
+    side = 0;
+    PcSpeakerPoint_Tail(630, 112, 1056, 240, 60, 16, 0, 1280, &side, &tip, &base);
+    Near("base brought nearer a low speaker", base, 630 - 32, 1e-4f);
 
     // Who speaks: the actor nearest the game's point, another before the player, and the same one while the point
     // stays with them
