@@ -83,8 +83,8 @@ float PcDialogue_Edge(bool atTop);
 float PcDialogue_Right(void);
 
 // A list of choices at the right end of the dialogue's span, PC_DIALOGUE_CHOICES_GAP from the window that asks: over
-// speechTop, or, with no window at the bottom (PC_UI_HEIGHT), under speechFoot. With none at the top either (0) it stands
-// at the screen's foot.
+// speechTop, or, with no window at the bottom (PC_UI_HEIGHT), under speechFoot. With none at the top either
+// (PC_DIALOGUE_NO_FOOT) it stands at the screen's foot.
 // Rows that do not fit are reached by moving the cursor: the row in hand is always shown. A row that is a label
 // takes no click. moreAbove and moreBelow say the game's own list goes on past these rows.
 enum { PC_DIALOGUE_CHOICES = 16 };
@@ -99,6 +99,8 @@ typedef struct {
     bool dark; // answers the game's own voice, and is a panel of the same kind
 } PcDialogueChoices;
 enum { PC_DIALOGUE_CHOICES_GAP = PC_UI_SPACE_SM };
+// No height can say so: in a tall window what stands at the top is above 0
+#define PC_DIALOGUE_NO_FOOT -1e30f
 void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float speechFoot);
 // How wide that list is
 float PcDialogue_ChoicesWidth(const PcDialogueChoices *choices);

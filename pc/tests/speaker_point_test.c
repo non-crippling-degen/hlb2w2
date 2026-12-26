@@ -65,8 +65,21 @@ int main(void) {
     PcSpeakerPoint_Tail(528, -1, 152, 1128, near, NULL, 0, &side, &tail);
     Near("half of the way to a near one", tail.length, 40, 1e-4f);
     const PcSpeakerBox touching = { 470, 420, 530, 510 };
-    if (PcSpeakerPoint_Tail(528, -1, 152, 1128, touching, NULL, 0, &side, &tail)) {
-        printf("a tail with no room for it\n");
+    side = 0;
+    if (!PcSpeakerPoint_Tail(528, -1, 152, 1128, touching, NULL, 0, &side, &tail) || tail.length < PC_SPEAKER_TAIL_MIN || tail.baseX - tail.width / 2 < 530) {
+        printf("no tail beside a speaker whose head is at the window\n");
+        failures++;
+    }
+    Near("its point at their side", tail.tipX, 530 + PC_SPEAKER_TAIL_CLEAR, 1e-3f);
+    // The head half under a window at the top, as at a large interface scale; and nothing of them left to point at
+    const PcSpeakerBox half = { 770, 180, 830, 280 }, covered = { 770, 100, 830, 205 };
+    side = 0;
+    if (!PcSpeakerPoint_Tail(192, 1, 152, 1128, half, NULL, 0, &side, &tail) || tail.baseX + tail.width / 2 > 770) {
+        printf("no tail beside a speaker half under the window\n");
+        failures++;
+    }
+    if (PcSpeakerPoint_Tail(192, 1, 152, 1128, covered, NULL, 0, &side, &tail)) {
+        printf("a tail to a speaker under the window\n");
         failures++;
     }
     side = 0;

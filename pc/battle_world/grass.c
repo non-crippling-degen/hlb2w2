@@ -36,7 +36,7 @@ typedef struct {
 enum { KINDS = 4 };
 
 // Paints the leaves with the colours a sheet's picture uses, from its darkest to its lightest
-static Kind Paint(PcBwSnapshot *snapshot, const PcGxVertex *sheet) {
+static Kind Paint(PcBwSnapshot *snapshot, const PcGxVertex *sheet, u32 *from) {
     u32 texture = sheet->texture, format = (texture >> 26) & 7, bits = PcBwTexels_Bits(texture), bytes = PcBwTexels_Bytes(texture);
     Kind kind = { .sheetTexture = texture, .sheetPalette = sheet->palette };
     if (format < 2 || format > 4 || (texture & 0xffff) * 8 + bytes > PC_GX_TEX_BYTES)
@@ -63,8 +63,9 @@ static Kind Paint(PcBwSnapshot *snapshot, const PcGxVertex *sheet) {
         ranked[place] = (u8)index;
     }
     u32 size = WIDTH * HEIGHT * bits / 8, address;
-    if (!count || !PcBwTexels_Room(snapshot, size * DRAWINGS, &address))
+    if (!count || !PcBwTexels_Room(snapshot, *from, size * DRAWINGS, &address))
         return kind;
+    *from = address + size * DRAWINGS;
     for (u32 leaf = 0; leaf < DRAWINGS; leaf++, address += size) {
         u8 *out = snapshot->textures + address;
         SDL_memset(out, 0, size);
@@ -340,6 +341,8 @@ void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcB
     if (!stands)
         return;
     Kind kinds[KINDS];
+    // Where the drawings of the kinds so far end: far tufts leave some unused, which would look free to the next kind
+    u32 painted = 0;
     for (int row = 0; row < grid->depth; row++) {
         for (int column = 0; column < grid->width; column++) {
             float x = grid->originX + (column + 0.5f) * PC_BW_TILE, z = grid->originZ + (row + 0.5f) * PC_BW_TILE;
@@ -365,7 +368,7 @@ void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcB
             if (kind == KINDS)
                 continue;
             if (kind == kindCount)
-                kinds[kindCount++] = Paint(snapshot, &sheet);
+                kinds[kindCount++] = Paint(snapshot, &sheet, &painted);
             if (!kinds[kind].texture[0])
                 continue;
             squares++;

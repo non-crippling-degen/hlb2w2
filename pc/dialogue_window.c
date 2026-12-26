@@ -347,9 +347,9 @@ void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float
     const float width = PcDialogue_ChoicesWidth(choices);
     // Against the window that asks, inside what the group shows at this interface scale: across, within the windows'
     // span; down, between the field's bar or a window at the top and the window at the bottom or the frame's foot
-    const bool under = speechFoot > 0 && speechTop >= PC_UI_HEIGHT;
+    const bool under = speechFoot > PC_DIALOGUE_NO_FOOT && speechTop >= PC_UI_HEIGHT;
     const float bottom = speechTop < PC_UI_HEIGHT ? speechTop - PC_DIALOGUE_CHOICES_GAP : PC_UI_HEIGHT - PC_UI_SPACE_LG;
-    const float top = speechFoot > 0 ? speechFoot + PC_DIALOGUE_CHOICES_GAP : bounds[1] + 36 + PC_UI_SPACE_LG;
+    const float top = speechFoot > PC_DIALOGUE_NO_FOOT ? speechFoot + PC_DIALOGUE_CHOICES_GAP : bounds[1] + 36 + PC_UI_SPACE_LG;
     int fit = (int)((bottom - top - 2 * PC_UI_SPACE_SM) / CHOICE_ROW);
     fit = SDL_clamp(fit, 1, count);
     static int first;

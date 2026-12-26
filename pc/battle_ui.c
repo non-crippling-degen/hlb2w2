@@ -777,7 +777,7 @@ static void DrawBall(float x, float y, PartyBall ball) {
 
 // The row of balls of a trainer's party: under the foe's panels, over whatever stands highest at the player's side. A
 // side's shows while its trainer or any panel does, so it goes with the panels when a move takes the screen.
-static void DrawParties(const BtlvNativeState *state, float top) {
+static void DrawParties(const BtlvNativeState *state, u32 rule, float top) {
     if (!BtlvEffect_GetWork())
         return;
     bool panels = false, trainers[2] = { false, false };
@@ -796,8 +796,9 @@ static void DrawParties(const BtlvNativeState *state, float top) {
             continue;
         PcUiAnchor before = PcUiSpace_Anchor(side ? PC_UI_ANCHOR_TOP_LEFT : PC_UI_ANCHOR_BOTTOM_RIGHT);
         const float x = side ? 12 : 1268 - PARTY_ROW_WIDTH;
-        // In a single battle the foe's row keeps its place while the panel is not up yet
-        const float y = !side ? top - PC_UI_SPACE_XS - PARTY_ROW_HEIGHT : foes < 2 ? 72 : 12 + foes * 64.0f;
+        // The foe's row keeps its place while its panels are not up yet, or away for a turn's play
+        const u32 over = foes ? foes : rule == BTL_STYLE_SINGLE ? 1 : rule == BTL_STYLE_DOUBLE ? 2 : 3;
+        const float y = !side ? top - PC_UI_SPACE_XS - PARTY_ROW_HEIGHT : over < 2 ? 72 : 12 + over * 64.0f;
         PcUi_CutPanel(x, y, PARTY_ROW_WIDTH, PARTY_ROW_HEIGHT, 6, PC_UI_PANEL, 0.93f, PC_UI_PANEL_LINE, 2, -0.40f);
         for (u32 i = 0; i < 6; i++)
             // The first of the party stands at the outer end of either row's own side
@@ -838,15 +839,18 @@ static bool Draw(void) {
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM_LEFT, bounds);
     sceneRight = bounds[2];
     messageBox.width = sceneRight - 396 - messageBox.x;
-    // The strip under the hints is one of the pictures the keycaps are, and lies under them: a shape would cover them. The
-    // box is as wide as the scene leaves it.
+    // The strip under the hints is one of the pictures the keycaps are, and lies under them: a shape would cover them. It
+    // grows and shrinks with them. The box is as wide as the scene leaves it.
     const float boxRight = input.screen == 4 ? sceneRight - 12 : messageBox.x + messageBox.width;
     const float boxTop = input.screen == 4 ? 583 : 595;
-    PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
-    PcUiFrame_FooterStrip();
-    PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
-    PcUi_CutPanel(messageBox.x, boxTop - 3, boxRight - messageBox.x, input.screen == 4 ? 92 : 84, PC_UI_CUT, PC_UI_BUTTON, 0.93f,
-                  PC_UI_PANEL_LINE, 2, -0.40f);
+    if (SDL_fabsf(sceneRight - PC_UI_WIDTH) < 0.5f && SDL_fabsf(bounds[0]) < 0.5f) {
+        // The bar's own picture, box and strip, is drawn for a scene 1280 wide
+        PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, input.screen == 4);
+    } else {
+        PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, 0);
+        PcUi_CutPanel(messageBox.x, boxTop - 3, boxRight - messageBox.x, input.screen == 4 ? 92 : 84, PC_UI_CUT, PC_UI_BUTTON,
+                      0.93f, PC_UI_PANEL_LINE, 2, -0.40f);
+    }
     const u32 studio = GetStudioMode(state.mainModule);
     // The audience sees no gauges
     if (studio != BTL_STUDIO_MODE_PLAYBACK)
@@ -857,7 +861,7 @@ static bool Draw(void) {
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
     // The highest thing at the player's side: the commands, a move's details or the targets' way back over them, or a panel
     if (studio == BTL_STUDIO_MODE_NONE && input.screen != 4 && !state.statsMode)
-        DrawParties(&state, choosing ? gridTop - (input.screen == 1 ? 0 : 38) : targeting ? gridTop - TARGETS_RISE - 38 : playerGaugeTop);
+        DrawParties(&state, input.rule, choosing ? gridTop - (input.screen == 1 ? 0 : 38) : targeting ? gridTop - TARGETS_RISE - 38 : playerGaugeTop);
     if (choosing) {
         DrawGrid(&state, &input);
         return true;

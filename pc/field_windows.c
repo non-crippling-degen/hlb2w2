@@ -181,7 +181,7 @@ static float DrawMoney(Font *font, float speechFoot) {
     // The game's font has its money's sign in the dollar's place
     static const u16 sign[] = { '$' };
     PcDialogue_Begin();
-    const float right = PcDialogue_Right(), y = speechFoot ? speechFoot + PC_UI_SPACE_SM : PcDialogue_Edge(true);
+    const float right = PcDialogue_Right(), y = speechFoot > PC_DIALOGUE_NO_FOOT ? speechFoot + PC_UI_SPACE_SM : PcDialogue_Edge(true);
     float capTop, capBottom;
     PcDialogueText_Capital(font, &capTop, &capBottom);
     const float line = y + (MONEY_HEIGHT - (capBottom - capTop) * PC_DIALOGUE_SCALE) / 2 - capTop * PC_DIALOGUE_SCALE;

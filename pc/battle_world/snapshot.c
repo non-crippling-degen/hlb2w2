@@ -2,10 +2,27 @@
 #include "world.h"
 #include <SDL3/SDL.h>
 
+// The largest list of vertices so far, kept for the next battle's map: tens of megabytes given back and asked for again
+// each time pile up with the system. One battle's map is read at a time.
+static PcGxVertex *kept;
+static u32 keptCapacity;
+
+void PcBwSnapshot_FreeKept(void) {
+    SDL_free(kept);
+    kept = NULL;
+    keptCapacity = 0;
+}
+
 void PcBwSnapshot_Free(PcBwSnapshot *snapshot) {
     if (!snapshot)
         return;
-    SDL_free(snapshot->vertices);
+    if (snapshot->vertexCapacity > keptCapacity) {
+        SDL_free(kept);
+        kept = snapshot->vertices;
+        keptCapacity = snapshot->vertexCapacity;
+    } else {
+        SDL_free(snapshot->vertices);
+    }
     SDL_free(snapshot->objects);
     SDL_free(snapshot->trees);
     SDL_free(snapshot->grid.tiles);
@@ -16,6 +33,12 @@ void PcBwSnapshot_Free(PcBwSnapshot *snapshot) {
 }
 
 bool PcBwSnapshot_AddVertices(PcBwSnapshot *snapshot, const PcGxVertex *vertices, u32 count) {
+    if (!snapshot->vertices && kept) {
+        snapshot->vertices = kept;
+        snapshot->vertexCapacity = keptCapacity;
+        kept = NULL;
+        keptCapacity = 0;
+    }
     if (snapshot->vertexCount + count > snapshot->vertexCapacity) {
         u32 capacity = SDL_max(snapshot->vertexCapacity * 2, snapshot->vertexCount + count + 4096);
         PcGxVertex *grown = SDL_realloc(snapshot->vertices, capacity * sizeof(*grown));

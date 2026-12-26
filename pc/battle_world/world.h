@@ -215,6 +215,8 @@ void PcBwIndex_Destroy(PcBwIndex *index);
 bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32 *object);
 // Whether Crossed passes through faces drawn plain black (the skirt round a room), as the eye does
 void PcBwIndex_SkipBlank(PcBwIndex *index, bool skip);
+// The same, and through black faces with a picture on them too
+void PcBwIndex_SkipBlack(PcBwIndex *index, bool skip);
 // Has the ground count as nothing, to find what else stands on a line
 void PcBwIndex_SkipTerrain(PcBwIndex *index, bool skip);
 // The cheapest place within PC_BW_NEAR_TILES squares of the encounter, or in the rings from .. to round it
@@ -240,6 +242,8 @@ typedef struct {
     u32 faults, slots[PC_BW_MAX_SLOTS], eyes[PC_BW_EYES];
     // How much of each camera's view shows nothing, 0 to 1
     float empty[PC_BW_EYES];
+    // How much of the command view is black in a room or a cave, whatever it is that is black there
+    float dark;
 } PcBwVerdict;
 u32 PcBwValidate_Run(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
                      PcBwVerdict *verdict);
@@ -290,6 +294,8 @@ void PcBwRebuild_Dress(PcBwSnapshot *snapshot, const PcBwLayout *layout, const P
 // stands in for the player's place (the audit's).
 PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer, const float *at, const char **why);
 void PcBwSnapshot_Free(PcBwSnapshot *snapshot);
+// Gives back the vertices that Free keeps for the next snapshot
+void PcBwSnapshot_FreeKept(void);
 bool PcBwSnapshot_AddVertices(PcBwSnapshot *snapshot, const PcGxVertex *vertices, u32 count);
 PcBwObject *PcBwSnapshot_AddObject(PcBwSnapshot *snapshot, u8 kind, u32 model);
 // The name of a vertex's texture, "" for one without a name

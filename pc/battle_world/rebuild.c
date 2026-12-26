@@ -238,16 +238,20 @@ void PcBwRebuild_Dress(PcBwSnapshot *snapshot, const PcBwLayout *layout, const P
     u32 read = 0, object = 0;
     for (u32 i = 0; i < snapshot->treeCount; i++) {
         const StandingTree *tree = &snapshot->trees[i];
-        // Both lists are in the order the trees were made in
-        while (object < snapshot->objectCount && snapshot->objects[object].model != tree->model)
+        // Both lists are in the order the trees were made in. A piece cut from a block can have a tree's number
+        while (object < snapshot->objectCount &&
+               (snapshot->objects[object].model != tree->model || !(snapshot->objects[object].flags & PC_BW_OBJECT_ADDED)))
             object++;
         if (object == snapshot->objectCount)
             return;
         if (snapshot->objects[object].flags & PC_BW_OBJECT_HIDDEN)
             continue;
-        if (tree->paint.texture != read && !ReadOutline(snapshot, tree->paint.texture, &outline))
-            continue;
-        read = tree->paint.texture;
+        if (tree->paint.texture != read) {
+            read = 0;
+            if (!ReadOutline(snapshot, tree->paint.texture, &outline))
+                continue;
+            read = tree->paint.texture;
+        }
         float away = reach;
         for (u32 eye = 0; eye < layout->eyeCount; eye++) {
             PcBwView view;
@@ -301,10 +305,11 @@ static void Trees(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *tak
             if (known || u - card.from[0] < 0.2f * width || card.to[0] - u < 0.2f * width)
                 continue;
             if (spotCount == spotRoom) {
-                Spot *grown = SDL_realloc(spots, (spotRoom = spotRoom ? spotRoom * 2 : 256) * sizeof(*spots));
+                Spot *grown = SDL_realloc(spots, (spotRoom ? spotRoom * 2 : 256) * sizeof(*spots));
                 if (!grown)
                     break;
                 spots = grown;
+                spotRoom = spotRoom ? spotRoom * 2 : 256;
             }
             spots[spotCount++] = spot;
             const float drop = Drop(snapshot, spot.at, LIFT);
@@ -433,14 +438,79 @@ typedef struct {
     float middle[3];
     bool stands, used;
 } Piece;
+
+// A triangle of a row that is no rectangle's half, as where a rail's top is mitred at a corner, cut across every tile
+// along it. Each part goes with the standing piece it lies over, for that one to be left out whole
+typedef struct {
+    PcGxVertex corners[3];
+    int piece;
+} Loose;
+typedef struct {
+    Loose *items;
+    u32 count, room;
+} LooseList;
+
+static bool AddLoose(LooseList *list, const PcGxVertex t[3]) {
+    const float x[2] = { fminf(t[0].clip[0], fminf(t[1].clip[0], t[2].clip[0])), fmaxf(t[0].clip[0], fmaxf(t[1].clip[0], t[2].clip[0])) };
+    const float z[2] = { fminf(t[0].clip[2], fminf(t[1].clip[2], t[2].clip[2])), fmaxf(t[0].clip[2], fmaxf(t[1].clip[2], t[2].clip[2])) };
+    const int axis = x[1] - x[0] > z[1] - z[0] ? 0 : 2;
+    const float *range = axis ? z : x;
+    const u32 cuts = SDL_max((u32)((range[1] - range[0]) / PC_BW_TILE + 0.5f), 1u);
+    for (u32 i = 0; i < cuts; i++) {
+        PcGxVertex half[4], part[5];
+        const u32 left = PcBwShape_Cut(t, 3, axis, range[0] + (range[1] - range[0]) * i / cuts, true, half);
+        const u32 corners = PcBwShape_Cut(half, left, axis, i + 1 < cuts ? range[0] + (range[1] - range[0]) * (i + 1) / cuts : range[1], false, part);
+        for (u32 c = 2; c < corners; c++) {
+            if (list->count == list->room) {
+                Loose *grown = SDL_realloc(list->items, (list->room ? list->room * 2 : 64) * sizeof(*grown));
+                if (!grown)
+                    return false;
+                list->items = grown;
+                list->room = list->room ? list->room * 2 : 64;
+            }
+            list->items[list->count++] = (Loose){ { part[0], part[c - 1], part[c] }, -1 };
+        }
+    }
+    return true;
+}
+
+// The standing piece that is nearest to a part and reaches along it
+static int Under(const Piece *pieces, u32 count, const PcGxVertex t[3], float reach) {
+    float at[3], nearest = PC_BW_TILE / 2;
+    int found = -1;
+    for (int i = 0; i < 3; i++)
+        at[i] = (t[0].clip[i] + t[1].clip[i] + t[2].clip[i]) / 3;
+    for (u32 i = 0; i < count; i++) {
+        float ends[2][3];
+        const PcBwCard *card = &pieces[i].card;
+        if (!pieces[i].stands || fabsf(pieces[i].middle[1] - at[1]) > reach)
+            continue;
+        PcBwCard_At(card, card->from[0], card->from[1], ends[0]);
+        PcBwCard_At(card, card->to[0], card->to[1], ends[1]);
+        const float x = ends[1][0] - ends[0][0], z = ends[1][2] - ends[0][2];
+        const float along = SDL_clamp(((at[0] - ends[0][0]) * x + (at[2] - ends[0][2]) * z) / fmaxf(x * x + z * z, 1e-3f), 0.0f, 1.0f);
+        const float away = hypotf(at[0] - ends[0][0] - x * along, at[2] - ends[0][2] - z * along);
+        if (away < nearest) {
+            nearest = away;
+            found = (int)i;
+        }
+    }
+    return found;
+}
+
 static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *taken) {
     enum { PIECE = 4 * PC_BW_TILE };
     Piece *pieces = NULL;
+    LooseList loose = { 0 };
     u32 count = 0, room = 0;
     for (u32 v = 0; v + 2 < taken->count; v += 3) {
         PcBwCard card;
         if (!ReadCard(snapshot, rule, taken, v, &card)) {
-            PutBack(snapshot, &taken->vertices[v], 3, rule->name);
+            const u32 whole = loose.count;
+            if (!AddLoose(&loose, &taken->vertices[v])) {
+                loose.count = whole;
+                PutBack(snapshot, &taken->vertices[v], 3, rule->name);
+            }
             continue;
         }
         const int length = Upward(card.down) > 0.5f || (Upward(card.across) < 0.5f && card.to[0] - card.from[0] > card.to[1] - card.from[1]) ? 0 : 1;
@@ -462,6 +532,11 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
             PcBwCard_At(&piece->card, (piece->card.from[0] + piece->card.to[0]) / 2, (piece->card.from[1] + piece->card.to[1]) / 2, piece->middle);
         }
         v += 3;
+    }
+    for (u32 i = 0; i < loose.count; i++) {
+        loose.items[i].piece = Under(pieces, count, loose.items[i].corners, PIECE / 2);
+        if (loose.items[i].piece < 0)
+            PutBack(snapshot, loose.items[i].corners, 3, rule->name);
     }
     u32 solidOf = 0, solid = 0;
     for (u32 pass = 0; pass < 2; pass++)
@@ -496,9 +571,19 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
                     lying->card.origin[1] -= drop;
                 PcBwShape_Flat(snapshot, &lying->paint, &lying->card);
             }
+            for (u32 part = 0; part < loose.count; part++) {
+                PcGxVertex *corners = loose.items[part].corners;
+                if (loose.items[part].piece != (int)i)
+                    continue;
+                const float down = Low(corners) > foot[1] + 1 ? drop : 0;
+                for (int corner = 0; corner < 3; corner++)
+                    corners[corner].clip[1] -= down;
+                PcBwSnapshot_AddVertices(snapshot, corners, 3);
+            }
             Keep(snapshot, first, rule->name);
         }
     SDL_free(pieces);
+    SDL_free(loose.items);
 }
 
 static void Rocks(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *taken) {
@@ -663,14 +748,40 @@ static void Lower(PcBwSnapshot *snapshot, u32 index, float foot, float drop) {
     }
 }
 
+// Whether a corner of a side has something of its own under it, as a counter's top has its base: a solid side that begins
+// beside it and goes on down
+static bool Borne(const PcBwSnapshot *snapshot, const float at[3]) {
+    enum { BESIDE = 4 };
+    for (u32 i = 0; i < snapshot->objectCount; i++) {
+        const PcBwObject *object = &snapshot->objects[i];
+        if (object->kind != PC_BW_TERRAIN || at[0] < object->min[0] - BESIDE || at[0] > object->max[0] + BESIDE ||
+            at[2] < object->min[2] - BESIDE || at[2] > object->max[2] + BESIDE)
+            continue;
+        for (u32 v = object->firstVertex; v + 2 < object->firstVertex + object->vertexCount; v += 3) {
+            const PcGxVertex *t = &snapshot->vertices[v];
+            if (Low(t) > at[1] - 1 || High(t) < at[1] - 1.5f || High(t) - Low(t) < 1 || SeeThrough(snapshot, t))
+                continue;
+            bool beside = true;
+            for (int axis = 0; axis < 3; axis += 2)
+                beside = beside && fminf(t[0].clip[axis], fminf(t[1].clip[axis], t[2].clip[axis])) < at[axis] + BESIDE &&
+                         fmaxf(t[0].clip[axis], fmaxf(t[1].clip[axis], t[2].clip[axis])) > at[axis] - BESIDE;
+            if (beside)
+                return true;
+        }
+    }
+    return false;
+}
+
 // The sides of what is built into the ground's mesh end a little over the ground, where only the shadow hid the gap:
 // their lower edges are drawn out to it
 static void Seal(PcBwSnapshot *snapshot) {
     enum { GAP = 5 };
-    for (u32 i = 0; i < snapshot->objectCount; i++) {
-        PcBwObject *object = &snapshot->objects[i];
+    // Every corner is judged by the sides as they were, so that those that share it go down together
+    float *drops = SDL_calloc(snapshot->vertexCount, sizeof(*drops));
+    for (u32 i = 0; drops && i < snapshot->objectCount; i++) {
+        const PcBwObject *object = &snapshot->objects[i];
         for (u32 v = object->firstVertex; object->kind == PC_BW_TERRAIN && v + 2 < object->firstVertex + object->vertexCount; v += 3) {
-            PcGxVertex *t = &snapshot->vertices[v];
+            const PcGxVertex *t = &snapshot->vertices[v];
             const float low = Low(t);
             if (SeeThrough(snapshot, t) || High(t) - low < 2)
                 continue;
@@ -678,11 +789,15 @@ static void Seal(PcBwSnapshot *snapshot) {
                 // From a little under it, past the faces it belongs to
                 const float at[3] = { t[corner].clip[0], t[corner].clip[1] - 0.3f, t[corner].clip[2] };
                 const float gap = t[corner].clip[1] < low + 0.1f && OnLand(&snapshot->grid, at[0], at[2]) ? Drop(snapshot, at, GAP) : -1;
-                if (gap > 0)
-                    t[corner].clip[1] -= gap + 0.3f;
+                // A low step would show its picture twice
+                if (gap > 0 && gap < (High(t) - low) / 2 && !Borne(snapshot, t[corner].clip))
+                    drops[v + corner] = gap + 0.3f;
             }
         }
     }
+    for (u32 v = 0; drops && v < snapshot->vertexCount; v++)
+        snapshot->vertices[v].clip[1] -= drops[v];
+    SDL_free(drops);
 }
 
 // Whether a level face has to stay where it is: the same picture makes a steep wall that touches it, as in a wood's dark

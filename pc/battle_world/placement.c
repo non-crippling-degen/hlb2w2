@@ -90,14 +90,17 @@ struct PcBwIndex {
     u32 *owner, *seen, query;
     // Whether faces that are drawn plain black count as nothing
     bool skipBlank;
+    // and those with a picture on them too
+    bool skipBlack;
     // Whether the ground counts as nothing
     bool skipTerrain;
 };
 
-// A room's map is skirted with plain black faces where the DS showed nothing: untextured, opaque and black
-static bool Blank(const PcGxVertex *v) {
+// A room's map is skirted with plain black faces where the DS showed nothing: untextured, opaque and black. Some have
+// the floor's picture on them, in black all the same: painted counts those too
+static bool Blank(const PcGxVertex *v, bool painted) {
     for (int corner = 0; corner < 3; corner++)
-        if (((v[corner].texture >> 26) & 7) != 0 || v[corner].color[3] < 0.5f ||
+        if ((!painted && ((v[corner].texture >> 26) & 7) != 0) || v[corner].color[3] < 0.5f ||
             v[corner].color[0] + v[corner].color[1] + v[corner].color[2] > 0.12f)
             return false;
     return true;
@@ -105,6 +108,9 @@ static bool Blank(const PcGxVertex *v) {
 
 void PcBwIndex_SkipBlank(PcBwIndex *index, bool skip) {
     index->skipBlank = skip;
+}
+void PcBwIndex_SkipBlack(PcBwIndex *index, bool skip) {
+    index->skipBlack = skip;
 }
 void PcBwIndex_SkipTerrain(PcBwIndex *index, bool skip) {
     index->skipTerrain = skip;
@@ -273,7 +279,7 @@ bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32
                     }
                     if (passes)
                         continue;
-                    if (index->skipBlank && Blank(&snapshot->vertices[first]))
+                    if ((index->skipBlank || index->skipBlack) && Blank(&snapshot->vertices[first], index->skipBlack))
                         continue;
                     if (CrossesTriangle(a, b, &snapshot->vertices[first])) {
                         if (object)

@@ -65,6 +65,9 @@ static struct {
     // A battle's map: its triangles, sent once for each battle, and the textures and palettes of its encounter
     SDL_GPUBuffer *backdropTextures, *backdropPalettes, *worldVertices;
     Uint32 worldCapacity, worldGeneration;
+    // Kept from battle to battle: the memory of one that is released is not given back
+    SDL_GPUTransferBuffer *worldUpload;
+    Uint32 worldUploadCapacity;
     // What of the game's memory was last sent (0: nothing yet)
     u32 textureVersion, paletteVersion, captureVersion;
     // How many vertices there is room for, in vertices and in upload
@@ -453,6 +456,8 @@ void PcGxVideo_Destroy(PcVideo *video) {
         SDL_ReleaseGPUBuffer(video->device, renderer.backdropPalettes);
     if (renderer.worldVertices)
         SDL_ReleaseGPUBuffer(video->device, renderer.worldVertices);
+    if (renderer.worldUpload)
+        SDL_ReleaseGPUTransferBuffer(video->device, renderer.worldUpload);
     if (renderer.uiTextures)
         SDL_ReleaseGPUBuffer(video->device, renderer.uiTextures);
     if (renderer.backgrounds)
@@ -792,7 +797,6 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     // A battle's map is sent when the battle changes, not every frame
     const PcBwFrame *world = PcBattleWorld_Frame();
     bool worldChanged = world && world->generation != renderer.worldGeneration;
-    SDL_GPUTransferBuffer *worldUpload = NULL;
     if (worldChanged) {
         Uint32 bytes = world->vertexCount * sizeof(PcGxVertex);
         if (bytes > renderer.worldCapacity) {
@@ -802,15 +806,22 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
             renderer.worldVertices = SDL_CreateGPUBuffer(video->device, &info);
             renderer.worldCapacity = renderer.worldVertices ? bytes : 0;
         }
-        SDL_GPUTransferBufferCreateInfo info = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes };
-        worldUpload = renderer.worldVertices ? SDL_CreateGPUTransferBuffer(video->device, &info) : NULL;
-        void *target = worldUpload ? SDL_MapGPUTransferBuffer(video->device, worldUpload, false) : NULL;
+        if (bytes > renderer.worldUploadCapacity) {
+            if (renderer.worldUpload)
+                SDL_ReleaseGPUTransferBuffer(video->device, renderer.worldUpload);
+            SDL_GPUTransferBufferCreateInfo info = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes };
+            renderer.worldUpload = SDL_CreateGPUTransferBuffer(video->device, &info);
+            renderer.worldUploadCapacity = renderer.worldUpload ? bytes : 0;
+        }
+        void *target = renderer.worldVertices && renderer.worldUpload
+                           ? SDL_MapGPUTransferBuffer(video->device, renderer.worldUpload, true)
+                           : NULL;
         if (target) {
             // The scene's own list, which stays as it is until its generation changes
             PcTextureDetail_Resolve(PC_TEXTURE_DETAIL_WORLD, (PcGxVertex *)world->vertices, world->vertexCount,
                                     world->textures, world->palettes, world->generation);
             SDL_memcpy(target, world->vertices, bytes);
-            SDL_UnmapGPUTransferBuffer(video->device, worldUpload);
+            SDL_UnmapGPUTransferBuffer(video->device, renderer.worldUpload);
             Send(renderer.backdropTextures, 0, world->textures, PC_GX_TEX_BYTES);
             Send(renderer.backdropPalettes, 0, world->palettes, PC_GX_PLTT_BYTES);
         } else {
@@ -833,7 +844,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         SDL_UploadToGPUBuffer(copy, &source, &dest, dest.buffer == renderer.vertices);
     }
     if (worldChanged) {
-        SDL_GPUTransferBufferLocation worldSource = { .transfer_buffer = worldUpload };
+        SDL_GPUTransferBufferLocation worldSource = { .transfer_buffer = renderer.worldUpload };
         SDL_GPUBufferRegion worldDest = { .buffer = renderer.worldVertices,
                                           .size = world->vertexCount * sizeof(PcGxVertex) };
         SDL_UploadToGPUBuffer(copy, &worldSource, &worldDest, false);
@@ -845,8 +856,6 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     PcTextureDetail_Upload(video->device, copy, PC_TEXTURE_DETAIL_FRAME);
     PcTextureDetail_Upload(video->device, copy, PC_TEXTURE_DETAIL_WORLD);
     SDL_EndGPUCopyPass(copy);
-    if (worldUpload)
-        SDL_ReleaseGPUTransferBuffer(video->device, worldUpload);
     // The space the frame was drawn in, if it was drawn for this size; the frame's 16:9 rectangle holds the game's
     // own picture, and the scene's holds what fills the window: a wide 3D scene and the port's own pass
     PcUiSpace space = *PcUiSpace_Get();

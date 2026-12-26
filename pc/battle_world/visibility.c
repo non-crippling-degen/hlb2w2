@@ -22,6 +22,29 @@ static u32 ClearLine(PcBwSnapshot *snapshot, PcBwIndex *index, const float from[
     return hidden;
 }
 
+// What stands within a building that went goes with it: a house's door is a model of its own
+static u32 ClearDoors(PcBwSnapshot *snapshot) {
+    const float margin = 2;
+    u32 hidden = 0;
+    for (u32 i = 0; i < snapshot->objectCount; i++) {
+        const PcBwObject *house = &snapshot->objects[i];
+        if (house->kind != PC_BW_BUILDING || !(house->flags & PC_BW_OBJECT_HIDDEN) || (house->flags & PC_BW_OBJECT_ADDED))
+            continue;
+        for (u32 j = 0; j < snapshot->objectCount; j++) {
+            PcBwObject *object = &snapshot->objects[j];
+            if (object->kind == PC_BW_TERRAIN || (object->flags & PC_BW_OBJECT_HIDDEN))
+                continue;
+            const float width = object->max[0] - object->min[0], depth = object->max[2] - object->min[2];
+            const float whole = (house->max[0] - house->min[0]) * (house->max[2] - house->min[2]);
+            if (width * depth < whole / 2 && Inside(house, object->min, margin) && Inside(house, object->max, margin)) {
+                object->flags |= PC_BW_OBJECT_HIDDEN;
+                hidden++;
+            }
+        }
+    }
+    return hidden;
+}
+
 u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, PcBwIndex *index) {
     u32 hidden = 0;
     PcBwView views[PC_BW_EYES];
@@ -52,9 +75,10 @@ u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
     }
     for (u32 eye = 0; eye < eyeCount; eye++) {
         const PcBwView *view = &views[eye];
-        for (u32 ray = 0; ray < PC_BW_LENS_RAYS; ray++)
-            hidden += ClearLine(snapshot, index, view->from, view->nearPoint[ray]);
         const bool drifts = eye >= layout->eyeCount;
+        // The waiting camera passes by: what is only at the side of its view stays, or a fence would lose one length
+        for (u32 ray = 0; ray < (drifts ? 1 : PC_BW_LENS_RAYS); ray++)
+            hidden += ClearLine(snapshot, index, view->from, view->nearPoint[ray]);
         if (eye >= 2 && !drifts) {
             float near[3];
             for (int i = 0; i < 3; i++)
@@ -71,7 +95,7 @@ u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
                 hidden += ClearLine(snapshot, index, view->from, to);
             }
     }
-    return hidden;
+    return hidden + ClearDoors(snapshot);
 }
 
 u32 PcBwVisibility_Decide(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place) {

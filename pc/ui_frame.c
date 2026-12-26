@@ -103,7 +103,7 @@ float PcUiFrame_ButtonCap(Font *font, u16 button, const char *label, float left,
     const char *mark = PcSettings_UsingController() ? PcSettings_ControllerMark(button) : NULL;
     const char *key = mark ? mark : PcUi_MenuKeyLabel(button);
     const float width = mark ? (float)PC_UI_KEY_HEIGHT : ButtonKeyWidth(font, key), top = centerY - PC_UI_KEY_HEIGHT / 2;
-    PcUi_CutPanel(left, top, width, PC_UI_KEY_HEIGHT, mark ? 6 : 3, PC_UI_BUTTON, 1, PC_UI_MUTED, 1, -0.48f);
+    PcUi_CutPanel(left, top, width, PC_UI_KEY_HEIGHT, 3, PC_UI_BUTTON, 1, PC_UI_MUTED, 1, -0.48f);
     if (mark && mark[0] >= 1 && mark[0] <= 4)
         PadShape(mark[0], left, top);
     else
@@ -329,7 +329,8 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
             *colon = 0;
             // The keys, each replaced by what is bound; "or" and "/" stand between them
             for (char *key = entry; *key;) {
-                size_t run = strcspn(key, "/ ");
+                // A "/" where a key should begin is that key itself (the Pokédex's search)
+                size_t run = *key == '/' ? 1 : strcspn(key, "/ ");
                 bool braced = key[0] == '{' && run > 2 && key[run - 1] == '}';
                 u16 button = braced ? HintButton(key + 1, run - 2) : 0;
                 if (button) {

@@ -46,7 +46,7 @@ u32 PcBwTexels_Alpha(const PcBwSnapshot *snapshot, u32 texture, int x, int y) {
     return format == 1 ? (value >> 5) * 255 / 7 : format == 6 ? (value >> 3) * 255 / 31 : value || !(texture & 1u << 29) ? 255 : 0;
 }
 
-bool PcBwTexels_Room(const PcBwSnapshot *snapshot, u32 bytes, u32 *address) {
+bool PcBwTexels_Room(const PcBwSnapshot *snapshot, u32 from, u32 bytes, u32 *address) {
     enum { UNIT = 8, UNITS = PC_GX_TEX_BYTES / UNIT };
     bool *used = SDL_calloc(UNITS, sizeof(*used));
     if (!used)
@@ -64,7 +64,7 @@ bool PcBwTexels_Room(const PcBwSnapshot *snapshot, u32 bytes, u32 *address) {
             for (u32 i = 0; i <= units / 2; i++)
                 used[(Second(base * UNIT) / UNIT + i) % UNITS] = true;
     }
-    u32 need = (bytes + UNIT - 1) / UNIT, run = 0, unit = 0;
+    u32 need = (bytes + UNIT - 1) / UNIT, run = 0, unit = (from + UNIT - 1) / UNIT;
     while (unit < UNITS && run < need)
         run = used[unit++] ? 0 : run + 1;
     SDL_free(used);
@@ -75,7 +75,7 @@ bool PcBwTexels_Room(const PcBwSnapshot *snapshot, u32 bytes, u32 *address) {
 u32 PcBwTexels_CutOut(PcBwSnapshot *snapshot, u32 texture, u32 palette) {
     u32 format = (texture >> 26) & 7, address;
     int width = PcBwTexels_Width(texture), height = PcBwTexels_Height(texture);
-    if ((format != 1 && format != 6) || !PcBwTexels_Room(snapshot, (u32)(width * height), &address))
+    if ((format != 1 && format != 6) || !PcBwTexels_Room(snapshot, 0, (u32)(width * height), &address))
         return 0;
     // A byte for each texel, whose first colour is the clear one; what had that colour takes the nearest other
     u32 colours = format == 1 ? 32 : 8, instead = 1;

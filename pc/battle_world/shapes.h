@@ -21,8 +21,9 @@ static inline int PcBwTexels_Height(u32 texture) {
 }
 // How opaque a texel is, 0 to 255. Outside the picture it repeats, turns over or ends as the word says.
 u32 PcBwTexels_Alpha(const PcBwSnapshot *snapshot, u32 texture, int x, int y);
-// Room for so many bytes in the battle's own copy of the texture memory, where no picture of the map lies
-bool PcBwTexels_Room(const PcBwSnapshot *snapshot, u32 bytes, u32 *address);
+// Room for so many bytes in the battle's own copy of the texture memory, where no picture of the map lies,
+// at an address or after it
+bool PcBwTexels_Room(const PcBwSnapshot *snapshot, u32 from, u32 bytes, u32 *address);
 // The same picture as a cut-out, whose solid texels cover what lies behind them: for one with shades of opacity that
 // uses none of them. 0 where there is no room for it.
 u32 PcBwTexels_CutOut(PcBwSnapshot *snapshot, u32 texture, u32 palette);
@@ -62,6 +63,9 @@ typedef struct {
     float from[2], to[2];
 } PcBwCard;
 bool PcBwCard_Read(const PcGxVertex triangle[3], PcBwCard *card);
+// The part of a flat polygon on one side of a plane across an axis: over it, or under it. Returns how many corners it
+// has, one more than before at most
+u32 PcBwShape_Cut(const PcGxVertex *from, u32 count, int axis, float at, bool over, PcGxVertex *to);
 void PcBwCard_At(const PcBwCard *card, float u, float v, float at[3]);
 bool PcBwShape_Flat(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card);
 // The card's drawing with a thickness: both faces, and a side along every edge of what is drawn

@@ -31,7 +31,8 @@ typedef struct {
 // leave out the window's corners and whatever panel stands at that edge, and is as near to the speaker as that allows; its
 // point turns to them by PC_SPEAKER_LEAN across to 1 up at most. It ends PC_SPEAKER_TAIL_CLEAR before anybody who stands
 // in it, the speaker too; when that leaves less than PC_SPEAKER_TAIL_MIN it stands beside them, no farther than
-// PC_SPEAKER_TAIL_ASIDE from the speaker. False when it has no place there either: no tail then.
+// PC_SPEAKER_TAIL_ASIDE from the speaker. False when it has no place there either, or the window covers the speaker: no
+// tail then.
 // side is the side of the speaker the base stands on, -1 or 1: 0 chooses it and is written back; given again, it is
 // kept, so that the base does not jump as a speaker crosses the middle.
 enum { PC_SPEAKER_TAIL_MIN = 20, PC_SPEAKER_TAIL_MAX = 72, PC_SPEAKER_TAIL_NARROW = 24, PC_SPEAKER_TAIL_WIDE = 40, PC_SPEAKER_TAIL_CLEAR = 8, PC_SPEAKER_TAIL_ASIDE = 96 };

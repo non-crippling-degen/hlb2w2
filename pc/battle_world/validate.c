@@ -48,6 +48,10 @@ static const float stepLimit = 20;
 // more of
 static const float emptyCommand[2] = { 0.3f, 0.12f }, emptyPassing[2] = { 0.6f, 0.4f };
 
+// A command view with more black than this is taken only when none of so many places that can be shown has less
+static const float darkCommand = 0.1f;
+enum { DARK_TRIES = 8 };
+
 // How many of the lines through a view's lens (PcBwPlace_View) may meet something that stays
 static const int blockedCommand = 2, blockedPassing = 4;
 
@@ -209,6 +213,11 @@ static u32 Judge(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const P
         verdict->empty[eye] = Empty(index, snapshot, layout, place, from, look);
         if (verdict->empty[eye] > (held ? emptyCommand : emptyPassing)[roofless])
             faults |= 1u << PC_BW_FAULT_VOID;
+        if (!eye && roofless) {
+            PcBwIndex_SkipBlack(index, true);
+            verdict->dark = Empty(index, snapshot, layout, place, from, look);
+            PcBwIndex_SkipBlack(index, false);
+        }
         verdict->eyes[eye] = faults;
         verdict->faults |= faults;
     }
@@ -261,6 +270,10 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
     // The best place that can be shown but for a view the ground hides, for want of one without
     PcBwPlacement spare;
     bool spared = false;
+    // The one with the least black in its command view, while others are looked at
+    PcBwPlacement dim;
+    float darkest = 1;
+    bool dimmed = false;
     PcBwVerdict verdict;
     u32 searched = 0, judged = 0, unplaced[PC_BW_FAULT_COUNT] = { 0 }, refused[PC_BW_FAULT_COUNT] = { 0 };
     double solveMs = 0;
@@ -269,7 +282,7 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
     if (hidden)
         *hidden = 0;
     PcBwIndex *index = PcBwIndex_Create(snapshot);
-    for (int far = 0; far < 2 && index; far++) {
+    for (int far = 0; far < 2 && index && !dimmed; far++) {
         PcBwPlacement found;
         PcBwPlace_SolveWithin(snapshot, layout, fixed, far ? PC_BW_NEAR_TILES + 1 : 0, far ? PC_BW_FAR_TILES : PC_BW_NEAR_TILES, &found);
         found.searched = searched += found.searched;
@@ -279,7 +292,7 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
         if (!far)
             choice = found;
         // The next best after the choice. The first of the list is that choice; those with a hard fault are at its end.
-        for (u32 next = 0; next < SDL_max(found.triedCount, 1u) && !found.unfit; next++) {
+        for (u32 next = 0; next < SDL_max(found.triedCount, 1u) && !found.unfit && !(dimmed && judged >= DARK_TRIES); next++) {
             *place = found;
             if (next) {
                 place->x = found.tried[next].x, place->z = found.tried[next].z, place->angle = found.tried[next].angle;
@@ -297,6 +310,13 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
                     spare = *place;
                 spared = true;
                 ShowAll(snapshot);
+            } else if (shown && !place->overridden && verdict.dark > darkCommand) {
+                if (!dimmed || verdict.dark < darkest) {
+                    dim = *place;
+                    darkest = verdict.dark;
+                }
+                dimmed = true;
+                ShowAll(snapshot);
             } else if (shown) {
                 if (hidden)
                     *hidden = gone;
@@ -311,9 +331,9 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
     }
     if (tries)
         *tries = judged;
-    if (spared) {
+    if (spared || dimmed) {
         u32 gone;
-        *place = spare;
+        *place = dimmed ? dim : spare;
         Shown(snapshot, layout, place, index, &gone, &verdict);
         if (hidden)
             *hidden = gone;

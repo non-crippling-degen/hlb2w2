@@ -75,6 +75,30 @@ bool PcBwShape_Turned(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcB
     return true;
 }
 
+static PcGxVertex Between(const PcGxVertex *a, const PcGxVertex *b, float part) {
+    PcGxVertex v = *a;
+    for (int i = 0; i < 4; i++) {
+        v.clip[i] += (b->clip[i] - a->clip[i]) * part;
+        v.color[i] += (b->color[i] - a->color[i]) * part;
+    }
+    for (int i = 0; i < 2; i++)
+        v.uv[i] += (b->uv[i] - a->uv[i]) * part;
+    return v;
+}
+
+u32 PcBwShape_Cut(const PcGxVertex *from, u32 count, int axis, float at, bool over, PcGxVertex *to) {
+    u32 kept = 0;
+    for (u32 i = 0; i < count; i++) {
+        const PcGxVertex *a = &from[i], *b = &from[(i + 1) % count];
+        const float x = over ? a->clip[axis] - at : at - a->clip[axis], y = over ? b->clip[axis] - at : at - b->clip[axis];
+        if (x >= 0)
+            to[kept++] = *a;
+        if ((x > 0 && y < 0) || (x < 0 && y > 0))
+            to[kept++] = Between(a, b, x / (x - y));
+    }
+    return kept;
+}
+
 bool PcBwCard_Read(const PcGxVertex t[3], PcBwCard *card) {
     float u1 = t[1].uv[0] - t[0].uv[0], v1 = t[1].uv[1] - t[0].uv[1];
     float u2 = t[2].uv[0] - t[0].uv[0], v2 = t[2].uv[1] - t[0].uv[1], area = u1 * v2 - u2 * v1;
@@ -116,7 +140,8 @@ static bool Side(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard
     const float ends[4][3] = { { u0, v0, 1 }, { u1, v1, 1 }, { u1, v1, -1 }, { u0, v0, -1 } };
     PcBwCorner face[4];
     for (int c = 0; c < 4; c++) {
-        PcBwCard_At(card, ends[c][0], ends[c][1], face[c].at);
+        // At the card's own edge where that lies within a texel
+        PcBwCard_At(card, SDL_clamp(ends[c][0], card->from[0], card->to[0]), SDL_clamp(ends[c][1], card->from[1], card->to[1]), face[c].at);
         for (int i = 0; i < 3; i++)
             face[c].at[i] += half[i] * ends[c][2];
         face[c].uv[0] = ends[c][0] + inU;

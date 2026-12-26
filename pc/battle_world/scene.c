@@ -1,6 +1,7 @@
 // Runs a battle's map from the encounter to the battle's end: the capture on the game's thread, the placement and
 // everything after it on a worker with the snapshot to itself, and each battle frame's view for the renderer.
 #include "world.h"
+#include "shapes.h"
 #include "../settings.h"
 #include "host_battle_backdrop.h"
 #include "battle/btlv_camera.h"
@@ -22,7 +23,9 @@ static struct {
     // The log has said why this battle has the game's own background
     bool told;
     // The placed map
+    // Kept from battle to battle (PcBattleWorld_End)
     PcGxVertex *vertices;
+    u32 vertexCapacity;
     u32 vertexCount;
     PcBwDraw *draws;
     u32 drawCount, hidden;
@@ -71,6 +74,15 @@ static int Pipeline(const PcGxVertex *vertex) {
 
 // The map moved under the battle. Where the foe's ground is higher or lower than the player's, the map leans between
 // the two sides so that each stands on its own ground at the height the battle view puts it.
+// The lean is a curve, laid as so many level steps: a triangle is cut where one meets the next, or a long edge would part
+// from the short ones along it.
+enum { LEANS = 8 };
+static float Lean(float along) {
+    const float step = SDL_clamp(along, 0.0f, 1.0f) * LEANS, under = SDL_min(floorf(step), LEANS - 1.0f);
+    const float a = under / LEANS, b = (under + 1) / LEANS;
+    return a * a * (3 - 2 * a) + (b * b * (3 - 2 * b) - a * a * (3 - 2 * a)) * (step - under);
+}
+
 static bool PlaceMap(void) {
     const PcBwSnapshot *snapshot = scene.snapshot;
     const PcBwLayout *layout = &scene.layout;
@@ -78,7 +90,13 @@ static bool PlaceMap(void) {
     for (u32 i = 0; i < snapshot->objectCount; i++)
         if (!(snapshot->objects[i].flags & PC_BW_OBJECT_HIDDEN))
             count += snapshot->objects[i].vertexCount;
-    scene.vertices = SDL_malloc((count + 3) * sizeof(*scene.vertices));
+    if (scene.vertexCapacity < count + 3) {
+        SDL_free(scene.vertices);
+        scene.vertexCapacity = count + count / 4 + 3;
+        scene.vertices = SDL_malloc(scene.vertexCapacity * sizeof(*scene.vertices));
+        if (!scene.vertices)
+            scene.vertexCapacity = 0;
+    }
     scene.draws = SDL_malloc((count / 3 + 1) * sizeof(*scene.draws));
     if (!scene.vertices || !scene.draws)
         return false;
@@ -94,20 +112,57 @@ static bool PlaceMap(void) {
                 int pipeline = Pipeline(&snapshot->vertices[v]);
                 if ((pipeline != 0) != (blended != 0))
                     continue;
+                PcGxVertex t[3];
+                float far = -1e30f, near = 1e30f;
                 for (u32 corner = 0; corner < 3; corner++) {
-                    PcGxVertex *out = &scene.vertices[scene.vertexCount + corner];
-                    *out = snapshot->vertices[v + corner];
-                    PcBwPlace_ToBattle(layout, &scene.place, snapshot->vertices[v + corner].clip, out->clip);
-                    float along = SDL_clamp((span.ownZ - out->clip[2]) / (span.ownZ - span.foeZ), 0.0f, 1.0f);
-                    out->clip[1] -= scene.place.foeLift * along * along * (3 - 2 * along);
-                    out->clip[3] = 1;
+                    t[corner] = snapshot->vertices[v + corner];
+                    PcBwPlace_ToBattle(layout, &scene.place, snapshot->vertices[v + corner].clip, t[corner].clip);
+                    t[corner].clip[3] = 1;
+                    far = SDL_max(far, (span.ownZ - t[corner].clip[2]) / (span.ownZ - span.foeZ) * LEANS);
+                    near = SDL_min(near, (span.ownZ - t[corner].clip[2]) / (span.ownZ - span.foeZ) * LEANS);
                 }
-                PcBwDraw *last = scene.drawCount ? &scene.draws[scene.drawCount - 1] : NULL;
-                if (last && last->pipeline == pipeline)
-                    last->count += 3;
+                // Step -1 is the player's side, which does not lean, and step LEANS the foe's, which is all level again
+                const bool leans = SDL_fabsf(scene.place.foeLift) > 0.01f;
+                const int first = leans ? (int)SDL_clamp(floorf(near), -1.0f, (float)LEANS) : 0;
+                const int last = leans ? (int)SDL_clamp(ceilf(far) - 1, (float)first, (float)LEANS) : 0;
+                const u32 start = scene.vertexCount;
+                for (int step = first; step <= last; step++) {
+                    PcGxVertex nearer[4], part[5];
+                    const float to = span.ownZ - (span.ownZ - span.foeZ) * (step + 1) / LEANS;
+                    const float from = span.ownZ - (span.ownZ - span.foeZ) * step / LEANS;
+                    u32 corners = 3;
+                    SDL_memcpy(nearer, t, sizeof(t));
+                    if (step > first)
+                        corners = PcBwShape_Cut(t, 3, 2, from, span.ownZ < span.foeZ, nearer);
+                    if (step < last)
+                        corners = PcBwShape_Cut(nearer, corners, 2, to, span.ownZ > span.foeZ, part);
+                    else
+                        SDL_memcpy(part, nearer, corners * sizeof(*part));
+                    if (corners < 3)
+                        continue;
+                    if (scene.vertexCount + (corners - 2) * 3 > scene.vertexCapacity) {
+                        const u32 room = scene.vertexCapacity + scene.vertexCapacity / 2 + 9;
+                        PcGxVertex *grown = SDL_realloc(scene.vertices, room * sizeof(*grown));
+                        if (!grown)
+                            return false;
+                        scene.vertices = grown;
+                        scene.vertexCapacity = room;
+                    }
+                    for (u32 corner = 0; corner < corners; corner++)
+                        part[corner].clip[1] -= scene.place.foeLift * Lean((span.ownZ - part[corner].clip[2]) / (span.ownZ - span.foeZ));
+                    for (u32 corner = 2; corner < corners; corner++) {
+                        scene.vertices[scene.vertexCount++] = part[0];
+                        scene.vertices[scene.vertexCount++] = part[corner - 1];
+                        scene.vertices[scene.vertexCount++] = part[corner];
+                    }
+                }
+                if (scene.vertexCount == start)
+                    continue;
+                PcBwDraw *draw = scene.drawCount ? &scene.draws[scene.drawCount - 1] : NULL;
+                if (draw && draw->pipeline == pipeline)
+                    draw->count += scene.vertexCount - start;
                 else
-                    scene.draws[scene.drawCount++] = (PcBwDraw){ scene.vertexCount, 3, (u8)pipeline };
-                scene.vertexCount += 3;
+                    scene.draws[scene.drawCount++] = (PcBwDraw){ start, scene.vertexCount - start, (u8)pipeline };
             }
         }
     }
@@ -230,15 +285,23 @@ static void Join(void) {
 void PcBattleWorld_End(void) {
     Join();
     PcBwSnapshot_Free(scene.snapshot);
-    SDL_free(scene.vertices);
     SDL_free(scene.draws);
-    u32 generation = scene.generation;
+    // The placed map's own array stays for the next battle: tens of megabytes given back and asked for again each time
+    // pile up with the system
+    u32 generation = scene.generation, capacity = scene.vertexCapacity;
+    PcGxVertex *vertices = scene.vertices;
     SDL_zero(scene);
     scene.generation = generation;
+    scene.vertices = vertices;
+    scene.vertexCapacity = capacity;
 }
 
 void PcBattleWorld_Shutdown(void) {
     PcBattleWorld_End();
+    SDL_free(scene.vertices);
+    scene.vertices = NULL;
+    scene.vertexCapacity = 0;
+    PcBwSnapshot_FreeKept();
     PcBwOverride_Free();
 }
 

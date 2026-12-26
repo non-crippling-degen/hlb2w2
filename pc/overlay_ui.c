@@ -1033,7 +1033,7 @@ static void DrawSpeech(void) {
     // Where the next window at the bottom and the next at the top go
     float edges[2] = { PcDialogue_Edge(false), PcDialogue_Edge(true) };
     speechTop = PC_UI_HEIGHT;
-    speechFoot = 0;
+    speechFoot = PC_DIALOGUE_NO_FOOT;
     speechDark = false;
     for (u32 i = 0; i < count; i++) {
         Speech *say = &speech[i];
@@ -1109,7 +1109,7 @@ bool PcOverlayUi_Draw(void) {
     PcGx.battle_ui = true; // drawn over the scene, which stays
     PcUi_BeginControls(&pendingRow, overlay);
     speechTop = PC_UI_HEIGHT;
-    speechFoot = 0;
+    speechFoot = PC_DIALOGUE_NO_FOOT;
     speechDark = false;
     if (speech)
         DrawSpeech();

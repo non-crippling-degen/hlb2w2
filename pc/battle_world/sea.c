@@ -37,6 +37,11 @@ static bool Level(const PcGxVertex *t) {
     return fabsf(t[0].clip[1] - t[1].clip[1]) < 0.1f && fabsf(t[0].clip[1] - t[2].clip[1]) < 0.1f;
 }
 
+// Seen from above
+static float Area(const PcGxVertex *t) {
+    return fabsf((t[1].clip[0] - t[0].clip[0]) * (t[2].clip[2] - t[0].clip[2]) - (t[2].clip[0] - t[0].clip[0]) * (t[1].clip[2] - t[0].clip[2])) / 2;
+}
+
 static bool SamePicture(const PcGxVertex *a, const PcGxVertex *b) {
     return a->texture == b->texture && a->palette == b->palette;
 }
@@ -50,7 +55,7 @@ static u32 NextLevel(const PcBwSnapshot *snapshot, u32 v, bool clear) {
             continue;
         for (u32 at = SDL_max(object->firstVertex, v); at + 2 < end; at += 3) {
             const PcGxVertex *t = &snapshot->vertices[at];
-            if ((t->color[3] < 1) == clear && (t->texture & (3u << 16)) == 3u << 16 && ((t->texture >> 26) & 7) && Level(t))
+            if ((t->color[3] < 1) == clear && (t->texture & (3u << 16)) == 3u << 16 && ((t->texture >> 26) & 7) && Level(t) && Area(t) > 0.1f)
                 return at;
         }
     }

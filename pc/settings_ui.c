@@ -790,15 +790,15 @@ bool PcSettingsUi_Draw(void) {
             continue;
         }
         bool graphics = ui.category == CATEGORY_GRAPHICS;
-        if (graphics && i == 4) {
+        if (graphics && i == 3) {
             // The band of the panel's first heading, drawn behind the text as that one is.
-            PcUi_Fill(312, 363, 510, 30, -0.38f, PcUi_Category()->dark, 1);
-            PcUi_LineLabel(font, "IMAGE QUALITY", 325, 370, 800, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
+            PcUi_Fill(312, 325, 510, 30, -0.38f, PcUi_Category()->dark, 1);
+            PcUi_LineLabel(font, "IMAGE QUALITY", 325, 332, 800, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
         }
         // Seven rows fill the panel at the closer spacing
         bool close = graphics || RowCount() > 6;
-        // Nine rows of graphics: four of the display, then five of the picture, closer still
-        PcUiRect rect = { 312, graphics ? 211 + i * 38 + (i >= 4 ? 38 : 0) : 211 + i * (close ? 57 : 59), 510,
+        // Nine rows of graphics: three of the display, then six of the picture, closer still
+        PcUiRect rect = { 312, graphics ? 211 + i * 38 + (i >= 3 ? 38 : 0) : 211 + i * (close ? 57 : 59), 510,
                           graphics ? 34 : close ? 44 : 50 };
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, rect, !ui.sidebar && ui.row == i, (PcUiAction){ PC_UI_ACTION_ROW, i });
         bool unavailable = host.open && GameRow(i);

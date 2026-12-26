@@ -75,8 +75,9 @@ static void Reset(BBagWork *bag, BPlistWork *party) {
     swallowed = 0;
     bagPhase = BBAG_NATIVE_WAIT;
     if (bag) {
-        // It opens on the pocket of the last item used, or on the first that holds anything
-        shownPocket = bag->pocket;
+        // It opens on the pocket of the last item used, or on the first that holds anything; the catching lesson goes
+        // to the Poké Balls by itself
+        shownPocket = bag->param->mode == 2 ? 2 : bag->pocket;
         for (u32 i = 0; !bag->param->mode && i < 4 && !bag->itemCount[shownPocket]; i++)
             shownPocket = i;
         if (!bag->param->mode && bag->lastItem)

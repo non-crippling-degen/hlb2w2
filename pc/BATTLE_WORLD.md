@@ -23,7 +23,7 @@ player on most maps), where Eidos can build further out.
 | `bmap_spots.c`, the spot table and its editor | `overrides.c` and `assets/battle_world/placements.tsv`; no editor |
 | `map/repair/`, `remade/`: mended and rebuilt models | `repair.c`: both-sided faces, and a table by hand; `rebuild.c`: bodies made at run time from the map's own pictures |
 | `plat_sun.c`: shadow maps from the field's sun | a shadow laid in the shader on the ground under each sprite, where it is that frame |
-| slot tables moved for the foe's height | the map leans between the two sides instead; the game's tables are untouched |
+| slot tables moved for the foe's height | the map leans between the two sides instead, in eight level steps that triangles are cut at so no edge parts from its neighbour; the game's tables are untouched |
 
 ## The path of a battle
 
@@ -36,7 +36,7 @@ player on most maps), where Eidos can build further out.
    (it does so a little each frame, for up to a second after the player passes the middle of one), it is read to its
    end first (`FieldChunk_LoadFullSync`, as when the field opens), so half of the map is never missing.
 3. A worker thread takes the snapshot, which nothing else touches from then on: `repair.c`, then the override table,
-   then `placement.c` (5 to 30 ms), `visibility.c`, and the map moved into battle space (`scene.c`). The encounter's
+   then `placement.c` (10 to 300 ms, the longest in a street or a town), `visibility.c`, and the map moved into battle space (`scene.c`). The encounter's
    effect lasts about two seconds, so the battle's first frame never waits in practice; if it had to, it would.
 4. Each battle frame `PcBattleWorld_Compose` takes the game's arena model out of the frame's list and gives the
    renderer the battle camera's matrix. `gx_video.c` draws a sky, then the map from a vertex buffer that was uploaded
@@ -83,7 +83,9 @@ grid reaches further than the loaded chunks); each Pokémon in the command camer
 camera under the ground; nothing that stays (the ground's mesh, which holds woods and cliffs too) right before a
 lens; and no view that is mostly nothing. A view is sampled with twenty lines. In a room or a
 cave there is no sky, and the plain black faces that skirt a room count as nothing: more than 12 % of the command
-view empty, or 40 % of a view the camera passes through, and the place cannot be shown. In the open the nothing is
+view empty, or 40 % of a view the camera passes through, and the place cannot be shown. Black faces with a picture on
+them count too when a place is chosen: with more than 10 % of the command view black, up to eight places are looked at and
+the one with the least black is taken. In the open the nothing is
 sky past the edge of the loaded map, counted only where a line comes down to the battle's level and then meets
 nothing at all, and borne up to 30 % and 60 %. Lower ground over a ledge is not nothing, nor is the sea past the
 map's edge, which is laid before a place is looked for.
@@ -105,7 +107,7 @@ recorded ones, link battles), which is said once until the field's next.
 
 Nothing is cut. `visibility.c` takes an object out whole, for the whole battle, when a still camera (the command
 camera, the opening's, a close-up) is in or beside it, a Pokémon stands in it, or it crosses the command camera's
-line to a Pokémon; the ends of the waiting camera's way count as still cameras for each side's lead. The ground never goes. `repair.c` draws every face from both sides, so a wall seen from behind
+line to a Pokémon; the ends of the waiting camera's way count as still cameras for each side's lead. What is only at the side of that camera's view stays, or a fence would lose a length. A building takes with it what stands within it, such as its door. The ground never goes. `repair.c` draws every face from both sides, so a wall seen from behind
 shows its picture and not the sky; `assets/battle_world/repairs.tsv` can hide a building model or leave it
 one-sided.
 
@@ -117,7 +119,7 @@ drawings are the map's own, read at each battle from the battle's copy of the te
 | Builder | For | What it makes |
 |---|---|---|
 | `tree` | rows of trees, each a pair of flat pictures and a few leaf discs | a tree for every repeat of the picture (`trees.c`): tiers of boughs that hang over each other on a trunk with roots, pointed or round, no two alike. A `tiers` row says in which rows of the picture each tier ends. While a place is looked for a tree is a plain body; once the battle has its place each one that stays gets its boughs, finer within 8 squares of a camera. Past 20 squares from the encounter it is one flat picture turned to the battle |
-| `thick` | fences and railings drawn on one plane | the drawing with its two faces and a side along every edge of it, cut into lengths of about four squares |
+| `thick` | fences and railings drawn on one plane | the drawing with its two faces and a side along every edge of it, cut into lengths of about four squares; a rail's mitred top is cut with the length it lies on |
 | `boulder` | rocks that are one leaning picture | a dome with the rock's picture round it, without the rim at the picture's foot (its amount, in texels) that is shadow or water; `surf` puts the surf of that rim round the foot as a line |
 | `close` | a trash can modelled without its back | its own wall once more, turned half about |
 | `stand` | benches, lamps, stones and stumps built into the ground's mesh | nothing: it is let down to the ground, with all that is within its bounds |

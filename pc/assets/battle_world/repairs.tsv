@@ -22,7 +22,7 @@ texture c13_saku01 thick 1.6
 texture out34_saku01 thick 1.6
 texture out07saku thick 1.6
 texture c01saku thick 1.6
-texture fence_01 thick 1.6
+texture fence_01 thick 0.5
 texture out57fence thick 1.6
 texture c8_fence_b2 thick 1.6
 texture c12_tesuri thick 1.6
