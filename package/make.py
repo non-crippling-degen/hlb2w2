@@ -179,7 +179,11 @@ def prepare() -> Path:
     shutil.copytree(HERE / "shim", include, dirs_exist_ok=True, ignore=shutil.ignore_patterns("iconv.c"))
     for name in ("gx", "skin"):
         for stage in ("vert", "frag"):
-            run("glslc", "-mfmt=c", PORT / f"pc/shaders/{name}.{stage}", "-o", include / f"{name}_{stage}.h")
+            run("glslc", "-mfmt=c", "-O", PORT / f"pc/shaders/{name}.{stage}", "-o", include / f"{name}_{stage}.h")
+    scene = re.findall(r"(?m)^add_scene_shader\((\w+)([^)]*)\)", lists)
+    assert scene, "pc/CMakeLists.txt no longer names the scene's shaders as it did"
+    for name, flags in scene:
+        run("glslc", "-mfmt=c", "-O", "-DSCENE", *flags.split(), PORT / "pc/shaders/gx.frag", "-o", include / f"{name}.h")
     launcher.lay_port()
 
     cmake = WORK / "cmake"

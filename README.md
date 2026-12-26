@@ -11,7 +11,7 @@ its PC port towards something you can play from start to credits on a single wid
 Only the port's own code:
 
 - `pc/` is the host layer (C99, SDL3 GPU): renderer, input, audio, save handling and the one-screen menus.
-- `patches/` holds line edits to 77 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
+- `patches/` holds line edits to 139 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
   nothing else.
 - `launcher.py` and `fetch.py` are the app that installs and starts the game from your ROM, and `package/` makes the
   self-contained versions of it.
@@ -73,7 +73,8 @@ You need CMake, Ninja, Python 3.11+, SDL3 3.2+, FreeType, librsvg and glslc, plu
 - **Every battle style on one screen.** Double, triple and rotation battles get HP boxes for everything on the field,
   a target picker, Shift, and rotation controls.
 - **Lower-screen features as overlays.** The field menu, the naming prompt, the first partner's choice and the
-  Xtransceiver draw over the scene. The C-Gear opens with C (view only: the port has no wireless).
+  Xtransceiver draw over the scene. The C-Gear opens with C or SELECT and can be switched on and off, with Pass Powers
+  and Funfest Missions; it reaches no other player, as the port has no wireless.
 - **Screens the port could not open before.** The Xtransceiver, the message after a lost battle, the Hall of Fame,
   the credits and the rest of the ending, PC boxes, egg hatching, the move tutor, the mailbox, the Pal Pad and more
   are built in.
@@ -136,7 +137,7 @@ Environment variables used by the scripted runs. They are test aids, not feature
 | `POKEBW2_TEST_BLACKOUT=TICK` | What follows a lost battle |
 | `POKEBW2_TEST_GAME_CLEAR=TICK` | The ending |
 | `POKEBW2_TEST_STARTER=TICK` | The first partner's choice |
-| `POKEBW2_TEST_CGEAR=1` | Gives the player a C-Gear and keeps its overlay open |
+| `POKEBW2_TEST_CGEAR=1` | Gives the player a C-Gear and opens its panel once |
 | `POKEBW2_TEST_PARTY=N` | Fills the party to N with Pokémon in different states, and the Pokédex with a few entries |
 | `POKEBW2_TEST_EVENTS=FILE` | Posts key presses, clicks and typed text at given ticks |
 | `POKEBW2_TEST_SIZE=WxH` | Renders the hidden window at that size |

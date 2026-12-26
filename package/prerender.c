@@ -61,10 +61,9 @@ int main(int argc, char **argv) {
             okay = !code || Glyph(out, face, (Uint32)code);
         okay = SDL_CloseIO(out) && okay;
     }
-    for (int i = 0; i < SKIN_COUNT; i++) {
-        Uint32 width, height;
-        LoadTexture(NULL, skinNames[i], &width, &height);
-    }
+    making.basePath = SDL_GetBasePath();
+    for (int i = 0; i < SKIN_COUNT; i++)
+        Rasterize(skinNames[i]);
     SDL_Log("%d of %d pictures drawn", drawn, SKIN_COUNT);
     return !okay || drawn != SKIN_COUNT;
 }
