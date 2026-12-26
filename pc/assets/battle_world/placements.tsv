@@ -2,3 +2,6 @@
 # ZONE X0 Z0 X1 Z1 original
 # ZONE X0 Z0 X1 Z1 angle DEGREES
 # ZONE X0 Z0 X1 Z1 spot X Z DEGREES
+# ZONE X0 Z0 X1 Z1 rock
+# Reversal Mountain's ledges: a trainer's battle fits nowhere without rock at the side of the picture
+540 0 0 999 999 rock

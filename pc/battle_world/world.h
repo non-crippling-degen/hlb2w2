@@ -132,6 +132,8 @@ typedef struct {
     float bodyHeight, bodyHalfWidth;
     // No other scale is tried
     bool scaleFixed;
+    // A larger scale too may have ground before a passing view, for want of better
+    bool bearsGround;
 } PcBwLayout;
 
 enum {
@@ -192,6 +194,8 @@ typedef struct {
 typedef struct {
     bool found, original;
     bool hasSpot, hasAngle;
+    // Nothing is fixed (found is false), but see PcBwLayout.bearsGround
+    bool bearsGround;
     float x, z, angle;
     float scale;
 } PcBwOverride;

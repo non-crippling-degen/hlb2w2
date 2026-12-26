@@ -113,7 +113,8 @@ gone through first, near and far, so a battle that has a place there never chang
 scale, but a larger one is taken only for a clean picture. Two things are asked of it that are not asked at 0.18: the ground
 may never hide what a passing view is there to show, which 0.18 bears for want of better, and the waiting camera has to see
 both leads past the ground from everywhere it turns back (thirteen places, `PcBwLayout_SetScale`; at 0.18 only four of
-them count, and only towards the cost). Trees and things before its lens there are left out.
+them count, and only towards the cost). Trees and things before its lens there are left out. A `rock` row in
+`placements.tsv` lets trainers' battles in a room bear both all the same (zone 540, until there is something better).
 Without the first, trainers' battles on Reversal Mountain had rock over a third of the command view; without the second, the waiting camera slid behind the wall of a Twist Mountain hut for seconds.
 
 What follows the scale is what belongs to the battle: the Pokémon's places and bodies, every camera and line of sight, the

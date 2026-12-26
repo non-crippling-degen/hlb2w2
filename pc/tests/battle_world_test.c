@@ -560,6 +560,12 @@ int main(void) {
         PcBwSnapshot_AddVertices(snapshot, wall, 6);
         snapshot->objects[1].vertexCount = 6;
         CHECK(PcBwValidate_Run(snapshot, &formation, &here, NULL) == (scale ? 1u << PC_BW_FAULT_VIEW_HIDDEN : 0));
+        // Unless its room is let bear it
+        PcBwVerdict verdict;
+        u32 gone;
+        CHECK(PcBwValidate_Reuse(snapshot, &formation, &here, &gone, &verdict) == !scale);
+        formation.bearsGround = true;
+        CHECK(PcBwValidate_Reuse(snapshot, &formation, &here, &gone, &verdict));
         PcBwSnapshot_Free(snapshot);
     }
 

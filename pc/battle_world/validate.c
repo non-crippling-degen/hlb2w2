@@ -258,7 +258,7 @@ static void ShowAll(PcBwSnapshot *snapshot) {
 // hides there has rock across the lens for much of the battle (Reversal Mountain's ledges), and the game's own background
 // is the better picture.
 static u32 Borne(const PcBwLayout *layout) {
-    return layout->scaleFixed || !PcBwLayout_Larger(layout) ? 1u << PC_BW_FAULT_VIEW_HIDDEN : 0;
+    return layout->scaleFixed || layout->bearsGround || !PcBwLayout_Larger(layout) ? 1u << PC_BW_FAULT_VIEW_HIDDEN : 0;
 }
 
 // Whether a place can be shown; verdict->faults then has nothing worse than PC_BW_FAULT_VIEW_HIDDEN.

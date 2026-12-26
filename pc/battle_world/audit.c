@@ -145,6 +145,7 @@ void PcBattleWorld_Audit(void) {
                         PcBwLayout_For(&layout, variant / 2, variant & 1);
                         encounter->rule = (u8)(variant / 2);
                         encounter->trainer = variant & 1;
+                        layout.bearsGround = PcBwOverride_Find(encounter).bearsGround;
                         Place(snapshot, &layout, x, z, facing, &tallies[water][variant]);
                     }
                 }

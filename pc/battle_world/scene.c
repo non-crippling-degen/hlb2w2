@@ -194,6 +194,7 @@ static int SDLCALL Work(void *unused) {
     // Before a place is looked for: a view out to sea past the map's edge is not one of nothing
     PcBwSea_Extend(snapshot, scene.seaward, &scene.seaLevel);
     PcBwOverride fixed = PcBwOverride_Find(&snapshot->encounter);
+    scene.layout.bearsGround = fixed.bearsGround;
     bool cached = false;
     for (u32 i = 0; i < CACHE && !fixed.found; i++) {
         if (cache[i].used && SameEncounter(&cache[i].encounter, &snapshot->encounter)) {

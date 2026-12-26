@@ -3,6 +3,7 @@
 //   ZONE X0 Z0 X1 Z1 original            the game's own background, always
 //   ZONE X0 Z0 X1 Z1 angle DEGREES       search as usual, but face this way (0 north, 90 west)
 //   ZONE X0 Z0 X1 Z1 spot X Z DEGREES    stand the player's Pokémon on this square, facing this way
+//   ZONE X0 Z0 X1 Z1 rock             a trainer's battle here bears ground before a passing view at any scale
 // The first row that matches wins; # starts a comment.
 #include "world.h"
 #include <SDL3/SDL.h>
@@ -40,6 +41,8 @@ static void Load(void) {
         bool okay = fields >= 6;
         if (okay && !SDL_strcmp(mode, "original"))
             row.what.original = true;
+        else if (okay && !SDL_strcmp(mode, "rock"))
+            row.what = (PcBwOverride){ .bearsGround = true };
         else if (okay && !SDL_strcmp(mode, "angle") && fields >= 7) {
             row.what.hasAngle = true;
             row.what.angle = a * 3.14159265f / 180;
@@ -67,7 +70,7 @@ PcBwOverride PcBwOverride_Find(const PcBwEncounter *encounter) {
         Load();
     int x = (int)floorf(encounter->player[0] / PC_BW_TILE), z = (int)floorf(encounter->player[2] / PC_BW_TILE);
     for (u32 i = 0; i < rowCount; i++)
-        if (rows[i].zone == encounter->zone && x >= rows[i].x0 && x <= rows[i].x1 && z >= rows[i].z0 && z <= rows[i].z1)
+        if ((encounter->trainer || !rows[i].what.bearsGround) && rows[i].zone == encounter->zone && x >= rows[i].x0 && x <= rows[i].x1 && z >= rows[i].z0 && z <= rows[i].z1)
             return rows[i].what;
     return (PcBwOverride){ 0 };
 }
