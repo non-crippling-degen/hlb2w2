@@ -52,22 +52,26 @@ static void HintLabel(Font *font, const char *label, float x, float centerY) {
                    top + 16 * scale + 1, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
 }
 
-float PcUiFrame_KeyHintAt(Font *font, const char *key, const char *label, float left, float centerY, float keyWidth,
-                          u16 button) {
-    // With the controller in use the key gives way to the pad's own button, in a round mark
+// One keycap, or the pad's mark for the button while a controller is in use, with its text or shape
+static void KeyCap(Font *font, const char *key, float left, float centerY, float width, u16 button) {
     const char *mark = PcSettings_UsingController() ? PcSettings_ControllerMark(button) : NULL;
-    if (mark) {
-        key = mark;
-        keyWidth = PC_UI_KEY_HEIGHT;
-    }
-    float right = left + HintWidth(font, label, keyWidth, button);
-    float top = centerY - PC_UI_KEY_HEIGHT / 2;
-    PcMenuSkin_Add(PC_BATTLE_KEY, left, top, keyWidth, PC_UI_KEY_HEIGHT, mark ? 5 : 0);
+    const float top = centerY - PC_UI_KEY_HEIGHT / 2;
+    PcMenuSkin_Add(PC_BATTLE_KEY, left, top, width, PC_UI_KEY_HEIGHT, mark ? 5 : 0);
     if (mark && mark[0] >= 1 && mark[0] <= 4)
         PadShape(mark[0], left, top);
     else
-        PcUi_BoxLabel(font, key, (PcUiRect){ left, top, keyWidth, PC_UI_KEY_HEIGHT }, PC_UI_SPACE_XS,
-                      PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
+        PcUi_BoxLabel(font, mark ? mark : key, (PcUiRect){ left, top, width, PC_UI_KEY_HEIGHT }, PC_UI_SPACE_XS, PC_UI_DEFAULT_COLOR,
+                      PC_UI_TEXT_KEY_HINT);
+}
+
+float PcUiFrame_KeyHintAt(Font *font, const char *key, const char *label, float left, float centerY, float keyWidth,
+                          u16 button) {
+    // With the controller in use the key gives way to the pad's own button, in a round mark
+    if (PcSettings_UsingController() && PcSettings_ControllerMark(button))
+        keyWidth = PC_UI_KEY_HEIGHT;
+    float right = left + HintWidth(font, label, keyWidth, button);
+    float top = centerY - PC_UI_KEY_HEIGHT / 2;
+    KeyCap(font, key, left, centerY, keyWidth, button);
     HintLabel(font, label, left + keyWidth + PC_UI_KEY_GAP, centerY);
     PcUi_Control((PcUiShape){ .rect = { left, top, right - left, PC_UI_KEY_HEIGHT } },
                  (PcUiAction){ PC_UI_ACTION_KEY, button });
@@ -92,6 +96,22 @@ float PcUiFrame_ButtonHintAt(Font *font, u16 button, const char *label, float le
 float PcUiFrame_ButtonHint(Font *font, u16 button, const char *label, float right, float centerY) {
     const char *key = PcSettings_KeyLabel(button);
     return PcUiFrame_KeyHint(font, key, label, right, centerY, ButtonKeyWidth(font, key), button);
+}
+
+float PcUiFrame_ButtonCap(Font *font, u16 button, const char *label, float left, float centerY) {
+    // Shapes, not the footer's picture of a key: a panel would cover that
+    const char *mark = PcSettings_UsingController() ? PcSettings_ControllerMark(button) : NULL;
+    const char *key = mark ? mark : PcUi_MenuKeyLabel(button);
+    const float width = mark ? (float)PC_UI_KEY_HEIGHT : ButtonKeyWidth(font, key), top = centerY - PC_UI_KEY_HEIGHT / 2;
+    PcUi_CutPanel(left, top, width, PC_UI_KEY_HEIGHT, mark ? 6 : 3, PC_UI_BUTTON, 1, PC_UI_MUTED, 1, -0.48f);
+    if (mark && mark[0] >= 1 && mark[0] <= 4)
+        PadShape(mark[0], left, top);
+    else
+        PcUi_BoxLabel(font, key, (PcUiRect){ left, top, width, PC_UI_KEY_HEIGHT }, PC_UI_SPACE_XS, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_KEY_HINT);
+    if (!label)
+        return left + width;
+    HintLabel(font, label, left + width + PC_UI_KEY_GAP, centerY);
+    return left + width + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
 }
 
 float PcUiFrame_ReadOnKey(Font *font, u16 button, float right, float centerY, bool light) {
@@ -213,6 +233,71 @@ static void FooterOverflow(Font *font, const char *hint, float x, float center) 
     SDL_Log("Layout check: the footer has no room for all of \"%s\"", hint);
 }
 
+// One entry of a footer's words: its keys, each of which has a cap, and what they do
+enum { ENTRY_KEYS = 6 };
+typedef struct {
+    struct {
+        char name[24];
+        u16 button;
+        // 1 to 4: a picture of an arrow (up, down, left, right); 5: the pad's cross
+        u32 picture;
+        float width;
+    } keys[ENTRY_KEYS];
+    u32 count;
+    float width;
+} FooterKeys;
+
+static void AddKey(Font *font, FooterKeys *entry, const char *name, u16 button, u32 picture) {
+    if (entry->count == ENTRY_KEYS)
+        return;
+    const bool marked = !picture && button && PcSettings_UsingController() && PcSettings_ControllerMark(button);
+    const float width = picture || marked ? (float)PC_UI_KEY_HEIGHT : ButtonKeyWidth(font, name);
+    SDL_strlcpy(entry->keys[entry->count].name, name, sizeof(entry->keys[0].name));
+    entry->keys[entry->count].button = button;
+    entry->keys[entry->count].picture = picture;
+    entry->keys[entry->count++].width = width;
+    entry->width += width + (entry->count > 1 ? PC_UI_KEY_STEP - PC_UI_KEY_WIDTH : 0);
+}
+
+// Up, down, left and right as pictures; one cross for any of them while a controller is in use
+static bool AddArrows(Font *font, FooterKeys *entry, const char *name) {
+    static const char *const names[] = { "Up", "Down", "Left", "Right" };
+    static const u16 buttons[] = { PAD_KEY_UP, PAD_KEY_DOWN, PAD_KEY_LEFT, PAD_KEY_RIGHT };
+    const bool all = !SDL_strcmp(name, "Arrows");
+    bool found = false;
+    for (u32 i = 0; i < SDL_arraysize(names); i++) {
+        if (!all && SDL_strcmp(name, names[i]))
+            continue;
+        found = true;
+        if (!PcSettings_UsingController())
+            AddKey(font, entry, "", buttons[i], i + 1);
+        else if (!entry->count || entry->keys[entry->count - 1].picture != 5)
+            AddKey(font, entry, "", 0, 5);
+    }
+    return found;
+}
+
+static float DrawKeys(Font *font, const FooterKeys *entry, const char *label, float left, float center) {
+    const float top = center - PC_UI_KEY_HEIGHT / 2;
+    for (u32 i = 0; i < entry->count; i++) {
+        const PcUiRect rect = { left, top, entry->keys[i].width, PC_UI_KEY_HEIGHT };
+        if (entry->keys[i].picture)
+            PcMenuSkin_Add(PC_BATTLE_KEY, left, top, rect.width, rect.height, entry->keys[i].picture == 5 ? 6 : entry->keys[i].picture);
+        else
+            KeyCap(font, entry->keys[i].name, left, center, rect.width, entry->keys[i].button);
+        if (entry->keys[i].button)
+            PcUi_Control((PcUiShape){ .rect = rect }, (PcUiAction){ PC_UI_ACTION_KEY, entry->keys[i].button });
+        left += rect.width + PC_UI_KEY_STEP - PC_UI_KEY_WIDTH;
+    }
+    left += PC_UI_KEY_GAP - (PC_UI_KEY_STEP - PC_UI_KEY_WIDTH);
+    HintLabel(font, label, left, center);
+    const float width = PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);
+    // One key: its words take the click too
+    if (entry->count == 1 && entry->keys[0].button)
+        PcUi_Control((PcUiShape){ .rect = { left, top, width, PC_UI_KEY_HEIGHT } }, (PcUiAction){ PC_UI_ACTION_KEY, entry->keys[0].button });
+    return left + width;
+}
+
 void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool browse, bool enabled) {
     // Every group stands at the left, one after another: the arrows, the confirming key and the one that goes back,
     // then what else the screen takes. The screen's own words name the default keys ("Q/W: Page   T: Sort"); each
@@ -233,54 +318,51 @@ void PcUiFrame_Footer(Font *font, const char *hint, const char *action, bool bro
         // One entry: up to two spaces in a row, or the end
         const char *end = SDL_strstr(p, "  ");
         size_t size = end ? (size_t)(end - p) : SDL_strlen(p);
-        char entry[96], keys[48] = "";
+        char entry[96];
+        FooterKeys keys = { 0 };
         SDL_strlcpy(entry, p, SDL_min(size + 1, sizeof(entry)));
         p = end ? end + strspn(end, " ") : NULL;
         char *colon = SDL_strstr(entry, ": ");
         const char *label = colon ? colon + 2 : entry;
         bool shown = true, bound = false;
-        u16 first = 0;
         if (colon) {
             *colon = 0;
-            // The keys, each replaced by what is bound; "or" and "/" kept between them
+            // The keys, each replaced by what is bound; "or" and "/" stand between them
             for (char *key = entry; *key;) {
                 size_t run = strcspn(key, "/ ");
                 bool braced = key[0] == '{' && run > 2 && key[run - 1] == '}';
                 u16 button = braced ? HintButton(key + 1, run - 2) : 0;
-                if (run == 2 && !SDL_strncmp(key, "or", 2)) {
-                    SDL_strlcat(keys, "/", sizeof(keys));
-                } else if (button) {
-                    SDL_strlcat(keys, HintName(button), sizeof(keys));
+                if (button) {
+                    AddKey(font, &keys, HintName(button), button, 0);
                     bound = true;
-                    first = first ? first : button;
                     // The confirming key and the one that goes back are the first groups already
                     if (enabled && (button == PAD_BUTTON_A || button == PAD_BUTTON_B))
                         shown = false;
-                } else {
+                } else if (run != 2 || SDL_strncmp(key, "or", 2)) {
                     char name[24];
                     SDL_strlcpy(name, key, SDL_min(run + 1, sizeof(name)));
-                    SDL_strlcat(keys, name, sizeof(keys));
+                    if (AddArrows(font, &keys, name))
+                        bound = true;
+                    else
+                        AddKey(font, &keys, name, 0, 0);
                     if (browse && (!SDL_strcmp(name, "Arrows")))
                         shown = false;
                 }
                 key += run;
-                if (*key == '/')
-                    SDL_strlcat(keys, "/", sizeof(keys));
                 key += strspn(key, "/ ");
             }
             // A key of the keyboard alone means nothing to a controller
-            if (pad && !bound && SDL_strcmp(keys, "Up/Down") && SDL_strcmp(keys, "Left/Right") && SDL_strcmp(keys, "Arrows"))
+            if (pad && !bound)
                 shown = false;
         }
         if (!shown)
             continue;
         if (colon) {
-            float keyWidth = SDL_max(PcUi_RoleLabelWidth(font, keys, PC_UI_TEXT_KEY_HINT) + 2 * PC_UI_SPACE_SM, (float)PC_UI_KEY_HEIGHT);
-            if (x + keyWidth + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT) > limit) {
+            if (x + keys.width + PC_UI_KEY_GAP + PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT) > limit) {
                 FooterOverflow(font, hint, x, center);
                 break;
             }
-            x = PcUiFrame_KeyHintAt(font, keys, label, x, center, keyWidth, SDL_strchr(keys, '/') ? 0 : first) + PC_UI_KEY_GROUP_GAP;
+            x = DrawKeys(font, &keys, label, x, center) + PC_UI_KEY_GROUP_GAP;
         } else {
             float scale = PcUi_Style(PC_UI_TEXT_KEY_HINT)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_KEY_HINT, scale, center);
             float width = PcUi_RoleLabelWidth(font, label, PC_UI_TEXT_KEY_HINT);

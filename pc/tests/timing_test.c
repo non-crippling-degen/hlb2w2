@@ -21,9 +21,9 @@ int main(void) {
             CHECK(updates <= PC_GAME_MAX_CATCHUP);
             ticks += updates;
         }
-        /* One initial tick plus ten seconds, regardless of the presentation cadence. */
-        CHECK(ticks == 601);
-        CHECK(clock.phase == 0);
+        /* One initial tick plus ten seconds, regardless of the presentation cadence; the last can be still to come. */
+        CHECK(ticks + clock.phase / UINT64_C(1000000000) == 601);
+        CHECK(clock.phase % UINT64_C(1000000000) == 0);
     }
 
     PcGameClock clock;
@@ -43,6 +43,27 @@ int main(void) {
     /* A replaced clock origin must never look like an unsigned multi-century stall. */
     CHECK(PcGameClock_Advance(&clock, 0) == 0);
     CHECK(PcGameClock_Advance(&clock, 16666667) == 1);
+    /* Pictures a tick apart, each a little early or late, get one tick each; waiting until the tick is due never gives
+       none; and on a display a little slower than the game the time that adds up is given back one tick at a time. */
+    PcGameClock_Init(&clock, 0);
+    uint64_t now = 0;
+    unsigned ticks = 0, doubled = 0;
+    for (unsigned frame = 0; frame < 6000; frame++) {
+        unsigned updates = PcGameClock_Advance(&clock, now + frame % 7 * 100000);
+        CHECK(updates == 1 || updates == 2);
+        ticks += updates;
+        doubled += updates == 2;
+        uint64_t due = PcGameClock_Due(&clock), display = now + UINT64_C(1000000000) * 1001 / 60000;
+        now = due > display ? due : display;
+    }
+    CHECK(doubled >= 5 && doubled <= 6);
+    CHECK(ticks == 6000 + doubled);
+    PcGameClock_Init(&clock, 0);
+    for (unsigned frame = 0; frame < 6000; frame++) {
+        uint64_t due = PcGameClock_Due(&clock);
+        CHECK(frame == 0 || due > clock.previous_ns);
+        CHECK(PcGameClock_Advance(&clock, due + frame % 7 * 100000) == 1);
+    }
     puts("Fixed game timing is independent of presentation rate");
     return EXIT_SUCCESS;
 }

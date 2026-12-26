@@ -241,6 +241,7 @@ bool PcDexSkin_Init(PcVideo *video) {
     shader.num_samplers = 1;
     SDL_GPUShader *frag = SDL_CreateGPUShader(video->device, &shader);
     if (vert && frag) {
+        // SVG pixels are premultiplied by Cairo. Source-over preserves transparent overlays.
         SDL_GPUColorTargetDescription target = { .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                                  .blend_state = {
                                                      .enable_blend = true,
@@ -250,11 +251,14 @@ bool PcDexSkin_Init(PcVideo *video) {
                                                      .src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
                                                      .dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
                                                      .alpha_blend_op = SDL_GPU_BLENDOP_ADD } };
+        // The pieces go into the frame's own pass, whose depth they neither read nor change
         SDL_GPUGraphicsPipelineCreateInfo pipeline = { .vertex_shader = vert,
                                                        .fragment_shader = frag,
                                                        .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
                                                        .target_info = { .color_target_descriptions = &target,
-                                                                        .num_color_targets = 1 } };
+                                                                        .num_color_targets = 1,
+                                                                        .has_depth_stencil_target = true,
+                                                                        .depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT } };
         skinPipeline = SDL_CreateGPUGraphicsPipeline(video->device, &pipeline);
         SDL_GPUSamplerCreateInfo sampler = { .min_filter = SDL_GPU_FILTER_LINEAR,
                                              .mag_filter = SDL_GPU_FILTER_LINEAR,
@@ -303,31 +307,9 @@ void PcDexSkin_Destroy(PcVideo *video) {
 // The group the pieces being drawn belong to
 static PcUiAnchor blitAnchor = PC_UI_ANCHOR_FRAME;
 
-// The pass every piece of a frame is drawn in: begun by the first piece, ended by PcMenuSkin_Blit. One pass, however
-// many pieces: a pass apiece made the GPU load and store the whole picture for each key of a hint.
-static SDL_GPURenderPass *blitPass;
-
-static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space, Uint32 piece,
-                       Uint32 sx, Uint32 sy, Uint32 sw, Uint32 sh, float x, float y, float width, float height,
-                       bool clear) {
+static void BlitRegion(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, const PcUiSpace *space, Uint32 piece,
+                       Uint32 sx, Uint32 sy, Uint32 sw, Uint32 sh, float x, float y, float width, float height) {
     PcViewport viewport = space->scene;
-    if (!blitPass) {
-        // SVG pixels are premultiplied by Cairo. Source-over preserves transparent overlays.
-        SDL_GPUColorTargetInfo color = { .texture = target,
-                                         // The canvas under every full-screen menu (section 5)
-                                         .clear_color = { ((PC_UI_CANVAS >> 16) & 255) / 255.0f, ((PC_UI_CANVAS >> 8) & 255) / 255.0f,
-                                                          (PC_UI_CANVAS & 255) / 255.0f, 1 },
-                                         .load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
-                                         .store_op = SDL_GPU_STOREOP_STORE };
-        blitPass = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
-        PcGxVideoCounters.passes++;
-        SDL_GPUViewport area = {
-            .x = viewport.x, .y = viewport.y, .w = viewport.width, .h = viewport.height, .min_depth = 0, .max_depth = 1
-        };
-        SDL_SetGPUViewport(blitPass, &area);
-        SDL_BindGPUGraphicsPipeline(blitPass, skinPipeline);
-    }
-    SDL_GPURenderPass *pass = blitPass;
     // Through the same space as the port's text and hit shapes, in the group the piece was added in. Round shared
     // endpoints, not extents, so sliced edges remain joined at fractional window scales.
     float left, top, right, bottom;
@@ -363,34 +345,36 @@ bool PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float 
     return true;
 }
 
-void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space) {
+void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, const PcUiSpace *space) {
+    SDL_GPUViewport area = { .x = space->scene.x, .y = space->scene.y, .w = space->scene.width, .h = space->scene.height,
+                             .min_depth = 0, .max_depth = 1 };
+    SDL_SetGPUViewport(pass, &area);
+    SDL_BindGPUGraphicsPipeline(pass, skinPipeline);
     for (u32 i = 0; i < PcGx.menu_layer_count; i++) {
         const PcMenuSkinLayer *layer = &PcGx.menu_layers[i];
         const u32 layerState = layer->state & PC_MENU_SKIN_STATE;
         u32 piece = SKIN_MENU_BASE + layer->asset;
         blitAnchor = (PcUiAnchor)layer->anchor;
-        bool clear = i == 0 && !PcGx.battle_ui;
         if (layer->asset == PC_BATTLE_KEY) {
             u32 size = skin[piece].height;
             if (layerState == 0) {
                 // Keep keycap corners round when a longer key name widens the middle.
                 float edge = 6 * layer->height / size;
-                BlitRegion(commands, target, space, piece, 0, 0, 6, size, layer->x, layer->y, edge, layer->height,
-                           false);
-                BlitRegion(commands, target, space, piece, 6, 0, size - 12, size, layer->x + edge, layer->y,
-                           layer->width - 2 * edge, layer->height, false);
-                BlitRegion(commands, target, space, piece, size - 6, 0, 6, size, layer->x + layer->width - edge,
-                           layer->y, edge, layer->height, false);
+                BlitRegion(commands, pass, space, piece, 0, 0, 6, size, layer->x, layer->y, edge, layer->height);
+                BlitRegion(commands, pass, space, piece, 6, 0, size - 12, size, layer->x + edge, layer->y,
+                           layer->width - 2 * edge, layer->height);
+                BlitRegion(commands, pass, space, piece, size - 6, 0, 6, size, layer->x + layer->width - edge,
+                           layer->y, edge, layer->height);
             } else {
-                BlitRegion(commands, target, space, piece, SDL_min(layerState, 6u) * size, 0, size, size, layer->x,
-                           layer->y, layer->width, layer->height, false);
+                BlitRegion(commands, pass, space, piece, SDL_min(layerState, 6u) * size, 0, size, size, layer->x,
+                           layer->y, layer->width, layer->height);
             }
             continue;
         }
         if (layer->asset == PC_BATTLE_ICON) {
             u32 size = skin[piece].height;
-            BlitRegion(commands, target, space, piece, (layerState % 22) * size, 0, size, size, layer->x, layer->y,
-                       layer->width, layer->height, false);
+            BlitRegion(commands, pass, space, piece, (layerState % 22) * size, 0, size, size, layer->x, layer->y,
+                       layer->width, layer->height);
             continue;
         }
         PcMenuSkinGeometry geometry = PcMenuSkin_GetGeometry(layer->asset);
@@ -410,19 +394,16 @@ void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, con
             }
             u32 sourceY = (layerState % states) * height;
             u32 width = skin[piece].width;
-            BlitRegion(commands, target, space, piece, 0, sourceY, leftSource, height, layer->x, layer->y, left,
-                       layer->height, false);
-            BlitRegion(commands, target, space, piece, leftSource, sourceY, width - leftSource - rightSource, height,
-                       layer->x + left, layer->y, layer->width - left - right, layer->height, false);
-            BlitRegion(commands, target, space, piece, width - rightSource, sourceY, rightSource, height,
-                       layer->x + layer->width - right, layer->y, right, layer->height, false);
+            BlitRegion(commands, pass, space, piece, 0, sourceY, leftSource, height, layer->x, layer->y, left,
+                       layer->height);
+            BlitRegion(commands, pass, space, piece, leftSource, sourceY, width - leftSource - rightSource, height,
+                       layer->x + left, layer->y, layer->width - left - right, layer->height);
+            BlitRegion(commands, pass, space, piece, width - rightSource, sourceY, rightSource, height,
+                       layer->x + layer->width - right, layer->y, right, layer->height);
             continue;
         }
-        BlitRegion(commands, target, space, piece, 0, (layerState % states) * height, skin[piece].width, height,
-                   layer->x, layer->y, layer->width, layer->height, clear);
+        BlitRegion(commands, pass, space, piece, 0, (layerState % states) * height, skin[piece].width, height,
+                   layer->x, layer->y, layer->width, layer->height);
     }
     blitAnchor = PC_UI_ANCHOR_FRAME;
-    if (blitPass)
-        SDL_EndGPURenderPass(blitPass);
-    blitPass = NULL;
 }

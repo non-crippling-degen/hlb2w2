@@ -393,6 +393,8 @@ static void DrawDiagnostic(PcPixel *pixels, bool panel, bool pointer, float poin
 // and how far apart they started, counted in tenths of a millisecond, and what the renderer did for them.
 enum { FRAME_TIME_STEPS = 1000 };
 static unsigned frameWork[FRAME_TIME_STEPS], frameGaps[FRAME_TIME_STEPS];
+// How many of those frames ran no tick of the game, one, or more
+static unsigned frameTicks[3];
 static void CountFrameTime(unsigned *steps, Uint64 nanoseconds) {
     steps[SDL_min(nanoseconds / 100000, FRAME_TIME_STEPS - 1)]++;
 }
@@ -419,6 +421,15 @@ static void LogFrameTimes(const char *what, const unsigned *steps) {
         SDL_Log("Test aid: %s: %lu frames, mean %.2f ms, median %.1f, 95th percentile %.1f, 99th percentile %.1f, "
                 "longest %.1f",
                 what, count, sum / count, median, later, late, longest);
+}
+// How long a picture stands on a display no faster than the game, a little more than its refresh, or 0 on a faster one.
+// Pictures handed over as fast as such a display takes them, or faster, would queue up, and each one in the queue is a
+// refresh more between a key and what it does.
+static Uint64 PictureTime(SDL_Window *window) {
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    if (!mode || mode->refresh_rate <= 0 || mode->refresh_rate > PC_GAME_HZ + 0.5f)
+        return 0;
+    return (Uint64)(SDL_NS_PER_SECOND * 1.0002 / mode->refresh_rate);
 }
 // Test aid: POKEBW2_TEST_SLOW_TICKS=MS logs every tick, and every frame handed to the GPU, that took longer than that: when
 // it began, the process that was running, how the time splits, and what was read of the game's files. A capture of the
@@ -639,6 +650,9 @@ int main(int argc, char **argv) {
     PcGameClock_Init(&game_clock, SDL_GetTicksNS());
     result = EXIT_SUCCESS;
     Uint64 deadline = SDL_GetTicks() + 10000;
+    // The picture changes only with a tick of the game; between two it is drawn again only where the window asks for it
+    bool stale = true;
+    Uint64 pictureTime = 0, nextPicture = 0;
     while (running && (frame_limit == 0 || frames < frame_limit)) {
         Uint64 frameStart = SDL_GetTicksNS();
         bool frame_times = game_frames >= frame_times_from;
@@ -649,6 +663,8 @@ int main(int argc, char **argv) {
         previousStart = frame_times ? frameStart : 0;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            stale = stale || (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) ||
+                    (event.type >= SDL_EVENT_DISPLAY_FIRST && event.type <= SDL_EVENT_DISPLAY_LAST);
             PcSettings_InputEvent(&event);
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 // With a game in progress the player is asked first, if the settings say so; asked again, it closes
@@ -725,7 +741,7 @@ int main(int argc, char **argv) {
                        PcVideo_MapPointer(&video, mouse_x, mouse_y, &canvas_x, &canvas_y);
         if (!boot && !model_path && !sprite_archive)
             DrawDiagnostic(pixels, panel, pointer, canvas_x, canvas_y);
-        bool presented;
+        bool presented = false;
         unsigned updates = PcGameClock_Advance(&game_clock, SDL_GetTicksNS());
         // Holding Space runs the game at the speed the settings give, twice as fast by default, or at twice that
         // with Left Shift, unless Space is a game key.
@@ -743,6 +759,8 @@ int main(int argc, char **argv) {
             PcAudio_SetMuted(unfocused && (host->muteUnfocused || host->pauseUnfocused));
         if (unfocused && host->pauseUnfocused)
             updates = 0;
+        if (frame_times)
+            frameTicks[SDL_min(updates, 2u)]++;
         // Test aid: POKEBW2_TEST_TURBO=N runs N game ticks per presented frame, as fast as the host presents.
         if (test_turbo)
             updates = test_turbo;
@@ -788,10 +806,13 @@ int main(int argc, char **argv) {
             }
             game_frames++;
         }
+        if (stale)
+            pictureTime = PictureTime(video.window);
+        /* Original draw callbacks also advance game state: between ticks their latest snapshot is presented. */
+        stale = stale || updates;
         const PcGxVideoStats rendered = PcGxVideoCounters;
         const Uint64 presentBegan = SDL_GetTicksNS();
-        /* Original draw callbacks also advance game state. Present their latest snapshot between ticks. */
-        if (!((boot || model_path || sprite_archive) ? PcGxVideo_Present(&video, &presented)
+        if (stale && !((boot || model_path || sprite_archive) ? PcGxVideo_Present(&video, &presented)
                                                      : PcVideo_Present(&video, pixels, &presented))) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Present failed: %s", SDL_GetError());
             result = EXIT_FAILURE;
@@ -799,6 +820,7 @@ int main(int argc, char **argv) {
         }
         LogSlowFrame(game_frames, presentBegan, &rendered);
         if (presented) {
+            stale = false;
             if (!frames)
                 SDL_Log("First picture after %.0f ms", SDL_GetTicksNS() / 1e6);
             frames++;
@@ -869,12 +891,16 @@ int main(int argc, char **argv) {
         }
         if (frame_times)
             CountFrameTime(frameWork, SDL_GetTicksNS() - frameStart);
-        PcSettings_LimitFrame(frameStart);
         // Test runs present at no more than 60 frames a second, so they load the machine like normal play.
         if (test_turbo) {
             Uint64 target = frameStart + SDL_NS_PER_SECOND / 60, now = SDL_GetTicksNS();
             if (target > now)
                 SDL_DelayPrecise(target - now);
+        } else {
+            const Uint64 now = SDL_GetTicksNS(), due = SDL_max(PcGameClock_Due(&game_clock), nextPicture);
+            if (due > now)
+                SDL_DelayPrecise(due - now);
+            nextPicture = pictureTime ? SDL_max(nextPicture + pictureTime, SDL_GetTicksNS()) : 0;
         }
     }
     if (frame_limit && frames != frame_limit) {
@@ -887,6 +913,7 @@ int main(int argc, char **argv) {
     LogFrameTimes("time to make a frame", frameWork);
     LogFrameTimes("time between frames", frameGaps);
     if (frame_times_env && PcGxVideoCounters.frames) {
+        SDL_Log("Test aid: by the clock %u frames had no tick of the game, %u one, %u more", frameTicks[0], frameTicks[1], frameTicks[2]);
         const double n = (double)PcGxVideoCounters.frames;
         SDL_Log("Test aid: renderer over %llu frames: %.2f ms to build a frame, %.1f passes, %.1f draws, %.0f vertices, %.2f MB handed over a frame; "
                 "%llu uploads of the port's textures; a tick %.2f ms of game and %.2f ms of the port's drawing",

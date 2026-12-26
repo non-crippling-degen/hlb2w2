@@ -6,7 +6,10 @@
 #include "battle/btlv_camera.h"
 #include "battle/btlv_effect.h"
 #include "battle/btlv_mcss.h"
+#include "field/player_state.h"
 #include "nnsys/g3d.h"
+#include "system/game_data.h"
+#include "system/game_system.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 
@@ -16,6 +19,8 @@ static struct {
     PcBwPlacement place;
     SDL_Thread *worker;
     bool ready, standing;
+    // The log has said why this battle has the game's own background
+    bool told;
     // The placed map
     PcGxVertex *vertices;
     u32 vertexCount;
@@ -129,6 +134,8 @@ static int SDLCALL Work(void *unused) {
     if (snapshot->encounter.environment == PC_BW_SURF)
         PcBwSea_Level(snapshot);
     PcBwRepair_Run(snapshot);
+    // Before a place is looked for: a view out to sea past the map's edge is not one of nothing
+    PcBwSea_Extend(snapshot, scene.seaward, &scene.seaLevel);
     PcBwOverride fixed = PcBwOverride_Find(&snapshot->encounter);
     bool cached = false;
     for (u32 i = 0; i < CACHE && !fixed.found; i++) {
@@ -162,12 +169,23 @@ static int SDLCALL Work(void *unused) {
     }
     scene.standing = false;
     if (!scene.place.unfit) {
-        PcBwSea_Extend(snapshot, &scene.place, scene.seaward, &scene.seaLevel);
+        PcBwRebuild_Dress(snapshot, &scene.layout, &scene.place);
         PcBwGrass_Stand(snapshot, &scene.layout, &scene.place);
         scene.standing = PlaceMap();
     }
     scene.placeMs = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();
     return 0;
+}
+
+// Always said, once for each battle, so that a player's log tells why a battle was not on the map
+static void Fallback(u32 rule, bool trainer, const char *why) {
+    static const char *const rules[] = { "single", "double", "triple", "rotation" };
+    PlayerState *player = GameData_GetPlayerState(GSYS_GetGameData(g_GameSystem));
+    const VecFx32 *at = PlayerState_GetWPos(player);
+    SDL_Log("Battle background: the game's own, not the map: zone %u, square (%d, %d), %s %s battle; %s",
+            (unsigned)PlayerState_GetZoneID(player), at->x / (PC_BW_TILE * FX32_ONE), at->z / (PC_BW_TILE * FX32_ONE),
+            trainer ? "trainer" : "wild", rules[rule & 3], why);
+    scene.told = true;
 }
 
 static void Join(void) {
@@ -178,21 +196,30 @@ static void Join(void) {
     scene.ready = true;
     scene.generation++;
     PcBwDebug_Report(scene.snapshot, &scene.layout, &scene.place);
-    SDL_Log("Battle world: zone %u, %u objects, %u triangles; capture %.1f ms, placing %.1f ms (search %.1f ms over %u "
+    SDL_Log("Battle world: zone %u, %u objects, %u triangles drawn; capture %.1f ms, placing %.1f ms (search %.1f ms over %u "
             "places, cache %u hits %u misses); %s, cost %.0f, %u objects left out",
             (unsigned)scene.snapshot->encounter.zone, (unsigned)scene.snapshot->objectCount,
-            (unsigned)(scene.snapshot->vertexCount / 3), scene.snapshot->captureMs, scene.placeMs,
+            (unsigned)(scene.vertexCount / 3), scene.snapshot->captureMs, scene.placeMs,
             scene.place.solveMs, (unsigned)scene.place.searched, (unsigned)cacheHits, (unsigned)cacheMisses,
             scene.standing ? (scene.place.overridden ? "placed by hand" : "placed") : "the game's own background",
             scene.place.cost, (unsigned)scene.hidden);
-    if (scene.verdict.faults) {
+    if (!scene.standing) {
+        const PcBwEncounter *encounter = &scene.snapshot->encounter;
+        char why[256];
+        if (scene.place.overridden && scene.place.unfit)
+            SDL_strlcpy(why, "placements.tsv asks for it here", sizeof(why));
+        else if (scene.place.unfit)
+            PcBwValidate_Reason(&scene.place, why, sizeof(why));
+        else
+            SDL_strlcpy(why, "no memory for the placed map", sizeof(why));
+        Fallback(encounter->rule, encounter->trainer, why);
+    } else if (scene.verdict.faults) {
         char faults[160] = "";
         for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
             if (scene.verdict.faults & (1u << fault))
                 SDL_snprintf(faults + SDL_strlen(faults), sizeof(faults) - SDL_strlen(faults), " %s;", PcBwValidate_Name(fault));
-        SDL_Log("Battle world: the first place could not be shown (%s command view %.0f%% empty); %s after %u places",
-                faults, scene.verdict.empty[0] * 100, scene.standing ? "another was taken" : "none could",
-                (unsigned)scene.tries);
+        SDL_Log("Battle world: the first place could not be shown (%s command view %.0f%% empty); another was taken after %u",
+                faults, scene.verdict.empty[0] * 100, (unsigned)scene.tries);
     }
     if (SDL_getenv("POKEBW2_BATTLE_WORLD_DEBUG") && scene.tries)
         SDL_Log("Battle world: empty share of each view at the first place: %.2f %.2f %.2f %.2f %.2f %.2f",
@@ -215,128 +242,33 @@ void PcBattleWorld_Shutdown(void) {
     PcBwOverride_Free();
 }
 
-// Test aid. Places a battle from every encounter square of the loaded map (every few open squares where it has none)
-// with each of the four facings, for every rule, wild and against a trainer, and judges each place apart from the
-// search (validate.c). A line for each rule and kind says how many squares were tried, how many the search itself
-// gave up on, how many of its choices could not be shown and why, by Pokémon and by camera, and how many of those
-// another place saved.
-void PcBattleWorld_Audit(void) {
-    PcBwSnapshot *snapshot = PcBwCapture_Take(PC_BW_SINGLE, false);
-    if (!snapshot)
-        return;
-    PcBwRepair_Run(snapshot);
-    const PcBwGrid *grid = &snapshot->grid;
-    static const char *const rules[] = { "single", "double", "triple", "rotation" };
-    static const char *const grounds[] = { "land", "water", "cave", "indoor" };
-    u8 environment = snapshot->encounter.environment;
-    u32 encounters = 0;
-    for (int i = 0; i < grid->width * grid->depth; i++)
-        encounters += (grid->tiles[i] & PC_BW_TILE_ENCOUNTER) != 0;
-    int step = encounters ? 2 : 4;
-    for (u32 variant = 0; variant < 8; variant++) {
-        u32 rule = variant / 2;
-        bool trainer = variant & 1;
-        PcBwLayout layout;
-        Layout(&layout, rule, trainer);
-        u32 spots = 0, unfit = 0, invalid = 0, saved = 0, hidden = 0, onWater = 0, lostOnLand = 0;
-        u32 byFault[PC_BW_FAULT_COUNT] = { 0 }, byEye[PC_BW_EYES] = { 0 }, bySlot[PC_BW_MAX_SLOTS] = { 0 };
-        double cost = 0, milliseconds = 0, slowest = 0;
-        PcBwPlacement worst = { 0 };
-        float worstAt[3] = { 0 };
-        for (int row = 2; row < grid->depth - 2; row += step) {
-            for (int column = 2; column < grid->width - 2; column += step) {
-                u8 tile = grid->tiles[row * grid->width + column];
-                bool water = (tile & PC_BW_TILE_KIND) == PC_BW_WATER;
-                if (encounters ? !(tile & PC_BW_TILE_ENCOUNTER) : (tile & PC_BW_TILE_KIND) != PC_BW_FLOOR)
-                    continue;
-                for (int facing = 0; facing < 4; facing++) {
-                    snapshot->encounter.player[0] = grid->originX + (column + 0.5f) * PC_BW_TILE;
-                    snapshot->encounter.player[1] = grid->heights[row * grid->width + column];
-                    snapshot->encounter.player[2] = grid->originZ + (row + 0.5f) * PC_BW_TILE;
-                    snapshot->encounter.facing = facing * 1.5707963f;
-                    snapshot->encounter.environment = water ? PC_BW_SURF : environment == PC_BW_SURF ? PC_BW_LAND : environment;
-                    snapshot->encounter.rule = (u8)rule;
-                    snapshot->encounter.trainer = trainer;
-                    PcBwPlacement place;
-                    PcBwVerdict first;
-                    u32 gone = 0, tries = 0;
-                    bool stands = PcBwValidate_Settle(snapshot, &layout, NULL, &place, &gone, &first, &tries);
-                    for (u32 i = 0; i < snapshot->objectCount; i++)
-                        snapshot->objects[i].flags &= ~PC_BW_OBJECT_HIDDEN;
-                    PcBwRepair_Run(snapshot);
-                    spots++;
-                    onWater += water;
-                    milliseconds += place.solveMs;
-                    slowest = SDL_max(slowest, place.solveMs);
-                    lostOnLand += !stands && !water;
-                    if (!tries) {
-                        unfit++;
-                        continue;
-                    }
-                    if (first.faults) {
-                        invalid++;
-                        saved += stands;
-                        for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
-                            byFault[fault] += (first.faults >> fault) & 1;
-                        for (u32 eye = 0; eye < layout.eyeCount; eye++)
-                            byEye[eye] += first.eyes[eye] != 0;
-                        for (u32 slot = 0; slot < layout.slotCount; slot++)
-                            bySlot[slot] += first.slots[slot] != 0;
-                    }
-                    if (!stands)
-                        continue;
-                    cost += place.cost;
-                    hidden += gone;
-                    if (place.cost > worst.cost) {
-                        worst = place;
-                        SDL_memcpy(worstAt, snapshot->encounter.player, sizeof(worstAt));
-                        worstAt[1] = snapshot->encounter.facing * 57.29578f;
-                    }
-                }
-            }
-        }
-        u32 standing = spots - unfit - (invalid - saved);
-        SDL_Log("Battle world audit: zone %u %s %s %s: %u places from %s squares (%u on water), %u unfit, %u invalid "
-                "(%u saved by another place), %u on the game's background (%u of them from land), mean cost %.0f, %.2f objects left out a "
-                "battle, %.1f ms a search (slowest %.1f); worst %.0f from square (%d, %d) facing %.0f",
-                (unsigned)snapshot->encounter.zone, grounds[environment & 3], rules[rule], trainer ? "trainer" : "wild",
-                (unsigned)spots, encounters ? "encounter" : "open", (unsigned)onWater, (unsigned)unfit,
-                (unsigned)invalid, (unsigned)saved, (unsigned)(spots - standing), (unsigned)lostOnLand, standing ? cost / standing : 0,
-                standing ? (double)hidden / standing : 0, spots ? milliseconds / spots : 0, slowest, worst.cost,
-                (int)floorf(worstAt[0] / PC_BW_TILE), (int)floorf(worstAt[2] / PC_BW_TILE), worstAt[1]);
-        if (invalid) {
-            char line[512] = "";
-            for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
-                if (byFault[fault])
-                    SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " %s %u;",
-                                 PcBwValidate_Name(fault), (unsigned)byFault[fault]);
-            SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " by Pokemon");
-            for (u32 slot = 0; slot < layout.slotCount; slot++)
-                SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " %u", (unsigned)bySlot[slot]);
-            SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), "; by camera");
-            for (u32 eye = 0; eye < layout.eyeCount; eye++)
-                if (byEye[eye])
-                    SDL_snprintf(line + SDL_strlen(line), sizeof(line) - SDL_strlen(line), " %s %u",
-                                 PcBwLayout_EyeName(&layout, eye, trainer), (unsigned)byEye[eye]);
-            SDL_Log("Battle world audit: zone %u %s %s invalid:%s", (unsigned)snapshot->encounter.zone, rules[rule],
-                    trainer ? "trainer" : "wild", line);
-        }
-    }
-    PcBwSnapshot_Free(snapshot);
-}
-
 void PcBattleWorld_NewFrame(void) {
     scene.frameValid = false;
 }
 
+// An effect takes a Pokémon's shadow away (one that goes into a ball), or gives it back. The game forgets it while its
+// own shadows are off, so it is kept here. btlv_effvm.c calls this in place of the game's function (CMakeLists.txt).
+static bool shadowGone[BTLV_MCSS_POS_TRAINER];
+void PcBattleWorld_SetShadowVanish(BtlvMcss *work, int pos, u8 value) {
+    if (pos >= 0 && pos < BTLV_MCSS_POS_TRAINER)
+        shadowGone[pos] = value != 0;
+    BtlvMcss_SetShadowVanish(work, pos, value);
+}
+
 void PcBattleWorld_Begin(u32 rule, BOOL trainer) {
+    SDL_zeroa(shadowGone);
     PcBattleWorld_End();
     const char *value = SDL_getenv("POKEBW2_REAL_MAP_BATTLES");
-    if (PcSettings_Get()->battleBackground || (value && !SDL_strcmp(value, "0")))
+    if (PcSettings_Get()->battleBackground || (value && !SDL_strcmp(value, "0"))) {
+        Fallback(rule, trainer != FALSE, "the Battle Background setting asks for it");
         return;
-    scene.snapshot = PcBwCapture_Take(rule, trainer != FALSE);
-    if (!scene.snapshot)
+    }
+    const char *why;
+    scene.snapshot = PcBwCapture_Take(rule, trainer != FALSE, NULL, &why);
+    if (!scene.snapshot) {
+        Fallback(rule, trainer != FALSE, why);
         return;
+    }
     // Test aid: POKEBW2_TEST_WATER=1 begins the battle on the water square nearest the player, as if surfing there
     if (SDL_getenv("POKEBW2_TEST_WATER")) {
         const PcBwGrid *grid = &scene.snapshot->grid;
@@ -383,6 +315,11 @@ void PcBattleWorld_Begin(u32 rule, BOOL trainer) {
 
 BOOL PcBattleBackdrop_Active(void) {
     Join();
+    if (!scene.snapshot && !scene.told) {
+        // Said once until the field's next battle: these never pass through PcBattleWorld_Begin
+        SDL_Log("Battle background: the game's own, not the map: this battle did not begin on the field");
+        scene.told = true;
+    }
     return scene.ready && scene.standing;
 }
 
@@ -527,7 +464,11 @@ void PcBattleWorld_Compose(void) {
         BtlvMcss *sprites = BtlvEffect_GetMcss();
         for (int position = 0; position < BTLV_MCSS_POS_TRAINER && frame->shadowCount < 8; position++) {
             VecFx32 at;
-            if (!sprites || !BtlvMcss_GetNativePos(sprites, position, &at))
+            if (!sprites || !BtlvMcss_Exists(sprites, position)) {
+                shadowGone[position] = false;
+                continue;
+            }
+            if (shadowGone[position] || !BtlvMcss_GetNativePos(sprites, position, &at))
                 continue;
             float height = SDL_max(at.y / 4096.0f - layout->slots[0][1], 0.0f);
             float *shadow = frame->shadows[frame->shadowCount++];

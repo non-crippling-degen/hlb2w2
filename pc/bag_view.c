@@ -28,25 +28,25 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     const PcUiRect detail = { frame.right.x, top, frame.right.width, PC_BAG_DETAIL_HEIGHT };
     const PcUiRect action = { frame.right.x, top + PC_BAG_DETAIL_HEIGHT + PC_UI_SPACE_SM, frame.right.width,
                               left.height - PC_BAG_DETAIL_HEIGHT - PC_UI_SPACE_SM };
-    // In a battle the pockets are a list first: moving along it turns no page
-    PcUiFrame_Page(view->rowCount && view->rows[0].label ? view->pocketCount : view->selectedPocket, left);
+    PcUiFrame_Page(view->selectedPocket, left);
     PcUiFrame_SubPanel(detail);
     PcUiFrame_SubPanel(action);
-    // Six rows of one height with gutters of 8, filling the column
-    const float rowHeight = SDL_floorf((left.height - 5 * PC_UI_SPACE_SM) / 6);
+    // Rows of one height with gutters of 8: six that fill the column, or compact ones in a panel
+    const bool compact = view->rowHeight > 0;
+    const float rowHeight = compact ? view->rowHeight : SDL_floorf((left.height - 5 * PC_UI_SPACE_SM) / 6);
+    const float inset = compact ? PC_UI_SPACE_MD : 0;
+    if (compact)
+        PcUiFrame_SubPanel(left);
     for (u32 i = 0; i < view->rowCount; i++) {
         const PcBagViewRow *row = &view->rows[i];
-        PcUiRect rect = { left.x, left.y + i * (rowHeight + PC_UI_SPACE_SM), left.width, rowHeight };
+        PcUiRect rect = { left.x + inset, left.y + inset + i * (rowHeight + PC_UI_SPACE_SM), left.width - 2 * inset, rowHeight };
         PcUi_SkinControl(PC_MENU_ROW, rect, row->selected,
                          (PcUiAction){ row->enabled ? view->rowAction : PC_UI_ACTION_NONE, row->value });
         u32 color = row->selected ? PC_UI_INK : PC_UI_WHITE;
         float middle = rect.y + rect.height / 2, nameScale = PcUi_Style(PC_UI_TEXT_VALUE)->scale;
         float nameTop = PcUi_RoleLineTop(font, PC_UI_TEXT_VALUE, nameScale, middle);
         // Fixed columns: the picture 16 in, the name 12 after it, the count ending 16 from the right
-        if (row->label)
-            PcUi_RoleLabel(font, row->label, rect.x + PC_UI_SPACE_LG, nameTop, rect.x + rect.width - 110,
-                           nameTop + 16 * nameScale + 1, color, PC_UI_TEXT_VALUE);
-        else if (row->item) {
+        if (row->item) {
             PcUi_ItemIcon(row->item, i, rect.x + PC_UI_SPACE_LG, middle - 24, 48);
             u16 text[128];
             GFL_MsgDataLoadRawStr(view->itemNames, row->item, text, SDL_arraysize(text));
@@ -54,15 +54,11 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
                           nameTop + 16 * nameScale + 1, color, PC_UI_TEXT_VALUE);
         } else
             continue;
-        if (row->item || (row->label && i < view->pocketCount)) {
-            char quantity[32];
-            SDL_snprintf(quantity, sizeof(quantity), row->label ? "%u" : "×%u", row->count);
-            PcUi_RightLabel(font, quantity, rect.x + rect.width - 104, nameTop, rect.x + rect.width - PC_UI_SPACE_LG,
-                            nameTop + 16 * nameScale + 1, row->selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_VALUE);
-        }
+        char quantity[32];
+        SDL_snprintf(quantity, sizeof(quantity), "×%u", row->count);
+        PcUi_RightLabel(font, quantity, rect.x + rect.width - 104, nameTop, rect.x + rect.width - PC_UI_SPACE_LG,
+                        nameTop + 16 * nameScale + 1, row->selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_VALUE);
     }
-    if (view->pocketList)
-        return;
     const float inner = detail.x + PC_UI_SPACE_LG, innerRight = detail.x + detail.width - PC_UI_SPACE_LG;
     if (!view->selectedItem) {
         PcUi_BoxLabel(font, "This pocket is empty.", left, PC_UI_SPACE_LG, PC_UI_MUTED, PC_UI_TEXT_VALUE);

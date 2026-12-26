@@ -164,16 +164,16 @@ int main(int argc, char **argv) {
     float first = (PcGx.vertices[0].clip[0] + 1) * PC_UI_WIDTH / 2;
     float last = (PcGx.vertices[8].clip[0] + 1) * PC_UI_WIDTH / 2;
     CHECK(fabsf((first + last) / 2 - 55) < 0.001f);
-    char longlabel[301];
-    SDL_memset(longlabel, 'W', 300);
-    longlabel[300] = 0;
+    char longlabel[601];
+    SDL_memset(longlabel, 'W', 600);
+    longlabel[600] = 0;
     float capped_width = PcUi_LabelWidth(NULL, longlabel, PC_UI_FONT_BOLD, 1);
-    longlabel[256] = 0;
+    longlabel[512] = 0;
     CHECK(capped_width == PcUi_LabelWidth(NULL, longlabel, PC_UI_FONT_BOLD, 1));
-    longlabel[256] = 'W';
+    longlabel[512] = 'W';
     PcGx.vertex_count = 0;
     PcUi_FittedLabel(NULL, longlabel, 10, 10, 1200, 26, 0xffffff, 1, PC_UI_FONT_BOLD);
-    CHECK(PcGx.vertex_count == 256 * 6 && Within(10, 10, 1200, 26));
+    CHECK(PcGx.vertex_count == 512 * 6 && Within(10, 10, 1200, 26));
     CHECK(PcUi_LabelWidth(NULL, "\xc3\xa9", PC_UI_FONT_BOLD, 1) > 0);
     // Every semantic role fits long localized labels into the component's bounds.
     for (PcUiTextRole role = 0; role < PC_UI_TEXT_ROLE_COUNT; role++) {

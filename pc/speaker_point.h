@@ -19,15 +19,25 @@ float PcSpeakerPoint_PixelY(float clipY, PcViewport scene, float projectionScale
 // Whether any of a figure shows in the scene: its feet at footX, footY and the top of its head at headY, in drawable
 // pixels, and a third of its height to either side
 bool PcSpeakerPoint_Shows(float footX, float footY, float headY, PcViewport scene);
-// The tail of a dialogue window from left to left + width: the game's own long one, rise tall, from a base baseWidth
-// wide on the window's upper edge, inset from the window's end on the speaker's side, slanting to speakerX, the
-// game's point beside the speaker (kept inside what can be seen). side is the end the base stands at, -1 or 1: 0 chooses it and is
-// written back; given again, it is kept, so that the base does not change ends as a speaker crosses the middle. A
-// speaker so low that the tail would lie on the window (PC_SPEAKER_LEAN times as far across as it is tall) has the
-// base brought nearer. Gives the tip and the middle of the base.
-enum { PC_SPEAKER_LEAN = 2 };
-void PcSpeakerPoint_Tail(float speakerX, float left, float width, float inset, float baseWidth, float rise, float visibleLeft,
-                         float visibleRight, int *side, float *tipX, float *baseX);
+// A figure on the screen, in the window's own units
+typedef struct {
+    float left, top, right, bottom;
+} PcSpeakerBox;
+typedef struct {
+    float baseX, width, tipX, length;
+} PcSpeakerTail;
+// The tail of a dialogue window: from its edge at line, up (way -1) or down (way 1) towards the speaker. It goes half of
+// the way to them, never more than PC_SPEAKER_TAIL_MAX, and is wide in proportion. Its base keeps between from and to, which
+// leave out the window's corners and whatever panel stands at that edge, and is as near to the speaker as that allows; its
+// point turns to them by PC_SPEAKER_LEAN across to 1 up at most. It ends PC_SPEAKER_TAIL_CLEAR before anybody who stands
+// in it, the speaker too; when that leaves less than PC_SPEAKER_TAIL_MIN it stands beside them, no farther than
+// PC_SPEAKER_TAIL_ASIDE from the speaker. False when it has no place there either: no tail then.
+// side is the side of the speaker the base stands on, -1 or 1: 0 chooses it and is written back; given again, it is
+// kept, so that the base does not jump as a speaker crosses the middle.
+enum { PC_SPEAKER_TAIL_MIN = 20, PC_SPEAKER_TAIL_MAX = 72, PC_SPEAKER_TAIL_NARROW = 24, PC_SPEAKER_TAIL_WIDE = 40, PC_SPEAKER_TAIL_CLEAR = 8, PC_SPEAKER_TAIL_ASIDE = 96 };
+#define PC_SPEAKER_LEAN 0.8f
+bool PcSpeakerPoint_Tail(float line, int way, float from, float to, PcSpeakerBox speaker, const PcSpeakerBox *others, int count,
+                         int *side, PcSpeakerTail *tail);
 // One row of the tail, a triangle from its base (baseX wide baseWidth at baseY) to its tip: where the row at y
 // starts and ends. False outside the tail.
 bool PcSpeakerPoint_TailRow(float baseX, float baseWidth, float baseY, float tipX, float tipY, float y, float *from, float *to);

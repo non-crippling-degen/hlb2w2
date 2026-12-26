@@ -19,6 +19,9 @@ float PcUiFrame_KeyHint(Font *font, const char *key, const char *label, float ri
 
 // A hint for one of the game's buttons where the game itself reads the keys: it names the key the player bound to it.
 float PcUiFrame_ButtonHint(Font *font, u16 button, const char *label, float right, float centerY);
+// The cap of a button for a panel or a control, drawn as shapes over it, with what it does or NULL: gives back where it
+// ends
+float PcUiFrame_ButtonCap(Font *font, u16 button, const char *label, float left, float centerY);
 // The key (or the pad's button) that reads on, by itself, for a window of words: a cap that goes down and up. Drawn as
 // shapes, over the window it stands in; light on a dark window.
 float PcUiFrame_ReadOnKey(Font *font, u16 button, float right, float centerY, bool light);

@@ -10,10 +10,35 @@
 
 static const char *const names[PC_BW_FAULT_COUNT] = { "in a wall",       "off the map", "wrong ground", "another level",
                                                       "no ground drawn", "out of sight", "camera buried", "lens blocked",
-                                                      "empty view",      "index unavailable" };
+                                                      "empty view",      "view hidden",  "index unavailable" };
 
 const char *PcBwValidate_Name(u32 fault) {
     return fault < PC_BW_FAULT_COUNT ? names[fault] : "?";
+}
+
+void PcBwValidate_Reason(const PcBwPlacement *place, char *text, size_t size) {
+    if (place->judged)
+        SDL_snprintf(text, size, "none of the %u places judged could be shown (", (unsigned)place->judged);
+    else if (place->searched)
+        SDL_snprintf(text, size, "none of the %u places searched holds the battle (", (unsigned)place->searched);
+    else {
+        SDL_strlcpy(text, "no open ground near", size);
+        return;
+    }
+    bool said[PC_BW_FAULT_COUNT] = { false };
+    for (int n = 0;; n++) {
+        u32 most = PC_BW_FAULT_COUNT;
+        for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
+            if (!said[fault] && place->refused[fault] && (most == PC_BW_FAULT_COUNT || place->refused[fault] > place->refused[most]))
+                most = fault;
+        size_t length = SDL_strlen(text);
+        if (most == PC_BW_FAULT_COUNT) {
+            SDL_strlcat(text, ")", size);
+            return;
+        }
+        said[most] = true;
+        SDL_snprintf(text + length, size - length, "%s%s %u", n ? ", " : "", names[most], (unsigned)place->refused[most]);
+    }
 }
 
 // How far a level may differ before it is another level (placement.c's stepLimit)
@@ -67,16 +92,15 @@ static float Empty(PcBwIndex *index, const PcBwSnapshot *snapshot, const PcBwLay
             float way[3], end[3], to[3];
             for (int i = 0; i < 3; i++)
                 way[i] = forward[i] + across[column] * side[i] + up[row] * rise[i];
-            float far = reach;
             if (!roofless) {
-                // Where this line meets the level the battle stands on, if it does within reach
+                // Only a line that comes down to the level the battle stands on within reach: past that it may still
+                // meet lower ground, over a ledge
                 float ground = layout->slots[0][1];
                 if (way[1] > -0.02f || (eye[1] - ground) / -way[1] > reach)
                     continue;
-                far = (eye[1] - ground) / -way[1] + 6;
             }
             for (int i = 0; i < 3; i++)
-                end[i] = eye[i] + way[i] * far;
+                end[i] = eye[i] + way[i] * reach;
             PcBwPlace_ToMap(layout, place, end, to);
             lines++;
             if (!PcBwIndex_Crossed(index, from, to, NULL))
@@ -84,6 +108,22 @@ static float Empty(PcBwIndex *index, const PcBwSnapshot *snapshot, const PcBwLay
         }
     }
     return lines ? (float)empty / lines : 0;
+}
+
+// Whether the ground, which cannot go, stands between a camera and what it is there to show: the two leads for the view
+// the Pokémon are sent out in, what it looks at for the opening's start and the close-up of the foe
+static bool Hides(PcBwIndex *index, const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
+                  u32 eye, const PcBwView *view) {
+    float to[2][3];
+    u32 count = eye == 1 ? 2 : eye == 2 || eye == 3 ? 1 : 0, hit;
+    PcBwPlace_BodyPoint(layout, place, 0, 1, to[0]);
+    PcBwPlace_BodyPoint(layout, place, layout->ownCount, 1, to[1]);
+    if (eye != 1)
+        SDL_memcpy(to[0], view->target, sizeof(to[0]));
+    for (u32 i = 0; i < count; i++)
+        if (PcBwIndex_Crossed(index, view->from, to[i], &hit) && snapshot->objects[hit].kind == PC_BW_TERRAIN)
+            return true;
+    return false;
 }
 
 static u32 Judge(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
@@ -164,6 +204,8 @@ static u32 Judge(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const P
             blocked += PcBwIndex_Crossed(index, view.from, view.nearPoint[ray], NULL);
         if (blocked > (held ? blockedCommand : blockedPassing))
             faults |= 1u << PC_BW_FAULT_EYE_BLOCKED;
+        if (Hides(index, snapshot, layout, place, eye, &view))
+            faults |= 1u << PC_BW_FAULT_VIEW_HIDDEN;
         verdict->empty[eye] = Empty(index, snapshot, layout, place, from, look);
         if (verdict->empty[eye] > (held ? emptyCommand : emptyPassing)[roofless])
             faults |= 1u << PC_BW_FAULT_VOID;
@@ -189,77 +231,106 @@ static void ShowAll(PcBwSnapshot *snapshot) {
     PcBwRepair_Run(snapshot);
 }
 
-// Hidden flags are read at query time. One index serves both visibility and validation.
-bool PcBwValidate_Reuse(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
-                        u32 *hidden, PcBwVerdict *verdict) {
-    PcBwIndex *index = PcBwIndex_Create(snapshot);
+// Whether a place can be shown; verdict->faults then has nothing worse than PC_BW_FAULT_VIEW_HIDDEN.
+// Hidden flags are read at query time. One index serves the search's costs, visibility and validation.
+static bool Shown(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, PcBwIndex *index,
+                  u32 *hidden, PcBwVerdict *verdict) {
+    if (index)
+        PcBwIndex_SkipBlank(index, false);
     *hidden = index ? PcBwVisibility_Clear(snapshot, layout, place, index) : 0;
     u32 faults = Judge(snapshot, layout, place, verdict, index);
-    if (!index)
-        return false;
-    PcBwIndex_Destroy(index);
-    if (!faults || place->overridden)
+    if (index && (!(faults & ~(1u << PC_BW_FAULT_VIEW_HIDDEN)) || place->overridden))
         return true;
     ShowAll(snapshot);
     *hidden = 0;
     return false;
 }
 
+bool PcBwValidate_Reuse(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
+                        u32 *hidden, PcBwVerdict *verdict) {
+    PcBwIndex *index = PcBwIndex_Create(snapshot);
+    bool shown = Shown(snapshot, layout, place, index, hidden, verdict);
+    PcBwIndex_Destroy(index);
+    return shown;
+}
+
 bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed,
                          PcBwPlacement *place, u32 *hidden, PcBwVerdict *first, u32 *tries) {
-    enum { ALTERNATES = 6 };
-    PcBwPlacement found;
+    // The near search's choice, for the report should nothing be shown
+    PcBwPlacement choice;
+    // The best place that can be shown but for a view the ground hides, for want of one without
+    PcBwPlacement spare;
+    bool spared = false;
     PcBwVerdict verdict;
-    u32 gone = 0, judged = 0;
-    PcBwPlace_Solve(snapshot, layout, fixed, &found);
-    *place = found;
+    u32 searched = 0, judged = 0, unplaced[PC_BW_FAULT_COUNT] = { 0 }, refused[PC_BW_FAULT_COUNT] = { 0 };
+    double solveMs = 0;
     if (first)
         SDL_zerop(first);
     if (hidden)
         *hidden = 0;
-    if (tries)
-        *tries = 0;
-    if (found.unfit)
-        return false;
-    for (u32 next = 0; judged <= ALTERNATES; judged++) {
-        bool accepted = PcBwValidate_Reuse(snapshot, layout, place, &gone, &verdict);
-        if (first && !judged)
-            *first = verdict;
-        if (accepted) {
-            if (hidden)
-                *hidden = gone;
-            if (tries)
-                *tries = judged + 1;
-            return true;
-        }
-        if (verdict.faults & (1u << PC_BW_FAULT_INDEX)) {
+    PcBwIndex *index = PcBwIndex_Create(snapshot);
+    for (int far = 0; far < 2 && index; far++) {
+        PcBwPlacement found;
+        PcBwPlace_SolveWithin(snapshot, layout, fixed, far ? PC_BW_NEAR_TILES + 1 : 0, far ? PC_BW_FAR_TILES : PC_BW_NEAR_TILES, &found);
+        found.searched = searched += found.searched;
+        found.solveMs = solveMs += found.solveMs;
+        for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
+            unplaced[fault] += found.refused[fault];
+        if (!far)
+            choice = found;
+        // The next best after the choice. The first of the list is that choice; those with a hard fault are at its end.
+        for (u32 next = 0; next < SDL_max(found.triedCount, 1u) && !found.unfit; next++) {
+            *place = found;
+            if (next) {
+                place->x = found.tried[next].x, place->z = found.tried[next].z, place->angle = found.tried[next].angle;
+                PcBwPlace_EvaluateWith(snapshot, layout, place, index);
+                if (place->hard)
+                    continue;
+            }
+            u32 gone;
+            bool shown = Shown(snapshot, layout, place, index, &gone, &verdict);
+            if (first && !judged)
+                *first = verdict;
             judged++;
-            break;
-        }
-        // The next best of what the search tried that has no hard fault of its own. The first of the list is the
-        // place just judged.
-        bool another = false;
-        for (next = SDL_max(next, 1u); next < found.triedCount && !another; next++) {
-            PcBwPlacement tried = { .x = found.tried[next].x, .z = found.tried[next].z, .angle = found.tried[next].angle };
-            PcBwPlace_Evaluate(snapshot, layout, &tried);
-            if (tried.hard)
-                continue;
-            double solveMs = place->solveMs;
-            *place = tried;
-            place->searched = found.searched;
-            place->triedCount = found.triedCount;
-            place->solveMs = solveMs;
-            SDL_memcpy(place->tried, found.tried, sizeof(found.tried));
-            another = true;
-        }
-        if (!another) {
-            judged++;
-            break;
+            if (shown && !place->overridden && verdict.faults) {
+                if (!spared)
+                    spare = *place;
+                spared = true;
+                ShowAll(snapshot);
+            } else if (shown) {
+                if (hidden)
+                    *hidden = gone;
+                if (tries)
+                    *tries = judged;
+                PcBwIndex_Destroy(index);
+                return true;
+            }
+            for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
+                refused[fault] += (verdict.faults >> fault) & 1;
         }
     }
-    *place = found;
-    place->unfit = true;
     if (tries)
         *tries = judged;
+    if (spared) {
+        u32 gone;
+        *place = spare;
+        Shown(snapshot, layout, place, index, &gone, &verdict);
+        if (hidden)
+            *hidden = gone;
+        PcBwIndex_Destroy(index);
+        return true;
+    }
+    if (index)
+        *place = choice;
+    else {
+        SDL_zerop(place);
+        refused[PC_BW_FAULT_INDEX] = judged = 1;
+    }
+    PcBwIndex_Destroy(index);
+    place->unfit = true;
+    place->searched = searched;
+    place->solveMs = solveMs;
+    place->judged = judged;
+    SDL_memcpy(place->refused, judged ? refused : unplaced, sizeof(place->refused));
     return false;
 }

@@ -195,19 +195,18 @@ static void Frame(float x, float y, float width, float height, bool dark) {
     }
 }
 
-// The tail (section 14), as the game draws it: long and thin, from a base near the window's end on the speaker's side
-// up to the point the game gives beside the speaker, or down to it from a window at the top. It is the window's own frame turned towards them: border, edge and paper in rows of 4, the
-// outline as thick across the slant as on the window, and at its base its paper and edge take the place of the
-// window's line, so that no line crosses it and none shows beside it.
+// The tail (section 14): short and in proportion, from the window's edge towards the speaker, up from a window at the
+// bottom and down from one at the top (PcSpeakerPoint_Tail has its rule). It is the window's own frame turned towards
+// them: border, edge and paper in rows of 4, the outline as thick across the slant as on the window, and at its base its
+// paper and edge take the place of the window's line, so that no line crosses it and none shows beside it.
 static void Tail(const PcDialogueSpec *spec, u32 index, float left, float width, float y, float height, PcDialogueTail *out) {
-    const float baseWidth = PC_DIALOGUE_TAIL_BASE;
-    // The line it leaves the window by, and which way it goes from there. Its tip is never nearer than 16 to the window
     const float way = spec->atTop ? 1 : -1, line = spec->atTop ? y + height : y;
-    const float tipY = spec->atTop ? SDL_clamp(spec->speakerY, line + 16, bounds[3] - 8) : SDL_clamp(spec->speakerY, bounds[1] + 8, line - 16);
-    const float rise = (tipY - line) * way;
-    float tip, base;
-    PcSpeakerPoint_Tail(spec->speakerX, left, width, PC_DIALOGUE_TAIL_INSET, baseWidth, rise, bounds[0], bounds[2], &tailSide[index], &tip, &base);
+    PcSpeakerTail shape;
     tailDrawn[index] = true;
+    if (!PcSpeakerPoint_Tail(line, spec->atTop ? 1 : -1, left + PC_DIALOGUE_TAIL_INSET, left + width - SDL_max(spec->taken, (float)PC_DIALOGUE_TAIL_INSET),
+                             spec->speaker, spec->others, spec->otherCount, &tailSide[index], &shape))
+        return;
+    const float baseWidth = shape.width, base = shape.baseX, tip = shape.tipX, rise = shape.length, tipY = line + way * rise;
     // A row is never thinner than the outline, nor than the slant's step from one row to the next: the point stays whole
     const float thinnest = 4 * SDL_max(1.0f, SDL_fabsf(tip - base) / rise);
     const float leftLean = (tip - (base - baseWidth / 2)) / rise, rightLean = (tip - (base + baseWidth / 2)) / rise;
@@ -321,37 +320,44 @@ void PcDialogue_Panel(PcUiRect rect, bool dark) {
     Frame(rect.x, rect.y, rect.width, rect.height, dark);
 }
 
-void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float speechFoot) {
-    Font *font = choices->font;
-    const int count = SDL_min(choices->count, PC_DIALOGUE_CHOICES);
-    if (!font || count <= 0)
-        return;
-    // Each answer's words, and what of them stands at the row's right end (a price)
-    static u16 rows[PC_DIALOGUE_CHOICES][PC_DIALOGUE_CHOICE_WORDS];
-    u32 lengths[PC_DIALOGUE_CHOICES] = { 0 }, asides[PC_DIALOGUE_CHOICES] = { 0 };
+// Each answer's words, and what of them stands at the row's right end (a price)
+static u16 rows[PC_DIALOGUE_CHOICES][PC_DIALOGUE_CHOICE_WORDS];
+static u32 lengths[PC_DIALOGUE_CHOICES], asides[PC_DIALOGUE_CHOICES];
+
+float PcDialogue_ChoicesWidth(const PcDialogueChoices *choices) {
     float longest = 0;
-    for (int i = 0; i < count; i++) {
+    for (int i = 0; i < SDL_min(choices->count, PC_DIALOGUE_CHOICES); i++) {
+        lengths[i] = asides[i] = 0;
         if (choices->pictures)
             longest = SDL_max(longest, choices->pictures[i].width * PC_DIALOGUE_SCALE);
         if (choices->pictures || !choices->labels[i])
             continue;
         lengths[i] = PcDialogue_ChoiceWords(choices->labels[i], rows[i], PC_DIALOGUE_CHOICE_WORDS, &asides[i]);
-        longest = SDL_max(longest, PcDialogueText_Width(font, rows[i], lengths[i]) + (asides[i] < lengths[i] ? 2 * CHOICE_LEFT : 0));
+        longest = SDL_max(longest, PcDialogueText_Width(choices->font, rows[i], lengths[i]) + (asides[i] < lengths[i] ? 2 * CHOICE_LEFT : 0));
     }
-    // Inside what the group shows at this interface scale, whether or not a window stands under it: across, within
-    // the windows' span; down, from 16 under the field's bar or a window at the top to 16 over the window (or the frame's bottom)
-    const float span = Span();
-    const float bottom = SDL_min(speechTop, (float)PC_UI_HEIGHT) - PC_UI_SPACE_LG;
-    const float top = SDL_max(bounds[1] + 36, speechFoot) + PC_UI_SPACE_LG;
+    // As wide as the longest answer needs: the mark's place, the answer, 24 after it; never wider than the span
+    return SDL_clamp(longest + CHOICE_LEFT + 24 + 12, 240.0f, Span());
+}
+
+void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float speechFoot) {
+    Font *font = choices->font;
+    const int count = SDL_min(choices->count, PC_DIALOGUE_CHOICES);
+    if (!font || count <= 0)
+        return;
+    const float width = PcDialogue_ChoicesWidth(choices);
+    // Against the window that asks, inside what the group shows at this interface scale: across, within the windows'
+    // span; down, between the field's bar or a window at the top and the window at the bottom or the frame's foot
+    const bool under = speechFoot > 0 && speechTop >= PC_UI_HEIGHT;
+    const float bottom = speechTop < PC_UI_HEIGHT ? speechTop - PC_DIALOGUE_CHOICES_GAP : PC_UI_HEIGHT - PC_UI_SPACE_LG;
+    const float top = speechFoot > 0 ? speechFoot + PC_DIALOGUE_CHOICES_GAP : bounds[1] + 36 + PC_UI_SPACE_LG;
     int fit = (int)((bottom - top - 2 * PC_UI_SPACE_SM) / CHOICE_ROW);
     fit = SDL_clamp(fit, 1, count);
     static int first;
     first = (int)PcUi_ListStart((unsigned)SDL_max(first, 0), (unsigned)SDL_max(choices->cursor, 0), (unsigned)fit, (unsigned)count);
-    // As wide as the longest answer needs: the mark's place, the answer, 24 after it; never wider than the span
-    const float width = SDL_clamp(longest + CHOICE_LEFT + 24 + 12, 240.0f, span), height = fit * (float)CHOICE_ROW + 2 * PC_UI_SPACE_SM;
+    const float height = fit * (float)CHOICE_ROW + 2 * PC_UI_SPACE_SM;
     float capTop, capBottom;
     PcDialogueText_Capital(font, &capTop, &capBottom);
-    const float x = PcDialogue_Right() - width, y = bottom - height;
+    const float x = PcDialogue_Right() - width, y = under ? top : bottom - height;
     const bool dark = choices->dark;
     Frame(x, y, width, height, dark);
     for (int k = 0; k < fit; k++) {

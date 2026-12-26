@@ -37,6 +37,7 @@
 #include "audio.h"
 #include "battle_world/world.h"
 #include "battle/battle_proc.h"
+#include "battle/btl_calc.h"
 #include "battle/trainer_data.h"
 #include "constants/battle.h"
 #include "battle_ui.h"
@@ -153,6 +154,52 @@ bool PcBootTest_Touch(unsigned *x, unsigned *y) {
         *y = testTouchY;
     }
     return testTouch;
+}
+
+// Test aid: POKEBW2_TEST_BALL=RESULT[:ITEM] decides what a ball thrown from the Bag in a wild battle comes to: 0, 1 or 3
+// shakes and out again, "caught", or the critical captures "critical" and "critical-out". The game still works the
+// capture out by itself: it is dealt numbers that lead there, high for a shake that fails and low for one that holds.
+// ITEM (4, a Poké Ball) is put into the Bag three times.
+static void TestBall(void) {
+    static bool parsed, ready;
+    static char result[16];
+    static unsigned item = ITEM_POKE_BALL;
+    if (!parsed) {
+        const char *value = SDL_getenv("POKEBW2_TEST_BALL");
+        if (value)
+            SDL_sscanf(value, "%15[^:]:%u", result, &item);
+        parsed = true;
+    }
+    if (!result[0] || !g_GameSystem)
+        return;
+    const bool critical = !SDL_strncmp(result, "critical", 8);
+    if (!ready && GCTX_ProcMgrCurrentFunctions() == &FIELDMAP_PROC_FUNCS) {
+        GameData *data = GSYS_GetGameData(g_GameSystem);
+        BagSave_AddItem(GameData_GetBag(data), (u16)item, 3, HEAPID_USER);
+        // Critical captures need a Pokédex with more than 30 species caught
+        for (u32 species = 1; critical && species <= 160; species++) {
+            PartyPkm *pkm = GFL_HeapAllocate(HEAPID_USER, PokeParty_GetPkmRawSize(), TRUE, __FILE__, __LINE__);
+            PokeParty_CreateTempPkm(pkm, (u16)species, 5, 0);
+            addPkmToDex(GameData_GetPokedex(data), pkm);
+            GFL_HeapFree(pkm);
+        }
+        ready = true;
+    }
+    if (GCTX_ProcMgrCurrentFunctions() != &BATTLE_PROC_FUNCTIONS)
+        return;
+    // Each number is the one before plus a step. The capture is the first thing the turn draws for: a critical one is
+    // asked about first, then each shake.
+    const u64 third = 0x5555555555555555ull, high = 0xf000000000000000ull;
+    MATHRandContext32 dealt = { 0, 1, 0 };
+    if (!SDL_strcmp(result, "0"))
+        dealt.x = high;
+    else if (!SDL_strcmp(result, "1"))
+        dealt = (MATHRandContext32){ third, 1, third }; // 2/3, just under 1
+    else if (!SDL_strcmp(result, "3"))
+        dealt.add = third; // 1/3, 2/3, just under 1
+    else if (!SDL_strcmp(result, "critical-out"))
+        dealt = (MATHRandContext32){ 0 - high, 1, high };
+    BtlCalc_ResetRand(&dealt);
 }
 
 // Test aid: POKEBW2_TEST_WILD_BATTLE=TICK starts a wild battle from the field once that game tick has passed,
@@ -309,6 +356,9 @@ static void TestFullMenu(void) {
     };
     for (u32 i = 0; i < SDL_arraysize(items); i++)
         BagSave_AddItem(GameData_GetBag(data), items[i], 3, HEAPID_USER);
+    // POKEBW2_TEST_FULL_BAG=1 fills every pocket of a battle's Bag over several pages.
+    for (u32 item = ITEM_MASTER_BALL; SDL_getenv("POKEBW2_TEST_FULL_BAG") && item <= ITEM_X_SP_DEF; item++)
+        BagSave_AddItem(GameData_GetBag(data), item, 1 + item % 9, HEAPID_USER);
     // POKEBW2_TEST_CGEAR=1 also gives the player a C-Gear; 2 turns its communications on as well.
     if (SDL_getenv("POKEBW2_TEST_CGEAR")) {
         CGearSettings_SetOn(CGearSettings_GetFromGameData(data), 1);
@@ -1109,6 +1159,7 @@ void PcBootTest_Update(void) {
     TestWarp();
     TestFly();
     TestWildBattle();
+    TestBall();
     TestEvents();
     TestFullMenu();
     TestStarter();

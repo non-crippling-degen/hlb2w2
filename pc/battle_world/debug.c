@@ -135,6 +135,35 @@ static void Dump(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const P
     SDL_free(picture.rgb);
 }
 
+// What stands near a battle, to tell what still is a picture (thin: its least width over the ground, whichever way it
+// is measured) or hangs in the air
+static void ListObjects(const PcBwSnapshot *snapshot, const PcBwPlacement *place) {
+    for (u32 i = 0; i < snapshot->objectCount; i++) {
+        const PcBwObject *object = &snapshot->objects[i];
+        const float x = (object->min[0] + object->max[0]) / 2, z = (object->min[2] + object->max[2]) / 2;
+        if (object->kind == PC_BW_TERRAIN || hypotf(x - place->x, z - place->z) > 16 * PC_BW_TILE)
+            continue;
+        float thin = 1e30f;
+        for (int turn = 0; turn < 16; turn++) {
+            const float c = cosf(turn * SDL_PI_F / 16), s = sinf(turn * SDL_PI_F / 16);
+            float low = 1e30f, high = -1e30f;
+            for (u32 v = object->firstVertex; v < object->firstVertex + object->vertexCount; v++) {
+                const float along = snapshot->vertices[v].clip[0] * c + snapshot->vertices[v].clip[2] * s;
+                low = fminf(low, along);
+                high = fmaxf(high, along);
+            }
+            thin = fminf(thin, high - low);
+        }
+        SDL_Log("Battle world: near: %s %s model %u, (%.0f, %.0f, %.0f)-(%.0f, %.0f, %.0f), %u triangles, thin %.1f, over the "
+                "ground %.1f%s%s",
+                object->model >= PC_BW_PIECE ? "piece" : object->kind == PC_BW_ACTOR ? "actor" : "building",
+                *object->name ? object->name : "-", (unsigned)object->model, object->min[0], object->min[1], object->min[2],
+                object->max[0], object->max[1], object->max[2], (unsigned)(object->vertexCount / 3), thin,
+                object->min[1] - PcBwGrid_Height(&snapshot->grid, x, z, object->min[1]),
+                object->flags & PC_BW_OBJECT_ADDED ? ", made" : "", object->flags & PC_BW_OBJECT_HIDDEN ? ", left out" : "");
+    }
+}
+
 void PcBwDebug_Report(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place) {
     if (!Enabled() || !snapshot)
         return;
@@ -172,6 +201,7 @@ void PcBwDebug_Report(const PcBwSnapshot *snapshot, const PcBwLayout *layout, co
             "palettes are a copy of the game's at the encounter, drawn from buffers of their own",
             (unsigned)snapshot->objectCount, (unsigned)hidden, (unsigned)snapshot->vertexCount,
             (unsigned)(bytes / 1024));
+    ListObjects(snapshot, place);
     Dump(snapshot, layout, place);
 }
 

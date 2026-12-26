@@ -49,43 +49,73 @@ int main(void) {
     // The same point lands at the same fraction of the picture at every size: no fixed 256 by 192 or 16:9 in it
     Near("half way at 1024 x 768", (PcSpeakerPoint_Pixel(0.5f, classic, 1) - 512) / 512, 0.5f, 1e-6f);
     Near("half way at 16:9", (PcSpeakerPoint_Pixel(0.5f, wide, 0.75f) - 640) / 480, 0.5f, 1e-6f);
-    // The tail (window 112 to 1168, base 60 wide, 240 in from the end on the speaker's side, 120 tall): the tip on the
-    // speaker, the base at their end of the window
-    float tip, base, from, to;
+    // The tail of a window at the bottom (its edge at 528, the base between 152 and 1128) and of one at the top (edge 192)
+    PcSpeakerTail tail;
+    float from, to;
     int side = 0;
-    PcSpeakerPoint_Tail(500.25f, 112, 1056, 240, 60, 120, 0, 1280, &side, &tip, &base);
-    Near("tip on a speaker in the left half", tip, 500.25f, 1e-4f);
-    Near("base at the left end", base, 112 + 240 + 30, 1e-4f);
-    Whole("the left end chosen", side, -1);
+    const PcSpeakerBox far = { 470, 200, 530, 300 };
+    if (!PcSpeakerPoint_Tail(528, -1, 152, 1128, far, NULL, 0, &side, &tail))
+        failures++;
+    Near("no longer than its most, however far the speaker", tail.length, PC_SPEAKER_TAIL_MAX, 1e-4f);
+    Near("wide in proportion", tail.width, PC_SPEAKER_TAIL_WIDE, 1e-4f);
+    Near("the point under the speaker", tail.tipX, 500, 1e-4f);
+    Whole("the left side chosen", side, -1);
     side = 0;
-    PcSpeakerPoint_Tail(800, 112, 1056, 240, 60, 120, 0, 1280, &side, &tip, &base);
-    Near("tip on a speaker in the right half", tip, 800, 1e-4f);
-    Near("base at the right end", base, 112 + 1056 - 240 - 30, 1e-4f);
-    Whole("the right end chosen", side, 1);
-    // A speaker who walks all the way across while they speak: the end is kept and neither base nor tip jumps
+    const PcSpeakerBox near = { 470, 380, 530, 440 };
+    PcSpeakerPoint_Tail(528, -1, 152, 1128, near, NULL, 0, &side, &tail);
+    Near("half of the way to a near one", tail.length, 40, 1e-4f);
+    const PcSpeakerBox touching = { 470, 420, 530, 510 };
+    if (PcSpeakerPoint_Tail(528, -1, 152, 1128, touching, NULL, 0, &side, &tail)) {
+        printf("a tail with no room for it\n");
+        failures++;
+    }
+    side = 0;
+    const PcSpeakerBox below = { 770, 300, 830, 400 };
+    if (!PcSpeakerPoint_Tail(192, 1, 152, 1128, below, NULL, 0, &side, &tail))
+        failures++;
+    Near("down from a window at the top", tail.length, 50, 1e-4f);
+    Whole("the right side chosen", side, 1);
+    // Somebody between the window and the speaker: it ends before them; somebody beside it changes nothing
+    const PcSpeakerBox crowd2[2] = { { 480, 380, 540, 480 }, { 700, 380, 760, 520 } };
+    side = 0;
+    PcSpeakerPoint_Tail(528, -1, 152, 1128, far, crowd2, 2, &side, &tail);
+    Near("it ends before who stands in it", tail.length, 40, 1e-4f);
+    side = 0;
+    PcSpeakerPoint_Tail(528, -1, 152, 1128, far, crowd2 + 1, 1, &side, &tail);
+    Near("not for one beside it", tail.length, PC_SPEAKER_TAIL_MAX, 1e-4f);
+    // Somebody right at the window under the speaker (a second clerk behind a counter): beside them, clear of them
+    const PcSpeakerBox clerks[2] = { { 730, 380, 800, 440 }, { 745, 460, 830, 530 } };
+    side = 0;
+    if (!PcSpeakerPoint_Tail(528, -1, 152, 860, clerks[0], clerks + 1, 1, &side, &tail) || tail.tipX > 745 || tail.baseX + tail.width / 2 > 745) {
+        printf("the tail does not stand beside who is in its way\n");
+        failures++;
+    }
+    // A panel at the window's right end: the whole tail keeps left of it, pointing to the speaker over it
+    side = 0;
+    const PcSpeakerBox over = { 1000, 200, 1060, 300 };
+    PcSpeakerPoint_Tail(528, -1, 152, 860, over, NULL, 0, &side, &tail);
+    if (tail.baseX + tail.width / 2 > 860) {
+        printf("the base stands under the panel\n");
+        failures++;
+    }
+    Near("its point before the panel too", tail.tipX, 860, 1e-3f);
+    // A speaker who walks all the way across while they speak: neither base nor point jumps, and the base stays inside
     float before = 0, tipBefore = 0;
     side = 0;
     for (int step = 0; step <= 1400; step++) {
-        float speaker = -60 + step;
-        PcSpeakerPoint_Tail(speaker, 112, 1056, 240, 60, 120, 0, 1280, &side, &tip, &base);
-        if (step && (base - before < 0 || base - before > 1.0001f || tip - tipBefore < 0 || tip - tipBefore > 1.0001f)) {
-            printf("the tail jumps at speaker %.0f\n", speaker);
+        const PcSpeakerBox walking = { -90.0f + step, 200, -30.0f + step, 300 };
+        PcSpeakerPoint_Tail(528, -1, 152, 1128, walking, NULL, 0, &side, &tail);
+        if (step && (fabsf(tail.baseX - before) > 1.001f || fabsf(tail.tipX - tipBefore) > 1.001f)) {
+            printf("the tail jumps at step %d\n", step);
             failures++;
         }
-        if (fabsf(tip - base) > PC_SPEAKER_LEAN * 120 + 0.001f) {
-            printf("the tail leans %.1f at speaker %.0f\n", tip - base, speaker);
+        if (tail.baseX - tail.width / 2 < 151.99f || tail.baseX + tail.width / 2 > 1128.01f) {
+            printf("the base leaves the window at step %d\n", step);
             failures++;
         }
-        if (speaker >= 4 && speaker <= 1276)
-            Near("tip on the speaker", tip, speaker, 1e-4f);
-        before = base;
-        tipBefore = tip;
+        before = tail.baseX;
+        tipBefore = tail.tipX;
     }
-    Whole("the end kept", side, -1);
-    // A speaker just over the window: the base comes nearer, so that the tail does not lie along it
-    side = 0;
-    PcSpeakerPoint_Tail(630, 112, 1056, 240, 60, 16, 0, 1280, &side, &tip, &base);
-    Near("base brought nearer a low speaker", base, 630 - 32, 1e-4f);
 
     // Who speaks: the actor nearest the game's point, another before the player, and the same one while the point
     // stays with them

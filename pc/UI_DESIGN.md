@@ -182,7 +182,9 @@ with its foot (`PcUiFrame_FooterDrop`) and the hints start 12 from the window's 
   `PcUiFrame_SidewaysHintAt`).
 - Secondary actions may be right-aligned to 12 from the window's right edge (`1280 - 12` at 16:9). The two groups
   never overlap.
-- Hints name the keys the player bound, or the pad's own marks while a controller is in use.
+- Hints name the keys the player bound, or the pad's own marks while a controller is in use. Every key has a cap of its
+  own, also where a footer names several for one thing (Q and W, not "Q/W"); the arrows are pictures, and one cross
+  stands for them on a pad. In a battle the hints are those of the moment: Back only where there is a way back.
 
 A screen's own actions may stand between its main panel and the footer as compact buttons: panel bottom 648,
 buttons at y = 650, 36 high and 8 apart, the whole group centred across the screen, footer top 688. Navigation
@@ -228,6 +230,14 @@ on one baseline, level right-aligned; HP bar 8 high with a 2 border, EXP bar 4.
 
 Move selection replaces the command grid in place, same outer size and gutters: name left, type bottom left, PP
 bottom right, selection in the type's colour, details 8 above the grid, long names measured.
+
+Party counts (trainer battles only, by the game's own rules): a row of six balls for each side, 174 by 28, balls 20 wide
+26 apart: whole, amber above for a status, grey and crossed for one that fainted, a dot for an empty place; two
+trainers on a side have three places each. The foe's stands under their HP panels at x = 12 and starts at its left end;
+the player's ends at x = 1268, starts at its right end, and stands 4 over the highest of their panels, commands, move
+details or targets. A row shows while its trainer or any HP panel does.
+
+The keys of a rotation stand on its two buttons, 240 by 32 at the footer's right end.
 
 Doubles, triples and rotation: layouts follow the number of combatants; no panel hides a Pokémon; 12 clear of each
 projected Pokémon where possible; a compact arrangement or another camera framing before unreadable text.
@@ -328,6 +338,18 @@ Pokédex, Bag, Party, Summary, Settings and their like. Panel `(48, 40, 1184, 60
 height with gutters of 8 and fixed icon, name and value columns. Category accents: Pokédex red, Trainer Card green,
 Party blue, Bag amber, PC Box teal; version accents for general navigation.
 
+The Bag in a battle (`DrawBag` in `pc/battle_menu.c`) shows one pocket's items at all times. The four tabs are the
+only list of pockets, each with the number of kinds it holds; the game's own page of pockets is passed through unseen.
+
+- List: a raised panel over the left column, padding 12, rows of 56 with gutters of 8, only for items there are.
+- Pages: `Previous page` and `Next page`, 296 by 40, at the list's foot, and `PAGE n / m` in the header, only where a
+  pocket has more than one page and not while an item is asked about. Up and Down run on into the next page.
+- Right column: the item's panel (268 high), and under it what the moment needs: the item used last with its key and
+  `Back to battle`, or `USE THIS ITEM?` with Use and Back 8 apart, or the game's message.
+- Left, Right, L and R turn to another pocket, SELECT takes the item used last, B goes back one step: from the
+  question to the item it was about, from the items to the battle. The Bag opens on the pocket of the item used last.
+- The footer names only what works at that moment.
+
 The PC Box has three columns in the same panel, all from y = 102 to 632:
 
 | Element | Rectangle |
@@ -371,19 +393,19 @@ an earlier one, the reference decided.
   in the window, counted as two lines at least so that a first line stays where it is while a second is printed.
 - Colours in a message: letter and shadow pairs (red, blue, green) for the pale window; light letters over the dark
   shadow on the dark panel.
-- Speaker tail (the game's own long one, back in T024 at the owner's word after T014.1's short pointer): a thin
-  triangle from a base 60 wide on the window's upper edge, 240 in from the window's end on the speaker's side,
-  slanting up to the game's own point beside the speaker (at the owner's word, for Alpha 2): 8 of the field's units
-  to their side and 12 up near the middle of the screen, on them near its sides. Within one logical pixel of it
-  while they are in view. The base keeps its end for as long as the tail shows, so it does not jump when a speaker
-  crosses the middle; for a speaker just over the window it comes nearer, never more than 2 across to 1 up. It is
-  the window's frame turned upwards: border 3 and inner edge 2 measured across its slanted sides, in rows of 4, the
-  point never broken into dots, and where it leaves the window its paper and edge replace the window's top line, so
-  no line crosses its base.
+- Speaker tail (short again at the owner's word after Alpha 3, in place of T024's long one): it points towards the
+  speaker and does not reach them. Half as long as the way to them, 20 to 72; its base six tenths of that, 24 to 40
+  wide, at least 40 in from the window's ends; its point at most 0.8 across to 1 along. It ends 8 before anybody who
+  stands in it, the speaker too, and so crosses nobody. With no room for 20 it stands beside whoever is in the way, no
+  farther than 96 from the speaker, and with none there either there is no tail. Base and point keep clear of the
+  answers and the money beside the window. The base keeps its side of the speaker while the tail shows, so it does not
+  jump. It is the window's frame turned towards them: border 3 and inner edge 2 measured across its slanted sides, in
+  rows of 4, the point never broken into dots, and at its base its paper and edge replace the window's line. The rule
+  is `PcSpeakerPoint_Tail`.
 - Who speaks: the game names the actor its script gave the balloon to (`ActorMsgWin_GetNativeSpeaker`), and the
   tail is theirs. A balloon the game has no name for goes to the nearest actor (another before the player), kept
   while the game's point stays with them.
-- Where the tail points: the game's point (the actor's place and the offset it chooses, which move together) goes through the field's camera and
+- Where the speaker is: the game's point (the actor's place and the offset it chooses, which move together) goes through the field's camera and
   projection as they are that frame, the widening the port puts on the projection, the scene's rectangle of the
   drawable and the group's own scale: the steps the actor is drawn with, in fractions, with no screen size, aspect
   or fixed offset in them. It follows the speaker and the camera each frame.
@@ -420,8 +442,9 @@ an earlier one, the reference decided.
   before anything is made smaller; the type is never reduced.
 
 Choice list: the same frame, type and shadows. Rows of 60; words start 40 in, after the leading mark; as wide as
-the longest answer shown needs (240 at least, the speech window's span at most), 16 over the speech window (over
-the screen's foot when that window is at the top) and inside the field's bar. Selected row: pale cyan with a
+the longest answer shown needs (240 at least, the speech window's span at most). It ends at the speech window's right
+end and stands 8 from it: over a window at the bottom, under one at the top; without a window, over the screen's foot.
+It stays inside the field's bar, and the tail keeps clear of it. Selected row: pale cyan with a
 stronger cyan outline, dark text, a cyan leading mark. Marks at the top and bottom edges when rows lie beyond; an
 answer too long for the widest row ends in three dots. Every visible answer takes a click, on the rectangle that is
 drawn. Answers to the game's own voice (a system message, a sign) stand in its dark panel: light words, the

@@ -48,6 +48,13 @@ void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer) {
         layout->eyeWeights[PC_BW_EYE_TURNS] = 0.8f;
         layout->eyeCount = 7;
     }
+    // The furthest the waiting camera slides from the command view, without turning
+    static const float drifts[4][3] = { { -3.3f, -1.5f, 0 }, { -2, -2.5f, 1.9f }, { 3.8f, 1.4f, 2 }, { 3.8f, 1.8f, -1 } };
+    layout->driftCount = SDL_arraysize(drifts);
+    for (u32 drift = 0; drift < layout->driftCount; drift++)
+        for (int end = 0; end < 2; end++)
+            for (int i = 0; i < 3; i++)
+                layout->eyes[layout->eyeCount + drift][end][i] = layout->eyes[0][end][i] + drifts[drift][i];
     layout->bodyHeight = 3.2f;
     layout->bodyHalfWidth = 1.5f;
 }

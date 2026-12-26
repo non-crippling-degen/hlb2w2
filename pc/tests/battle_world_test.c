@@ -1,4 +1,4 @@
-#include "../battle_world/world.h"
+#include "../battle_world/shapes.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdio.h>
@@ -69,6 +69,58 @@ static void Box(PcBwSnapshot *snapshot, float x0, float z0, float x1, float z1, 
     object->max[2] = z1;
 }
 
+// Whether the triangles from first on enclose a space: every edge belongs to as many faces one way as another
+static bool Closed(const PcBwSnapshot *snapshot, u32 first, u32 count) {
+    for (u32 v = first; v < first + count; v++) {
+        const float *a = snapshot->vertices[v].clip, *b = snapshot->vertices[v % 3 == 2 ? v - 2 : v + 1].clip;
+        u32 shared = 0;
+        if (SDL_memcmp(a, b, 3 * sizeof(float)) == 0)
+            continue;
+        for (u32 w = first; w < first + count; w++) {
+            const float *c = snapshot->vertices[w].clip, *d = snapshot->vertices[w % 3 == 2 ? w - 2 : w + 1].clip;
+            shared += (!SDL_memcmp(a, c, 3 * sizeof(float)) && !SDL_memcmp(b, d, 3 * sizeof(float))) ||
+                      (!SDL_memcmp(a, d, 3 * sizeof(float)) && !SDL_memcmp(b, c, 3 * sizeof(float)));
+        }
+        if (shared % 2)
+            return false;
+    }
+    return true;
+}
+
+// A picture standing on, or lying over, the field: a quad of the terrain or a building with a texture of its own
+static void Picture(PcBwSnapshot *snapshot, u8 kind, const char *name, u32 texture, const float at[3], const float across[3],
+                    const float down[3], float width, float height) {
+    PcBwObject *object = PcBwSnapshot_AddObject(snapshot, kind, 7);
+    object->firstVertex = snapshot->vertexCount;
+    object->vertexCount = 6;
+    SDL_strlcpy(object->name, name, sizeof(object->name));
+    static const float corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+    for (int axis = 0; axis < 3; axis++) {
+        object->min[axis] = 1e30f;
+        object->max[axis] = -1e30f;
+    }
+    PcGxVertex quad[6] = { 0 };
+    for (int i = 0; i < 6; i++) {
+        quad[i].uv[0] = corners[i][0] * width;
+        quad[i].uv[1] = corners[i][1] * height;
+        quad[i].texture = texture;
+        quad[i].clip[3] = 1;
+        for (int c = 0; c < 4; c++)
+            quad[i].color[c] = 1;
+        for (int axis = 0; axis < 3; axis++) {
+            quad[i].clip[axis] = at[axis] + across[axis] * quad[i].uv[0] + down[axis] * quad[i].uv[1];
+            object->min[axis] = fminf(object->min[axis], quad[i].clip[axis]);
+            object->max[axis] = fmaxf(object->max[axis], quad[i].clip[axis]);
+        }
+    }
+    PcBwSnapshot_AddVertices(snapshot, quad, 6);
+    if (snapshot->textureNameCount == 0 || SDL_strcmp(snapshot->textureNames[snapshot->textureNameCount - 1].name, name)) {
+        PcBwTextureName *entry = &snapshot->textureNames[snapshot->textureNameCount++];
+        entry->texture = texture & PC_BW_TEXTURE_BITS;
+        SDL_strlcpy(entry->name, name, sizeof(entry->name));
+    }
+}
+
 static void Tiles(PcBwSnapshot *snapshot, int x0, int z0, int x1, int z1, u8 tile, float height) {
     for (int z = z0; z <= z1; z++)
         for (int x = x0; x <= x1; x++) {
@@ -118,14 +170,35 @@ int main(void) {
     Tiles(snapshot, 0, 0, SIZE - 1, middle - 3, PC_BW_WALL, 0);
     PcBwPlace_Solve(snapshot, &layout, NULL, &place);
     CHECK(!place.unfit && SlotsOnFloor(snapshot, &layout, &place));
-    // A trainer stands where the player looks: the battle turns no further than an eighth of a turn
+    // A trainer stands where the player looks: the battle turns no further than an eighth of a turn where it can
     snapshot->encounter.trainer = true;
     Tiles(snapshot, 0, 0, SIZE - 1, middle - 3, PC_BW_FLOOR, 0);
     Tiles(snapshot, middle + 2, 0, SIZE - 1, SIZE - 1, PC_BW_WALL, 0);
     PcBwPlace_Solve(snapshot, &layout, NULL, &place);
     CHECK(!place.unfit && fabsf(place.angle) <= pi / 4 + 0.02f && SlotsOnFloor(snapshot, &layout, &place));
+    // Across a passage it has to
+    Tiles(snapshot, 0, 0, SIZE - 1, SIZE - 1, PC_BW_WALL, 0);
+    Tiles(snapshot, 0, middle - 1, SIZE - 1, middle + 1, PC_BW_FLOOR, 0);
+    PcBwPlace_Solve(snapshot, &layout, NULL, &place);
+    CHECK(!place.unfit && fabsf(place.angle) > pi / 4 + 0.02f && SlotsOnFloor(snapshot, &layout, &place));
     snapshot->encounter.trainer = false;
     PcBwSnapshot_Free(snapshot);
+
+    // A corner too small for a battle, with open ground eight squares off: the near search finds nothing, the far one does
+    {
+        PcBwLayout formation;
+        PcBwVerdict verdict;
+        u32 gone, tries;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        snapshot = Field();
+        Tiles(snapshot, 0, 0, middle + 7, SIZE - 1, PC_BW_WALL, 0);
+        Tiles(snapshot, middle, middle, middle + 1, middle + 1, PC_BW_FLOOR, 0);
+        PcBwPlace_Solve(snapshot, &formation, NULL, &place);
+        CHECK(place.unfit);
+        CHECK(PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, &verdict, &tries));
+        CHECK(!place.unfit && place.x > (middle + 8) * PC_BW_TILE && SlotsOnFloor(snapshot, &formation, &place));
+        PcBwSnapshot_Free(snapshot);
+    }
 
     // Nowhere to stand: the game's own background
     snapshot = Field();
@@ -172,6 +245,14 @@ int main(void) {
     index = PcBwIndex_Create(snapshot);
     CHECK(!PcBwIndex_Crossed(index, eye, to, &hit));
     PcBwIndex_Destroy(index);
+    // A piece of the ground on the same line, found before it, does not keep it there
+    const u8 kind = snapshot->objects[1].kind;
+    snapshot->objects[1].kind = PC_BW_TERRAIN;
+    snapshot->objects[1].flags = 0;
+    Box(snapshot, between[0] - 10, between[2] - 10, between[0] + 10, between[2] + 10, 80);
+    PcBwVisibility_Decide(snapshot, &layout, &place);
+    CHECK((snapshot->objects[3].flags & PC_BW_OBJECT_HIDDEN) && !(snapshot->objects[1].flags & PC_BW_OBJECT_HIDDEN));
+    snapshot->objects[1].kind = kind;
     // The search, left to itself, finds a place where nothing has to go
     snapshot->objects[1].flags = 0;
     PcBwPlace_Solve(snapshot, &layout, NULL, &place);
@@ -303,10 +384,65 @@ int main(void) {
         u32 gone, tries;
         CHECK(!PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, &verdict, &tries));
         CHECK(place.unfit && tries > 1 && (verdict.faults & (1u << PC_BW_FAULT_VOID)));
+        // Everything that the search kept was judged, and the log's words say so
+        char why[256], count[64];
+        CHECK(place.judged == tries && place.refused[PC_BW_FAULT_VOID]);
+        PcBwValidate_Reason(&place, why, sizeof(why));
+        SDL_snprintf(count, sizeof(count), "none of the %u places judged", (unsigned)tries);
+        CHECK(SDL_strstr(why, count) && SDL_strstr(why, PcBwValidate_Name(PC_BW_FAULT_VOID)));
         // The same floor out of doors, where the sky is something: the foe would still stand on nothing
         snapshot->encounter.environment = PC_BW_LAND;
         CHECK(!PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, &verdict, &tries));
         CHECK(verdict.faults & (1u << PC_BW_FAULT_SLOT_FLOOR));
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // A ledge right behind the trainer: the opening looks over it onto ground eighty units lower, which is not nothing.
+    // With that ground taken away it is.
+    {
+        PcBwLayout formation;
+        PcBwVerdict verdict;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, true);
+        snapshot = Field();
+        PcBwPlacement here = { .x = snapshot->encounter.player[0], .z = snapshot->encounter.player[2] };
+        float foe[3], extent = SIZE * PC_BW_TILE;
+        PcBwPlace_ToMap(&formation, &here, formation.slots[1], foe);
+        float edge = foe[2] - 1.5f * PC_BW_TILE;
+        for (int i = 0; i < 6; i++)
+            snapshot->vertices[i].clip[2] = SDL_max(snapshot->vertices[i].clip[2], edge);
+        CHECK(PcBwValidate_Run(snapshot, &formation, &here, &verdict) & (1u << PC_BW_FAULT_VOID));
+        PcGxVertex lower[6] = { { .clip = { -extent, -80, -extent, 1 } },   { .clip = { 2 * extent, -80, -extent, 1 } },
+                                { .clip = { 2 * extent, -80, edge, 1 } },   { .clip = { -extent, -80, -extent, 1 } },
+                                { .clip = { 2 * extent, -80, edge, 1 } },   { .clip = { -extent, -80, edge, 1 } } };
+        PcBwSnapshot_AddObject(snapshot, PC_BW_TERRAIN, 1);
+        PcBwSnapshot_AddVertices(snapshot, lower, 6);
+        snapshot->objects[1].vertexCount = 6;
+        CHECK(!PcBwValidate_Run(snapshot, &formation, &here, &verdict));
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // A bank low enough for the command camera to look over, between the player's Pokémon and the view it is sent out in:
+    // such a place is borne, and another without one is taken first
+    {
+        PcBwLayout formation;
+        PcBwVerdict verdict;
+        u32 gone, tries;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        snapshot = Field();
+        PcBwPlacement here = { .x = snapshot->encounter.player[0], .z = snapshot->encounter.player[2] };
+        static const float bank[6][2] = { { 3.8f, 0.4f }, { 5.3f, 0.4f }, { 5.3f, 4 }, { 3.8f, 0.4f }, { 5.3f, 4 }, { 3.8f, 4 } };
+        PcGxVertex wall[6] = { { .clip = { 0 } } };
+        for (int i = 0; i < 6; i++) {
+            const float at[3] = { bank[i][0], bank[i][1], 13.6f };
+            PcBwPlace_ToMap(&formation, &here, at, wall[i].clip);
+        }
+        PcBwSnapshot_AddObject(snapshot, PC_BW_TERRAIN, 1);
+        PcBwSnapshot_AddVertices(snapshot, wall, 6);
+        snapshot->objects[1].vertexCount = 6;
+        CHECK(PcBwValidate_Run(snapshot, &formation, &here, &verdict) == 1u << PC_BW_FAULT_VIEW_HIDDEN && verdict.eyes[1]);
+        CHECK(PcBwValidate_Reuse(snapshot, &formation, &here, &gone, &verdict));
+        CHECK(PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, &verdict, &tries));
+        CHECK(!PcBwValidate_Run(snapshot, &formation, &place, NULL));
         PcBwSnapshot_Free(snapshot);
     }
 
@@ -419,17 +555,16 @@ int main(void) {
             CHECK(v->clip[0] >= bed[0] - 0.01f && v->clip[0] <= bed[2] + 0.01f && v->clip[2] >= bed[1] - 0.01f && v->clip[2] <= bed[3] + 0.01f);
             CHECK(v->clip[1] >= 0 && v->clip[1] < PC_BW_TILE);
             CHECK(v->uv[0] >= 0 && v->uv[0] <= 8 && v->uv[1] >= 0 && v->uv[1] <= 16);
-            // Eight by sixteen of sixteen colours: past the sheet's 32 bytes, holes, and both of its colours
-            CHECK((v->texture >> 20 & 0x3ff) == (1u << 3 | 3u << 6 | 1u << 9) && (v->texture & 0xffff) >= 4);
+            // Eight by sixteen of sixteen colours: past the sheet's 32 bytes, no holes, and both of its colours
+            CHECK((v->texture >> 20 & 0x3ff) == (1u << 3 | 3u << 6) && (v->texture & 0xffff) >= 4);
             const u8 *leaf = grassy->textures + (v->texture & 0xffff) * 8;
             bool colors[16] = { false };
             for (int pixel = 0; pixel < 128; pixel++)
                 colors[leaf[pixel / 2] >> (pixel % 2 * 4) & 15] = true;
-            CHECK(colors[0] && colors[1] && colors[2] && !colors[3]);
+            CHECK(!colors[0] && colors[1] && colors[2] && !colors[3]);
         }
-        // The sheet is let down onto the ground, out of the bushes' way, and the ground stays
-        CHECK(grassy->vertices[0].clip[1] == 0 && grassy->vertices[added->firstVertex - 1].clip[1] > 0 &&
-              grassy->vertices[added->firstVertex - 1].clip[1] < 1);
+        // The sheet is gone from under the tufts, and the ground stays
+        CHECK(grassy->objects[0].vertexCount == 6 && grassy->vertices[0].clip[1] == 0 && grassy->objects[1].vertexCount == 0);
         // In a room or on water nothing is stood up
         const u32 standing = grassy->vertexCount;
         grassy->encounter.environment = PC_BW_INDOOR;
@@ -482,15 +617,14 @@ int main(void) {
     wet->min[0] = land;
     wet->max[0] = water;
     wet->max[2] = land;
-    PcBwPlacement ashore = { .x = coast->encounter.player[0], .z = coast->encounter.player[2] };
     bool seaward[PC_BW_BEARINGS];
     float level = 0;
     const u32 dry = coast->vertexCount;
     coast->encounter.environment = PC_BW_INDOOR;
-    PcBwSea_Extend(coast, &ashore, seaward, &level);
+    PcBwSea_Extend(coast, seaward, &level);
     CHECK(coast->vertexCount == dry && !seaward[PC_BW_BEARINGS / 4]);
     coast->encounter.environment = PC_BW_LAND;
-    PcBwSea_Extend(coast, &ashore, seaward, &level);
+    PcBwSea_Extend(coast, seaward, &level);
     CHECK(level == -11 && seaward[PC_BW_BEARINGS / 4] && !seaward[PC_BW_BEARINGS * 3 / 4]);
     // It is drawn before the rest of what is clear, only past the map's edge, and its picture goes on as it lay
     CHECK(coast->vertexCount > dry && coast->objects[0].firstVertex == dry && coast->objects[0].vertexCount == coast->vertexCount - dry);
@@ -501,11 +635,122 @@ int main(void) {
         CHECK(fabsf(v->uv[0] - v->clip[0]) < 0.1f && fabsf(v->uv[1] - v->clip[2]) < 0.1f);
         reaches = fmaxf(reaches, v->clip[0]);
     }
-    CHECK(reaches >= ashore.x + PC_BW_SEA_ENDS);
+    CHECK(reaches >= coast->encounter.player[0] + PC_BW_SEA_ENDS);
     // On the water a battle stands at the height of what is drawn
     Tiles(coast, middle, middle, middle, middle, PC_BW_WATER, 3);
     PcBwSea_Level(coast);
     CHECK(coast->grid.heights[middle * SIZE + middle] == 0 && coast->grid.heights[0] == 0);
     PcBwSnapshot_Free(coast);
+
+    // What the field has as pictures and shells becomes bodies. The pictures are 8 texels a side, 256 colours, clear
+    // where they are 0: a tree with a crown 8 wide over a trunk 2 wide, and a fence of two posts and a rail. First with
+    // the boughs of a round tree, then with a pointed one's.
+    for (int pointed = 0; pointed < 2; pointed++) {
+        static const u32 bits = 4u << 26 | 1u << 29 | 1u << 16;
+        static const char *const pictures[2][8] = {
+            { "..1111..", ".111111.", "11111111", "11111111", ".111111.", "...22...", "...22...", "...22..." },
+            { ".1....1.", ".1....1.", "11111111", "11111111", ".1....1.", ".1....1.", ".1....1.", ".1....1." },
+        };
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        map->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        for (int i = 0; i < 6; i++)
+            map->vertices[i].color[3] = 1;
+        for (int i = 0; i < 128; i++)
+            map->textures[i] = (u8)(pictures[i / 64][i / 8 % 8][i % 8] == '.' ? 0 : 1);
+        const float x = map->encounter.player[0], z = map->encounter.player[2];
+        // Three trees in a row, 5 over the ground, with a ring of leaves through them; a fence 32 long and 3 over it;
+        // a shadow 2 over it; a building nobody has a rule for; and a dark inside 2 over it, a floor and the wall behind it
+        Picture(map, PC_BW_TERRAIN, "tree", bits, (float[3]){ x, 45, z + 60 }, (float[3]){ 4, 0, 0 }, (float[3]){ 0, -5, 0 }, 24, 8);
+        Picture(map, PC_BW_TERRAIN, "leaves", bits | 32, (float[3]){ x, 25, z + 40 }, (float[3]){ 4, 0, 0 }, (float[3]){ 0, 0, 4 }, 24, 8);
+        Picture(map, PC_BW_TERRAIN, "fence", bits | 8, (float[3]){ x - 60, 19, z }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, -2, 0 }, 16, 8);
+        Picture(map, PC_BW_TERRAIN, "shadow", bits | 40, (float[3]){ x - 60, 2, z + 80 }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, 0, 2 }, 8, 8);
+        Picture(map, PC_BW_BUILDING, "other", 0, (float[3]){ x + 200, 12, z }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, -2, 0 }, 8, 6);
+        Picture(map, PC_BW_TERRAIN, "inside", bits | 48, (float[3]){ x - 60, 2, z + 120 }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, 0, 2 }, 8, 8);
+        Picture(map, PC_BW_BUILDING, "inside", bits | 48, (float[3]){ x - 60, 18, z + 120 }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, -2, 0 }, 8, 8);
+        const PcBwRule given[] = { { true, "tree", PC_BW_BUILD_TREE, 0, { "leaves" }, { pointed, 2, 0, { 2, 4 }, 0.2f } }, { true, "fence", PC_BW_BUILD_THICK, 1.5f, { "" }, { 0 } } };
+        const u32 shadow = 6 + 3 * 6;
+        PcBwRebuild_Ground(map, given, SDL_arraysize(given));
+        CHECK(map->vertices[shadow].clip[1] > 0 && map->vertices[shadow].clip[1] < 0.5f);
+        CHECK(map->vertices[0].clip[1] == 0);
+        // The floor stays where its wall stands
+        CHECK(map->vertices[shadow + 2 * 6].clip[1] == 2);
+        PcBwRebuild_Run(map, given, SDL_arraysize(given));
+        // As they are while a place is looked for, and with their boughs once it is found.
+        for (int placed = 0; placed < 2; placed++) {
+            PcBwLayout seen;
+            PcBwLayout_For(&seen, PC_BW_SINGLE, false);
+            const u32 before = map->vertexCount;
+            if (placed)
+                PcBwRebuild_Dress(map, &seen, &(PcBwPlacement){ .x = x, .z = z });
+            CHECK(!placed || map->vertexCount > before + 3 * 1000);
+            u32 trees = 0, fences = 0;
+            for (u32 i = 0; i < map->objectCount; i++) {
+                const PcBwObject *object = &map->objects[i];
+                CHECK(SDL_strcmp(object->name, "leaves"));
+                if (!SDL_strcmp(object->name, "other"))
+                    CHECK(object->vertexCount == 6 && object->min[1] == 0);
+                if (!SDL_strcmp(object->name, "tree")) {
+                    // Each over its own trunk, as wide and as tall as its picture or a little more, its foot in the ground
+                    const float trunk = x + 16 + 32 * trees++;
+                    CHECK(Closed(map, object->firstVertex, object->vertexCount));
+                    CHECK(object->min[1] <= 0 && object->min[1] >= -3 && object->max[1] > 30 && object->max[1] < 48);
+                    CHECK(object->min[0] < trunk - 10 && object->min[0] > trunk - 20 && object->max[0] > trunk + 10 && object->max[0] < trunk + 20);
+                    CHECK(object->min[2] < z + 60 - 10 && object->min[2] > z + 60 - 20 && object->max[2] > z + 60 + 10 && object->max[2] < z + 60 + 20);
+                    for (u32 v = object->firstVertex; v < object->firstVertex + object->vertexCount; v++)
+                        CHECK(object->flags & PC_BW_OBJECT_ADDED && (map->vertices[v].polygon & 0xc0) == 0xc0);
+                }
+                if (!SDL_strcmp(object->name, "fence")) {
+                    fences++;
+                    CHECK(object->min[1] == 0 && fabsf(object->max[1] - 16) < 0.01f && fabsf(object->max[2] - object->min[2] - 1.5f) < 0.01f);
+                    CHECK(object->min[0] >= x - 60.01f && object->max[0] <= x - 60 + 32.01f && object->vertexCount > 12);
+                }
+            }
+            CHECK(trees == 3 && fences == 1);
+        }
+        PcBwSnapshot_Free(map);
+    }
+    // A dome and a post by themselves
+    {
+        PcBwSnapshot *map = Field();
+        const PcBwRing rings[] = { { 10, 2, 0, 1, 0 }, { 8, 6, 2, 3, 0.2f }, { 3, 5, 5, 3, 0.2f }, { 0, 4, 7, 2, 0 } };
+        const PcBwTurned body = { { 100, 0, 100 }, rings, 4, 12, 4 };
+        const PcGxVertex paint = { .color = { 1, 1, 1, 1 } };
+        const u32 first = map->vertexCount;
+        CHECK(PcBwShape_Turned(map, &paint, &body) && Closed(map, first, map->vertexCount - first));
+        for (u32 v = first; v < map->vertexCount; v++)
+            CHECK(map->vertices[v].clip[1] >= 0 && hypotf(map->vertices[v].clip[0] - 100, map->vertices[v].clip[2] - 100) < 6 * 1.2f &&
+                  map->vertices[v].uv[0] >= 1 && map->vertices[v].uv[0] <= 7 && map->vertices[v].color[0] <= 1);
+        PcBwSnapshot_Free(map);
+    }
+    // A bin whose wall goes round only its south half gets the other half
+    {
+        PcBwSnapshot *map = Field();
+        PcBwObject *bin = PcBwSnapshot_AddObject(map, PC_BW_BUILDING, 3);
+        bin->firstVertex = map->vertexCount;
+        SDL_strlcpy(bin->name, "bin", sizeof(bin->name));
+        for (int side = 0; side < 8; side++) {
+            const float a = side * pi / 4, b = (side + 1) * pi / 4;
+            const PcGxVertex rim[3] = { { .clip = { 100, 10, 100, 1 } }, { .clip = { 100 + 6 * cosf(a), 10, 100 + 6 * sinf(a), 1 } },
+                                        { .clip = { 100 + 6 * cosf(b), 10, 100 + 6 * sinf(b), 1 } } };
+            const PcGxVertex wall[6] = { rim[1], rim[2], { .clip = { rim[2].clip[0], 0, rim[2].clip[2], 1 } },
+                                         rim[1], { .clip = { rim[2].clip[0], 0, rim[2].clip[2], 1 } }, { .clip = { rim[1].clip[0], 0, rim[1].clip[2], 1 } } };
+            PcBwSnapshot_AddVertices(map, rim, 3);
+            if (side < 4)
+                PcBwSnapshot_AddVertices(map, wall, 6);
+        }
+        bin->vertexCount = map->vertexCount - bin->firstVertex;
+        SDL_memcpy(bin->min, (float[3]){ 94, 0, 94 }, sizeof(bin->min));
+        SDL_memcpy(bin->max, (float[3]){ 106, 10, 106 }, sizeof(bin->max));
+        const PcBwRule given = { false, "bin", PC_BW_BUILD_CLOSE, 0, { "" }, { 0 } };
+        PcBwRebuild_Run(map, &given, 1);
+        bin = &map->objects[1];
+        float north = 200;
+        for (u32 v = bin->firstVertex; v < bin->firstVertex + bin->vertexCount; v++)
+            if (map->vertices[v].clip[1] < 1)
+                north = fminf(north, map->vertices[v].clip[2]);
+        CHECK(north < 95 && north >= 94 && bin->min[2] >= 94 - 0.01f && bin->max[2] <= 106.01f);
+        PcBwSnapshot_Free(map);
+    }
     return EXIT_SUCCESS;
 }

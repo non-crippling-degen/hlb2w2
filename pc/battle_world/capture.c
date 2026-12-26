@@ -75,6 +75,46 @@ static void Take(PcBwSnapshot *snapshot, u32 first, u8 kind, u32 model) {
     }
 }
 
+static void CopyName(PcBwName out, const NNSG3dResName *name) {
+    SDL_memcpy(out, name->name, sizeof(name->name));
+    out[sizeof(name->name)] = 0;
+}
+
+// The names of a model's textures, with the place in the texture memory each is bound to. A block of another area can
+// be there before its textures are, which the field's camera does not get to see: the faces without them are left out.
+static void NameTextures(PcBwSnapshot *snapshot, const NNSG3dResMdl *model, PcBwObject *object) {
+    bool missing = false;
+    const NNSG3dResMat *materials = NNS_G3dGetMat(model);
+    const NNSG3dResDict *names = (const NNSG3dResDict *)((const u8 *)materials + materials->ofsDictTexToMatList);
+    for (u32 i = 0; i < names->numEntry; i++) {
+        const NNSG3dResDictTexToMatIdxData *users = NNS_G3dGetResDataByIdx(names, i);
+        if (!users->numIdx || snapshot->textureNameCount == PC_BW_TEXTURE_NAMES)
+            continue;
+        const NNSG3dResMatData *material = NNS_G3dGetMatDataByIdx(materials, ((const u8 *)materials + users->offset)[0]);
+        if (!(material->texImageParam >> 26 & 7)) {
+            missing = true;
+            continue;
+        }
+        if (*PcBwSnapshot_TextureName(snapshot, material->texImageParam))
+            continue;
+        PcBwTextureName *entry = &snapshot->textureNames[snapshot->textureNameCount++];
+        entry->texture = material->texImageParam & PC_BW_TEXTURE_BITS;
+        CopyName(entry->name, NNS_G3dGetResNameByIdx(names, i));
+    }
+    u32 kept = 0;
+    for (u32 v = 0; missing && v < object->vertexCount; v += 3) {
+        const PcGxVertex *triangle = &snapshot->vertices[object->firstVertex + v];
+        if (!(triangle->texture >> 26 & 7))
+            continue;
+        SDL_memmove(&snapshot->vertices[object->firstVertex + kept], triangle, 3 * sizeof(*triangle));
+        kept += 3;
+    }
+    if (missing)
+        object->vertexCount = kept;
+    if (!object->vertexCount)
+        snapshot->objectCount--;
+}
+
 static void DrawChunk(PcBwSnapshot *snapshot, FieldG3DMapper *mapper, FieldPropSystem *props, u32 index) {
     FieldChunk *chunk = mapper->chunkHandles[index].chunk;
     if (!chunk || !FieldChunk_IsActive(chunk) || !FieldChunk_GetModel(chunk) || !FieldChunk_GetModel(chunk)->resMdl)
@@ -85,7 +125,10 @@ static void DrawChunk(PcBwSnapshot *snapshot, FieldG3DMapper *mapper, FieldPropS
     FieldChunk_SetWorldPos(chunk, &moved);
     u32 first = PcGx.vertex_count;
     FieldChunk_RenderMap(chunk);
+    u32 taken = snapshot->objectCount;
     Take(snapshot, first, PC_BW_TERRAIN, index);
+    if (snapshot->objectCount != taken)
+        NameTextures(snapshot, FieldChunk_GetModel(chunk)->resMdl, &snapshot->objects[taken]);
     // Each prop on the chunk is an object of its own, as FieldChunk_RenderProps draws them
     FieldPropResInstanceHandle *handles = chunk->propResBank ? chunk->propResBank->handles : NULL;
     u32 count = chunk->propResBank ? chunk->propResBank->count : 0;
@@ -105,7 +148,13 @@ static void DrawChunk(PcBwSnapshot *snapshot, FieldG3DMapper *mapper, FieldPropS
         first = PcGx.vertex_count;
         PcTextureDetail_DispatchDraw(object);
         FieldPropResInfo *info = FieldPropSystem_GetResInfo(props, resource);
+        taken = snapshot->objectCount;
         Take(snapshot, first, PC_BW_BUILDING, info ? info->resId : resource);
+        if (snapshot->objectCount == taken)
+            continue;
+        const NNSG3dResMdlSet *models = NNS_G3dGetMdlSet(GFL_G3DResGetResData(GFL_G3DMdlGetMdlResource(GFL_G3DActorGetMdl(handles[resource].actor))));
+        CopyName(snapshot->objects[taken].name, NNS_G3dGetResNameByIdx(&models->dict, 0));
+        NameTextures(snapshot, object->resMdl, &snapshot->objects[taken]);
     }
     FieldChunk_SetWorldPos(chunk, &saved);
 }
@@ -144,13 +193,15 @@ static void ReadGrid(PcBwSnapshot *snapshot, FieldG3DMapper *mapper) {
     }
 }
 
-PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer) {
+PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer, const float *at, const char **why) {
     Field *field = g_GameSystem ? GSYS_GetField(g_GameSystem) : NULL;
+    *why = "the field was not up";
     if (!field || !Field_CheckMapLoadFinished(field) || !Field_GetPlayer(field))
         return NULL;
     FieldG3DMapper *mapper = Field_GetG3DMapper(field);
     if (!mapper || !mapper->chunkDatIds || !mapper->chunkHandles)
         return NULL;
+    *why = "no memory for the map";
     Uint64 start = SDL_GetPerformanceCounter();
     PcBwSnapshot *snapshot = SDL_calloc(1, sizeof(*snapshot));
     if (!snapshot)
@@ -168,6 +219,8 @@ PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer) {
     encounter->player[0] = position.x / 4096.0f;
     encounter->player[1] = position.y / 4096.0f;
     encounter->player[2] = position.z / 4096.0f;
+    if (at)
+        SDL_memcpy(encounter->player, at, sizeof(encounter->player));
     u16 direction = FieldPlayer_GetFaceDir(player);
     encounter->facing = direction == DIR_LEFT ? pi / 2 : direction == DIR_DOWN ? pi : direction == DIR_RIGHT ? -pi / 2 : 0;
     encounter->zone = Field_GetPlayerStateZoneID(field);
@@ -195,6 +248,15 @@ PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer) {
                     encounter->player[2] * camera.rotation[2][2] + camera.translation[2]);
     PcBwLight_Read(&snapshot->light, 0.18f, ahead);
     FieldPropSystem *props = FieldG3DMapper_GetBMSystem(mapper);
+    // The field reads the map a little each frame as the player walks: a battle begun just past the middle of a chunk
+    // has up to half of its map still to come. It is read to its end now, as the field does when it opens.
+    u32 unread = 0;
+    for (u32 i = 0; i < mapper->chunkCapacity; i++) {
+        unread += mapper->chunkHandles[i].chunk->loader.state != FIELD_CHUNK_LOAD_NONE;
+        FieldChunk_LoadFullSync(mapper->chunkHandles[i].chunk);
+    }
+    if (unread)
+        SDL_Log("Battle world: %u of the map's chunks were still being read", (unsigned)unread);
     for (u32 i = 0; i < mapper->chunkCapacity; i++)
         DrawChunk(snapshot, mapper, props, i);
     // Doors and the other props that move are drawn apart from their chunks
@@ -222,6 +284,7 @@ PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer) {
     snapshot->captureMs =
         (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();
     if (!snapshot->vertexCount || !snapshot->grid.width) {
+        *why = "nothing of the map was loaded";
         PcBwSnapshot_Free(snapshot);
         return NULL;
     }

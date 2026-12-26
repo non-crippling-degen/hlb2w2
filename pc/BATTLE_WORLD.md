@@ -21,7 +21,7 @@ player on most maps), where Eidos can build further out.
 | `place/trees.c`: objects found in the map's mesh | `chunk.c`: a chunk's triangles joined by shared corners; pieces that stand become objects |
 | `place/search.c`: the near search | `placement.c`: the same idea with sixteen facings instead of eight and a finer one |
 | `bmap_spots.c`, the spot table and its editor | `overrides.c` and `assets/battle_world/placements.tsv`; no editor |
-| `map/repair/`, `remade/`: mended and rebuilt models | `repair.c`: both-sided faces, and a table by hand; nothing rebuilt |
+| `map/repair/`, `remade/`: mended and rebuilt models | `repair.c`: both-sided faces, and a table by hand; `rebuild.c`: bodies made at run time from the map's own pictures |
 | `plat_sun.c`: shadow maps from the field's sun | a shadow laid in the shader on the ground under each sprite, where it is that frame |
 | slot tables moved for the foe's height | the map leans between the two sides instead; the game's tables are untouched |
 
@@ -32,7 +32,9 @@ player on most maps), where Eidos can build further out.
 2. `capture.c`, on the game's thread, about 1 to 6 ms: the encounter (zone, the player's place and facing, season,
    day period, weather, surfing or not, indoors or out), the field's clear colour and fog (`lighting.c`), every loaded
    chunk and prop as map-space triangles with the object each belongs to, a copy of the texture and palette memory,
-   and the walk grid. Field actors (people, the player) are left out.
+   and the walk grid. Field actors (people, the player) are left out. Where the field is still reading a chunk
+   (it does so a little each frame, for up to a second after the player passes the middle of one), it is read to its
+   end first (`FieldChunk_LoadFullSync`, as when the field opens), so half of the map is never missing.
 3. A worker thread takes the snapshot, which nothing else touches from then on: `repair.c`, then the override table,
    then `placement.c` (5 to 30 ms), `visibility.c`, and the map moved into battle space (`scene.c`). The encounter's
    effect lasts about two seconds, so the battle's first frame never waits in practice; if it had to, it would.
@@ -44,12 +46,13 @@ player on most maps), where Eidos can build further out.
 
 A map point goes to battle space by a turn about the vertical and one scale, 0.18 battle units to a map unit (Eidos's
 measure for the same maps and the same battle view; a grid square is 2.88 units, and a single battle's two sides are
-six squares apart). The search tries every open square within six of the player with sixteen facings (a trainer's
-battle within an eighth of a turn of the player's facing). A place costs, in `placement.c`:
+six squares apart). The search tries every open square within six of the player with sixteen facings. A place costs,
+in `placement.c`:
 
 - a Pokémon on a wall, off the map, on water in a land battle (or the reverse), or off the tall grass the battle
   began in;
-- the two sides' grounds apart; more than 20 units is another level;
+- the two sides' grounds apart; more than 20 units is another level; and a battle on another level than the one it
+  began on (a walkway over the grass);
 - walls and objects on the line between the sides or in a Pokémon's own space;
 - a line of sight crossed, from the command camera and from the view the opening pulls back to, to each Pokémon's
   feet, middle, head and two sides. The ground across a line costs most, an object least, since an object can go;
@@ -59,9 +62,14 @@ battle within an eighth of a turn of the player's facing). A place costs, in `pl
   legs. Each is tested for what stands at its lens, in its own place and between it and what it looks at. A rotation
   battle's commands are chosen from a view of its own, further back, and its turns played in the others' command
   view: both count;
-- a camera under the ground or in an object;
+- a camera under the ground or in an object, and, for less, what stands close by at a view's lower corners (a rail,
+  a bench);
+- a side's lead hidden, or something at the lens, at the ends of the way the waiting camera wanders from the command
+  view (some four units across, two and a half up or down and two back): less again, and it never rules a place out;
 - little open ground ahead of and behind the player's side;
-- distance from the encounter (6 a square) and turn from the player's facing (18 an eighth of a turn).
+- distance from the encounter (6 a square) and turn from the player's facing (18 an eighth of a turn). A trainer
+  stands where the player looks, so a trainer's battle that turns further than an eighth of a turn costs 60 more: it
+  does so only where no other place will do.
 
 Any Pokémon in a wall, off the map, on the wrong kind of ground or on another level than its side, and a camera
 under the ground at any point of its way, are hard faults: in a double, triple or rotation battle every Pokémon is
@@ -76,21 +84,52 @@ camera under the ground; nothing that stays (the ground's mesh, which holds wood
 lens; and no view that is mostly nothing. A view is sampled with twenty lines. In a room or a
 cave there is no sky, and the plain black faces that skirt a room count as nothing: more than 12 % of the command
 view empty, or 40 % of a view the camera passes through, and the place cannot be shown. In the open the nothing is
-sky past the edge of the loaded map, counted only where a line would have met the ground, and borne up to 30 % and
-60 %.
+sky past the edge of the loaded map, counted only where a line comes down to the battle's level and then meets
+nothing at all, and borne up to 30 % and 60 %. Lower ground over a ledge is not nothing, nor is the sea past the
+map's edge, which is laid before a place is looked for.
 
-A place that cannot be shown gives way to the next best of the search that has no hard fault, up to six times.
-When none can, the battle uses the game's own background, platforms and all: that is the fallback, and it is the
-same every time. A place fixed by hand is never overruled. Pokémon Centers and gyms seen from their doors fall
-back; the middle of a Pokémon Center stands.
+A place that cannot be shown gives way to the next best of the 64 that the search kept, and then to those of a second
+search from seven to twelve squares off. In all of these the ground may also not hide the two leads from the view the
+player's Pokémon is sent out in, nor what the opening and the close-up of the foe look at; where every place has that
+fault (a small round tower, a walled pond), the best of them is taken all the same. When none can be shown, the battle uses the game's own background, platforms and all:
+that is the fallback, and it is the same every time. A place fixed by hand is never overruled.
+
+Every battle on the game's own background says so in the log, once, with nothing to turn on:
+`Battle background: the game's own, not the map: zone 496, square (1, 1), trainer single battle; none of the 58 places
+judged could be shown (empty view 58)`. The numbers count the places with each fault, the commonest first. The other
+reasons are no open ground near, none of the places searched holding the battle, the setting, a row of
+`placements.tsv`, a field that could not be read, no memory, and a battle that did not begin on the field (the subway's,
+recorded ones, link battles), which is said once until the field's next.
 
 ## What goes, and what is mended
 
 Nothing is cut. `visibility.c` takes an object out whole, for the whole battle, when a still camera (the command
 camera, the opening's, a close-up) is in or beside it, a Pokémon stands in it, or it crosses the command camera's
-line to a Pokémon. The ground never goes. `repair.c` draws every face from both sides, so a wall seen from behind
+line to a Pokémon; the ends of the waiting camera's way count as still cameras for each side's lead. The ground never goes. `repair.c` draws every face from both sides, so a wall seen from behind
 shows its picture and not the sky; `assets/battle_world/repairs.tsv` can hide a building model or leave it
 one-sided.
+
+The same table says what is made whole, by the name the model or the texture has in the game's files: a building by its
+model's, a piece of a block's mesh by the texture that covers the most of it. A thing without a row is left as the
+field has it. `rebuild.c` has the builders, `shapes.c` the bodies and `texels.c` reads the pictures; all colours and
+drawings are the map's own, read at each battle from the battle's copy of the texture memory.
+
+| Builder | For | What it makes |
+|---|---|---|
+| `tree` | rows of trees, each a pair of flat pictures and a few leaf discs | a tree for every repeat of the picture (`trees.c`): tiers of boughs that hang over each other on a trunk with roots, pointed or round, no two alike. A `tiers` row says in which rows of the picture each tier ends. While a place is looked for a tree is a plain body; once the battle has its place each one that stays gets its boughs, finer within 8 squares of a camera. Past 20 squares from the encounter it is one flat picture turned to the battle |
+| `thick` | fences and railings drawn on one plane | the drawing with its two faces and a side along every edge of it, cut into lengths of about four squares |
+| `boulder` | rocks that are one leaning picture | a dome with the rock's picture round it, without the rim at the picture's foot (its amount, in texels) that is shadow or water; `surf` puts the surf of that rim round the foot as a line |
+| `close` | a trash can modelled without its back | its own wall once more, turned half about |
+| `stand` | benches, lamps, stones and stumps built into the ground's mesh | nothing: it is let down to the ground, with all that is within its bounds |
+| `stretch` | palms' trunks | nothing: only the foot comes down |
+
+The field draws much of the map 1 to 6 map units over the ground; its high camera hides it and a battle's does not. So
+`PcBwRebuild_Ground` also lets down, without a row for each: level pictures (shadows, flowers, paths, snow) to a tenth
+of their height, in the order they lay; the lower edges of the ground's steps and platforms; and buildings, those that
+touch as one. A level picture that has walls of its own stays, and so does all over water.
+Faces whose textures were not loaded yet when the battle began are left out (`capture.c`).
+
+A tree or a length of fence is an object of its own, so what is in a camera's way goes alone.
 
 ## Settings
 
@@ -105,17 +144,21 @@ one-sided.
 ## For developers
 
 - `POKEBW2_BATTLE_WORLD_DEBUG=1`: logs the encounter, the place, each part of its cost, the eight best candidates,
-  the objects left out and the memory held; draws a line of it over the battle.
+  the objects left out and the memory held; draws a line of it over the battle. Everything within 16 squares of the
+  place is listed: its name and model, bounds, triangles, least width (`thin`: 0 is a picture) and height over the
+  ground, and whether it was made here or left out. That is where a new row of `repairs.tsv` comes from.
 - `POKEBW2_BATTLE_WORLD_DUMP=DIR`: a picture of each battle's map from above (grid kinds and heights, object bounds,
   chunk edges, candidates, the encounter, each Pokémon, the cameras and their views). `debug.c` has the key.
 - `POKEBW2_BATTLE_WORLD_SCALE=K`, `POKEBW2_TEST_SHADOWS=0..3`.
-- `POKEBW2_TEST_BATTLE_AUDIT=1` with `POKEBW2_TEST_WARP`: on each map arrived at, places a battle from every
-  encounter square (every other one, four facings) for single, double, triple and rotation battles, wild and
-  against a trainer, and judges each place apart from the search. A line for each says how many the search gave
-  up on, how many of its choices could not be shown and why (by fault, by Pokémon and by camera), how many of
-  those another place saved, and how many battles go to the game's background, counting those from land squares
-  apart.
-- A battle whose first place could not be shown logs why and how many places were judged.
+- `POKEBW2_TEST_BALL=RESULT[:ITEM]`: what a ball thrown from the Bag at a wild Pokémon comes to: `0`, `1` or `3` shakes
+  and out, `caught`, `critical`, `critical-out`. The game works the capture out itself from the numbers it is dealt.
+  ITEM (4, a Poké Ball) is put into the Bag. The log gives the tick of every sound.
+- `POKEBW2_TEST_BATTLE_AUDIT=1` with `POKEBW2_TEST_WARP` (`audit.c`): goes through the whole of each zone arrived at,
+  sixteen squares at a time with the chunks the field would have loaded there, and places a battle from a third of the
+  encounter squares: single, wild and against a trainer, and wild double. `2` tries every rule, `3` every encounter
+  square in all four facings. A line for each kind of ground and battle says how many fall back, why, the first four
+  squares that do and what placing costs. A zone without encounter squares is gone through by its open ones.
+- A battle that took another place than the search's own first logs why and how many places were judged.
 - Every battle logs one line: objects, triangles, capture and placement times, cache hits.
 
 ## Game-side hooks
@@ -135,15 +178,18 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 ## Checked
 
 - `pc-battle-world` (CTest): open ground, a wall, a trainer's limit, nowhere to stand, levels, a hand-fixed place,
-  whole-object visibility, objects in a chunk's mesh; every rule, wild and against a trainer, on open ground; a
+  whole-object visibility, objects in a chunk's mesh; a trainer's battle that has to turn about, a place eight squares
+  off, a ledge behind the trainer with ground under it and without, a bank before the send-out's view, the log's reason; every rule, wild and against a trainer, on open ground; a
   wall, water or another level under a Pokémon that is not its side's first; a camera under the ground at the
   opening's start; a room with nothing drawn round it; ground between the command camera and a Pokémon.
-- The wider audit over 9 zones (Routes 19 and 20, Floccesy Ranch, Virbank Complex, Relic Passage, Chargestone
-  Cave's town, a Pokémon Center, Virbank and Aspertia Gyms): wild single and double battles begun on land keep the
-  map in all but 4 of 1,536 places out of doors and in the cave; rooms fall back from 1 place in 48 (the Center)
-  to all of them (a small gym). Triple and rotation battles, which need more room, and battles on water fall back
-  far more often.
-- Seen after it: a Pokémon Center from its door and Virbank and Aspertia Gyms (the game's background), the middle
+- The audit over 49 zones (routes, woods, caves, sewers, towers, rooms), a battle from a third of each zone's encounter
+  squares, before the search was widened and after. On the game's background: wild single battles on land 97 of 2,355
+  and then none, against a trainer 276 and 1, wild double 176 and 21; on water, single, wild 88 of 2,367 and 23, against
+  a trainer 245 and 57; in rooms and caves, single, wild 65 of 2,663 and none, against a trainer 521 and 32 (31 of them
+  the one small room of zone 496), wild double 301 and 16. From every square of Routes 19 and 20 and Floccesy Ranch, in
+  all four facings: no single battle on land in 2,652 places, wild or against a trainer. Placing takes 90 ms in the mean,
+  0.3 to 0.7 s at the slowest squares, on the worker.
+- Seen before that: a Pokémon Center from its door and Virbank and Aspertia Gyms (the game's background), the middle
   of a Pokémon Center (the room, whole), Routes 19 and 20, a trainer's triple battle on Route 19.
 - The audit over 15 zones (the player's house, Routes 1, 3, 4, 5, 19, 20 and 22, Floccesy Ranch, Virbank Complex,
   Relic Passage, Castelia Sewers, Pinwheel Forest, Lostlorn Forest, Reversal Mountain): 4,920 placements, 0 unfit.
@@ -163,15 +209,17 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 
 ## Tall grass and the sky
 
-`grass.c` stands the tall grass up once the place is found: over every encounter square within reach, a bush of
-seventeen separate leaves in three rings. The leaves are the port's own drawings (`drawings`, eight pixels by sixteen,
-in eight shades). At each battle they are painted in the sheet's own format with the colours its picture uses, ranked
-from dark to light, into a free part of the battle's copy of the texture memory; so they are the normal grass's green,
-the dark grass's teal or winter's snow with nothing said about any of them. No leaf passes the bed's edge (tested for
-every sixteenth of a turn). The field's sheets lie 6 and 8 map units over the ground, where they hid the bushes: they
-are let down onto it. A bush is left out only where its top comes within 3 battle units of a camera's eye. A sheet
-whose format is not one of the plain palette ones, or a map that leaves no room for the leaves, keeps its flat sheet.
-The place is found without any of it. The technique is Eidos's; the leaves are not.
+`grass.c` stands the tall grass up once the place is found: over every encounter square within reach, a tuft on a low
+closed mound of roots. Within ten squares of the battle it has 26 blades, each folded along its rib, tapered and bent;
+farther off, eleven that are not folded. How big a tuft is, how it is turned, how its blades lean and how light they are
+come from a hash of its square, so a square always has the same one. The blades' pictures are the port's own drawings
+(`drawings`, eight pixels by sixteen, in eight shades, without holes). At each battle they are painted in the sheet's
+own format with the colours its picture uses, ranked from dark to light, into a free part of the battle's copy of the
+texture memory; so they are the normal grass's green, the dark grass's teal or winter's snow with nothing said about any
+of them. No blade passes the bed's edge. The field's sheet goes where a tuft stands, but for its shadow, which is laid
+on the ground. A tuft is left out only where its top comes within 3 battle units of a camera's eye. A sheet whose format
+is not one of the plain palette ones, or a map that leaves no room for the pictures, keeps its flat sheet. The place is
+found without any of it.
 
 Out of doors `PcBattleWorld_Compose` gives the frame a sky of the hour and the
 weather and the height of the horizon, which takes the colour of the field's fog where it has one; it is kept in the
@@ -186,8 +234,8 @@ They keep their bearing on the map, so they pass by as the battle's camera turns
 `sea.c` carries the sea past the loaded map. The game draws its sea as one level picture twice, a clear surface over a
 solid bed; that is how it is known, so rivers and ponds, which are drawn once, end with the map. Where the map ends in
 it, both layers go on in the map's own material and phase to 2600 map units, thinning with distance, and the sky's
-horizon is set where the sea ends for as much of the view as looks out to sea. It is laid after the place is found and
-judged, and has no part in either. A side of a chunk counts as sea when a quarter of it is; where more than half of
+horizon is set where the sea ends for as much of the view as looks out to sea. It is laid before a place is looked
+for, so that a view out to sea is not taken for one of nothing. A side of a chunk counts as sea when a quarter of it is; where more than half of
 the map's outer sides are, all that lies past the map is sea.
 
 In a battle on the water the walk grid's height is the one people surf at, 3 map units over the sea's surface and 8
@@ -196,7 +244,8 @@ drawn surface's height before the search.
 
 ## Not done
 
-- No model is rebuilt as a body, and on land the map ends at the loaded chunks with haze and sky beyond.
+- What has no row in `repairs.tsv` is as the field has it: palms' crowns, dry bushes and lavender are still crossed
+  pictures. On land the map ends at the loaded chunks with haze and sky beyond.
 - The foe's side is levelled by leaning the map, not by moving the game's slot tables.
 - Field actors are not in the map.
 - A capture of the screen (`CaptureScreen`, `gx_video.c`) would leave the map out. This is as intended while nothing

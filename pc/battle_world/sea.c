@@ -1,7 +1,7 @@
 // The water of a battle's map. The sea is one level picture drawn twice, a clear surface over a solid bed. Where the
 // loaded map ends in it, both go on past the edge as they lay, out to the horizon, thinning into the haze that lies
-// there. This comes after the place is found, and has no part in finding it. And in a battle on the water, the walk
-// grid takes the height of the water that is drawn, which lies some way under the height people surf at.
+// there. This comes before a place is looked for, which may then look out over it. And in a battle on the water, the
+// walk grid takes the height of the water that is drawn, which lies some way under the height people surf at.
 #include "world.h"
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -239,10 +239,11 @@ static bool Wet(const Plan *plan, int column, int row) {
 
 // A rectangle of the sea, in cells: the bed and then the surface over it, with their pictures laid on as they lie on
 // the map. Returns how many vertices were added.
-static u32 Lay(PcBwSnapshot *snapshot, const Plan *plan, const Sea *sea, const PcBwPlacement *place, int x0, int z0, int x1, int z1) {
+static u32 Lay(PcBwSnapshot *snapshot, const Plan *plan, const Sea *sea, int x0, int z0, int x1, int z1) {
     const float x[2] = { plan->originX + x0 * PC_BW_TILE, plan->originX + x1 * PC_BW_TILE };
     const float z[2] = { plan->originZ + z0 * PC_BW_TILE, plan->originZ + z1 * PC_BW_TILE };
-    if (hypotf(place->x - SDL_clamp(place->x, x[0], x[1]), place->z - SDL_clamp(place->z, z[0], z[1])) > ends)
+    const float *at = snapshot->encounter.player;
+    if (hypotf(at[0] - SDL_clamp(at[0], x[0], x[1]), at[2] - SDL_clamp(at[2], z[0], z[1])) > ends)
         return 0;
     static const u8 corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
     PcGxVertex out[12];
@@ -259,7 +260,7 @@ static u32 Lay(PcBwSnapshot *snapshot, const Plan *plan, const Sea *sea, const P
             float s = (dx * (c[2] - a[2]) - (c[0] - a[0]) * dz) / area, r = ((b[0] - a[0]) * dz - dx * (b[2] - a[2])) / area;
             for (int axis = 0; axis < 2; axis++)
                 v->uv[axis] = t[0].uv[axis] + s * (t[1].uv[axis] - t[0].uv[axis]) + r * (t[2].uv[axis] - t[0].uv[axis]);
-            float far = (hypotf(v->clip[0] - place->x, v->clip[2] - place->z) - thins) / (ends - thins);
+            float far = (hypotf(v->clip[0] - at[0], v->clip[2] - at[2]) - thins) / (ends - thins);
             v->color[3] *= 1 - (1 - left) * SDL_clamp(far, 0.0f, 1.0f);
             v->polygon |= 0xc0;
         }
@@ -267,7 +268,7 @@ static u32 Lay(PcBwSnapshot *snapshot, const Plan *plan, const Sea *sea, const P
     return PcBwSnapshot_AddVertices(snapshot, out, 12) ? 12 : 0;
 }
 
-void PcBwSea_Extend(PcBwSnapshot *snapshot, const PcBwPlacement *place, bool seaward[PC_BW_BEARINGS], float *level) {
+void PcBwSea_Extend(PcBwSnapshot *snapshot, bool seaward[PC_BW_BEARINGS], float *level) {
     SDL_memset(seaward, 0, PC_BW_BEARINGS * sizeof(*seaward));
     Sea sea;
     Plan plan;
@@ -287,9 +288,9 @@ void PcBwSea_Extend(PcBwSnapshot *snapshot, const PcBwPlacement *place, bool sea
         for (int ring = 0; ring < RINGS; ring++) {
             int near = ring ? rings[ring - 1] : 0;
             if (Wet(&plan, -1, row))
-                added += Lay(snapshot, &plan, &sea, place, -rings[ring], z0, -near, z1);
+                added += Lay(snapshot, &plan, &sea, -rings[ring], z0, -near, z1);
             if (Wet(&plan, plan.width, row))
-                added += Lay(snapshot, &plan, &sea, place, plan.width + near, z0, plan.width + rings[ring], z1);
+                added += Lay(snapshot, &plan, &sea, plan.width + near, z0, plan.width + rings[ring], z1);
         }
         bool outside = row < 0 || row >= plan.depth;
         for (int from = 0, to; from < plan.width; from = to) {
@@ -299,13 +300,14 @@ void PcBwSea_Extend(PcBwSnapshot *snapshot, const PcBwPlacement *place, bool sea
             while (to < plan.width && to < from + BLOCK && Wet(&plan, to, row) &&
                    (outside || plan.cells[row * plan.width + to] & FILLED))
                 to++;
-            added += Lay(snapshot, &plan, &sea, place, from, z0, to, z1);
+            added += Lay(snapshot, &plan, &sea, from, z0, to, z1);
         }
     }
     for (int i = 0; i < PC_BW_BEARINGS; i++) {
+        const float *at = snapshot->encounter.player;
         float bearing = (float)i / PC_BW_BEARINGS * 2 * SDL_PI_F;
-        seaward[i] = Wet(&plan, (int)floorf((place->x + sinf(bearing) * ends - plan.originX) / PC_BW_TILE),
-                         (int)floorf((place->z + cosf(bearing) * ends - plan.originZ) / PC_BW_TILE));
+        seaward[i] = Wet(&plan, (int)floorf((at[0] + sinf(bearing) * ends - plan.originX) / PC_BW_TILE),
+                         (int)floorf((at[2] + cosf(bearing) * ends - plan.originZ) / PC_BW_TILE));
     }
     Plan_Free(&plan);
     if (!added || !PcBwSnapshot_AddObject(snapshot, PC_BW_TERRAIN, 0))

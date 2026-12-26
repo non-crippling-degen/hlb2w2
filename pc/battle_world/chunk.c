@@ -31,6 +31,38 @@ static float Footprint(const Piece *piece) {
     return fmaxf(piece->max[0] - piece->min[0], 1) * fmaxf(piece->max[2] - piece->min[2], 1);
 }
 
+static float Area(const PcGxVertex *t) {
+    float a[3], b[3];
+    for (int axis = 0; axis < 3; axis++) {
+        a[axis] = t[1].clip[axis] - t[0].clip[axis];
+        b[axis] = t[2].clip[axis] - t[0].clip[axis];
+    }
+    float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
+    return sqrtf(x * x + y * y + z * z) / 2;
+}
+
+// A piece has no number of its own: the texture that covers the most of it says what it is
+static u32 MainTexture(const PcGxVertex *vertices, u32 count) {
+    struct {
+        u32 texture;
+        float area;
+    } used[16] = { { 0, 0 } };
+    u32 kinds = 0, best = 0;
+    for (u32 v = 0; v + 2 < count; v += 3) {
+        u32 texture = vertices[v].texture & PC_BW_TEXTURE_BITS, kind = 0;
+        while (kind < kinds && used[kind].texture != texture)
+            kind++;
+        if (kind == SDL_arraysize(used))
+            continue;
+        if (kind == kinds)
+            used[kinds++].texture = texture;
+        used[kind].area += Area(&vertices[v]);
+        if (used[kind].area > used[best].area)
+            best = kind;
+    }
+    return used[best].texture;
+}
+
 u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex) {
     // How tall a piece must stand, how wide it may be, and how far over the ground it may begin
     const float tall = 10, widest = 6 * PC_BW_TILE, lifted = 2 * PC_BW_TILE;
@@ -158,12 +190,14 @@ u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex) {
         }
         if (count == first)
             continue;
-        PcBwObject *object = PcBwSnapshot_AddObject(snapshot, PC_BW_BUILDING, 0x20000 + (objectIndex << 8) + made);
+        PcBwObject *object = PcBwSnapshot_AddObject(snapshot, PC_BW_BUILDING, PC_BW_PIECE + (objectIndex << 8) + made);
         if (!object)
             break;
         made++;
         object->firstVertex = terrain.firstVertex + first;
         object->vertexCount = count - first;
+        SDL_strlcpy(object->name, PcBwSnapshot_TextureName(snapshot, MainTexture(sorted + first, count - first)),
+                    sizeof(object->name));
         for (int axis = 0; axis < 3; axis++) {
             object->min[axis] = 1e30f;
             object->max[axis] = -1e30f;

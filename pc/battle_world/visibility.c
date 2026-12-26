@@ -1,6 +1,6 @@
 // What goes from a battle's map. Nothing is cut: an object goes whole, once, for the whole battle, and only when a
-// camera that holds still stands in it or cannot see a Pokémon past it. The ground never goes; the placement search
-// has already paid dearly for a place where the ground is in the way.
+// camera that holds still, or the waiting one at the ends of its way, stands in it or cannot see a Pokémon past it.
+// The ground never goes; the placement search has already paid dearly for a place where the ground is in the way.
 #include "world.h"
 #include <SDL3/SDL.h>
 
@@ -12,19 +12,20 @@ static bool Inside(const PcBwObject *object, const float at[3], float margin) {
 static u32 ClearLine(PcBwSnapshot *snapshot, PcBwIndex *index, const float from[3], const float to[3]) {
     u32 hit, hidden = 0;
     // Each successful iteration removes one whole prop from subsequent queries.
+    // The ground may lie on the same line, before it or behind it, and is not what is looked for.
+    PcBwIndex_SkipTerrain(index, true);
     while (PcBwIndex_Crossed(index, from, to, &hit)) {
-        if (snapshot->objects[hit].kind == PC_BW_TERRAIN)
-            break;
         snapshot->objects[hit].flags |= PC_BW_OBJECT_HIDDEN;
         hidden++;
     }
+    PcBwIndex_SkipTerrain(index, false);
     return hidden;
 }
 
 u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, PcBwIndex *index) {
     u32 hidden = 0;
     PcBwView views[PC_BW_EYES];
-    u32 eyeCount = layout->eyeCount;
+    const u32 eyeCount = layout->eyeCount + layout->driftCount;
     for (u32 eye = 0; eye < eyeCount; eye++)
         PcBwPlace_View(layout, place, eye, &views[eye]);
     for (u32 i = 0; i < snapshot->objectCount; i++) {
@@ -53,7 +54,8 @@ u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
         const PcBwView *view = &views[eye];
         for (u32 ray = 0; ray < PC_BW_LENS_RAYS; ray++)
             hidden += ClearLine(snapshot, index, view->from, view->nearPoint[ray]);
-        if (eye >= 2) {
+        const bool drifts = eye >= layout->eyeCount;
+        if (eye >= 2 && !drifts) {
             float near[3];
             for (int i = 0; i < 3; i++)
                 near[i] = view->from[i] + (view->target[i] - view->from[i]) * 0.9f;
@@ -63,6 +65,8 @@ u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
         for (u32 slot = 0; slot < layout->slotCount; slot++)
             for (u32 point = 0; point < PC_BW_BODY_POINTS; point++) {
                 float to[3];
+                if (drifts && slot != 0 && slot != layout->ownCount)
+                    continue;
                 PcBwPlace_BodyPoint(layout, place, slot, point, to);
                 hidden += ClearLine(snapshot, index, view->from, to);
             }

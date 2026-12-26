@@ -1,90 +1,43 @@
-// Tall grass. The field draws it as a flat sheet of leaves a little over the ground, which its high camera takes for
-// grass; a battle's low camera sees a mat. Over every square of it that the battle can see stands a bush of separate
-// leaves, drawn here by hand and coloured from the sheet's own palette, so that they are the map's green, or its snow,
-// in every season. The sheet stays under them. This comes after the place is found, and has no part in finding it.
-#include "world.h"
+// Tall grass. The field draws it as flat sheets of leaves a little over the ground, which its high camera takes for
+// grass; a battle's low camera sees a mat. In a battle every square of it has a tuft instead: a heap of roots with
+// blades standing out of all of it, each folded along its rib, bent by its own weight and tapered to a tip. What a
+// square's tuft is like follows from where the square is, so it is always the same one. The blades are drawn here by
+// hand and coloured from the sheet's own palette, so that they are the map's green, or its snow, in every season. This
+// comes after the place is found, and has no part in finding it.
+#include "shapes.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 
 // In map units: how far over the ground the sheet may lie, and how far from the battle grass is still stood up; past
-// the second distance a leaf bends in fewer places
-static const float over = 12, reach = 22 * PC_BW_TILE, fine = 9 * PC_BW_TILE;
-// How near a camera's eye, in battle units, no bush may come, and how tall one is taken to be
-static const float lens = 3, tall = 10;
+// the second distance a tuft has fewer blades, which are not folded
+static const float over = 12, reach = 22 * PC_BW_TILE, fine = 10 * PC_BW_TILE;
+// How near a camera's eye, in battle units, no tuft may come, and how tall one is taken to be
+static const float lens = 3, tall = 12;
 
-// The leaves, tip first: 0 is the darkest of the sheet's colours and 7 the lightest, a dot is clear
-enum { LEAF_WIDTH = 8, LEAF_HEIGHT = 16, LEAVES = 3 };
-static const char *const drawings[LEAVES][LEAF_HEIGHT] = {
-    // A broad leaf, lit on one side of its rib
-    { "...0....", "..050...", "..0530..", ".06520..", ".06730..", ".056720.", "0566730.", "0556720.",
-      "0566730.", "0456720.", "0455620.", ".045520.", ".044510.", "..04410.", "..0340..", "...030.." },
-    // A narrow blade
-    { "...0....", "...0....", "..060...", "..060...", "..0720..", "..0620..", ".06720..", ".05620..",
-      ".06630..", ".05520..", ".05530..", ".04520..", ".04420..", "..0430..", "..0330..", "...00..." },
-    // A leaf whose tip curls to the side
-    { "....00..", "...0440.", "..05520.", "..0630..", ".05730..", ".06720..", "056730..", "066720..",
-      "056730..", "0456720.", ".045620.", ".044520.", "..04410.", "..03410.", "...0310.", "...000.." },
+// The pictures, tip first: 0 is the darkest of the sheet's colours and 7 the lightest. The blades' own shape cuts them
+// out; the rib is between the fourth column and the fifth
+enum { WIDTH = 8, HEIGHT = 16, DRAWINGS = 3, ROOTS = 2 };
+static const char *const drawings[DRAWINGS][HEIGHT] = {
+    // A blade lit on one side of its rib
+    { "67775566", "67775566", "66775556", "66775556", "66765456", "56765455", "56665445", "56665445",
+      "55664445", "55654434", "45654334", "45553334", "44543323", "34443223", "33432222", "22321112" },
+    // A duller one with a pale rib
+    { "56675555", "55675545", "55674445", "45674445", "45674444", "45664434", "44664434", "44563434",
+      "44563334", "34563333", "34453323", "33453223", "33342222", "23332212", "22231111", "11221111" },
+    // The roots: short blades and the dark between them
+    { "34221343", "23321232", "12432121", "21343212", "32134321", "43212432", "32121343", "21012232",
+      "10121121", "12232101", "01121012", "11012110", "00111001", "10010110", "00100010", "00000000" },
 };
 
-// A bush, from the ground up: rings of leaves round one heart. Angles in degrees: how steeply a leaf leaves the heart
-// and how far it has bent down at its tip; its size in map units to a drawn pixel; its light
-static const struct {
-    int count, drawing;
-    float turn, rise, bend, size, light;
-} rings[] = {
-    { 6, 0, 0, 34, 44, 0.60f, 0.62f },
-    { 6, 2, 30, 58, 34, 0.60f, 0.92f },
-    { 5, 1, 12, 78, 20, 0.56f, 1.25f },
-};
-
-// The leaves' pictures in the colours of one sheet; none where they could not be painted
+// The pictures in the colours of one sheet; none where they could not be painted
 typedef struct {
-    u32 sheetTexture, sheetPalette, texture[LEAVES];
+    u32 sheetTexture, sheetPalette, texture[DRAWINGS];
 } Kind;
 enum { KINDS = 4 };
 
-static u32 Bits(u32 texture) {
-    static const u8 bits[8] = { 0, 8, 2, 4, 8, 2, 8, 16 };
-    return bits[(texture >> 26) & 7];
-}
-
-static u32 Bytes(u32 texture) {
-    return (8u << ((texture >> 20) & 7)) * (8u << ((texture >> 23) & 7)) * Bits(texture) / 8;
-}
-
-// Room for so many bytes in the battle's own copy of the texture memory, where no picture of the map lies
-static bool Room(const PcBwSnapshot *snapshot, u32 bytes, u32 *address) {
-    enum { UNIT = 8, UNITS = PC_GX_TEX_BYTES / UNIT };
-    bool *used = SDL_calloc(UNITS, sizeof(*used));
-    if (!used)
-        return false;
-    u32 last = 0;
-    for (u32 v = 0; v < snapshot->vertexCount; v += 3) {
-        u32 texture = snapshot->vertices[v].texture;
-        if (texture == last || !Bits(texture))
-            continue;
-        last = texture;
-        u32 base = texture & 0xffff, units = Bytes(texture) / UNIT;
-        for (u32 i = 0; i < units; i++)
-            used[(base + i) % UNITS] = true;
-        // A compressed picture's second part lies apart from its first
-        if (((texture >> 26) & 7) == 5) {
-            u32 at = base * UNIT, second = 131072 + ((at & 131071) >> 1) + ((at & 262144) >> 2);
-            for (u32 i = 0; i <= units / 2; i++)
-                used[(second / UNIT + i) % UNITS] = true;
-        }
-    }
-    u32 need = (bytes + UNIT - 1) / UNIT, run = 0, unit = 0;
-    while (unit < UNITS && run < need)
-        run = used[unit++] ? 0 : run + 1;
-    SDL_free(used);
-    *address = (unit - run) * UNIT;
-    return run == need;
-}
-
 // Paints the leaves with the colours a sheet's picture uses, from its darkest to its lightest
 static Kind Paint(PcBwSnapshot *snapshot, const PcGxVertex *sheet) {
-    u32 texture = sheet->texture, format = (texture >> 26) & 7, bits = Bits(texture), bytes = Bytes(texture);
+    u32 texture = sheet->texture, format = (texture >> 26) & 7, bits = PcBwTexels_Bits(texture), bytes = PcBwTexels_Bytes(texture);
     Kind kind = { .sheetTexture = texture, .sheetPalette = sheet->palette };
     if (format < 2 || format > 4 || (texture & 0xffff) * 8 + bytes > PC_GX_TEX_BYTES)
         return kind;
@@ -109,19 +62,18 @@ static Kind Paint(PcBwSnapshot *snapshot, const PcGxVertex *sheet) {
         light[place] = bright;
         ranked[place] = (u8)index;
     }
-    u32 size = LEAF_WIDTH * LEAF_HEIGHT * bits / 8, address;
-    if (!count || !Room(snapshot, size * LEAVES, &address))
+    u32 size = WIDTH * HEIGHT * bits / 8, address;
+    if (!count || !PcBwTexels_Room(snapshot, size * DRAWINGS, &address))
         return kind;
-    for (u32 leaf = 0; leaf < LEAVES; leaf++, address += size) {
+    for (u32 leaf = 0; leaf < DRAWINGS; leaf++, address += size) {
         u8 *out = snapshot->textures + address;
         SDL_memset(out, 0, size);
-        for (u32 i = 0; i < LEAF_WIDTH * LEAF_HEIGHT; i++) {
-            char shade = drawings[leaf][i / LEAF_WIDTH][i % LEAF_WIDTH];
-            if (shade != '.')
-                out[i * bits / 8] |= ranked[((shade - '0') * (count - 1) + 3) / 7] << (i * bits % 8);
+        for (u32 i = 0; i < WIDTH * HEIGHT; i++) {
+            const int shade = drawings[leaf][i / WIDTH][i % WIDTH] - '0';
+            out[i * bits / 8] |= ranked[(shade * (count - 1) + 3) / 7] << (i * bits % 8);
         }
-        // Eight pixels by sixteen, not repeated, its first colour clear
-        kind.texture[leaf] = address / 8 | 1u << 23 | format << 26 | 1u << 29;
+        // Eight pixels by sixteen, not repeated, with nothing clear in it
+        kind.texture[leaf] = address / 8 | 1u << 23 | format << 26;
     }
     return kind;
 }
@@ -171,79 +123,222 @@ static bool Grassy(const PcBwGrid *grid, float x, float z) {
     return (tile & PC_BW_TILE_KIND) == PC_BW_FLOOR && (tile & PC_BW_TILE_ENCOUNTER);
 }
 
-// The sheets of the bed lie some way over the ground, where they would hide the bushes' lower leaves: they are let
-// down onto it, in the order they lay
-static void Settle(PcBwSnapshot *snapshot) {
+// Where one tuft is, and what it is like
+typedef struct {
+    const PcBwGrid *grid;
+    PcGxVertex paint;
+    float root[3];
+} Tuft;
+
+static PcGxVertex Corner(const Tuft *tuft, float x, float y, float z, float u, float v, float light) {
+    PcGxVertex corner = tuft->paint;
+    corner.clip[0] = tuft->root[0] + x;
+    corner.clip[1] = tuft->root[1] + y;
+    corner.clip[2] = tuft->root[2] + z;
+    corner.clip[3] = 1;
+    corner.uv[0] = u;
+    corner.uv[1] = v;
+    corner.polygon |= 0xc0;
+    for (int channel = 0; channel < 3; channel++)
+        corner.color[channel] = SDL_min(corner.color[channel] * light, 1.0f);
+    return corner;
+}
+
+// Whether all of what was made lies over the bed
+static bool Inside(const PcBwGrid *grid, const PcGxVertex *vertices, u32 count) {
+    for (u32 i = 0; i < count; i++)
+        if (!Grassy(grid, vertices[i].clip[0], vertices[i].clip[2]))
+            return false;
+    return true;
+}
+
+// One blade: from its root it leans out by lean and bends down by bend more, in radians. Folded, it has a face on each
+// side of its rib. Returns how many vertices it took
+enum { CUTS = 4, BLADE_MAX = 12 * (CUTS - 1) + 6 };
+typedef struct {
+    float x, z, yaw, lean, bend, length, width, light;
+} Blade;
+static u32 MakeBlade(const Tuft *tuft, const Blade *blade, bool folded, PcGxVertex *out) {
+    static const float widths[CUTS] = { 0.62f, 1, 0.80f, 0.46f };
+    const float along[2] = { cosf(blade->yaw), sinf(blade->yaw) };
+    const int cuts = folded ? CUTS : 2, sides = folded ? 3 : 2;
+    PcGxVertex before[3], now[3];
+    float far = 0, up = 0;
+    u32 count = 0;
+    for (int cut = 0; cut <= cuts; cut++) {
+        const float t = (float)cut / cuts;
+        if (cut) {
+            const float angle = blade->lean + blade->bend * (t - 0.5f / cuts) * (t - 0.5f / cuts);
+            far += sinf(angle) * blade->length / cuts;
+            up = SDL_max(up + cosf(angle) * blade->length / cuts, 0.4f);
+        }
+        const float half = cut == cuts ? 0 : blade->width / 2 * widths[cut * CUTS / cuts];
+        // Its edges stand up from its rib, and its roots are in the shade of the others
+        const float shade = blade->light * (0.50f + 0.55f * SDL_min(t * 1.4f, 1.0f));
+        for (int side = 0; side < sides; side++) {
+            const float across = sides == 3 ? side - 1.0f : side * 2 - 1.0f;
+            const float fold = across && sides == 3 ? half * 0.55f : 0;
+            now[side] = Corner(tuft, blade->x + along[0] * (far - fold * 0.5f) - along[1] * across * half, up + fold * 0.5f,
+                               blade->z + along[1] * (far - fold * 0.5f) + along[0] * across * half, WIDTH / 2 * (1 + across * 0.99f),
+                               HEIGHT * (1 - t) * 0.99f, shade);
+        }
+        for (int side = 0; cut && side + 1 < sides; side++) {
+            const PcGxVertex faces[6] = { before[side], before[side + 1], now[side + 1], before[side], now[side + 1], now[side] };
+            // The last of them is a tip
+            const u32 corners = cut == cuts ? 3 : 6;
+            SDL_memcpy(out + count, faces, corners * sizeof(*out));
+            count += corners;
+        }
+        SDL_memcpy(before, now, sizeof(before));
+    }
+    return count;
+}
+
+// The heap a tuft stands out of: a low dome, closed on the ground
+enum { HEAP_SIDES = 7, HEAP_MAX = HEAP_SIDES * 9 };
+static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, float light, PcGxVertex *out) {
+    u32 count = 0;
+    PcGxVertex low[2], high[2];
+    const PcGxVertex top = Corner(tuft, 0, height, 0, WIDTH / 2, 0, light * 0.85f);
+    for (int side = 0; side <= HEAP_SIDES; side++) {
+        const float angle = turn + 2 * SDL_PI_F * (side % HEAP_SIDES) / HEAP_SIDES, x = cosf(angle), z = sinf(angle);
+        const float stray = radius * (0.85f + 0.3f * PcBwShape_Chance(tuft->root[0] + side % HEAP_SIDES, tuft->root[2], 90));
+        const float u = side & 1 ? WIDTH * 0.99f : 0;
+        low[1] = Corner(tuft, x * stray, 0, z * stray, u, HEIGHT * 0.7f, light * 0.62f);
+        high[1] = Corner(tuft, x * stray * 0.7f, height * 0.7f, z * stray * 0.7f, u, HEIGHT * 0.3f, light * 0.75f);
+        if (side) {
+            const PcGxVertex faces[9] = { low[0], low[1], high[1], low[0], high[1], high[0], high[0], high[1], top };
+            SDL_memcpy(out + count, faces, sizeof(faces));
+            count += 9;
+        }
+        low[0] = low[1];
+        high[0] = high[1];
+    }
+    return count;
+}
+
+// Stands a tuft up on a square
+static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *kind, float x, float z, float ground, bool near) {
+    enum { BLADES = 26, FEW = 11 };
+    static const float degree = 0.01745329f, golden = 2.39996f;
+    const PcBwGrid *grid = &snapshot->grid;
+#define CHANCE(purpose, from, to) ((from) + PcBwShape_Chance(x, z, purpose) * ((to) - (from)))
+    Tuft tuft = { grid, *sheet, { x + CHANCE(0, -2.6f, 2.6f), ground, z + CHANCE(1, -2.6f, 2.6f) } };
+    // How big it is, which way the whole of it leans, and how bright it is
+    const float size = CHANCE(2, 0.78f, 1.16f), turn = CHANCE(3, 0, 2 * SDL_PI_F), toward = CHANCE(4, 0, 2 * SDL_PI_F);
+    const float slant = CHANCE(5, 0, 16) * degree, bright = CHANCE(6, 0.90f, 1.08f);
+    const u32 blades = near ? BLADES : FEW;
+    PcGxVertex made[SDL_max(BLADE_MAX, HEAP_MAX)];
+    tuft.paint.texture = kind->texture[ROOTS];
+    float radius = 4.4f * size;
+    for (int tries = 0; near && tries < 5; tries++, radius *= 0.8f) {
+        const u32 count = MakeHeap(&tuft, radius, 3.2f * size, turn, bright, made);
+        if (Inside(grid, made, count)) {
+            PcBwSnapshot_AddVertices(snapshot, made, count);
+            break;
+        }
+    }
+    for (u32 i = 0; i < blades; i++) {
+        const u32 purpose = 10 + i * 6;
+        // Out from the middle: the first stand tall in it, the last hang over its edge
+        const float out = SDL_sqrtf((i + 0.5f) / blades), angle = turn + golden * i;
+        const float yaw = angle + CHANCE(purpose, -35, 35) * degree;
+        // Every fourth is a young one, low over the roots
+        const float grown = i % 4 == 3 ? 0.55f : 1;
+        Blade blade = { .x = cosf(angle) * out * 5.4f * size,
+                        .z = sinf(angle) * out * 5.4f * size,
+                        .yaw = yaw,
+                        .lean = (4 + 30 * out + (1 - grown) * 50 + CHANCE(purpose + 1, -7, 9)) * degree + slant * cosf(yaw - toward),
+                        .bend = (18 + 62 * out + CHANCE(purpose + 2, -12, 16)) * degree,
+                        .length = (13.5f - 3.8f * out) * size * grown * CHANCE(purpose + 3, 0.80f, 1.14f),
+                        .width = (near ? 1.9f : 3.4f) * CHANCE(purpose + 4, 0.80f, 1.25f),
+                        // Lit from above and from the south-west, as the bodies are (shapes.c)
+                        .light = bright * CHANCE(purpose + 5, 0.90f, 1.08f) * (1.10f - 0.14f * out) *
+                                 (1 + 0.10f * (-0.62f * cosf(yaw) + 0.78f * sinf(yaw))) };
+        tuft.paint.texture = kind->texture[i % 3 == 2];
+        // One that would hang out of the bed is a smaller one, nearer to the middle
+        for (int tries = 0; tries < 6; tries++) {
+            const u32 count = MakeBlade(&tuft, &blade, near, made);
+            if (Inside(grid, made, count)) {
+                PcBwSnapshot_AddVertices(snapshot, made, count);
+                break;
+            }
+            blade.x *= 0.72f;
+            blade.z *= 0.72f;
+            blade.length *= 0.90f;
+            blade.lean *= 0.80f;
+            blade.bend *= 0.80f;
+        }
+    }
+#undef CHANCE
+}
+
+// The part of a sheet's triangle that lies over squares without a tuft, square by square, a tenth as high as it was
+static void Remain(PcBwSnapshot *snapshot, const PcGxVertex triangle[3], const bool *stands) {
+    const PcBwGrid *grid = &snapshot->grid;
+    const float *a = triangle[0].clip, *b = triangle[1].clip, *c = triangle[2].clip;
+    const float area = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+    for (int square = 0; square < grid->width * grid->depth && fabsf(area) > 1e-3f; square++) {
+        const float x = grid->originX + square % grid->width * PC_BW_TILE, z = grid->originZ + square / grid->width * PC_BW_TILE;
+        if (stands[square] || !Grassy(grid, x + PC_BW_TILE / 2, z + PC_BW_TILE / 2))
+            continue;
+        PcBwCorner corners[4];
+        bool within = true;
+        for (int corner = 0; corner < 5 && within; corner++) {
+            // The middle, which must be in the triangle, and the four corners
+            const float px = x + (corner ? corner == 2 || corner == 3 : 0.5f) * PC_BW_TILE - a[0];
+            const float pz = z + (corner ? corner > 2 : 0.5f) * PC_BW_TILE - a[2];
+            const float u = (px * (c[2] - a[2]) - (c[0] - a[0]) * pz) / area, w = ((b[0] - a[0]) * pz - px * (b[2] - a[2])) / area;
+            if (!corner) {
+                within = u >= 0 && w >= 0 && u + w <= 1;
+                continue;
+            }
+            corners[corner - 1] = (PcBwCorner){ { a[0] + px, a[1], a[2] + pz }, { 0 }, 1 };
+            for (int i = 0; i < 2; i++)
+                corners[corner - 1].uv[i] = triangle[0].uv[i] + (triangle[1].uv[i] - triangle[0].uv[i]) * u + (triangle[2].uv[i] - triangle[0].uv[i]) * w;
+        }
+        if (within)
+            PcBwShape_Face(snapshot, &triangle[0], corners, 4);
+    }
+}
+
+// The sheets go from under the tufts, but for their shadow, which is let down onto the ground
+static void Settle(PcBwSnapshot *snapshot, const bool *stands) {
     const PcBwGrid *grid = &snapshot->grid;
     for (u32 i = 0; i < snapshot->objectCount; i++) {
-        const PcBwObject *object = &snapshot->objects[i];
-        for (u32 v = object->firstVertex; object->kind != PC_BW_BUILDING && v + 2 < object->firstVertex + object->vertexCount; v += 3) {
-            PcGxVertex *t = &snapshot->vertices[v];
-            float x = (t[0].clip[0] + t[1].clip[0] + t[2].clip[0]) / 3, z = (t[0].clip[2] + t[1].clip[2] + t[2].clip[2]) / 3;
-            if (!Level(t) || !Grassy(grid, x, z))
-                continue;
-            float ground = PcBwGrid_Height(grid, x, z, 0), lift = t[0].clip[1] - ground;
-            if (lift <= 0 || lift >= over)
-                continue;
-            for (int corner = 0; corner < 3; corner++)
-                t[corner].clip[1] = ground + (t[corner].clip[1] - ground) * 0.1f;
+        PcBwObject *object = &snapshot->objects[i];
+        u32 left = 0;
+        for (u32 v = 0; object->kind != PC_BW_BUILDING && v + 2 < object->vertexCount; v += 3) {
+            PcGxVertex t[3];
+            SDL_memcpy(t, &snapshot->vertices[object->firstVertex + v], sizeof(t));
+            const float x = (t[0].clip[0] + t[1].clip[0] + t[2].clip[0]) / 3, z = (t[0].clip[2] + t[1].clip[2] + t[2].clip[2]) / 3;
+            const float ground = PcBwGrid_Height(grid, x, z, 0), lift = t[0].clip[1] - ground;
+            if (Level(t) && Grassy(grid, x, z) && lift > 0 && lift < over) {
+                for (int corner = 0; corner < 3; corner++)
+                    t[corner].clip[1] = ground + (t[corner].clip[1] - ground) * 0.1f;
+                const u32 format = (t[0].texture >> 26) & 7;
+                if (format != 1 && format != 6) {
+                    Remain(snapshot, t, stands);
+                    continue;
+                }
+            }
+            SDL_memcpy(&snapshot->vertices[object->firstVertex + left], t, sizeof(t));
+            left += 3;
         }
+        if (object->kind != PC_BW_BUILDING)
+            object->vertexCount = left;
     }
-}
-
-// A number from 0 to 1 that is always the same for a square and a purpose
-static float Chance(int x, int z, u32 purpose) {
-    u32 hash = (u32)x * 73856093u ^ (u32)z * 19349663u ^ purpose * 83492791u;
-    hash = (hash ^ hash >> 13) * 1274126177u;
-    return (float)((hash ^ hash >> 16) & 0xffff) / 65535.0f;
-}
-
-// One leaf from its root, in strips that follow its bend. False if it would lie past the bed's edge
-static bool Leaf(const PcBwGrid *grid, const PcGxVertex *sheet, u32 texture, const float root[3], float yaw, float rise,
-                 float bend, float size, float light, int strips, PcGxVertex *out) {
-    float along[2] = { cosf(yaw), sinf(yaw) }, half = size * LEAF_WIDTH / 2;
-    PcGxVertex edge[2][2];
-    float far = 0, up = 0;
-    for (int cut = 0; cut <= strips; cut++) {
-        float t = (float)cut / strips;
-        if (cut) {
-            float angle = rise - bend * (t - 0.5f / strips), step = size * LEAF_HEIGHT / strips;
-            far += cosf(angle) * step;
-            up = SDL_max(up + sinf(angle) * step, 0.3f);
-        }
-        for (int side = 0; side < 2; side++) {
-            PcGxVertex *v = &edge[1][side];
-            float across = side ? half : -half;
-            *v = *sheet;
-            v->clip[0] = root[0] + along[0] * far - along[1] * across;
-            v->clip[1] = root[1] + up;
-            v->clip[2] = root[2] + along[1] * far + along[0] * across;
-            v->clip[3] = 1;
-            if (!Grassy(grid, v->clip[0], v->clip[2]))
-                return false;
-            v->uv[0] = side ? LEAF_WIDTH : 0;
-            v->uv[1] = LEAF_HEIGHT * (1 - t);
-            v->texture = texture;
-            // Both faces, and darker at the root, where the leaves shade each other
-            v->polygon |= 0xc0;
-            for (int channel = 0; channel < 3; channel++)
-                v->color[channel] = SDL_min(sheet->color[channel] * light * (0.55f + 0.45f * t), 1.0f);
-        }
-        if (cut) {
-            const PcGxVertex quad[6] = { edge[0][0], edge[0][1], edge[1][1], edge[0][0], edge[1][1], edge[1][0] };
-            SDL_memcpy(out + (cut - 1) * 6, quad, sizeof(quad));
-        }
-        SDL_memcpy(edge[0], edge[1], sizeof(edge[0]));
-    }
-    return true;
 }
 
 void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place) {
     const PcBwGrid *grid = &snapshot->grid;
     if (snapshot->encounter.environment != PC_BW_LAND)
         return;
-    static const float degree = 0.01745329f;
-    u32 added = 0, squares = 0, kindCount = 0;
+    const u32 first = snapshot->vertexCount;
+    u32 squares = 0, kindCount = 0;
+    bool *stands = SDL_calloc((size_t)grid->width * grid->depth, sizeof(*stands));
+    if (!stands)
+        return;
     Kind kinds[KINDS];
     for (int row = 0; row < grid->depth; row++) {
         for (int column = 0; column < grid->width; column++) {
@@ -274,37 +369,19 @@ void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcB
             if (!kinds[kind].texture[0])
                 continue;
             squares++;
-            int sx = (int)floorf(x), sz = (int)floorf(z);
-            const float root[3] = { x + Chance(sx, sz, 0) * 3 - 1.5f, ground, z + Chance(sx, sz, 1) * 3 - 1.5f };
-            float turn = Chance(sx, sz, 2) * 360;
-            u32 purpose = 3;
-            for (u32 ring = 0; ring < SDL_arraysize(rings); ring++) {
-                for (int i = 0; i < rings[ring].count; i++, purpose += 4) {
-                    float yaw = turn + rings[ring].turn + 360.0f * i / rings[ring].count + Chance(sx, sz, purpose) * 24 - 12;
-                    float rise = rings[ring].rise + Chance(sx, sz, purpose + 1) * 14 - 7;
-                    float size = rings[ring].size * (0.88f + Chance(sx, sz, purpose + 2) * 0.24f);
-                    float light = rings[ring].light * (0.92f + Chance(sx, sz, purpose + 3) * 0.16f);
-                    enum { STRIPS = 4 };
-                    int strips = away > fine ? STRIPS / 2 : STRIPS;
-                    PcGxVertex leaf[STRIPS * 6];
-                    // A leaf that would hang out of the bed is a smaller one
-                    bool fits = false;
-                    for (int tries = 0; tries < 4 && !fits; tries++, size *= 0.8f)
-                        fits = Leaf(grid, &sheet, kinds[kind].texture[rings[ring].drawing], root, yaw * degree, rise * degree,
-                                    rings[ring].bend * degree, size, light, strips, leaf);
-                    if (fits && PcBwSnapshot_AddVertices(snapshot, leaf, strips * 6))
-                        added += strips * 6;
-                }
-            }
+            stands[row * grid->width + column] = true;
+            Stand(snapshot, &sheet, &kinds[kind], x, z, ground, away < fine);
         }
     }
     if (squares)
-        Settle(snapshot);
+        Settle(snapshot, stands);
+    SDL_free(stands);
     // Nothing else adds to the list meanwhile, so what was added is its end
+    const u32 added = snapshot->vertexCount - first;
     PcBwObject *object = added ? PcBwSnapshot_AddObject(snapshot, PC_BW_TERRAIN, 0) : NULL;
     if (!object)
         return;
-    object->firstVertex = snapshot->vertexCount - added;
+    object->firstVertex = first;
     object->vertexCount = added;
     object->flags = PC_BW_OBJECT_ADDED;
     SDL_Log("Battle world: tall grass stood up over %u squares", (unsigned)squares);

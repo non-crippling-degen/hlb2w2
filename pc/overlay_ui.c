@@ -870,14 +870,35 @@ static bool SpeechShown(void) {
     return Speeches(speech, PC_DIALOGUE_WINDOWS) != 0;
 }
 
-// Where the game ends the tail, in the dialogue's group of logical pixels: its own point beside the one who speaks
-// (attached), while any of them shows. They are the actor the game names, or the one PcSpeakerPoint_Choose does (held
-// for as long as the game's point stays with them). Both go through the field's camera and projection as they are
-// this frame, the port's widening of the projection and the scene's rectangle. Nothing here knows a screen size.
-// gameX is where the game's own projection puts the same point, carried to the same units: a second opinion for the
-// diagnostic view, which shares only the last step with the first.
-static bool SpeakerPoint(const VecFx32 *attached, float *x, float *y, float *gameX) {
-    enum { ACTORS = 96 };
+enum { ACTORS = 96 };
+static PcSpeakerBox figures[ACTORS];
+
+// A figure whose feet stand at world, as it is on the screen, in the dialogue's group of logical pixels; false when
+// nothing of it shows. An actor's picture stands 32 high.
+static bool Figure(const float camera[12], const float projection[16], const float world[3], PcSpeakerBox *box) {
+    const PcUiSpace *space = PcUiSpace_Get();
+    const float head[3] = { world[0], world[1] + 32, world[2] };
+    float clip, clipY, headX, headY, x, unused;
+    if (!PcSpeakerPoint_Clip(camera, projection, world, &clip, &clipY) || !PcSpeakerPoint_Clip(camera, projection, head, &headX, &headY))
+        return false;
+    const float footX = PcSpeakerPoint_Pixel(clip, space->scene, PcGx.projection_scale_x);
+    const float footY = PcSpeakerPoint_PixelY(clipY, space->scene, PcGx.projection_scale_y);
+    const float topY = PcSpeakerPoint_PixelY(headY, space->scene, PcGx.projection_scale_y);
+    if (!PcSpeakerPoint_Shows(footX, footY, topY, space->scene))
+        return false;
+    PcUiSpace_ToLogical(space, PcUiSpace_Current(), footX, footY, &x, &box->bottom);
+    PcUiSpace_ToLogical(space, PcUiSpace_Current(), footX, topY, &unused, &box->top);
+    const float side = (box->bottom - box->top) / 3;
+    box->left = x - side;
+    box->right = x + side;
+    return true;
+}
+
+// The one who speaks, on the screen, for the tail of the balloon the game attached to a point beside them: the actor the
+// game names, or the one PcSpeakerPoint_Choose does (held for as long as the game's point stays with them), while any of
+// them shows. The others who show go to figures. All go through the field's camera and projection as they are this
+// frame, the port's widening of the projection and the scene's rectangle. Nothing here knows a screen size.
+static bool SpeakerPoint(const VecFx32 *attached, PcDialogueSpec *spec) {
     static const VecFx32 *heldFor;
     static FieldActor *heldActor;
     static float heldOffset[3];
@@ -916,56 +937,35 @@ static bool SpeakerPoint(const VecFx32 *attached, float *x, float *y, float *gam
             heldOffset[i] = target[i] - candidates[chosen].position[i];
     heldFor = chosen >= 0 ? attached : NULL;
     heldActor = chosen >= 0 ? found[chosen] : NULL;
-    const float *world = chosen >= 0 ? candidates[chosen].position : target;
     GFL_G3DCameraFlush(FieldCamera_GetG3DCamera(fieldCamera));
-    float camera[12], projection[16], clip, clipY;
+    float camera[12], projection[16];
     for (int i = 0; i < 12; i++)
         camera[i] = NNS_G3dGlb.cameraMtx.m[i / 3][i % 3] / 4096.0f;
     for (int i = 0; i < 16; i++)
         projection[i] = NNS_G3dGlb.projMtx.m[i / 4][i % 4] / 4096.0f;
-    if (!PcSpeakerPoint_Clip(camera, projection, world, &clip, &clipY))
-        return false;
-    const PcUiSpace *space = PcUiSpace_Get();
-    const float footX = PcSpeakerPoint_Pixel(clip, space->scene, PcGx.projection_scale_x);
-    const float footY = PcSpeakerPoint_PixelY(clipY, space->scene, PcGx.projection_scale_y);
-    // A speaker of whom nothing shows gets no tail. An actor's picture stands 32 high.
-    const float head[3] = { world[0], world[1] + 32, world[2] };
-    float headX, headY;
-    if (!PcSpeakerPoint_Clip(camera, projection, head, &headX, &headY) ||
-        !PcSpeakerPoint_Shows(footX, footY, PcSpeakerPoint_PixelY(headY, space->scene, PcGx.projection_scale_y), space->scene))
-        return false;
-    if (!PcSpeakerPoint_Clip(camera, projection, target, &clip, &clipY))
-        return false;
-    PcUiSpace_ToLogical(space, PcUiSpace_Current(), PcSpeakerPoint_Pixel(clip, space->scene, PcGx.projection_scale_x),
-                        PcSpeakerPoint_PixelY(clipY, space->scene, PcGx.projection_scale_y), x, y);
-    if (gameX) {
-        // The game's own answer for its 256 by 192 screen, widened and placed as the scene is
-        int screenX = 0, screenY = 0;
-        float unused;
-        NNS_G3dWorldPosToScrPos(attached, &screenX, &screenY);
-        PcUiSpace_ToLogical(space, PcUiSpace_Current(), PcSpeakerPoint_Pixel(screenX / 128.0f - 1, space->scene, PcGx.projection_scale_x), 0,
-                            gameX, &unused);
-    }
-    return true;
+    spec->others = figures;
+    spec->otherCount = 0;
+    for (int i = 0; i < count; i++)
+        if (i != chosen && !IsActorHidden(found[i]) && Figure(camera, projection, candidates[i].position, &figures[spec->otherCount]))
+            spec->otherCount++;
+    return Figure(camera, projection, chosen >= 0 ? candidates[chosen].position : target, &spec->speaker);
 }
 
-// The diagnostic view (POKEBW2_UI_DEBUG_SPEAKER): a line down the game's point beside the speaker, a mark on the tail's
-// tip, a second line where the game's own projection puts that point, and how far apart they are
-static void SpeakerDiagnostic(Font *font, const PcDialogueTail *tail, float speakerX, float gameX) {
+// The diagnostic view (POKEBW2_UI_DEBUG_SPEAKER): the speaker's figure and those the tail keeps off, and a mark on its point
+static void SpeakerDiagnostic(const PcDialogueSpec *spec, const PcDialogueTail *tail) {
     static float logged = -1e9f;
-    char text[96];
-    float bounds[4];
-    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM, bounds);
-    PcUi_Fill(speakerX - 0.5f, bounds[1], 1, bounds[3] - bounds[1], -0.69f, PC_UI_DEBUG_HIT, 1);
-    PcUi_Fill(gameX - 0.5f, bounds[1], 1, (bounds[3] - bounds[1]) / 2, -0.69f, PC_UI_DEBUG_FOOTER, 1);
+    for (int i = -1; i < spec->otherCount; i++) {
+        const PcSpeakerBox *box = i < 0 ? &spec->speaker : &spec->others[i];
+        PcUi_Fill(box->left, box->top, box->right - box->left, box->bottom - box->top, -0.69f, i < 0 ? PC_UI_DEBUG_HIT : PC_UI_DEBUG_FOOTER, 0.4f);
+    }
+    if (!tail->drawn)
+        return;
     PcUi_Fill(tail->tipX - 6, tail->tipY, 12, 1, -0.69f, PC_UI_DEBUG_TEXT, 1);
     PcUi_Fill(tail->tipX - 0.5f, tail->tipY - 6, 1, 12, -0.69f, PC_UI_DEBUG_TEXT, 1);
-    SDL_snprintf(text, sizeof(text), "speaker %.1f  tip %.1f  error %.1f  game %.1f", speakerX, tail->tipX, tail->tipX - speakerX, gameX);
-    PcUi_LineLabel(font, text, tail->left + 8, tail->top - 70, tail->left + tail->width, PC_UI_DEBUG_FOOTER, PC_UI_TEXT_CAPTION);
+    const float speakerX = (spec->speaker.left + spec->speaker.right) / 2;
     if (SDL_fabsf(speakerX - logged) > 0.05f) {
-        // The game's projection answers in whole pixels of its 256-wide screen: one of them is 3.75 here and more
-        SDL_Log("Speaker check: speaker %.2f tip %.2f base %.2f error %.2f game %.2f apart %.2f", speakerX, tail->tipX, tail->baseX,
-                tail->tipX - speakerX, gameX, speakerX - gameX);
+        SDL_Log("Speaker check: speaker %.1f, feet %.1f, head %.1f; tail from %.1f to %.1f, %.1f", speakerX, spec->speaker.bottom, spec->speaker.top,
+                tail->baseX, tail->tipX, tail->tipY);
         logged = speakerX;
     }
 }
@@ -998,10 +998,38 @@ static void HideSpeech(const Speech *speech, u32 count) {
     }
 }
 
+// The answers the game asks for, for the dialogue's own list; false when none are
+static bool Choices(PcDialogueChoices *choices) {
+    if (sceneChoice)
+        return PcSceneSpeech_Choices(choices);
+    if (!choiceShown)
+        return false;
+    *choices = (PcDialogueChoices){ .count = SDL_min(choiceCount, PC_DIALOGUE_CHOICES), .cursor = choiceCursor, .dark = speechDark };
+    for (int i = 0; i < choices->count; i++) {
+        BOOL isLabel = FALSE;
+        choices->labels[i] = BmpMenuList_GetNativeOption(i, &isLabel, &choices->font);
+        choices->isLabel[i] = isLabel != 0;
+    }
+    int gameTop = 0, gameTotal = choices->count;
+    BmpMenuList_GetNativeScroll(&gameTop, &gameTotal);
+    choices->moreAbove = gameTop > 0;
+    choices->moreBelow = gameTop + choices->count < gameTotal;
+    return choices->font && choices->count;
+}
+
 static void DrawSpeech(void) {
     Speech speech[PC_DIALOGUE_WINDOWS];
     u32 count = Speeches(speech, PC_DIALOGUE_WINDOWS);
     PcDialogue_Begin();
+    // The panels that stand at a window's edge, from its right end: the answers at the one that asks, the money under one at
+    // the top. The last window of an edge has them, and the tail beside them
+    PcDialogueChoices choices;
+    float taken[2] = { 0, PcFieldWindows_MoneyWidth() };
+    int last[2] = { -1, -1 };
+    for (u32 i = 0; i < count; i++)
+        last[speech[i].spec.atTop] = (int)i;
+    if (Choices(&choices))
+        taken[last[0] < 0] = SDL_max(taken[last[0] < 0], PcDialogue_ChoicesWidth(&choices));
     // Where the next window at the bottom and the next at the top go
     float edges[2] = { PcDialogue_Edge(false), PcDialogue_Edge(true) };
     speechTop = PC_UI_HEIGHT;
@@ -1009,16 +1037,17 @@ static void DrawSpeech(void) {
     speechDark = false;
     for (u32 i = 0; i < count; i++) {
         Speech *say = &speech[i];
-        float gameX = 0;
-        say->spec.hasSpeaker = say->target && SpeakerPoint(say->target, &say->spec.speakerX, &say->spec.speakerY, &gameX);
+        const float beside = taken[say->spec.atTop];
+        say->spec.taken = beside ? beside + PC_UI_SPACE_LG : 0;
+        say->spec.hasSpeaker = say->target && last[say->spec.atTop] == (int)i && SpeakerPoint(say->target, &say->spec);
         PcDialogueTail tail;
         // While a list asks, a click on the words is no answer
         if (choiceShown)
             say->spec.click = (PcUiAction){ PC_UI_ACTION_NONE, 0 };
         float *edge = &edges[say->spec.atTop];
         const float end = PcDialogue_Window(&say->spec, i, *edge, &tail);
-        if (tail.drawn && SDL_getenv("POKEBW2_UI_DEBUG_SPEAKER"))
-            SpeakerDiagnostic(say->spec.font, &tail, say->spec.speakerX, gameX);
+        if (say->spec.hasSpeaker && SDL_getenv("POKEBW2_UI_DEBUG_SPEAKER"))
+            SpeakerDiagnostic(&say->spec, &tail);
         *edge = say->spec.atTop ? end + PC_UI_SPACE_SM : end - PC_UI_SPACE_SM;
         if (say->spec.atTop)
             speechFoot = end;
@@ -1031,28 +1060,10 @@ static void DrawSpeech(void) {
         PcOverlayUi_DrawFade();
 }
 
-// The choices of the game's list, handed to the dialogue's own list
 static void DrawChoices(void) {
-    PcDialogueChoices scene;
-    if (sceneChoice) {
-        PcDialogue_Begin();
-        if (PcSceneSpeech_Choices(&scene))
-            PcDialogue_Choices(&scene, speechTop, speechFoot);
-        PcDialogue_End();
+    PcDialogueChoices choices;
+    if (!Choices(&choices))
         return;
-    }
-    PcDialogueChoices choices = { .count = SDL_min(choiceCount, PC_DIALOGUE_CHOICES), .cursor = choiceCursor, .dark = speechDark };
-    for (int i = 0; i < choices.count; i++) {
-        BOOL isLabel = FALSE;
-        choices.labels[i] = BmpMenuList_GetNativeOption(i, &isLabel, &choices.font);
-        choices.isLabel[i] = isLabel != 0;
-    }
-    if (!choices.font || !choices.count)
-        return;
-    int gameTop = 0, gameTotal = choices.count;
-    BmpMenuList_GetNativeScroll(&gameTop, &gameTotal);
-    choices.moreAbove = gameTop > 0;
-    choices.moreBelow = gameTop + choices.count < gameTotal;
     PcDialogue_Begin();
     PcDialogue_Choices(&choices, speechTop, speechFoot);
     PcDialogue_End();

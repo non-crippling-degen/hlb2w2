@@ -5,11 +5,13 @@
 #include "battle/b_plist_main.h"
 #include "constants/arc.h"
 #include "constants/pokemon.h"
+#include "constants/sound.h"
 #include "constants/text_banks.h"
 #include "dex_media.h"
 #include "gfl/heap.h"
 #include "gfl/key.h"
 #include "gfl/msg.h"
+#include "gfl/sound.h"
 #include "gfl/str.h"
 #include "gx_backend.h"
 #include "menu_skin.h"
@@ -34,6 +36,13 @@ static u32 heldFrames, shownParty;
 static bool backView, placed;
 static unsigned inputPhase;
 static PcBagViewCache bagCache;
+// The Bag as the player sees it: always one pocket's items, under the tabs. The game has a page of pockets before them,
+// which this passes through by itself (BagKeys).
+static u32 shownPocket;
+static bool wantsLast, leaving, fromEnd, pulse, silenced;
+static BOOL playSound;
+static Uint16 swallowed;
+static BBagNativePhase bagPhase;
 static const char *const pockets[] = { "HP / PP", "STATUS", "POKÉ BALLS", "BATTLE ITEMS" };
 
 bool PcBattleMenu_IsActive(void) {
@@ -62,6 +71,17 @@ static void Reset(BBagWork *bag, BPlistWork *party) {
     previousKeys = PC_UI_KEYS_CARRIED;
     pendingChoice = pendingPocket = pendingTab = -1;
     heldFrames = shownParty = 0;
+    wantsLast = leaving = fromEnd = pulse = silenced = false;
+    swallowed = 0;
+    bagPhase = BBAG_NATIVE_WAIT;
+    if (bag) {
+        // It opens on the pocket of the last item used, or on the first that holds anything
+        shownPocket = bag->pocket;
+        for (u32 i = 0; !bag->param->mode && i < 4 && !bag->itemCount[shownPocket]; i++)
+            shownPocket = i;
+        if (!bag->param->mode && bag->lastItem)
+            shownPocket = bag->lastPocket;
+    }
     backView = placed = false;
 }
 
@@ -87,6 +107,112 @@ static u32 PartyButtons(BPlistNativePhase phase) {
     }
 }
 
+static void BagSound(const BBagWork *bag, u32 sound) {
+    if (bag->param->playSound)
+        GFL_SndSEPlay(sound);
+}
+
+// The first or last item on the page in view
+static u32 BagRow(const BBagWork *bag, bool last) {
+    for (u32 i = 6; last && i-- > 0;)
+        if (BBagItem_GetSlotItem((BBagWork *)bag, i))
+            return i;
+    return 0;
+}
+
+// The Bag's keys. direction is -1 or 1 while an arrow steps, else 0. In a normal battle Left, Right, L and R turn to
+// another pocket, SELECT takes the last item used and B leaves, all from the items: the game's page of pockets on the
+// way is walked by presses of its own, made without its sounds, and the player's A and B do not reach it.
+static Uint16 BagKeys(BBagWork *bag, Uint16 keys, Uint16 pressed, Uint16 directions, int direction) {
+    const BBagNativePhase phase = BBagMain_GetNativePhase(bag);
+    const bool arrived = phase != bagPhase, whole = !bag->param->mode;
+    const u32 pages = bag->lastPage[bag->pocket];
+    bagPhase = phase;
+    if (silenced)
+        bag->param->playSound = playSound;
+    silenced = false;
+    swallowed &= keys;
+    keys &= ~(swallowed | PAD_BUTTON_SELECT);
+    if (arrived)
+        pulse = false;
+    if (phase != BBAG_NATIVE_WAIT && phase != BBAG_NATIVE_MESSAGE && !CursorMove_IsCursorVisible(bag->cursorMove))
+        CursorMove_SetCursorVisible(bag->cursorMove, TRUE);
+    if (phase == BBAG_NATIVE_USE) {
+        wantsLast = false;
+        pendingPocket = -1;
+        if (direction && !(directions & (PAD_KEY_LEFT | PAD_KEY_RIGHT))) {
+            BBagMain_SetNativeCursor(bag, !CursorMove_GetPos(bag->cursorMove));
+            BagSound(bag, SEQ_SE_SELECT1);
+        }
+    }
+    if (phase == BBAG_NATIVE_ITEMS) {
+        if (pendingPocket == bag->pocket)
+            pendingPocket = -1;
+        if (arrived) {
+            // Where the game remembers it, or on the last item if that one is used up
+            const u32 row = bag->param->rows[bag->pocket];
+            BBagMain_SetNativeCursor(bag, fromEnd || row > 5 || !BBagItem_GetSlotItem(bag, row) ? BagRow(bag, true) : row);
+            fromEnd = false;
+        }
+        if (whole && (pressed & PAD_BUTTON_SELECT) && bag->lastItem) {
+            wantsLast = true;
+            BagSound(bag, SEQ_SE_DECIDE2);
+        }
+        if (whole && (keys & pressed & PAD_BUTTON_B)) {
+            leaving = true;
+            BagSound(bag, SEQ_SE_CANCEL2);
+        }
+    }
+    // Another pocket, also while the last one asked for is still on its way
+    const int turn = pressed & PAD_BUTTON_L ? -1 : pressed & PAD_BUTTON_R ? 1 : directions & (PAD_KEY_LEFT | PAD_KEY_RIGHT) ? direction : 0;
+    if (whole && turn && !leaving && !wantsLast && (phase == BBAG_NATIVE_ITEMS || pendingPocket >= 0)) {
+        pendingPocket = ((pendingPocket >= 0 ? pendingPocket : bag->pocket) + turn + 4) % 4;
+        BagSound(bag, SEQ_SE_SELECT1);
+    }
+    if (pendingPocket >= 0)
+        shownPocket = pendingPocket;
+    else if (bag->page)
+        shownPocket = bag->pocket;
+    const bool walks = whole && (phase == BBAG_NATIVE_POCKETS || (phase == BBAG_NATIVE_ITEMS && (leaving || wantsLast || pendingPocket >= 0)));
+    if (walks || phase == BBAG_NATIVE_WAIT) {
+        if (whole && phase == BBAG_NATIVE_POCKETS && (keys & pressed & PAD_BUTTON_B))
+            leaving = true;
+        swallowed |= keys & (PAD_BUTTON_A | PAD_BUTTON_B);
+        keys &= ~(PAD_BUTTON_A | PAD_BUTTON_B);
+        pendingChoice = -1;
+        // A press every other tick, so that each is a new one to the game
+        if (walks && (pulse = !pulse)) {
+            if (phase == BBAG_NATIVE_ITEMS && BBagItem_GetSlotItem(bag, CursorMove_GetPos(bag->cursorMove)))
+                bag->param->rows[bag->pocket] = CursorMove_GetPos(bag->cursorMove);
+            if (phase == BBAG_NATIVE_ITEMS || leaving)
+                keys |= PAD_BUTTON_B;
+            else if (BBagMain_SetNativeCursor(bag, wantsLast && bag->lastItem ? 4 : shownPocket))
+                keys |= PAD_BUTTON_A;
+            playSound = bag->param->playSound;
+            bag->param->playSound = FALSE;
+            silenced = true;
+        }
+        return keys;
+    }
+    if (phase == BBAG_NATIVE_ITEMS && direction && !(directions & (PAD_KEY_LEFT | PAD_KEY_RIGHT))) {
+        // Up and down run on into the pages before and after
+        const u32 row = CursorMove_GetPos(bag->cursorMove), first = 0, last = BagRow(bag, true);
+        if (row == (direction < 0 ? first : last) && pages) {
+            fromEnd = direction < 0;
+            pendingChoice = direction < 0 ? 7 : 8;
+        } else if (last) {
+            BBagMain_SetNativeCursor(bag, (row + last + 1 + direction) % (last + 1));
+            BagSound(bag, SEQ_SE_SELECT1);
+        }
+    }
+    if (pendingChoice >= 0) {
+        if (BBagMain_SetNativeCursor(bag, pendingChoice))
+            keys |= PAD_BUTTON_A;
+        pendingChoice = -1;
+    }
+    return keys;
+}
+
 Uint16 PcBattleMenu_FilterKeys(Uint16 keys) {
     BBagWork *bag = BBagMain_GetNativeWork();
     BPlistWork *party = BPlistMain_GetNativeWork();
@@ -109,41 +235,7 @@ Uint16 PcBattleMenu_FilterKeys(Uint16 keys) {
     keys &= ~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT | PAD_BUTTON_L | PAD_BUTTON_R);
     int direction = directions & (PAD_KEY_UP | PAD_KEY_LEFT) ? -1 : 1;
     if (bag) {
-        BBagNativePhase phase = BBagMain_GetNativePhase(bag);
-        u32 count = phase == BBAG_NATIVE_POCKETS ? 6
-                    : phase == BBAG_NATIVE_ITEMS ? 7
-                    : phase == BBAG_NATIVE_USE   ? 2
-                                                 : 0;
-        if (pressed & (PAD_BUTTON_L | PAD_BUTTON_R))
-            pendingPocket = (bag->pocket + ((pressed & PAD_BUTTON_L) ? 3 : 1)) % 4;
-        if (pendingPocket >= 0 && count) {
-            if (phase == BBAG_NATIVE_POCKETS) {
-                pendingChoice = pendingPocket;
-                pendingPocket = -1;
-            } else
-                keys |= PAD_BUTTON_B;
-        }
-        if (count && !CursorMove_IsCursorVisible(bag->cursorMove))
-            CursorMove_SetCursorVisible(bag->cursorMove, TRUE);
-        if (step && count) {
-            if (phase == BBAG_NATIVE_ITEMS && (directions & (PAD_KEY_LEFT | PAD_KEY_RIGHT))) {
-                pendingChoice = direction < 0 ? 7 : 8;
-            } else {
-                int pos = CursorMove_GetPos(bag->cursorMove);
-                do {
-                    pos = (pos + count + direction) % count;
-                } while ((phase == BBAG_NATIVE_ITEMS && pos < 6 && !BBagItem_GetSlotItem(bag, pos)) ||
-                         (phase == BBAG_NATIVE_POCKETS && pos == 4 && !bag->lastItem));
-                BBagMain_SetNativeCursor(bag, pos);
-            }
-        }
-        if (pendingChoice >= 0) {
-            if (BBagMain_SetNativeCursor(bag, pendingChoice))
-                keys |= PAD_BUTTON_A;
-            pendingChoice = -1;
-        }
-        if (phase == BBAG_NATIVE_WAIT)
-            keys &= ~(PAD_BUTTON_A | PAD_BUTTON_B);
+        keys = BagKeys(bag, keys, pressed, directions, step ? direction : 0);
     } else {
         BPlistNativePhase phase = BPlistMain_GetNativePhase(party);
         u32 count = PartyButtons(phase);
@@ -247,82 +339,96 @@ static void Name(MsgData *data, u32 id, float x, float y, float right, u32 color
     PcUi_LineText(font, text, x, y, right, color, role);
 }
 
+// Under the item: what was asked about it, what the game says, or the item used last and the way out
+static void DrawBagActions(BBagWork *work, BBagNativePhase phase) {
+    const float left = PC_BAG_ACTION_LEFT, right = PC_BAG_ACTION_RIGHT, top = PC_BAG_ACTION_TOP;
+    if (phase == BBAG_NATIVE_MESSAGE) {
+        PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(work->strBuf), left, top, right, PC_BAG_ACTION_BOTTOM, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        return;
+    }
+    if (work->page == 2) {
+        const u32 cursor = CursorMove_GetPos(work->cursorMove);
+        PcUi_LineLabel(font, "USE THIS ITEM?", left, top, right, PcUi_Category()->accent, PC_UI_TEXT_VALUE);
+        for (u32 i = 0; i < 2; i++)
+            PcUi_ButtonLabel(font, i ? "Back" : "Use", (PcUiRect){ left, top + 46 + i * 52, right - left, 44 }, cursor == i,
+                             (PcUiAction){ phase == BBAG_NATIVE_USE ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, i });
+        return;
+    }
+    if (!work->param->mode) {
+        PcUi_LineLabel(font, "LAST USED", left, top, right, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+        const PcUiRect rect = { left, top + 28, right - left, 60 };
+        const float middle = rect.y + rect.height / 2;
+        if (work->lastItem) {
+            PcUi_SkinControl(PC_MENU_ROW, rect, false, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_SELECT });
+            PcUi_ItemIcon(work->lastItem, 7, rect.x + PC_UI_SPACE_MD, middle - 22, 44);
+            Name(itemNames, work->lastItem, rect.x + 68, PcUi_RoleLineTop(font, PC_UI_TEXT_VALUE, PcUi_Style(PC_UI_TEXT_VALUE)->scale, middle), right - 80,
+                 PC_UI_WHITE, PC_UI_TEXT_VALUE);
+            PcUiFrame_ButtonCap(font, PAD_BUTTON_SELECT, NULL, right - 56, middle);
+        } else
+            PcUi_BoxLabel(font, "No item used yet", rect, 0, PC_UI_DISABLED, PC_UI_TEXT_BODY);
+    }
+    PcUi_ButtonLabel(font, "Back to battle", (PcUiRect){ left, PC_BAG_ACTION_BOTTOM - 44, right - left, 44 }, false,
+                     (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_KEY : PC_UI_ACTION_NONE, PAD_BUTTON_B });
+}
+
 static void DrawBag(BBagWork *work) {
-    BBagNativePhase phase = BBagMain_GetNativePhase(work);
-    u32 cursor = CursorMove_GetPos(work->cursorMove);
+    const BBagNativePhase phase = BBagMain_GetNativePhase(work);
+    const u32 mode = work->param->mode, pocket = shownPocket, page = work->param->pages[pocket], pages = work->lastPage[pocket] + 1;
     font = work->param->font;
-    char heading[80];
+    // A pocket's tab says how many kinds of item it holds. The Wonder Launcher's list has no pockets, and a Bag opened
+    // for a ball has the balls' alone.
+    char heading[48], labels[4][32];
+    const char *tabs[4];
+    const u32 first = mode == 3 ? 2 : 0, count = mode == 1 || mode == 3 ? 1 : 4;
+    for (u32 i = 0; i < count; i++) {
+        SDL_snprintf(labels[i], sizeof(labels[i]), "%s  %u", mode == 1 ? "WONDER LAUNCHER" : pockets[first + i], work->itemCount[first + i]);
+        tabs[i] = labels[i];
+    }
+    heading[0] = 0;
+    if (pages > 1)
+        SDL_snprintf(heading, sizeof(heading), "PAGE %u / %u", page + 1, pages);
+    const bool browsing = phase == BBAG_NATIVE_ITEMS;
     PcBagView view = { .font = font,
                        .itemNames = itemNames,
                        .section = "BATTLE",
-                       .hint = "{L}/{R}: Pocket   Left/Right: Page   Arrows: Select",
                        .heading = heading,
-                       .pockets = pockets,
-                       .pocketCount = 4,
-                       .selectedPocket = work->page == 0 ? cursor : work->pocket,
-                       .tabsEnabled =
-                           work->param->mode != 1 && phase != BBAG_NATIVE_WAIT && phase != BBAG_NATIVE_MESSAGE,
+                       .pockets = tabs,
+                       .pocketCount = count,
+                       .selectedPocket = pocket - first,
+                       .tabsEnabled = !mode && work->page != 2,
                        .rowAction = PC_UI_ACTION_MENU,
-                       .pocketList = work->page == 0,
-                       .rowCount = 6 };
-    if (phase == BBAG_NATIVE_MESSAGE)
-        PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
-    if (work->page == 0) {
-        SDL_strlcpy(heading, "BATTLE POCKETS", sizeof(heading));
-        for (u32 i = 0; i < 6; i++)
-            view.rows[i] = (PcBagViewRow){ .label = i < 4    ? pockets[i]
-                                                    : i == 4 ? "LAST USED ITEM"
-                                                             : "BACK TO BATTLE",
-                                           .count = i < 4 ? work->itemCount[i] : 0,
-                                           .value = i,
-                                           .selected = i == cursor,
-                                           .enabled = phase == BBAG_NATIVE_POCKETS && (i != 4 || work->lastItem) };
-    } else {
-        u32 page = work->param->pages[work->pocket];
-        SDL_snprintf(heading, sizeof(heading), "PAGE %u / %u", page + 1, work->lastPage[work->pocket] + 1);
-        u32 row = work->page == 1 && cursor < 6 ? cursor : (u32)work->param->rows[work->pocket];
-        for (u32 i = 0; i < 6; i++) {
-            BagItem *item = &work->items[work->pocket][page * 6 + i];
-            view.rows[i] = (PcBagViewRow){ .item = item->item,
-                                           .count = item->count,
-                                           .value = i,
-                                           .selected = row == i && item->item,
-                                           .enabled = phase == BBAG_NATIVE_ITEMS && item->item };
-        }
-        view.selectedItem = row < 6 ? BBagItem_GetSlotItem(work, row) : 0;
+                       .rowHeight = 56,
+                       .showQuantity = mode != 1 };
+    // While the pocket is still being turned to, its items show already, with the row it was left on
+    u32 row = browsing && pocket == work->pocket ? (u32)CursorMove_GetPos(work->cursorMove) : (u32)work->param->rows[pocket];
+    for (u32 i = 0; i < 6; i++) {
+        const BagItem *item = &work->items[pocket][page * 6 + i];
+        if (!item->item)
+            break;
+        view.rows[view.rowCount++] = (PcBagViewRow){ .item = item->item, .count = item->count, .value = i, .enabled = browsing };
+    }
+    if (view.rowCount) {
+        row = SDL_min(row, view.rowCount - 1);
+        view.rows[row].selected = true;
+        view.selectedItem = view.rows[row].item;
+        view.selectedCount = view.rows[row].count;
     }
     PcBagView_Draw(&view, &bagCache);
-    if (work->page == 0) {
-        PcUi_LineLabel(font, "CHOOSE A POCKET", PC_BAG_ACTION_LEFT, PC_BAG_DETAIL_TOP, PC_BAG_ACTION_RIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
-        PcUi_LineLabel(font, "Items available in this battle", PC_BAG_ACTION_LEFT, PC_BAG_DETAIL_TOP + 46, PC_BAG_ACTION_RIGHT, PC_UI_INK, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "LAST USED", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
-        if (work->lastItem) {
-            PcUi_ItemIcon(work->lastItem, 6, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 40, 64);
-            Name(itemNames, work->lastItem, PC_BAG_ACTION_LEFT + 76, PC_BAG_ACTION_TOP + 56, PC_BAG_ACTION_RIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
-        } else
-            PcUi_LineLabel(font, "No item used yet.", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 46, PC_BAG_ACTION_RIGHT, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-    } else {
-        if (phase == BBAG_NATIVE_MESSAGE) {
-            PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(work->strBuf), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_BOTTOM - 30, PC_UI_DEFAULT_COLOR,
-                               PC_UI_TEXT_BODY);
-            PcUi_LineLabel(font, PcUi_Hint("{A}: Continue"), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
-        } else if (work->page == 2) {
-            PcUi_LineLabel(font, "USE THIS ITEM?", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_VALUE);
-            for (u32 i = 0; i < 2; i++)
-                PcUi_ButtonLabel(font, i ? "Back" : "Use", (PcUiRect){ PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 46 + i * 48, PC_BAG_ACTION_RIGHT - PC_BAG_ACTION_LEFT, 44 }, cursor == i,
-                                 (PcUiAction){ phase == BBAG_NATIVE_USE ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, i });
-        } else {
-            PcUi_LineLabel(font, "CHOOSE AN ITEM", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_SECTION);
-            PcUi_LineLabel(font, "Select an item to use in battle.", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 46, PC_BAG_ACTION_RIGHT, PC_UI_DEFAULT_COLOR,
-                           PC_UI_TEXT_BODY);
-            PcUi_ButtonLabel(font, "Back to pockets", (PcUiRect){ PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 36, PC_BAG_ACTION_RIGHT - PC_BAG_ACTION_LEFT, 36 }, cursor == 6,
-                             (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 6 });
-        }
-        PcUi_ButtonLabel(font, "< Previous", (PcUiRect){ PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 80, 236, 36 }, false,
-                         (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 7 });
-        PcUi_ButtonLabel(font, "Next >", (PcUiRect){ PC_BAG_ACTION_LEFT + 244, PC_BAG_ACTION_BOTTOM - 80, 236, 36 }, false,
-                         (PcUiAction){ phase == BBAG_NATIVE_ITEMS ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 8 });
-    }
+    // Pages only where there are several, and not while the item is asked about
+    if (pages > 1 && work->page != 2 && phase != BBAG_NATIVE_MESSAGE)
+        for (u32 i = 0; i < 2; i++)
+            PcUi_CenteredButtonLabel(font, i ? "Next page" : "Previous page", (PcUiRect){ PC_BAG_LIST_LEFT + i * 304, PC_BAG_LIST_BOTTOM - 40, 296, 40 },
+                                     false, true, (PcUiAction){ browsing ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 7 + i });
+    DrawBagActions(work, phase);
+    // The hints of the moment
+    if (phase == BBAG_NATIVE_MESSAGE)
+        PcUiFrame_Footer(font, "{A}: Continue", NULL, false, false);
+    else if (work->page == 2)
+        PcUiFrame_Footer(font, "Up/Down: Choose", "Confirm", false, true);
+    else
+        PcUiFrame_Footer(font, mode ? "Up/Down: Item" : work->lastItem ? "Up/Down: Item   Left/Right: Pocket   {SELECT}: Last used" : "Up/Down: Item   Left/Right: Pocket",
+                         "Select", false, true);
 }
 
 static void DrawPartyActions(BPlistWork *work, BPlistNativePhase phase, u32 cursor) {
@@ -356,7 +462,7 @@ static void DrawPartyActions(BPlistWork *work, BPlistNativePhase phase, u32 curs
             PcUi_RoleParagraph(font, description, PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 34, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 132, PC_UI_WHITE, PC_UI_TEXT_LABEL);
         }
         PcUi_Control((PcUiShape){ .rect = { PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 140, PC_PARTY_DETAIL_R - PC_PARTY_DETAIL_X, 28 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
-        PcUi_LineLabel(font, PcUi_Hint("{B}: Back"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 140, PC_PARTY_DETAIL_R, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        PcUiFrame_ButtonCap(font, PAD_BUTTON_B, "Back", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 150);
     } else {
         PcUi_LineLabel(font, work->param->unk1F == 3 ? "CHOOSE A TARGET" : "CHOOSE A POKÉMON", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R,
                        PC_UI_CYAN, PC_UI_TEXT_BODY);
@@ -365,7 +471,7 @@ static void DrawPartyActions(BPlistWork *work, BPlistNativePhase phase, u32 curs
             PcUi_LineLabel(font, "Select the Pokémon to use it on.", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 92, PC_PARTY_DETAIL_R, PC_UI_MUTED,
                            PC_UI_TEXT_STAT_LABEL);
         } else
-            PcUi_LineLabel(font, PcUi_Hint("{A}: Switch, summary or moves"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 51, PC_PARTY_DETAIL_R, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
+            PcUiFrame_ButtonCap(font, PAD_BUTTON_A, "Switch, summary or moves", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 62);
     }
 }
 
@@ -457,7 +563,7 @@ static void DrawParty(BPlistWork *work) {
     } else if (phase == BPLIST_NATIVE_PARTY && work->param->unk1F != 3) {
         PcPartyView_DrawHeldItem(&view);
         PcUi_Control((PcUiShape){ .rect = { PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT } }, (PcUiAction){ PC_UI_ACTION_MENU, shownParty });
-        PcUi_LineLabel(font, PcUi_Hint("{A}: Switch, summary or moves"), PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 154, PC_PARTY_DETAIL_R, PC_UI_CYAN, PC_UI_TEXT_STAT_LABEL);
+        PcUiFrame_ButtonCap(font, PAD_BUTTON_A, "Switch, summary or moves", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 164);
     } else {
         DrawPartyActions(work, phase, cursor);
     }

@@ -43,7 +43,6 @@ void PcSettings_Load(void);
 void PcSettings_OpenHostFile(const char *path);
 bool PcSettings_Save(const PcSettings *settings);
 bool PcSettings_ApplyVideo(PcVideo *video, const PcSettings *settings);
-void PcSettings_LimitFrame(Uint64 start);
 Uint16 PcSettings_Key(SDL_Scancode code);
 Uint16 PcSettings_Keyboard(void);
 // A short name for the key that a DS button is bound to in play ("Z", "Enter", "Bksp"), or "-" for none.

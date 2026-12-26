@@ -387,15 +387,6 @@ bool PcSettings_ApplyVideo(PcVideo *video, const PcSettings *settings) {
         return false;
     return true;
 }
-void PcSettings_LimitFrame(Uint64 start) {
-    static const unsigned rates[] = { 0, 60, 120, 144, 240 };
-    unsigned rate = rates[current.frameLimit];
-    if (!rate)
-        return;
-    Uint64 target = start + SDL_NS_PER_SECOND / rate, now = SDL_GetTicksNS();
-    if (target > now)
-        SDL_DelayPrecise(target - now);
-}
 // Test aid: POKEBW2_TEST_REBIND="4:F,8:1" binds, for the run, the game's button of that index (the order of the
 // Bindings page: 0 to 3 the arrows, 4 A, 5 B, 6 X, 7 Y, 8 L, 9 R, 10 Start, 11 Select) to the named key
 static void TestRebind(void) {
@@ -652,10 +643,20 @@ const char *PcSettings_ControllerName(const PcSettings *settings) {
     return named;
 }
 bool PcSettings_UsingController(void) {
-    // Test aid: POKEBW2_TEST_PAD_HINTS=1 shows the controller's marks without a button having been pressed.
+    // Test aid: POKEBW2_TEST_PAD_HINTS=1 shows the controller's marks without a button having been pressed,
+    // on a pad of SDL's own making when none is attached.
     static int shown = -1;
-    if (shown < 0)
+    if (shown < 0) {
         shown = SDL_getenv("POKEBW2_TEST_PAD_HINTS") != NULL;
+        if (shown && !controller.pad) {
+            SDL_VirtualJoystickDesc pad;
+            SDL_INIT_INTERFACE(&pad);
+            pad.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            pad.naxes = SDL_GAMEPAD_AXIS_COUNT;
+            pad.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            SDL_AttachVirtualJoystick(&pad);
+        }
+    }
     return (usingController || shown) && current.controller && controller.pad;
 }
 const char *PcSettings_ControllerMark(Uint16 padButton) {

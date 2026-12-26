@@ -7,7 +7,7 @@
 //   placement.c  where the battle stands on that map and which way it faces (a worker thread)
 //   overrides.c  places fixed by hand, from a table
 //   visibility.c objects that go, whole, for the whole battle
-//   repair.c     what the field's camera never showed
+//   repair.c     what the field's camera never showed; rebuild.c, shapes.c and texels.c make bodies of its pictures
 //   sea.c        the sea past the map's edge, and the height of the water a battle stands on
 //   lighting.c   the sky, the fog and the light of the hour
 //   validate.c   whether the place found can be shown at all, judged apart from the search; the next best if not
@@ -36,7 +36,20 @@ typedef struct {
     float *heights;
 } PcBwGrid;
 
+// The name a model or a texture has in the game's files
+typedef char PcBwName[17];
+typedef struct {
+    // The texture's word in a vertex, without the bits that say how it repeats
+    u32 texture;
+    PcBwName name;
+    // Set for a picture that has a clear colour but nothing clear in it (rebuild.c)
+    bool whole;
+} PcBwTextureName;
+enum { PC_BW_TEXTURE_BITS = 0x3ff0ffff, PC_BW_TEXTURE_NAMES = 512 };
+
 enum { PC_BW_TERRAIN, PC_BW_BUILDING, PC_BW_ACTOR };
+// Buildings numbered from here on are pieces of a block's mesh
+enum { PC_BW_PIECE = 0x20000 };
 enum {
     PC_BW_OBJECT_HIDDEN = 1,    // left out of the battle, whole
     PC_BW_OBJECT_BILLBOARD = 2, // a flat picture the field turned to its camera
@@ -48,6 +61,8 @@ typedef struct {
     // The model it is, as the game numbers its buildings, or the block's index for terrain
     u32 model;
     u8 kind, flags;
+    // A building's model; for a piece of a block's mesh, the texture that covers the most of it
+    PcBwName name;
 } PcBwObject;
 
 enum { PC_BW_LAND, PC_BW_SURF, PC_BW_CAVE, PC_BW_INDOOR };
@@ -76,13 +91,20 @@ typedef struct {
     u32 objectCount, objectCapacity;
     PcBwGrid grid;
     u8 *textures, *palettes;
+    PcBwTextureName textureNames[PC_BW_TEXTURE_NAMES];
+    u32 textureNameCount;
     PcBwEncounter encounter;
     PcBwLight light;
     double captureMs;
+    // Its things have been made whole (rebuild.c): that is done once
+    bool rebuilt;
+    // The trees among them, which are plain bodies until the battle has its place
+    struct PcBwStandingTree *trees;
+    u32 treeCount, treeCapacity;
 } PcBwSnapshot;
 
 // The battle view's own measures, in battle units, for the rule being played
-enum { PC_BW_MAX_SLOTS = 6, PC_BW_EYES = 8 };
+enum { PC_BW_MAX_SLOTS = 6, PC_BW_EYES = 11 };
 // The seventh camera of a rotation battle: the view its turns are played in
 enum { PC_BW_EYE_TURNS = 6 };
 typedef struct {
@@ -98,6 +120,9 @@ typedef struct {
     float eyes[PC_BW_EYES][2][3];
     float eyeWeights[PC_BW_EYES];
     u32 eyeCount;
+    // Then, not counted there, how far the command view wanders while a command is waited for: a place is better for
+    // showing each side's lead from these too, and what can go from before them goes
+    u32 driftCount;
     // How tall and how wide a Pokémon is taken to be
     float bodyHeight, bodyHalfWidth;
 } PcBwLayout;
@@ -113,6 +138,21 @@ enum {
     PC_BW_COST_TURN,     // turned from the way the player faced
     PC_BW_COST_COUNT
 };
+// What makes a place one that cannot be shown
+enum {
+    PC_BW_FAULT_SLOT_WALL,    // a Pokémon in a wall
+    PC_BW_FAULT_SLOT_OFF_MAP, // a Pokémon where the walk grid has nothing
+    PC_BW_FAULT_SLOT_GROUND,  // a Pokémon on water in a land battle, or on land in one on water
+    PC_BW_FAULT_SLOT_LEVEL,   // a Pokémon on another level than its side
+    PC_BW_FAULT_SLOT_FLOOR,   // no drawn ground under a Pokémon: the map's geometry is not loaded there
+    PC_BW_FAULT_SLOT_UNSEEN,  // the ground between the command camera and a Pokémon
+    PC_BW_FAULT_EYE_BURIED,   // a camera under the ground
+    PC_BW_FAULT_EYE_BLOCKED,  // something that stays right before the lens
+    PC_BW_FAULT_VOID,         // too much of a view shows nothing: past the map's edge, or a room's missing sides
+    PC_BW_FAULT_VIEW_HIDDEN,  // the ground between another camera and what it is there to show: borne for want of better
+    PC_BW_FAULT_INDEX,        // the map could not be indexed
+    PC_BW_FAULT_COUNT
+};
 typedef struct {
     float x, z, angle, cost;
 } PcBwCandidate;
@@ -125,12 +165,17 @@ typedef struct {
     // A fault no battle can stand with: any Pokémon in a wall, off the map, on the wrong kind of ground or on another
     // level, or a camera under the ground anywhere on its way
     bool hard;
+    // Which: one bit for each PC_BW_FAULT_ (validate.c names them)
+    u32 faults;
     // Nothing near the encounter holds a battle: the game's own background is used
     bool unfit;
     bool overridden;
     // The best of what was tried, for the diagnostics
     PcBwCandidate tried[64];
     u32 triedCount, searched;
+    // Of a search that found nothing: how many of the places it tried had each hard fault. Of one whose places were
+    // judged and none could be shown: how many had each fault, and how many were judged.
+    u32 refused[PC_BW_FAULT_COUNT], judged;
     double solveMs;
 } PcBwPlacement;
 
@@ -154,9 +199,11 @@ typedef struct {
 } PcBwGroundSpan;
 PcBwGroundSpan PcBwLayout_GroundSpan(const PcBwLayout *layout);
 
-enum { PC_BW_BODY_POINTS = 5, PC_BW_LENS_RAYS = 5 };
+enum { PC_BW_BODY_POINTS = 5, PC_BW_LENS_RAYS = 5, PC_BW_CORNERS = 2 };
 typedef struct {
     float from[3], target[3], nearPoint[PC_BW_LENS_RAYS][3];
+    // Toward the picture's lower corners, over half the way to what the camera looks at
+    float corners[PC_BW_CORNERS][3];
 } PcBwView;
 void PcBwPlace_View(const PcBwLayout *layout, const PcBwPlacement *place, u32 eye, PcBwView *view);
 void PcBwPlace_BodyPoint(const PcBwLayout *layout, const PcBwPlacement *place, u32 slot, u32 point, float to[3]);
@@ -168,11 +215,19 @@ void PcBwIndex_Destroy(PcBwIndex *index);
 bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32 *object);
 // Whether Crossed passes through faces drawn plain black (the skirt round a room), as the eye does
 void PcBwIndex_SkipBlank(PcBwIndex *index, bool skip);
+// Has the ground count as nothing, to find what else stands on a line
+void PcBwIndex_SkipTerrain(PcBwIndex *index, bool skip);
+// The cheapest place within PC_BW_NEAR_TILES squares of the encounter, or in the rings from .. to round it
+enum { PC_BW_NEAR_TILES = 6, PC_BW_FAR_TILES = 12 };
 void PcBwPlace_Solve(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed,
                      PcBwPlacement *out);
+void PcBwPlace_SolveWithin(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed, int from,
+                           int to, PcBwPlacement *out);
 
 // The cost of one place (x, z and angle set by the caller), as the search would find it
 void PcBwPlace_Evaluate(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place);
+// The same with an index the caller has, since making one costs more than most places do
+void PcBwPlace_EvaluateWith(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place, PcBwIndex *index);
 
 // layout.c: the battle view's own places (btlv_mcss.c's default positions) and cameras (btlv_camera.c) for a rule
 void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer);
@@ -180,19 +235,6 @@ void PcBwLayout_For(PcBwLayout *layout, u32 rule, bool trainer);
 const char *PcBwLayout_EyeName(const PcBwLayout *layout, u32 eye, bool trainer);
 
 // validate.c: what is wrong with a place as it would be shown, found without the search's own costs
-enum {
-    PC_BW_FAULT_SLOT_WALL,    // a Pokémon in a wall
-    PC_BW_FAULT_SLOT_OFF_MAP, // a Pokémon where the walk grid has nothing
-    PC_BW_FAULT_SLOT_GROUND,  // a Pokémon on water in a land battle, or on land in one on water
-    PC_BW_FAULT_SLOT_LEVEL,   // a Pokémon on another level than its side
-    PC_BW_FAULT_SLOT_FLOOR,   // no drawn ground under a Pokémon: the map's geometry is not loaded there
-    PC_BW_FAULT_SLOT_UNSEEN,  // the ground between the command camera and a Pokémon
-    PC_BW_FAULT_EYE_BURIED,   // a camera under the ground
-    PC_BW_FAULT_EYE_BLOCKED,  // something that stays right before the lens
-    PC_BW_FAULT_VOID,         // too much of a view shows nothing: past the map's edge, or a room's missing sides
-    PC_BW_FAULT_INDEX,        // the map could not be indexed
-    PC_BW_FAULT_COUNT
-};
 typedef struct {
     // One bit for each PC_BW_FAULT_ that was found, then by Pokémon and by camera
     u32 faults, slots[PC_BW_MAX_SLOTS], eyes[PC_BW_EYES];
@@ -202,8 +244,11 @@ typedef struct {
 u32 PcBwValidate_Run(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
                      PcBwVerdict *verdict);
 const char *PcBwValidate_Name(u32 fault);
+// Why a place that is unfit is: the faults of the places judged, or of those searched, the commonest first
+void PcBwValidate_Reason(const PcBwPlacement *place, char *text, size_t size);
 // Finds a place, decides what goes from the map there, and judges it; a place that cannot be shown gives way to the
-// next best, a few times over, and then to the game's own background (place->unfit). first, if asked, gets the
+// next best, down to the last that the search kept, then to those further off (PC_BW_FAR_TILES), then to the best
+// whose one fault is PC_BW_FAULT_VIEW_HIDDEN, and then to the game's own background (place->unfit). first, if asked, gets the
 // verdict on the search's own choice, and tries how many places were judged.
 bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed,
                          PcBwPlacement *place, u32 *hidden, PcBwVerdict *first, u32 *tries);
@@ -220,12 +265,12 @@ void PcBwLight_Read(PcBwLight *light, float scale, float toTarget);
 // Stands the tall grass up for the place found (grass.c)
 void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
 
-// sea.c, on the worker. PcBwSea_Level comes before a place is looked for on the water; PcBwSea_Extend once one is
-// found: it carries the sea on past the loaded map, as far as PC_BW_SEA_ENDS map units from the place, and tells for
+// sea.c, on the worker, before a place is looked for. PcBwSea_Level is for a battle on the water. PcBwSea_Extend
+// carries the sea on past the loaded map, as far as PC_BW_SEA_ENDS map units from the player, and tells for
 // each bearing (from south, toward east) whether the sea is what lies there, and its height.
 enum { PC_BW_BEARINGS = 64, PC_BW_SEA_ENDS = 2600 };
 void PcBwSea_Level(PcBwSnapshot *snapshot);
-void PcBwSea_Extend(PcBwSnapshot *snapshot, const PcBwPlacement *place, bool seaward[PC_BW_BEARINGS], float *level);
+void PcBwSea_Extend(PcBwSnapshot *snapshot, bool seaward[PC_BW_BEARINGS], float *level);
 
 PcBwOverride PcBwOverride_Find(const PcBwEncounter *encounter);
 void PcBwOverride_Free(void);
@@ -238,12 +283,17 @@ u32 PcBwVisibility_Decide(PcBwSnapshot *snapshot, const PcBwLayout *layout, cons
 
 // repair.c: mends the snapshot in place, before it is placed
 void PcBwRepair_Run(PcBwSnapshot *snapshot);
+// rebuild.c: once it is placed, gives each tree that stays its boughs, more of them the closer a camera comes to it
+void PcBwRebuild_Dress(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
 
-// capture.c, on the game's thread, while the field is up. NULL when the field cannot be read.
-PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer);
+// capture.c, on the game's thread, while the field is up. NULL when the field cannot be read, and why. at, if given,
+// stands in for the player's place (the audit's).
+PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer, const float *at, const char **why);
 void PcBwSnapshot_Free(PcBwSnapshot *snapshot);
 bool PcBwSnapshot_AddVertices(PcBwSnapshot *snapshot, const PcGxVertex *vertices, u32 count);
 PcBwObject *PcBwSnapshot_AddObject(PcBwSnapshot *snapshot, u8 kind, u32 model);
+// The name of a vertex's texture, "" for one without a name
+const char *PcBwSnapshot_TextureName(const PcBwSnapshot *snapshot, u32 texture);
 
 // scene.c
 typedef struct {
@@ -277,11 +327,12 @@ typedef struct {
 const PcBwFrame *PcBattleWorld_Frame(void);
 // From the field, once a battle is certain; then every battle frame, and when the battle is over
 void PcBattleWorld_NewFrame(void);
-// Test aid: places and judges a battle from every encounter square of the loaded map, for every rule, wild and
-// against a trainer, and logs what could not be staged or shown and why.
-void PcBattleWorld_Audit(void);
 void PcBattleWorld_Compose(void);
 void PcBattleWorld_Shutdown(void);
+
+// audit.c. Test aid: places and judges battles from the encounter squares of the whole zone, and logs how many could not
+// be staged or shown and why.
+void PcBattleWorld_Audit(void);
 
 // debug.c
 void PcBwDebug_Report(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);

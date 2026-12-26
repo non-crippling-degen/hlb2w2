@@ -79,7 +79,7 @@ target_include_directories(bw2_g3d SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../
 target_sources(bw2_g3d PRIVATE
     ../lib/nitro/src/fx/fx.c ../lib/nitro/src/fx/fx_cp.c
     ../lib/nitro/src/fx/fx_mtx22.c
-    ../lib/nitro/src/fx/fx_mtx33.c ../lib/nitro/src/fx/fx_mtx43.c
+    ../lib/nitro/src/fx/fx_mtx33.c ../lib/nitro/src/fx/fx_mtx43.c matrix.c
     ../lib/nitro/src/fx/fx_mtx44.c ../lib/nitro/src/fx/fx_vec.c ../lib/nitro/src/fx/fx_sincos.c
     ../lib/nitro/src/gx/g3imm.c ../lib/nitro/src/gx/gx_bgcnt.c ../lib/nitro/src/gx/g2.c ../lib/nitro/src/gx/g3x.c
     ../lib/nitro/src/gx/gx.c
@@ -154,6 +154,11 @@ set_source_files_properties(../src/ov086/dowsing.c ../src/ov036/fld_vreq.c ../sr
 set_source_files_properties(../src/ov012/field_g3d_map.c ../src/ov036/field_buildmodel.c ../src/ov036/fld_exp_obj.c
     ../src/ov168/btlv_field.c ../src/ov168/btlv_stage.c
     PROPERTIES COMPILE_DEFINITIONS "GFL_G3DSysDispatchDraw=PcTextureDetail_DispatchDraw;GFL_G3DSysDrawObj=PcTextureDetail_DrawObj;GFL_G3DSysDrawObjBBoxCull=PcTextureDetail_DrawObjBBoxCull")
+# The recovered C of this one reads its vector again after writing the answer, which a caller may have put in the same
+# place (a thrown ball's particles): matrix.c calls it with a copy.
+set_property(SOURCE ../lib/nitro/src/fx/fx_mtx43.c APPEND PROPERTY COMPILE_DEFINITIONS MTX_MultVec43=PcMatrix_MultVec43Apart)
+# What an effect asks of a Pokémon's shadow also goes to the shadows of the real map.
+set_property(SOURCE ../src/ov168/btlv_effvm.c APPEND PROPERTY COMPILE_DEFINITIONS BtlvMcss_SetShadowVanish=PcBattleWorld_SetShadowVanish)
 # These recovered files keep locals, helpers and flat initializers that the original compiler accepted silently.
 if(NOT MSVC)
     set_source_files_properties(../src/ov332/key_system_util.c ../src/ov332/key_system_net.c
@@ -196,7 +201,7 @@ endfunction()
 add_library(pc_layout STATIC layout.c ui_space.c)
 include(sequence.cmake)
 target_include_directories(pc_layout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-add_executable(pokebw2-pc main.c log.c file_map.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c mail_paper.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c cell_art.c medal_view.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c cgear_ui.c field_windows.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c scene_speech.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/sea.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/scene.c battle_world/debug.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c screens/tutor.c screens/mailbox.c screens/hall_of_fame.c screens/manual.c screens/monolith.c screens/pass_power.c screens/mission.c screens/pal_pad.c screens/picture.c screens/boards.c screens/diplomas.c screens/pokestar.c screens/pokestar_film.c screens/pokestar_book.c screens/pokestar_theater.c screens/pokestar_records.c screens/pokestar_cinema.c screens/pokestar_set.c screens/facilities.c screens/medals.c screens/extras.c scenery/scenery.c scenery/edges.c scenery/pictures.c audio.c bgm.c save.c save_guard.c timing.c
+add_executable(pokebw2-pc main.c log.c file_map.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c mail_paper.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c cell_art.c medal_view.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c cgear_ui.c field_windows.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c scene_speech.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/sea.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/rebuild.c battle_world/shapes.c battle_world/trees.c battle_world/texels.c battle_world/scene.c battle_world/debug.c battle_world/audit.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c screens/tutor.c screens/mailbox.c screens/hall_of_fame.c screens/manual.c screens/monolith.c screens/pass_power.c screens/mission.c screens/pal_pad.c screens/picture.c screens/boards.c screens/diplomas.c screens/pokestar.c screens/pokestar_film.c screens/pokestar_book.c screens/pokestar_theater.c screens/pokestar_records.c screens/pokestar_cinema.c screens/pokestar_set.c screens/facilities.c screens/medals.c screens/extras.c scenery/scenery.c scenery/edges.c scenery/pictures.c audio.c bgm.c save.c save_guard.c timing.c
     ${CMAKE_CURRENT_BINARY_DIR}/skin_vert.h ${CMAKE_CURRENT_BINARY_DIR}/skin_frag.h
     ${CMAKE_CURRENT_BINARY_DIR}/gx_vert.h ${CMAKE_CURRENT_BINARY_DIR}/gx_frag.h
     ${CMAKE_CURRENT_BINARY_DIR}/gx_scene_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_solid_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_cut_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_scene_frag_distance.h ${CMAKE_CURRENT_BINARY_DIR}/gx_detail_frag.h
@@ -263,6 +268,12 @@ if(BUILD_TESTING)
     pc_warnings(pc-speaker-point-test)
     add_test(NAME pc-speaker-point COMMAND pc-speaker-point-test)
     set_tests_properties(pc-speaker-point PROPERTIES LABELS "cpu")
+    add_executable(pc-matrix-test tests/matrix_test.c)
+    target_link_libraries(pc-matrix-test PRIVATE bw2_g3d)
+    pc_dead_strip(pc-matrix-test)
+    pc_warnings(pc-matrix-test)
+    add_test(NAME pc-matrix COMMAND pc-matrix-test)
+    set_tests_properties(pc-matrix PROPERTIES LABELS "cpu")
     add_executable(pc-abi-test tests/abi_test.c)
     target_link_libraries(pc-abi-test PRIVATE bw2_g3d)
     pc_warnings(pc-abi-test)
@@ -327,7 +338,7 @@ if(BUILD_TESTING)
     pc_warnings(pc-backup-test)
     add_test(NAME pc-backup COMMAND pc-backup-test)
     add_executable(pc-battle-world-test tests/battle_world_test.c battle_world/grass.c battle_world/sea.c battle_world/placement.c battle_world/visibility.c
-        battle_world/chunk.c battle_world/snapshot.c battle_world/validate.c battle_world/layout.c battle_world/repair.c)
+        battle_world/chunk.c battle_world/snapshot.c battle_world/validate.c battle_world/layout.c battle_world/repair.c battle_world/rebuild.c battle_world/shapes.c battle_world/trees.c battle_world/texels.c)
     target_link_libraries(pc-battle-world-test PRIVATE bw2_g3d)
     pc_dead_strip(pc-battle-world-test)
     pc_warnings(pc-battle-world-test)

@@ -13,6 +13,8 @@ void PcFieldWindows_Prepare(bool show);
 bool PcFieldWindows_Any(void);
 // Whether one of them has a sprite of the game's on it, which then goes over the port's panel
 bool PcFieldWindows_HoldsSprite(void);
+// How wide the money is, which stands at the right end under a message window at the top; 0 when it does not show
+float PcFieldWindows_MoneyWidth(void);
 // speechFoot is the lower edge of a message window at the top of the frame, 0 without one. Returns the lower edge of
 // what stands at the top right now, which the choices keep under.
 float PcFieldWindows_Draw(Font *font, float speechFoot);

@@ -52,6 +52,7 @@ PcMenuSkinGeometry PcMenuSkin_GetGeometry(PcMenuSkinAsset asset);
 
 // False when the picture was not queued: nothing to draw, or the frame already holds all it can
 bool PcMenuSkin_Add(PcMenuSkinAsset asset, float x, float y, float width, float height, Uint32 state);
-void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, const PcUiSpace *space);
+// Draws the frame's pieces into a pass begun by the caller, who binds everything of its own again after
+void PcMenuSkin_Blit(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, const PcUiSpace *space);
 
 #endif

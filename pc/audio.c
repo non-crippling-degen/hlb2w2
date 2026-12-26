@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "bgm.h"
+#include "boot_internal.h"
 #include "../lib/nnsys/src/snd/snd_internal.h"
 #include "constants/sound.h"
 #include "file_map.h"
@@ -500,7 +501,7 @@ static void StartSequence(u32 number, int player) {
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Starting sequence %u on player %d", number, player);
     PcBgm_SetVolume(player, seq->param.volume);
     sequence_ids[player] = number;
-    SDL_Log("Playing original SSEQ %u on player %d", number, player);
+    SDL_Log("Playing original SSEQ %u on player %d at tick %llu", number, player, (unsigned long long)PcBoot_Ticks());
 }
 void PcBgm_StartSequence(uint32_t sequence, unsigned player) {
     StartSequence(sequence, (int)player);

@@ -355,6 +355,29 @@ static void CarryShutters(u32 first) {
     }
 }
 
+// The sprites an effect lays over the battle's 3D scene: the ball a Pokémon has gone into with its shadow, and what some
+// moves show. The game puts them where a point of the scene falls on the console's screen, so they go through the same
+// widening and raising as the scene. The other sprites are the gauges, which the port draws itself; the effects' are
+// known by their palettes, rows 10 to 12 (BtlvClact_AddActorEx).
+static void EffectActors(void) {
+    u32 first = PcGx.vertex_count, kept = first;
+    PcGx_DrawObjects(0, (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT });
+    for (u32 i = first; i < PcGx.vertex_count; i += 6) {
+        GXOamAttr oam;
+        SDL_memcpy(&oam, PcGx2D[0].oam + (PcGx.vertices[i].texture & 0xff) * sizeof(oam), sizeof(oam));
+        if (oam.cParam < 10 || oam.cParam > 12)
+            continue;
+        for (u32 j = 0; j < 6; j++) {
+            PcGxVertex vertex = PcGx.vertices[i + j];
+            vertex.clip[0] *= PcGx.projection_scale_x;
+            vertex.clip[1] = vertex.clip[1] * PcGx.projection_scale_y + PcGx.projection_shift_y;
+            vertex.polygon |= PC_GX_POLYGON_SCENE_SPACE;
+            PcGx.vertices[kept++] = vertex;
+        }
+    }
+    PcGx.vertex_count = kept;
+}
+
 static void DrawScene(void) {
     PcViewport scene = { PC_PICTURE_X, 0, PC_PICTURE_WIDTH, PC_CANVAS_HEIGHT };
     const bool film = Film();
@@ -449,6 +472,7 @@ static void DrawScene(void) {
     if (battleScene) {
         PcBattleWorld_Compose();
         // BG0 is the arena. Messages and gauges are composed from their original live state below.
+        EffectActors();
     } else if (wideCapture) {
         // While the place behind a door is made ready the game has its 3D layer off, and only the street it captured
         // shows: the room must not appear before its fade begins

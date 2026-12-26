@@ -167,6 +167,10 @@ static void DrawWindow(const Window *window) {
               (float)(window->height - 2) * TILE);
 }
 
+float PcFieldWindows_MoneyWidth(void) {
+    return moneyShown ? MONEY_WIDTH : 0;
+}
+
 static float DrawMoney(Font *font, float speechFoot) {
     char digits[16];
     u16 text[16];

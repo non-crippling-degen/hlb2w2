@@ -2,6 +2,7 @@
 #define PC_DIALOGUE_WINDOW_H
 
 #include "dialogue_text.h"
+#include "speaker_point.h"
 #include "ui_components.h"
 
 // The dialogue window of pc/UI_DESIGN.md, section 14, and its list of choices: the one implementation, for whoever
@@ -49,15 +50,20 @@ typedef struct {
     bool busy;
     // How far out of sight the window is: 0 in place, 1 hidden past the frame's edge (a sign slides)
     float slide;
-    // The game's point beside the speaker, where the tail ends, in the window's own group of logical pixels (PC_UI_ANCHOR_BOTTOM), for the tail
+    // The speaker on the screen, for the tail, and the others there, whom it does not cross: in the window's own group of
+    // logical pixels (PC_UI_ANCHOR_BOTTOM). taken is how much of the window's edge, from its right end, another panel
+    // stands at.
     bool hasSpeaker;
-    float speakerX, speakerY;
+    PcSpeakerBox speaker;
+    const PcSpeakerBox *others;
+    int otherCount;
+    float taken;
     // What a click on the window does
     PcUiAction click;
 } PcDialogueSpec;
 
-// The tail's base: how wide, and how far in from the window's end (16 and 64 of the game's pixels)
-enum { PC_DIALOGUE_TAIL_BASE = 60, PC_DIALOGUE_TAIL_INSET = 240 };
+// How far the tail's base keeps from the window's ends
+enum { PC_DIALOGUE_TAIL_INSET = 40 };
 // Where the tail stood, for the diagnostic view
 typedef struct {
     bool drawn;
@@ -76,8 +82,9 @@ float PcDialogue_Edge(bool atTop);
 // The right end of the span the windows and the choices share
 float PcDialogue_Right(void);
 
-// A list of choices at the right end of the dialogue's span, over speechTop (PC_UI_HEIGHT when no window is up)
-// and under speechFoot (0 when none is at the top).
+// A list of choices at the right end of the dialogue's span, PC_DIALOGUE_CHOICES_GAP from the window that asks: over
+// speechTop, or, with no window at the bottom (PC_UI_HEIGHT), under speechFoot. With none at the top either (0) it stands
+// at the screen's foot.
 // Rows that do not fit are reached by moving the cursor: the row in hand is always shown. A row that is a label
 // takes no click. moreAbove and moreBelow say the game's own list goes on past these rows.
 enum { PC_DIALOGUE_CHOICES = 16 };
@@ -91,7 +98,10 @@ typedef struct {
     bool moreAbove, moreBelow;
     bool dark; // answers the game's own voice, and is a panel of the same kind
 } PcDialogueChoices;
+enum { PC_DIALOGUE_CHOICES_GAP = PC_UI_SPACE_SM };
 void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float speechFoot);
+// How wide that list is
+float PcDialogue_ChoicesWidth(const PcDialogueChoices *choices);
 
 // The window's panel by itself, for the game's other small windows (pc/field_windows.c)
 void PcDialogue_Panel(PcUiRect rect, bool dark);

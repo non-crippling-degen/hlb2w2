@@ -4,6 +4,7 @@
 #include "texture_detail.h"
 #include "system/wipe.h"
 #include "ui_draw.h"
+#include "ui_theme.h"
 #include "battle_world/world.h"
 #include <stddef.h>
 
@@ -46,6 +47,12 @@ typedef struct {
     unsigned pipeline;
     bool scene;
 } CaptureBatch;
+// Triangles of the frame that follow one another and are drawn alike
+typedef struct {
+    Uint32 first, count;
+    Uint8 layer, pipeline;
+    bool late, cutOut, scene, ui;
+} Run;
 
 static struct {
     // By samples (1, 2, 4), by the shader's build and by its kind
@@ -88,6 +95,8 @@ static struct {
     SDL_GPUTransferBuffer *captureWideDownload;
     CaptureBatch batches[PC_GX_MAX_VERTICES / 3 + 1];
     Uint32 batchCount;
+    Run runs[PC_GX_MAX_VERTICES / 3];
+    Uint32 runCount;
     float sceneMinDepth, sceneMaxDepth;
     float sceneProjectionScaleX;
     // Only what the edges of cut-outs cover in part is being drawn
@@ -219,6 +228,28 @@ static int DrawLayer(const PcGxVertex *vertex, float sceneDepth) {
         return PcGx.composite_scene && depth < sceneDepth ? 2 : 0;
     }
     return 1;
+}
+
+static bool DrawnAlike(const Run *a, const Run *b) {
+    return a->layer == b->layer && a->pipeline == b->pipeline && a->late == b->late && a->scene == b->scene && a->ui == b->ui;
+}
+
+// The list is gone through once here, and its runs for each layer and phase
+static void FindRuns(float sceneDepth) {
+    renderer.runCount = 0;
+    for (u32 i = 0; i < PcGx.vertex_count; i += 3) {
+        const PcGxVertex *v = &PcGx.vertices[i];
+        const int kind = DrawPipeline(v);
+        const bool scene = PcGx.composite_scene && !(v->polygon & (0xc0000000u | PC_GX_POLYGON_UI));
+        // The port's own polygons and the 2D pictures carried past the frame share the scene's rectangle
+        const Run run = { i, 3, (Uint8)DrawLayer(v, sceneDepth), (Uint8)PipelineOf(v, scene), LateBlend(v, kind), CutOut(v), scene,
+                          (v->polygon & (PC_GX_POLYGON_UI | PC_GX_POLYGON_SCENE_SPACE)) != 0 };
+        Run *last = renderer.runCount ? &renderer.runs[renderer.runCount - 1] : NULL;
+        if (last && DrawnAlike(last, &run) && last->cutOut == run.cutOut)
+            last->count += 3;
+        else
+            renderer.runs[renderer.runCount++] = run;
+    }
 }
 
 // The buffers of a frame's vertices and of all that is sent for it hold as many vertices as a frame has had, not as many
@@ -824,15 +855,11 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     PcViewport fitted = space.frame, whole = space.scene;
     bool skinDrawn =
         !PcGx.battle_ui && PcGx.menu_layer_count && fitted.width && fitted.height;
-    if (skinDrawn) {
-        if (PcGx.menu_layer_count)
-            PcMenuSkin_Blit(commands, renderer.color, &space);
-    }
     unsigned samples = skinDrawn ? 0 : renderer.samples;
     SDL_GPUColorTargetInfo color = { .texture = samples ? renderer.msColor : renderer.color,
                                      .resolve_texture = samples ? renderer.color : NULL,
                                      .clear_color = { 0, 0, 0, 1 },
-                                     .load_op = skinDrawn ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR,
+                                     .load_op = SDL_GPU_LOADOP_CLEAR,
                                      .store_op = samples ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE };
     u32 brightness = PcGxRegisters[0].words[27];
     if ((brightness >> 14) == 1) {
@@ -841,12 +868,17 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         color.clear_color.g = white;
         color.clear_color.b = white;
     }
+    // The canvas under every full-screen menu (section 5)
+    if (skinDrawn)
+        color.clear_color = (SDL_FColor){ ((PC_UI_CANVAS >> 16) & 255) / 255.0f, ((PC_UI_CANVAS >> 8) & 255) / 255.0f,
+                                          (PC_UI_CANVAS & 255) / 255.0f, 1 };
     // Keep depth stored across the multisample-to-UI pass switch; discarding depth at the switch
-    // produces depth-target faults on the tested NVIDIA Vulkan driver.
+    // produces depth-target faults on the tested NVIDIA Vulkan driver. Nothing reads it after the frame's last pass.
+    const bool passes = samples || PcGx.edge_extend;
     SDL_GPUDepthStencilTargetInfo depth = { .texture = samples ? renderer.msDepth : renderer.depth,
                                             .clear_depth = 1,
                                             .load_op = SDL_GPU_LOADOP_CLEAR,
-                                            .store_op = SDL_GPU_STOREOP_STORE,
+                                            .store_op = passes ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
                                             .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
                                             .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE };
     SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
@@ -858,6 +890,8 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                                  .h = fitted.height * enlarged,
                                  .min_depth = 0,
                                  .max_depth = 1 };
+    if (skinDrawn)
+        PcMenuSkin_Blit(commands, pass, &space);
     if (fitted.width && fitted.height)
         SDL_SetGPUViewport(pass, &viewport);
     SDL_GPUBufferBinding binding = { .buffer = renderer.vertices };
@@ -894,24 +928,29 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
     renderer.sceneMinDepth = scene_viewport.min_depth;
     renderer.sceneMaxDepth = scene_viewport.max_depth;
     renderer.sceneProjectionScaleX = PcGx.wide_scene || PcGx.edge_extend ? PcGx.projection_scale_x : 1.0f;
+    FindRuns(scene_viewport.max_depth);
     for (int layer = 0; layer < 4; layer++) {
         const bool extend = layer == 1 && PcGx.edge_extend;
-        // The pass is ended before the last layer to resolve the samples or to lay the skins' pictures under the
-        // port's text; with neither to do (a dialogue window alone, which has no skin), it goes straight on
-        if (extend || (layer == 3 && (samples || (PcGx.battle_ui && PcGx.menu_layer_count)))) {
+        // The pass is ended before the last layer to resolve the samples; without any it goes straight on. The skins'
+        // pictures lie under the port's text
+        const bool resolve = layer == 3 && samples, skins = layer == 3 && PcGx.battle_ui && PcGx.menu_layer_count;
+        if (extend || resolve) {
             SDL_EndGPURenderPass(pass);
             if (extend)
                 EdgeExtend(video, commands, viewport, whole);
-            else if (PcGx.battle_ui)
-                PcMenuSkin_Blit(commands, renderer.color, &space);
             samples = 0;
             color.texture = renderer.color;
             color.resolve_texture = NULL;
             color.store_op = SDL_GPU_STOREOP_STORE;
             depth.texture = renderer.depth;
+            depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
             color.load_op = SDL_GPU_LOADOP_LOAD;
             pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
             PcGxVideoCounters.passes++;
+        }
+        if (skins)
+            PcMenuSkin_Blit(commands, pass, &space);
+        if (extend || resolve || skins) {
             SDL_SetGPUViewport(pass, &viewport);
             SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
             SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
@@ -966,51 +1005,28 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
             renderer.edges = phase == PHASE_EDGES;
             SDL_GPUGraphicsPipeline *active_pipeline = NULL;
             int active_scene = -1;
-            for (u32 i = 0; i < PcGx.vertex_count;) {
-                const PcGxVertex *v = &PcGx.vertices[i];
-                // The port's own polygons and the 2D pictures carried past the frame share the scene's rectangle
-                bool ui = (v->polygon & (PC_GX_POLYGON_UI | PC_GX_POLYGON_SCENE_SPACE)) != 0;
-                int vertexLayer = DrawLayer(v, scene_viewport.max_depth);
-                if (vertexLayer != layer) {
-                    i += 3;
+            for (Uint32 i = 0; i < renderer.runCount;) {
+                const Run *run = &renderer.runs[i++];
+                if (run->layer != layer || run->late != (phase == PHASE_TRANSLUCENT) || (renderer.edges && !run->cutOut))
                     continue;
-                }
-                bool blend = LateBlend(v, DrawPipeline(v));
-                if (blend != (phase == PHASE_TRANSLUCENT) || (renderer.edges && !CutOut(v))) {
-                    i += 3;
-                    continue;
-                }
-                bool scene = PcGx.composite_scene && !(v->polygon & (0xc0000000u | PC_GX_POLYGON_UI));
-                int target = scene ? 1 : ui ? 2 : 0;
+                int target = run->scene ? 1 : run->ui ? 2 : 0;
                 if (target != active_scene) {
-                    SetViewport(commands, pass, scene ? &scene_viewport : ui ? &ui_viewport : &viewport, captureMode,
-                                scene);
+                    SetViewport(commands, pass, run->scene ? &scene_viewport : run->ui ? &ui_viewport : &viewport, captureMode,
+                                run->scene);
                     active_scene = target;
                 }
                 // An edge is blended: it takes the next kind of its polygon's build
-                const unsigned pipeline = PipelineOf(v, scene) + renderer.edges;
-                SDL_GPUGraphicsPipeline *wanted = Pipeline(samples, pipeline);
+                SDL_GPUGraphicsPipeline *wanted = Pipeline(samples, run->pipeline + renderer.edges);
                 if (wanted != active_pipeline) {
                     SDL_BindGPUGraphicsPipeline(pass, wanted);
                     active_pipeline = wanted;
                 }
-                u32 end = i + 3;
-                while (end < PcGx.vertex_count) {
-                    const PcGxVertex *next = &PcGx.vertices[end];
-                    if (renderer.edges && !CutOut(next))
-                        break;
-                    bool next_blend = LateBlend(next, DrawPipeline(next));
-                    bool next_scene = PcGx.composite_scene && !(next->polygon & (0xc0000000u | PC_GX_POLYGON_UI));
-                    bool next_ui = (next->polygon & (PC_GX_POLYGON_UI | PC_GX_POLYGON_SCENE_SPACE)) != 0;
-                    if (next_blend != blend || next_scene != scene || next_ui != ui || PipelineOf(next, next_scene) + renderer.edges != pipeline ||
-                        DrawLayer(next, scene_viewport.max_depth) != layer)
-                        break;
-                    end += 3;
-                }
-                PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, end - i, 1, i, 0);
-                if (!ui && !renderer.edges)
-                    renderer.batches[renderer.batchCount++] = (CaptureBatch){ i, end - i, pipeline, scene };
-                i = end;
+                u32 count = run->count;
+                for (; i < renderer.runCount && DrawnAlike(run, &renderer.runs[i]) && (!renderer.edges || renderer.runs[i].cutOut); i++)
+                    count += renderer.runs[i].count;
+                PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, count, 1, run->first, 0);
+                if (!run->ui && !renderer.edges)
+                    renderer.batches[renderer.batchCount++] = (CaptureBatch){ run->first, count, run->pipeline, run->scene };
             }
         }
     }
@@ -1056,6 +1072,15 @@ static void CaptureScreen(u32 control) {
     PcVideo *video = renderer.video;
     if (!video || !renderer.batchCount)
         return;
+    // A bank the main display shows by itself, as on the title, which blends each frame into the one before for a blur: the
+    // port draws the scene in its place, so nothing would read the capture, and the tick would wait for the GPU for it
+    const u32 into = (control >> 16) & 3u;
+    if (((PcGxMainDisplay >> 16) & 15u) == (2u | into << 2)) {
+        PcGxCapturedBanks &= ~(1u << into);
+        if (into == 3)
+            PcGxWideCaptureValid = FALSE;
+        return;
+    }
     // Of the whole picture, which is on the screen already, or of the 3D layer by itself, which is drawn again
     const bool sceneAlone = (control & (1u << 24)) != 0;
     bool wideFieldCapture = ((control >> 16) & 3u) == 3u && PcGx.wide_scene;

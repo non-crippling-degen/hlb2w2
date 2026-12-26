@@ -25,10 +25,9 @@ static const char *const audioLabels[] = { "Master volume", "Music",        "Sou
                                            "Pokémon cries", "Sound output", "Out of focus" };
 static const char *const accessLabels[] = { "Text speed", "Reduced motion", "High contrast", "Frame rate display" };
 enum { GAME_ROWS = 4 };
-static const char *const graphicsLabels[] = { "Display mode",        "Window resolution", "VSync",
-                                              "Drawing frame limit", "3D anti-aliasing",  "Integer scaling",
-                                              "2D sprite filtering", "Battle backgrounds", "Battle shadows",
-                                              "Interface scale" };
+static const char *const graphicsLabels[] = { "Display mode",       "Window resolution",   "VSync",
+                                              "3D anti-aliasing",   "Integer scaling",     "2D sprite filtering",
+                                              "Battle backgrounds", "Battle shadows",      "Interface scale" };
 static const char *const keyLabels[] = { "Move up",       "Move down",      "Move left", "Move right",
                                          "Confirm",       "Back / Run",     "Open menu", "Registered item",
                                          "Left shoulder", "Right shoulder", "Start",     "Select" };
@@ -114,7 +113,7 @@ static bool State(ConfigPanelNativeState *state) {
 static bool Dirty(void) {
     const PcSettings *saved = PcSettings_Get();
     return ui.draft.fullscreen != saved->fullscreen || ui.draft.resolution != saved->resolution ||
-           ui.draft.vsync != saved->vsync || ui.draft.frameLimit != saved->frameLimit ||
+           ui.draft.vsync != saved->vsync ||
            ui.draft.volume != saved->volume || ui.draft.antialiasing != saved->antialiasing ||
            ui.draft.integerScale != saved->integerScale || ui.draft.spriteFilter != saved->spriteFilter ||
            ui.draft.battleBackground != saved->battleBackground || ui.draft.shadowQuality != saved->shadowQuality || ui.draft.uiScale != saved->uiScale ||
@@ -135,7 +134,7 @@ static bool Dirty(void) {
            SDL_memcmp(ui.game, ui.savedGame, sizeof(ui.game)) || ui.sound != ui.savedSound;
 }
 static unsigned RowCount(void) {
-    static const unsigned counts[] = { 7, 10, 6, 6, 4, 4 };
+    static const unsigned counts[] = { 7, 9, 6, 6, 4, 4 };
     if (ui.category == CATEGORY_CONTROLLER && ui.controllerBindings)
         return 6;
     return ui.category == CATEGORY_KEYBOARD && ui.mousePage ? 1 : counts[ui.category];
@@ -164,7 +163,6 @@ static const char *Label(unsigned row) {
 static void Value(unsigned row, char *value, size_t size) {
     static const char *const speed[] = { "Slow", "Normal", "Fast", "Instant" };
     static const char *const resolutions[] = { "1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440" };
-    static const char *const rates[] = { "Unlimited", "60 FPS", "120 FPS", "144 FPS", "240 FPS" };
     const char *text = "";
     switch (ui.category) {
     case CATEGORY_GAME:
@@ -190,21 +188,19 @@ static void Value(unsigned row, char *value, size_t size) {
             text = resolutions[ui.draft.resolution];
         if (row == 2)
             text = ui.draft.vsync ? "On" : "Off";
-        if (row == 3)
-            text = rates[ui.draft.frameLimit];
-        if (row == 4) {
+        if (row == 3) {
             const char *aa[] = { "Off", "2x MSAA", "4x MSAA" };
             text = aa[ui.draft.antialiasing];
         }
-        if (row == 5)
+        if (row == 4)
             text = ui.draft.integerScale ? "On" : "Off";
-        if (row == 6)
+        if (row == 5)
             text = ui.draft.spriteFilter ? "Linear" : "Nearest";
-        if (row == 7)
+        if (row == 6)
             text = ui.draft.battleBackground ? "Original" : "Real map";
-        if (row == 8)
+        if (row == 7)
             text = (const char *const[]){ "Off", "Original", "Soft", "Sharp" }[ui.draft.shadowQuality];
-        if (row == 9)
+        if (row == 8)
             text = (const char *const[]){ "80%", "90%", "100%", "110%", "125%" }[ui.draft.uiScale];
         break;
     case CATEGORY_AUDIO:
@@ -283,24 +279,20 @@ static void Change(int delta) {
         if (row == 2)
             value = &ui.draft.vsync;
         if (row == 3) {
-            value = &ui.draft.frameLimit;
-            count = 5;
-        }
-        if (row == 4) {
             value = &ui.draft.antialiasing;
             count = 3;
         }
-        if (row == 5)
+        if (row == 4)
             value = &ui.draft.integerScale;
-        if (row == 6)
+        if (row == 5)
             value = &ui.draft.spriteFilter;
-        if (row == 7)
+        if (row == 6)
             value = &ui.draft.battleBackground;
-        if (row == 8) {
+        if (row == 7) {
             value = &ui.draft.shadowQuality;
             count = 4;
         }
-        if (row == 9) {
+        if (row == 8) {
             value = &ui.draft.uiScale;
             count = PC_UI_SCALES;
         }
@@ -634,40 +626,44 @@ static void Help(Font *font) {
                                   { "Choose the window size.", "The widescreen interface", "scales with the window.",
                                     "Fullscreen uses desktop size." },
                                   { "Synchronize drawing with", "the display to avoid tearing.",
-                                    "Disable to allow higher", "drawing frame rates." },
-                                  { "Limit drawing frames per", "second. Game logic, audio",
-                                    "and animation retain their", "original fixed timing." } };
+                                    "Without it a picture shows", "sooner, but may tear." } };
         for (unsigned i = 0; i < 5; i++)
-            lines[i] = help[SDL_min(ui.row, 3)][i];
-        if (ui.row == 4) {
+            lines[i] = help[SDL_min(ui.row, 2)][i];
+        if (ui.row == 3) {
             lines[0] = "Smooth polygon edges while";
             lines[1] = "keeping native menus crisp.";
             lines[2] = "Choose 2x or 4x multisampling.";
             lines[3] = "";
         }
-        if (ui.row == 5) {
+        if (ui.row == 4) {
             lines[0] = "Use whole-number scaling of";
             lines[1] = "the 384 x 216 game canvas.";
             lines[2] = "Unused window space is black.";
             lines[3] = "Small windows use fit scaling.";
         }
-        if (ui.row == 6) {
+        if (ui.row == 5) {
             lines[0] = "Choose nearest or linear";
             lines[1] = "filtering for hardware 2D";
             lines[2] = "sprites. Native menus and";
             lines[3] = "text remain crisp.";
         }
-        if (ui.row == 7) {
+        if (ui.row == 6) {
             lines[0] = "Real map: battles take place";
             lines[1] = "where they began. Original:";
             lines[2] = "the game's own backgrounds,";
             lines[3] = "also used where no map fits.";
         }
-        if (ui.row == 8) {
+        if (ui.row == 7) {
             lines[0] = "On the real map: no shadows,";
             lines[1] = "the game's own, or soft or";
             lines[2] = "sharp ones that lie on the";
             lines[3] = "ground under each Pokémon.";
+        }
+        if (ui.row == 8) {
+            lines[0] = "How large the port's own";
+            lines[1] = "windows, menus and text are.";
+            lines[2] = "";
+            lines[3] = "";
         }
     } else if (ui.category == CATEGORY_KEYBOARD) {
         lines[0] = "Select a binding, then press";

@@ -7,6 +7,7 @@ void PcBwSnapshot_Free(PcBwSnapshot *snapshot) {
         return;
     SDL_free(snapshot->vertices);
     SDL_free(snapshot->objects);
+    SDL_free(snapshot->trees);
     SDL_free(snapshot->grid.tiles);
     SDL_free(snapshot->grid.heights);
     SDL_free(snapshot->textures);
@@ -40,4 +41,11 @@ PcBwObject *PcBwSnapshot_AddObject(PcBwSnapshot *snapshot, u8 kind, u32 model) {
     PcBwObject *object = &snapshot->objects[snapshot->objectCount++];
     *object = (PcBwObject){ .firstVertex = snapshot->vertexCount, .kind = kind, .model = model };
     return object;
+}
+
+const char *PcBwSnapshot_TextureName(const PcBwSnapshot *snapshot, u32 texture) {
+    for (u32 i = 0; i < snapshot->textureNameCount; i++)
+        if (snapshot->textureNames[i].texture == (texture & PC_BW_TEXTURE_BITS))
+            return snapshot->textureNames[i].name;
+    return "";
 }

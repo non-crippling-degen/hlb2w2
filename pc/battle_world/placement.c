@@ -55,6 +55,12 @@ void PcBwPlace_View(const PcBwLayout *layout, const PcBwPlacement *place, u32 ey
             battle[i] = eyeAt[i] + 0.34f * (forward[i] + across[ray] * reach * side[i] + (i == 1 ? up[ray] * reach : 0));
         PcBwPlace_ToMap(layout, place, battle, view->nearPoint[ray]);
     }
+    for (int corner = 0; corner < PC_BW_CORNERS; corner++) {
+        float battle[3];
+        for (int i = 0; i < 3; i++)
+            battle[i] = eyeAt[i] + 0.6f * (forward[i] + (corner ? 0.42f : -0.42f) * reach * side[i] - (i == 1 ? 0.24f * reach : 0));
+        PcBwPlace_ToMap(layout, place, battle, view->corners[corner]);
+    }
 }
 
 void PcBwPlace_BodyPoint(const PcBwLayout *layout, const PcBwPlacement *place, u32 slot, u32 point, float to[3]) {
@@ -84,6 +90,8 @@ struct PcBwIndex {
     u32 *owner, *seen, query;
     // Whether faces that are drawn plain black count as nothing
     bool skipBlank;
+    // Whether the ground counts as nothing
+    bool skipTerrain;
 };
 
 // A room's map is skirted with plain black faces where the DS showed nothing: untextured, opaque and black
@@ -97,6 +105,9 @@ static bool Blank(const PcGxVertex *v) {
 
 void PcBwIndex_SkipBlank(PcBwIndex *index, bool skip) {
     index->skipBlank = skip;
+}
+void PcBwIndex_SkipTerrain(PcBwIndex *index, bool skip) {
+    index->skipTerrain = skip;
 }
 enum { CELL = 2 * PC_BW_TILE };
 
@@ -212,10 +223,29 @@ static bool CrossesTriangle(const float a[3], const float b[3], const PcGxVertex
     return along > 0.02f && along < 0.98f;
 }
 
+// Whether a line comes into the box round an object: most of what stands near a line does not cross it
+static bool Meets(const PcBwObject *object, const float a[3], const float b[3]) {
+    float from = 0, to = 1;
+    for (int i = 0; i < 3; i++) {
+        const float low = object->min[i] - 0.1f - a[i], high = object->max[i] + 0.1f - a[i], d = b[i] - a[i];
+        if (fabsf(d) < 1e-6f) {
+            if (low > 0 || high < 0)
+                return false;
+            continue;
+        }
+        from = fmaxf(from, fminf(low / d, high / d));
+        to = fminf(to, fmaxf(low / d, high / d));
+    }
+    return from <= to;
+}
+
 // A picture with holes (a fence, leaves) or one that lets light through does not hide what is behind it as a wall
 // does, but from a low camera it still stands in front: it counts.
 bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32 *object) {
     const PcBwSnapshot *snapshot = index->snapshot;
+    // An object's triangles lie together, so the last answer mostly holds
+    u32 known = UINT32_MAX;
+    bool passes = false;
     index->query++;
     float length = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[2] - a[2]) * (b[2] - a[2]));
     int steps = (int)(length / (CELL / 2)) + 1;
@@ -235,7 +265,13 @@ bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32
                         continue;
                     index->seen[first / 3] = index->query;
                     u32 owner = index->owner[first / 3];
-                    if (snapshot->objects[owner].flags & PC_BW_OBJECT_HIDDEN)
+                    if (owner != known) {
+                        const PcBwObject *of = &snapshot->objects[owner];
+                        known = owner;
+                        passes = (of->flags & PC_BW_OBJECT_HIDDEN) ||
+                                 (of->kind == PC_BW_TERRAIN ? index->skipTerrain : !Meets(of, a, b));
+                    }
+                    if (passes)
                         continue;
                     if (index->skipBlank && Blank(&snapshot->vertices[first]))
                         continue;
@@ -252,17 +288,17 @@ bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32
 
 // What each fault costs, in the units of Eidos's fitted weights: a square of distance is 6.
 static const float costWall = 130, costWrongGround = 60, costOffEncounter = 25;
-static const float costLevelUnit = 30, costOtherLevel = 150, stepLimit = 20;
+static const float costLevelUnit = 30, costOtherLevel = 150, costOtherFloor = 40, stepLimit = 20;
 static const float costBetweenWall = 40, costBetweenObject = 35;
 static const float costSightCommand = 28, costSightOpening = 14, costSightSide = 12, costSightTerrain = 1.6f;
 // An object across a line goes, whole (visibility.c): it costs a view its scenery, not the Pokémon
 static const float costSightObject = 0.3f;
 // The Pokémon after a side's first count for less: in a rotation battle two of each side stand out of the picture
 static const float costLaterSlot = 0.35f;
-static const float costLens = 70, costBuried = 160;
+static const float costDrift = 20, costLens = 70, costCorner = 20, costBuried = 160;
 static const float costAhead = 15, costBehind = 5;
-static const float costDistance = 6, costTurn = 18;
-enum { NEAR_TILES = 6, FACINGS = 16 };
+static const float costDistance = 6, costTurn = 18, costAbout = 60;
+enum { FACINGS = 16 };
 
 typedef struct {
     const PcBwSnapshot *snapshot;
@@ -288,6 +324,11 @@ static float TileCost(const Search *search, u8 tile) {
     return 0;
 }
 
+static void Fault(PcBwPlacement *place, u32 fault) {
+    place->hard = true;
+    place->faults |= 1u << fault;
+}
+
 // The cost of a place. limit lets a place that is already worse than the best stop before its lines of sight.
 static float Cost(const Search *search, PcBwPlacement *place, float limit) {
     const PcBwSnapshot *snapshot = search->snapshot;
@@ -296,14 +337,21 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
     float *parts = place->parts, total;
     SDL_memset(parts, 0, sizeof(place->parts));
     place->hard = false;
+    place->faults = 0;
     place->ground = PcBwGrid_Height(grid, place->x, place->z, snapshot->encounter.player[1]);
     place->foeLift = 0;
+    // On a walkway over the grass the battle began in, or under it
+    if (fabsf(place->ground - snapshot->encounter.player[1]) > stepLimit)
+        parts[PC_BW_COST_LEVEL] = costOtherFloor;
 
     float dx = (place->x - snapshot->encounter.player[0]) / PC_BW_TILE;
     float dz = (place->z - snapshot->encounter.player[2]) / PC_BW_TILE;
     parts[PC_BW_COST_DISTANCE] = costDistance * sqrtf(dx * dx + dz * dz);
     float turn = fabsf(remainderf(place->angle - snapshot->encounter.facing, 2 * pi));
     parts[PC_BW_COST_TURN] = costTurn * turn / (pi / 4);
+    // A trainer stands where the player looks: the battle turns a little, and about only where no other place will do
+    if (snapshot->encounter.trainer && turn > pi / 4 + 0.01f)
+        parts[PC_BW_COST_TURN] += costAbout;
 
     // Each Pokémon's own square and ground
     float slotMap[PC_BW_MAX_SLOTS][3], foeGround = 0;
@@ -315,28 +363,33 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
         parts[PC_BW_COST_TILE] += TileCost(search, tile) * (first ? 1 : costLaterSlot);
         // No Pokémon stands in a wall, off the map or on the wrong kind of ground, whichever of its side it is
         if (!Open(tile, search))
-            place->hard = true;
+            Fault(place, (tile & PC_BW_TILE_KIND) == PC_BW_WALL      ? PC_BW_FAULT_SLOT_WALL
+                         : (tile & PC_BW_TILE_KIND) == PC_BW_OUTSIDE ? PC_BW_FAULT_SLOT_OFF_MAP
+                                                                     : PC_BW_FAULT_SLOT_GROUND);
         float ground = PcBwGrid_Height(grid, slotMap[slot][0], slotMap[slot][2], place->ground);
         if (slot >= layout->ownCount) {
             foeGround += ground;
             foes++;
         } else if (fabsf(ground - place->ground) > 1) {
             parts[PC_BW_COST_LEVEL] += costLevelUnit * fabsf(ground - place->ground) * layout->scale;
-            place->hard |= fabsf(ground - place->ground) > stepLimit;
+            if (fabsf(ground - place->ground) > stepLimit)
+                Fault(place, PC_BW_FAULT_SLOT_LEVEL);
         }
     }
     if (foes) {
         foeGround /= foes;
         float apart = fabsf(foeGround - place->ground);
         parts[PC_BW_COST_LEVEL] += apart > stepLimit ? costOtherLevel : costLevelUnit * apart * layout->scale;
-        place->hard |= apart > stepLimit;
+        if (apart > stepLimit)
+            Fault(place, PC_BW_FAULT_SLOT_LEVEL);
         place->foeLift = (foeGround - place->ground) * layout->scale;
         // The foes share one ground: one of them on another counts as the player's do
         for (u32 slot = layout->ownCount; slot < layout->slotCount; slot++) {
             float ground = PcBwGrid_Height(grid, slotMap[slot][0], slotMap[slot][2], foeGround);
             if (fabsf(ground - foeGround) > 1)
                 parts[PC_BW_COST_LEVEL] += costLevelUnit * fabsf(ground - foeGround) * layout->scale;
-            place->hard |= fabsf(ground - foeGround) > stepLimit;
+            if (fabsf(ground - foeGround) > stepLimit)
+                Fault(place, PC_BW_FAULT_SLOT_LEVEL);
         }
     }
 
@@ -361,7 +414,8 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
     total = 0;
     for (int i = 0; i < PC_BW_COST_COUNT; i++)
         total += parts[i];
-    if (total >= limit)
+    // Nor is more asked of a place no battle can stand in, once enough others are known
+    if (total >= limit || (place->hard && limit < 1e29f))
         return place->cost = total;
 
     // Buildings and props that stand in a Pokémon's own space or on the line between the sides
@@ -396,9 +450,11 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
         const float *from = view.from, *target = view.target;
         u8 tile = PcBwGrid_Tile(grid, from[0], from[2]);
         float under = PcBwGrid_Height(grid, from[0], from[2], place->ground);
-        if ((tile & PC_BW_TILE_KIND) != PC_BW_OUTSIDE && from[1] < under + 1 / layout->scale)
+        if ((tile & PC_BW_TILE_KIND) != PC_BW_OUTSIDE && from[1] < under + 1 / layout->scale) {
             // Under the ground at any point of the camera's way, the picture is the ground's underside
-            parts[PC_BW_COST_LENS] += costBuried * counts, place->hard = true;
+            parts[PC_BW_COST_LENS] += costBuried * counts;
+            Fault(place, PC_BW_FAULT_EYE_BURIED);
+        }
         for (u32 i = 0; i < snapshot->objectCount; i++) {
             const PcBwObject *object = &snapshot->objects[i];
             const float margin = 6;
@@ -416,6 +472,10 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
             if (PcBwIndex_Crossed(search->index, from, view.nearPoint[ray], &hit))
                 parts[PC_BW_COST_LENS] += costLens * counts * (ray ? 0.5f : 1);
         }
+        // A rail or a trunk that stands close by at the picture's side covers less, and stays
+        for (int corner = 0; corner < PC_BW_CORNERS; corner++)
+            if (PcBwIndex_Crossed(search->index, from, view.corners[corner], &hit))
+                parts[PC_BW_COST_LENS] += costCorner * counts;
         // A view on the camera's way sees what it looks at, or the place is poorer for it
         if (eye >= 2 && PcBwIndex_Crossed(search->index, from, target, &hit))
             parts[PC_BW_COST_SIGHT] += costSightCommand * counts *
@@ -440,21 +500,42 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
         if (total >= limit)
             return place->cost = total;
     }
+    for (u32 drift = 0; drift < layout->driftCount; drift++) {
+        PcBwView view;
+        u32 hit;
+        PcBwPlace_View(layout, place, layout->eyeCount + drift, &view);
+        for (int ray = 0; ray < PC_BW_LENS_RAYS; ray++)
+            if (PcBwIndex_Crossed(search->index, view.from, view.nearPoint[ray], &hit))
+                parts[PC_BW_COST_LENS] += costDrift * (snapshot->objects[hit].kind == PC_BW_TERRAIN ? 1 : costSightObject);
+        for (u32 side = 0; side < 2; side++)
+            for (u32 point = 0; point < 3; point++) {
+                float to[3];
+                PcBwPlace_BodyPoint(layout, place, side ? layout->ownCount : 0, point, to);
+                if (PcBwIndex_Crossed(search->index, view.from, to, &hit))
+                    parts[PC_BW_COST_SIGHT] += costDrift * (snapshot->objects[hit].kind == PC_BW_TERRAIN ? 1 : costSightObject);
+            }
+    }
     total = 0;
     for (int i = 0; i < PC_BW_COST_COUNT; i++)
         total += parts[i];
     return place->cost = total;
 }
 
-void PcBwPlace_Evaluate(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place) {
-    Search search = { snapshot, layout, PcBwIndex_Create(snapshot),
+void PcBwPlace_EvaluateWith(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place, PcBwIndex *index) {
+    Search search = { snapshot, layout, index,
                       PcBwGrid_Tile(&snapshot->grid, snapshot->encounter.player[0], snapshot->encounter.player[2]) };
+    PcBwIndex_SkipBlank(index, false);
+    Cost(&search, place, 1e30f);
+}
+
+void PcBwPlace_Evaluate(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place) {
     place->hard = true;
     place->cost = 1e30f;
-    if (!search.index)
+    PcBwIndex *index = PcBwIndex_Create(snapshot);
+    if (!index)
         return;
-    Cost(&search, place, 1e30f);
-    PcBwIndex_Destroy(search.index);
+    PcBwPlace_EvaluateWith(snapshot, layout, place, index);
+    PcBwIndex_Destroy(index);
 }
 
 static void Remember(PcBwPlacement *best, const PcBwPlacement *tried) {
@@ -473,6 +554,11 @@ static void Remember(PcBwPlacement *best, const PcBwPlacement *tried) {
 
 void PcBwPlace_Solve(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed,
                      PcBwPlacement *out) {
+    PcBwPlace_SolveWithin(snapshot, layout, fixed, 0, PC_BW_NEAR_TILES, out);
+}
+
+void PcBwPlace_SolveWithin(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed, int from,
+                           int to, PcBwPlacement *out) {
     Uint64 start = SDL_GetPerformanceCounter();
     Search search = { snapshot, layout, PcBwIndex_Create(snapshot),
                       PcBwGrid_Tile(&snapshot->grid, snapshot->encounter.player[0], snapshot->encounter.player[2]) };
@@ -494,13 +580,9 @@ void PcBwPlace_Solve(const PcBwSnapshot *snapshot, const PcBwLayout *layout, con
         out->unfit = false;
         out->searched = 1;
     } else {
-        // A trainer stands where the player looks: the battle may turn a little, not about. A wild battle may face
-        // any way, at the turn's cost.
-        float widest = encounter->trainer ? pi / 4 + 0.01f : pi + 0.01f;
         PcBwPlacement best = { .cost = 1e30f };
-        PcBwCandidate tried[SDL_arraysize(out->tried)];
-        u32 triedCount = 0;
-        for (int ring = 0; ring <= NEAR_TILES; ring++) {
+        u32 refused[PC_BW_FAULT_COUNT] = { 0 };
+        for (int ring = from; ring <= to; ring++) {
             for (int row = -ring; row <= ring; row++) {
                 for (int column = -ring; column <= ring; column++) {
                     if (SDL_max(SDL_abs(row), SDL_abs(column)) != ring)
@@ -514,19 +596,17 @@ void PcBwPlace_Solve(const PcBwSnapshot *snapshot, const PcBwLayout *layout, con
                         float offset = turn * (2 * pi / FACINGS);
                         if (fixed && fixed->found && fixed->hasAngle)
                             offset = remainderf(fixed->angle - encounter->facing, 2 * pi);
-                        else if (fabsf(offset) > widest)
-                            continue;
                         PcBwPlacement place = { .x = x, .z = z, .angle = encounter->facing + offset };
                         out->searched++;
-                        Cost(&search, &place, best.cost);
-                        out->triedCount = triedCount;
-                        SDL_memcpy(out->tried, tried, sizeof(tried));
-                        Remember(out, &place);
-                        triedCount = out->triedCount;
-                        SDL_memcpy(tried, out->tried, sizeof(tried));
-                        // A place with a hard fault is taken only while there is no other
+                        // Every place that is kept has its whole cost, for the next best to be known should the best
+                        // not be one that can be shown
+                        Cost(&search, &place, out->triedCount < SDL_arraysize(out->tried) ? 1e30f : out->tried[out->triedCount - 1].cost);
+                        // A place with a hard fault is taken only while there is no other, whatever the other costs
                         if (place.hard)
-                            place.cost += 1000;
+                            place.cost += 1e6f;
+                        Remember(out, &place);
+                        for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
+                            refused[fault] += (place.faults >> fault) & 1;
                         if (place.cost < best.cost)
                             best = place;
                         if (fixed && fixed->found && fixed->hasAngle)
@@ -535,11 +615,11 @@ void PcBwPlace_Solve(const PcBwSnapshot *snapshot, const PcBwLayout *layout, con
                 }
             }
         }
-        u32 searched = out->searched;
+        best.searched = out->searched;
+        best.triedCount = out->triedCount;
+        SDL_memcpy(best.tried, out->tried, sizeof(best.tried));
+        SDL_memcpy(best.refused, refused, sizeof(best.refused));
         *out = best;
-        out->searched = searched;
-        out->triedCount = triedCount;
-        SDL_memcpy(out->tried, tried, sizeof(tried));
         out->unfit = best.hard || best.cost >= 1e29f;
         out->overridden = fixed && fixed->found && fixed->hasAngle;
     }
