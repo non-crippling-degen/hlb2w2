@@ -2,17 +2,16 @@
 
 Headless Black 2 and White 2: a two-screen handheld RPG, played on one screen, natively on a PC.
 
-This is a set of changes on top of [fuddlesworth/pokebw2](https://github.com/fuddlesworth/pokebw2), a decompilation of
-Pokémon Black 2 and White 2 with a native PC port in progress. That project does the heavy lifting. This one pushes
-its PC port towards something you can play from start to credits on a single widescreen view.
+This is a native PC port of Pokémon Black 2 and White 2, in progress. The aim is a game you can play from start to
+credits on a single widescreen view.
 
 ## What is in this repository
 
 Only the port's own code:
 
 - `pc/` is the host layer (C99, SDL3 GPU): renderer, input, audio, save handling and the one-screen menus.
-- `patches/` holds line edits to 139 files of the decompilation, as `ed` scripts: line numbers and replacement lines,
-  nothing else.
+- `patches/` holds line edits to 139 files of the decompilation the port is built on (see [Credits](#credits)), as
+  `ed` scripts: line numbers and replacement lines, nothing else.
 - `launcher.py` and `fetch.py` are the app that installs and starts the game from your ROM, and `package/` makes the
   self-contained versions of it.
 - `setup.sh` fetches the decompilation at the commit these edits were written against and lays the port over it, for
@@ -172,5 +171,7 @@ Not test aids, but useful with them: `POKEBW2_SAVE_FILE` names a single save (it
 This project is not affiliated with or endorsed by the owners of the game it runs.
 
 ## Licence
+
+Copyright (C) 2026 non-crippling-degen, for the changes made in this repository.
 
 GPL-3.0, as the project it is built on. See `LICENSE`.

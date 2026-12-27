@@ -134,7 +134,7 @@ def prepare() -> Path:
         shutil.rmtree(app)
     made = app / "made"
     made.mkdir(parents=True)
-    for name in ("launcher.py", "fetch.py"):
+    for name in ("launcher.py", "fetch.py", "LICENSE", "README.md"):
         shutil.copy2(PORT / name, app)
     shutil.copy2(HERE / "start/hlb2w2.png", app)
     for name in ("pc", "patches"):
