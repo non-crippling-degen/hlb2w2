@@ -290,6 +290,9 @@ static void TestWildBattle(void) {
     if (styleValue) {
         u32 style = SDL_strtoul(styleValue, NULL, 10), trainer = 1;
         u32 needed = style == BTL_STYLE_SINGLE ? 1 : style == BTL_STYLE_DOUBLE ? 2 : 3;
+        // POKEBW2_TEST_TRAINER=N is the trainer to meet
+        if (SDL_getenv("POKEBW2_TEST_TRAINER"))
+            trainer = (u32)SDL_atoi(SDL_getenv("POKEBW2_TEST_TRAINER"));
         while (trainer < 300 && TrainerData_GetParam(trainer, TRAINER_PARAM_POKE_COUNT) < needed)
             trainer++;
         GSYS_SetNowEvent(g_GameSystem, EventTrainerBattleCall_Create(g_GameSystem, field, style, 0, trainer, 0, 1));

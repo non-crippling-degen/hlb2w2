@@ -752,8 +752,8 @@ int main(void) {
         CHECK(grassy->vertexCount == standing);
         PcBwSnapshot_Free(grassy);
     }
-    // No bush comes to a camera's eye: one low over the bed clears a place, and one well above it does not
-    u32 bushes[2];
+    // No bush comes to a camera's eye: under one low over the bed they are small, and one well above it changes nothing
+    float tops[2] = { 0 };
     for (int high = 0; high < 2; high++) {
         PcBwSnapshot *grassy = Field();
         Tiles(grassy, middle - 2, middle - 2, middle + 2, middle + 2, PC_BW_FLOOR | PC_BW_TILE_ENCOUNTER, 0);
@@ -767,10 +767,14 @@ int main(void) {
         seen.eyeCount = 1;
         SDL_memcpy(seen.eyes[0][0], (float[3]){ seen.slots[0][0], high ? 7 : 2.5f, seen.slots[0][2] }, sizeof(seen.eyes[0][0]));
         PcBwGrass_Stand(grassy, &seen, &here);
-        bushes[high] = grassy->vertexCount;
+        for (u32 i = 6; i < grassy->vertexCount; i++) {
+            const float *at = grassy->vertices[i].clip;
+            if (fabsf(at[0] - here.x) < PC_BW_TILE / 4 && fabsf(at[2] - here.z) < PC_BW_TILE / 4)
+                tops[high] = SDL_max(tops[high], at[1]);
+        }
         PcBwSnapshot_Free(grassy);
     }
-    CHECK(bushes[0] > 6 && bushes[0] < bushes[1]);
+    CHECK(tops[0] > 1 && tops[0] < 6 && tops[1] > 8);
 
     // The sea: a chunk of land with a chunk of water to its east, a clear surface over a solid bed, both 16 pixels to a square
     PcBwSnapshot *coast = Field();

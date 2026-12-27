@@ -12,8 +12,9 @@
 // In map units: how far over the ground the sheet may lie, and how far from the battle grass is still stood up; past
 // the second distance a tuft has fewer leaves, which are not folded
 static const float over = 12, reach = 22 * PC_BW_TILE, fine = 10 * PC_BW_TILE;
-// How near a camera's eye, in battle units, no tuft may come, and how tall one is taken to be
-static const float lens = 3, tall = 12;
+// How near a camera's eye, in battle units, no tuft may come, how tall one is taken to be, and how small one that would
+// come nearer is made at most: the opening before a trainer starts low over whatever grass is there
+static const float lens = 3, tall = 12, least = 0.3f;
 
 // The pictures, tip first: 0 is the darkest of the sheet's colours and 7 the lightest, a dot is clear. The clear pixels
 // give a leaf its stepped edge; the rib is between the fourth column and the fifth
@@ -219,14 +220,14 @@ static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, fl
 }
 
 // Stands a tuft up on a square
-static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *kind, float x, float z, float ground, bool near) {
+static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *kind, float x, float z, float ground, float low, bool near) {
     enum { BLADES = 15, FEW = 8 };
     static const float degree = 0.01745329f, golden = 2.39996f;
     const PcBwGrid *grid = &snapshot->grid;
 #define CHANCE(purpose, from, to) ((from) + PcBwShape_Chance(x, z, purpose) * ((to) - (from)))
     Tuft tuft = { grid, *sheet, { x + CHANCE(0, -2.6f, 2.6f), ground, z + CHANCE(1, -2.6f, 2.6f) } };
     // How big it is, which way the whole of it leans, and how bright it is
-    const float size = CHANCE(2, 0.78f, 1.16f), turn = CHANCE(3, 0, 2 * SDL_PI_F), toward = CHANCE(4, 0, 2 * SDL_PI_F);
+    const float size = low * CHANCE(2, 0.78f, 1.16f), turn = CHANCE(3, 0, 2 * SDL_PI_F), toward = CHANCE(4, 0, 2 * SDL_PI_F);
     const float slant = CHANCE(5, 0, 16) * degree, bright = CHANCE(6, 0.90f, 1.08f);
     const u32 blades = near ? BLADES : FEW;
     PcGxVertex made[SDL_max(BLADE_MAX, HEAP_MAX)];
@@ -351,13 +352,12 @@ void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcB
             float ground = grid->heights[row * grid->width + column], away = hypotf(x - place->x, z - place->z);
             if (away > reach)
                 continue;
-            float battle[3], map[3] = { x, ground + tall, z };
+            float battle[3], map[3] = { x, ground, z }, low = 1;
             PcBwPlace_ToBattle(layout, place, map, battle);
-            bool near = false;
-            for (u32 eye = 0; eye < layout->eyeCount && !near; eye++)
-                near = hypotf(battle[0] - layout->eyes[eye][0][0], battle[2] - layout->eyes[eye][0][2]) < lens &&
-                       layout->eyes[eye][0][1] - battle[1] < lens;
-            const PcGxVertex *found = near ? NULL : Sheet(snapshot, x, z, ground);
+            for (u32 eye = 0; eye < layout->eyeCount; eye++)
+                if (hypotf(battle[0] - layout->eyes[eye][0][0], battle[2] - layout->eyes[eye][0][2]) < lens)
+                    low = SDL_clamp((layout->eyes[eye][0][1] - lens - battle[1]) / (tall * layout->scale), least, low);
+            const PcGxVertex *found = Sheet(snapshot, x, z, ground);
             if (!found)
                 continue;
             // By value: the list moves as it grows
@@ -373,7 +373,7 @@ void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcB
                 continue;
             squares++;
             stands[row * grid->width + column] = true;
-            Stand(snapshot, &sheet, &kinds[kind], x, z, ground, away < fine);
+            Stand(snapshot, &sheet, &kinds[kind], x, z, ground, low, away < fine);
         }
     }
     if (squares)

@@ -258,7 +258,7 @@ steps in pixels as the map's and the Pokémon's do. A leaf is lit evenly, so no 
 own format with the colours its picture uses, ranked from dark to light, into a free part of the battle's copy of the
 texture memory; so they are the normal grass's green, the dark grass's teal or winter's snow with nothing said about any
 of them. No leaf passes the bed's edge. The field's sheet goes where a tuft stands, but for its shadow, which is laid
-on the ground. A tuft is left out only where its top comes within 3 battle units of a camera's eye. A sheet whose format
+on the ground. A tuft whose top would come within 3 battle units of a camera's eye is a lower one, by no more than that takes. A sheet whose format
 is not one of the plain palette ones, or a map that leaves no room for the pictures, keeps its flat sheet. The place is
 found without any of it.
 

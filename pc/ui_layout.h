@@ -53,7 +53,7 @@ typedef struct {
     PcUiRect panel, title, lines[3], buttons[3];
 } PcUiModal;
 PcUiModal PcUi_ModalLayout(float width, unsigned lines, unsigned buttons);
-// The two answers that stand at the right of the message bar along the bottom (battle, shop, start menu): the
+// The two answers that stand at the right of the message bar along the bottom (shop, start menu): the
 // first, and the second under it. What is drawn there and what is clicked there both come from this.
 PcUiRect PcUi_AnswerRect(unsigned index);
 // A strip of tabs (section 13): count tabs PC_UI_TAB_HEIGHT high and PC_UI_TAB_GAP apart share the strip's width in

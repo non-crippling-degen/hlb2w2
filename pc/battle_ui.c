@@ -570,6 +570,11 @@ static void Footer(Font *font, const char *confirm, bool back) {
     PcUiSpace_Anchor(before);
 }
 
+// The two answers to a question, one above the other inside the message box's right end
+static PcUiRect Answer(u32 index) {
+    return (PcUiRect){ messageBox.x + messageBox.width - 244, messageBox.y + 7 + index * 37.0f, 232, 33 };
+}
+
 static void Message(const BtlvNativeState *state, bool decision) {
     u16 text[1024];
     u32 out = 0;
@@ -585,13 +590,10 @@ static void Message(const BtlvNativeState *state, bool decision) {
         }
     }
     text[out] = 0xffff;
-    // An answer is asked for in the wide box, which stands a little higher than the message box
-    if (decision)
-        PcUi_RoleParagraph(state->font, text, 30, 592, sceneRight - 460, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_DIALOGUE);
-    else
-        // Padding 16 across and 10 down (section 10), in the dialogue role: 23 high on lines of 32
-        PcUi_RoleParagraph(state->font, text, messageBox.x + 16, messageBox.y + 10, messageBox.x + messageBox.width - 16,
-                           messageBox.y + messageBox.height - 4, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_DIALOGUE);
+    // Padding 16 across and 10 down (section 10), in the dialogue role: 23 high on lines of 32
+    const float right = decision ? Answer(0).x : messageBox.x + messageBox.width;
+    PcUi_RoleParagraph(state->font, text, messageBox.x + 16, messageBox.y + 10, right - 16, messageBox.y + messageBox.height - 4,
+                       PC_UI_DEFAULT_COLOR, PC_UI_TEXT_DIALOGUE);
 }
 
 static void HealthBar(float x, float y, float width, float height, float fill) {
@@ -836,16 +838,15 @@ static bool PartyBalls(const BtlvNativeState *state, u32 side, PartyBall balls[6
     return count != 0;
 }
 
-enum { PARTY_BALL = 24, PARTY_BALL_STEP = 30, PARTY_ROW_HEIGHT = 36, PARTY_ROW_WIDTH = 5 * PARTY_BALL_STEP + PARTY_BALL + 28 };
+enum { PARTY_BALL = 16, PARTY_BALL_STEP = 20, PARTY_ROW_HEIGHT = 24, PARTY_ROW_WIDTH = 5 * PARTY_BALL_STEP + PARTY_BALL + 20 };
 
-// A ball of the port's own drawing, twelve pixels a side of two: whole, with an amber upper half for a status, grey and
+// A ball of the port's own drawing, eight pixels a side of two: whole, with an amber upper half for a status, grey and
 // crossed for one that fainted, a small dot where the party has nobody
 static void DrawBall(float x, float y, PartyBall ball) {
-    static const char *const picture[] = { "....####....", "..##tttt##..", ".#tllttttd#.", "#tlltttttdd#",
-                                           "#tlt####tdd#", "#####ww#####", "#www#ww#wws#", "#www####wws#",
-                                           "#wwwwwwwwss#", ".#wwwwwwss#.", "..##wsss##..", "....####...." };
+    static const char *const picture[] = { "..####..", ".#lttd#.", "#lttttd#", "###ww###",
+                                           "#w#ww#s#", "#wwwwss#", ".#wwss#.", "..####.." };
     if (ball == PARTY_NONE) {
-        PcUi_Fill(x + 10, y + 10, 4, 4, -0.47f, PC_UI_DISABLED, 1);
+        PcUi_Fill(x + 6, y + 6, 4, 4, -0.47f, PC_UI_DISABLED, 1);
         return;
     }
     const u32 top = ball == PARTY_FAINTED ? PC_UI_DISABLED : ball == PARTY_STATUS ? PC_UI_WARNING : PC_UI_FIGHT;
@@ -865,9 +866,9 @@ static void DrawBall(float x, float y, PartyBall ball) {
                                              : foot;
             PcUi_Fill(x + at * 2, y + row * 2, (end - at) * 2, 2, -0.47f, color, 1);
         }
-    for (u32 i = 0; ball == PARTY_FAINTED && i < 10; i++) {
+    for (u32 i = 0; ball == PARTY_FAINTED && i < 6; i++) {
         PcUi_Fill(x + 2 + i * 2, y + 2 + i * 2, 4, 2, -0.48f, PC_UI_DANGER, 1);
-        PcUi_Fill(x + 18 - i * 2, y + 2 + i * 2, 4, 2, -0.48f, PC_UI_DANGER, 1);
+        PcUi_Fill(x + 10 - i * 2, y + 2 + i * 2, 4, 2, -0.48f, PC_UI_DANGER, 1);
     }
 }
 
@@ -900,7 +901,7 @@ static void DrawParties(const BtlvNativeState *state, u32 rule, float top) {
         PcMenuSkin_Add(PC_BATTLE_ACTION, x, y, PARTY_ROW_WIDTH, PARTY_ROW_HEIGHT, PC_MENU_SKIN_FRAME);
         for (u32 i = 0; i < 6; i++)
             // The first of the party stands at the outer end of either row's own side
-            DrawBall(x + 14 + (side ? i : 5 - i) * PARTY_BALL_STEP, y + (PARTY_ROW_HEIGHT - PARTY_BALL) / 2, balls[i]);
+            DrawBall(x + 10 + (side ? i : 5 - i) * PARTY_BALL_STEP, y + (PARTY_ROW_HEIGHT - PARTY_BALL) / 2, balls[i]);
         PcUiSpace_Anchor(before);
     }
 }
@@ -954,23 +955,21 @@ static bool Draw(void) {
     bool choosing = Commands(input.screen), targeting = input.screen == 3;
     bool triple = input.rule == BTL_STYLE_TRIPLE;
     // A triple battle's three gauges stand in a row over the message box; the others go beside it
-    bool beside = !triple && input.screen != 4;
+    bool beside = !triple;
     float bounds[4];
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM_LEFT, bounds);
     sceneRight = bounds[2];
-    messageBox.width = sceneRight - 396 - messageBox.x;
+    messageBox.width = sceneRight - 384 - messageBox.x;
     // The strip under the hints is one of the pictures the keycaps are, and lies under them: a shape would cover them. It
     // grows and shrinks with them. The box is as wide as the scene leaves it.
-    const float boxRight = input.screen == 4 ? sceneRight - 12 : messageBox.x + messageBox.width;
-    const float boxTop = input.screen == 4 ? 583 : 595;
     if (SDL_fabsf(sceneRight - PC_UI_WIDTH) < 0.5f && SDL_fabsf(bounds[0]) < 0.5f) {
         // The bar's own picture, box and strip, is drawn for a scene 1280 wide
-        PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, input.screen == 4);
+        PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 0);
     } else {
         PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP, bounds[2] - bounds[0], PC_UI_FOOTER_BAR_HEIGHT, 0);
-        PcUi_CutPanel(messageBox.x, boxTop - 3, boxRight - messageBox.x, input.screen == 4 ? 92 : 84, PC_UI_CUT, PC_UI_BUTTON,
-                      0.93f, PC_UI_PANEL_LINE, 2, -0.40f);
+        PcUi_CutPanel(messageBox.x, messageBox.y, messageBox.width, messageBox.height, PC_UI_CUT, PC_UI_BUTTON, 0.93f,
+                      PC_UI_PANEL_LINE, 2, -0.40f);
     }
     const u32 studio = GetStudioMode(state.mainModule);
     // The audience sees no gauges
@@ -979,10 +978,10 @@ static bool Draw(void) {
     Message(&state, input.screen == 4);
     if (PcPokestar_DrawSetPage(state.font))
         return true;
-    DrawAbilities(&state, triple ? playerGaugeTop : boxTop - 3);
+    DrawAbilities(&state, triple ? playerGaugeTop : messageBox.y);
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
-    if (studio == BTL_STUDIO_MODE_NONE && input.screen != 4 && !state.statsMode)
-        DrawParties(&state, input.rule, triple ? playerGaugeTop : boxTop - 3);
+    if (studio == BTL_STUDIO_MODE_NONE && !state.statsMode)
+        DrawParties(&state, input.rule, triple ? playerGaugeTop : messageBox.y);
     if (choosing) {
         DrawGrid(&state, &input);
         return true;
@@ -994,11 +993,15 @@ static bool Draw(void) {
     }
     if (!choosing) {
         if (input.screen == 4) {
+            PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
             for (u32 i = 0; i < 2; i++) {
-                PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), cursor == (int)i ? 1 : 4,
-                                 (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
-                PcUi_BoxText(state.font, input.choices[i], PcUi_AnswerRect(i), 22,
-                             cursor == (int)i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+                // Shapes, as the box is one in a wide scene and would cover the buttons' picture
+                const PcUiRect rect = Answer(i);
+                const float lit = cursor == (int)i ? PcUi_Lit(rect) : 0;
+                PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PcUi_Mix(PC_UI_BUTTON, PC_UI_ACCENT_DEEP, lit), 1,
+                              PcUi_Mix(PC_UI_PANEL_LINE, PC_UI_ACCENT_PALE, lit), 2, -0.42f);
+                PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
+                PcUi_BoxText(state.font, input.choices[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
             }
             Footer(state.font, "Confirm", true);
             return true;
