@@ -13,6 +13,9 @@ static PcUiRepeat repeat;
 static MsgData *itemNames;
 static PcBagViewCache cache;
 static u32 listStart, actionStart;
+// Whether the list is what is being used. On its way from one thing to the next, a few ticks of every pocket turned and
+// item chosen, the Bag keeps the look of the last: the game refuses a choice until it is there
+static bool listing = true;
 static const char *const pockets[] = { "ITEMS", "MEDICINE", "TMs & HMs", "BERRIES", "KEY ITEMS", "FREE SPACE" };
 static void Sync(ItemMenuWork *work) {
     PcUiInput_Sync(&input, work, ItemMenu_GetNativePhase(work));
@@ -25,6 +28,7 @@ void PcMenuBag_Reset(void) {
     input = (PcUiInput){ 0 };
     repeat = (PcUiRepeat){ 0 };
     listStart = actionStart = 0;
+    listing = true;
 }
 bool PcMenuBag_Draw(void) {
     ItemMenuWork *wk = ItemMenu_GetNativeWork();
@@ -35,6 +39,8 @@ bool PcMenuBag_Draw(void) {
     if (!itemNames)
         itemNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_ITEM_NAMES, HEAPID_USER);
     u32 phase = ItemMenu_GetNativePhase(wk);
+    if (phase != ITEMMENU_NATIVE_WAIT)
+        listing = phase == ITEMMENU_NATIVE_LIST;
     PcUi_BeginControls(input.owner, input.phase);
     if (phase == ITEMMENU_NATIVE_MESSAGE)
         PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
@@ -51,7 +57,7 @@ bool PcMenuBag_Draw(void) {
                        .pockets = pockets,
                        .pocketCount = 6,
                        .selectedPocket = wk->pocket,
-                       .tabsEnabled = phase == ITEMMENU_NATIVE_LIST,
+                       .tabsEnabled = listing,
                        .showQuantity = true,
                        .rowAction = PC_UI_ACTION_ROW };
     for (u32 row = 0; row < 6 && listStart + row < count; row++) {
@@ -61,7 +67,7 @@ bool PcMenuBag_Draw(void) {
                                                      .count = slot->count,
                                                      .value = index,
                                                      .selected = index == cursor,
-                                                     .enabled = phase == ITEMMENU_NATIVE_LIST };
+                                                     .enabled = listing };
     }
     if (count) {
         BagItem *slot = ItemMenu_GetSlot(wk, cursor);
@@ -82,7 +88,7 @@ bool PcMenuBag_Draw(void) {
     } else if (phase == ITEMMENU_NATIVE_MESSAGE) {
         PcUi_RoleParagraph(font, wk->nativeMessage, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_BOTTOM - 30, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         PcUi_LineLabel(font, PcUi_Hint("{A}: Continue"), PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_CYAN, PC_UI_TEXT_LABEL);
-    } else {
+    } else if (listing) {
         PcUi_LineLabel(font,
                        wk->movingItem  ? "MOVE ITEM"
                        : wk->mode == 2 ? "GIVE TO POKÉMON"

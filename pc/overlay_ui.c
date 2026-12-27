@@ -484,19 +484,16 @@ static void DrawFieldMenu(void) {
                 PcUiSpace_Anchor(PC_UI_ANCHOR_RIGHT);
             }
         }
-        bool shared = item == FIELD_MENU_ITEM_POKEMON || item == FIELD_MENU_ITEM_BAG;
-        bool icon = shared || item == FIELD_MENU_ITEM_POKEDEX || item == FIELD_MENU_ITEM_TRAINER_CARD ||
-                    item == FIELD_MENU_ITEM_SAVE || item == FIELD_MENU_ITEM_OPTIONS;
-        if (icon) {
-            unsigned index = item == FIELD_MENU_ITEM_POKEMON        ? 18
-                             : item == FIELD_MENU_ITEM_BAG          ? 17
-                             : item == FIELD_MENU_ITEM_POKEDEX      ? 0
-                             : item == FIELD_MENU_ITEM_TRAINER_CARD ? 1
-                             : item == FIELD_MENU_ITEM_SAVE         ? 2
-                                                                    : 3;
-            // 44 by 44, 20 from the button's left edge, centred down
-            PcMenuSkin_Add(shared ? PC_BATTLE_ICON : PC_MENU_FIELD_ICON, rect.x + 20, rect.y + (COMMAND_HEIGHT - 44) / 2.0f, 44, 44, index);
-        }
+        const int icon = item == FIELD_MENU_ITEM_POKEDEX        ? 0
+                         : item == FIELD_MENU_ITEM_TRAINER_CARD ? 1
+                         : item == FIELD_MENU_ITEM_SAVE         ? 2
+                         : item == FIELD_MENU_ITEM_OPTIONS      ? 3
+                         : item == FIELD_MENU_ITEM_POKEMON      ? 4
+                         : item == FIELD_MENU_ITEM_BAG          ? 5
+                                                                : -1;
+        // 44 by 44, 20 from the button's left edge, centred down
+        if (icon >= 0)
+            PcMenuSkin_Add(PC_MENU_FIELD_ICON, rect.x + 20, rect.y + (COMMAND_HEIGHT - 44) / 2.0f, 44, 44, icon);
         // Every label starts 84 from its button's left edge, centred down on its capitals
         float labelScale = PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale;
         float labelTop = PcUi_RoleLineTop(menu.font, PC_UI_TEXT_CARD_TITLE, labelScale, rect.y + COMMAND_HEIGHT / 2.0f);

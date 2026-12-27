@@ -24,6 +24,8 @@ void PcMenu_Paragraph(Font *font, MsgData *bank, u32 id, float x, float y, float
     GFL_MsgDataLoadRawStr(bank, id, text, SDL_arraysize(text));
     PcUi_RoleParagraph(font, text, x, y, right, bottom, color, role);
 }
+// Drawn as they are used even in the ticks before the game's menu is ready and after it is answered: the screens take
+// no click then
 void PcMenu_Actions(Font *font, AppTaskMenu *menu, u32 *start, PcUiRect rect, u32 rows) {
     AppTaskMenuNativeState state;
     if (!AppTaskMenu_GetNativeState(menu, &state))
@@ -32,7 +34,7 @@ void PcMenu_Actions(Font *font, AppTaskMenu *menu, u32 *start, PcUiRect rect, u3
     for (u32 row = 0; row < rows && *start + row < state.count; row++) {
         u32 i = *start + row;
         PcUi_Button(font, state.labels[i], PcUi_RowRect(rect, rect.height, row), i == state.cursor,
-                    (PcUiAction){ state.ready ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, i });
+                    (PcUiAction){ PC_UI_ACTION_MENU, i });
     }
 }
 

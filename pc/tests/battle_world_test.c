@@ -759,6 +759,67 @@ int main(void) {
         CHECK(grassy->vertexCount == standing);
         PcBwSnapshot_Free(grassy);
     }
+    // The shadow under a bed is parted by square, each part with the root of its square's tuft, and none of it is lost or
+    // laid twice: a bed of three squares by two, and a column of shadow past it that has no tuft
+    {
+        PcBwSnapshot *grassy = Field();
+        Tiles(grassy, middle, middle, middle + 2, middle + 1, PC_BW_FLOOR | PC_BW_TILE_ENCOUNTER, 0);
+        grassy->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        grassy->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        SDL_memset(grassy->textures, 0x21, 16);
+        const float from[2] = { middle * PC_BW_TILE, middle * PC_BW_TILE }, to[2] = { from[0] + 4 * PC_BW_TILE, from[1] + 2 * PC_BW_TILE };
+        PcGxVertex quads[12];
+        SDL_zeroa(quads);
+        static const int corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+        for (int i = 0; i < 12; i++) {
+            const int *corner = corners[i % 6];
+            quads[i].clip[0] = corner[0] ? to[0] : from[0];
+            quads[i].clip[1] = i < 6 ? 5 : 1;
+            quads[i].clip[2] = corner[1] ? to[1] : from[1];
+            quads[i].clip[3] = 1;
+            quads[i].uv[0] = corner[0] * 64;
+            quads[i].uv[1] = corner[1] * 32;
+            // The leaves over it have holes, and the shadow is of the kind that blends
+            quads[i].texture = i < 6 ? 3u << 26 | 1u << 29 : 6u << 26;
+        }
+        PcBwObject *object = PcBwSnapshot_AddObject(grassy, PC_BW_TERRAIN, 1);
+        SDL_memcpy(object->min, (float[3]){ from[0], 1, from[1] }, sizeof(object->min));
+        SDL_memcpy(object->max, (float[3]){ to[0], 5, to[1] }, sizeof(object->max));
+        PcBwSnapshot_AddVertices(grassy, quads, 12);
+        object->vertexCount = 12;
+        PcBwPlacement here = { .x = grassy->encounter.player[0], .z = grassy->encounter.player[2] };
+        PcBwLayout far = layout;
+        far.eyeCount = 0;
+        PcBwGrass_Stand(grassy, &far, &here);
+        CHECK(grassy->objects[1].vertexCount == 0 && grassy->tuftCount > 6);
+        float whole = 0, under[6] = { 0 };
+        for (u32 v = grassy->tufts[5].first + grassy->tufts[5].count; v < grassy->vertexCount; v += 3) {
+            const PcGxVertex *t = &grassy->vertices[v];
+            const float area = fabsf((t[1].clip[0] - t[0].clip[0]) * (t[2].clip[2] - t[0].clip[2]) -
+                                     (t[2].clip[0] - t[0].clip[0]) * (t[1].clip[2] - t[0].clip[2])) / 2;
+            whole += area;
+            CHECK(t->texture >> 26 == 6 && fabsf(t->clip[1] - 0.1f) < 1e-3f);
+            CHECK(fabsf(t->uv[0] - (t->clip[0] - from[0]) * 64 / (to[0] - from[0])) < 0.01f);
+            const float x = (t[0].clip[0] + t[1].clip[0] + t[2].clip[0]) / 3, z = (t[0].clip[2] + t[1].clip[2] + t[2].clip[2]) / 3;
+            bool told = false;
+            for (u32 i = 6; i < grassy->tuftCount; i++) {
+                if (v < grassy->tufts[i].first || v >= grassy->tufts[i].first + grassy->tufts[i].count)
+                    continue;
+                told = true;
+                for (int leaves = 0; leaves < 6; leaves++)
+                    if (!SDL_memcmp(grassy->tufts[i].root, grassy->tufts[leaves].root, sizeof(grassy->tufts[i].root))) {
+                        CHECK(floorf(x / PC_BW_TILE) == floorf(grassy->tufts[leaves].root[0] / PC_BW_TILE) &&
+                              floorf(z / PC_BW_TILE) == floorf(grassy->tufts[leaves].root[2] / PC_BW_TILE));
+                        under[leaves] += area;
+                    }
+            }
+            CHECK(told == (x < from[0] + 3 * PC_BW_TILE));
+        }
+        CHECK(fabsf(whole - 8 * PC_BW_TILE * PC_BW_TILE) < 0.5f);
+        for (int leaves = 0; leaves < 6; leaves++)
+            CHECK(fabsf(under[leaves] - PC_BW_TILE * PC_BW_TILE) < 0.1f);
+        PcBwSnapshot_Free(grassy);
+    }
     // No bush comes to a camera's eye: under one low over the bed they are small, and one well above it changes nothing
     float tops[2] = { 0 };
     for (int high = 0; high < 2; high++) {

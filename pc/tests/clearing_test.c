@@ -57,11 +57,18 @@ int main(void) {
     const float roots[][2] = { { 0, 0 }, { -1.5f, 0 }, { 0.6f, 4 }, { 5, -0.4f }, { 0.8f, 12 },
                                { -4, 0 }, { 0, -4 }, { 3, 5 }, { 1.5f, 9 } };
     enum { GONE = 5, TUFTS = SDL_arraysize(roots) };
-    PcBwTuft tufts[TUFTS];
+    PcBwTuft tufts[2 * TUFTS];
     for (u32 i = 0; i < TUFTS; i++)
         tufts[i] = Tuft(roots[i][0], roots[i][1]);
+    // The shadow under each, wider than its leaves, which goes only where they do
+    for (u32 i = 0; i < TUFTS; i++) {
+        const float x = roots[i][0], z = roots[i][1];
+        const u32 first = vertexCount;
+        Quad((float[3]){ x - 3, 0, z - 3 }, (float[3]){ x + 3, 0, z - 3 }, (float[3]){ x + 3, 0, z + 3 }, (float[3]){ x - 3, 0, z + 3 });
+        tufts[TUFTS + i] = (PcBwTuft){ first, 6, { x, 0, z } };
+    }
     const PcBwDraw draws[1] = { { 0, vertexCount, 0 } };
-    PcBwPlaced map = { vertices, draws, 1, tufts, TUFTS };
+    PcBwPlaced map = { vertices, draws, 1, tufts, 2 * TUFTS };
     PcBwClearing clearing = { 0 };
 
     u32 count;
@@ -69,13 +76,13 @@ int main(void) {
     CHECK(PcBwClearing_Open(&clearing, &map, spot, eyes, 2));
     CHECK(PcBwClearing_Draws(&clearing, &map, &count) == clearing.draws && count == clearing.count);
     for (u32 i = 0; i < TUFTS; i++)
-        CHECK(Whole(&clearing, &tufts[i], i >= GONE));
+        CHECK(Whole(&clearing, &tufts[i], i >= GONE) && Whole(&clearing, &tufts[TUFTS + i], i >= GONE));
     for (u32 v = 0; v < ground; v++)
         CHECK(Drawn(clearing.draws, clearing.count, v));
     // The same grass that is no tuft stays, and then no eye sees the spot
     map.tuftCount = 0;
     CHECK(!PcBwClearing_Open(&clearing, &map, spot, eyes, 2));
-    map.tuftCount = TUFTS;
+    map.tuftCount = 2 * TUFTS;
     PcBwClearing_Close(&clearing);
     CHECK(PcBwClearing_Draws(&clearing, &map, &count) == draws && count == 1);
 

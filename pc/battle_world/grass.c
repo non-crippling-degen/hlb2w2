@@ -219,13 +219,21 @@ static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, fl
     return count;
 }
 
+// Where the tuft of the square round a point is rooted
+static void Root(float x, float z, float ground, float root[3]) {
+    root[0] = x + (PcBwShape_Chance(x, z, 0) - 0.5f) * 5.2f;
+    root[1] = ground;
+    root[2] = z + (PcBwShape_Chance(x, z, 1) - 0.5f) * 5.2f;
+}
+
 // Stands a tuft up on a square
 static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *kind, float x, float z, float ground, float low, bool near) {
     enum { BLADES = 15, FEW = 8 };
     static const float degree = 0.01745329f, golden = 2.39996f;
     const PcBwGrid *grid = &snapshot->grid;
 #define CHANCE(purpose, from, to) ((from) + PcBwShape_Chance(x, z, purpose) * ((to) - (from)))
-    Tuft tuft = { grid, *sheet, { x + CHANCE(0, -2.6f, 2.6f), ground, z + CHANCE(1, -2.6f, 2.6f) } };
+    Tuft tuft = { grid, *sheet, { 0 } };
+    Root(x, z, ground, tuft.root);
     const u32 first = snapshot->vertexCount;
     // How big it is, which way the whole of it leans, and how bright it is
     const float size = low * CHANCE(2, 0.78f, 1.16f), turn = CHANCE(3, 0, 2 * SDL_PI_F), toward = CHANCE(4, 0, 2 * SDL_PI_F);
@@ -306,6 +314,44 @@ static void Remain(PcBwSnapshot *snapshot, const PcGxVertex triangle[3], const b
     }
 }
 
+// Parts a triangle of the shadow by square, each part under a tuft being that tuft's, so that it goes with it. False if
+// it is to stay as it is: no tuft stands on it, or it leaves the grid
+static bool Part(PcBwSnapshot *snapshot, const PcGxVertex t[3], const bool *stands) {
+    const PcBwGrid *grid = &snapshot->grid;
+    const float *a = t[0].clip, *b = t[1].clip, *c = t[2].clip;
+    const int left = (int)floorf((fminf(a[0], fminf(b[0], c[0])) - grid->originX) / PC_BW_TILE);
+    const int top = (int)floorf((fminf(a[2], fminf(b[2], c[2])) - grid->originZ) / PC_BW_TILE);
+    const int right = (int)ceilf((fmaxf(a[0], fmaxf(b[0], c[0])) - grid->originX) / PC_BW_TILE);
+    const int bottom = (int)ceilf((fmaxf(a[2], fmaxf(b[2], c[2])) - grid->originZ) / PC_BW_TILE);
+    if (left < 0 || top < 0 || right > grid->width || bottom > grid->depth)
+        return false;
+    bool any = false;
+    for (int row = top; row < bottom; row++)
+        for (int column = left; column < right; column++)
+            any |= stands[row * grid->width + column];
+    for (int row = top; any && row < bottom; row++) {
+        for (int column = left; column < right; column++) {
+            const float x = grid->originX + column * PC_BW_TILE, z = grid->originZ + row * PC_BW_TILE;
+            // Each cut adds a corner at most
+            PcGxVertex one[7], two[7];
+            u32 corners = PcBwShape_Cut(t, 3, 0, x, true, one);
+            corners = PcBwShape_Cut(one, corners, 0, x + PC_BW_TILE, false, two);
+            corners = PcBwShape_Cut(two, corners, 2, z, true, one);
+            corners = PcBwShape_Cut(one, corners, 2, z + PC_BW_TILE, false, two);
+            const u32 first = snapshot->vertexCount;
+            for (u32 corner = 2; corner < corners; corner++)
+                PcBwSnapshot_AddVertices(snapshot, (PcGxVertex[3]){ two[0], two[corner - 1], two[corner] }, 3);
+            const int square = row * grid->width + column;
+            if (!stands[square])
+                continue;
+            float root[3];
+            Root(x + 0.5f * PC_BW_TILE, z + 0.5f * PC_BW_TILE, grid->heights[square], root);
+            PcBwSnapshot_AddTuft(snapshot, first, root);
+        }
+    }
+    return any;
+}
+
 // The sheets go from under the tufts, but for their shadow, which is let down onto the ground
 static void Settle(PcBwSnapshot *snapshot, const bool *stands) {
     const PcBwGrid *grid = &snapshot->grid;
@@ -325,6 +371,8 @@ static void Settle(PcBwSnapshot *snapshot, const bool *stands) {
                     Remain(snapshot, t, stands);
                     continue;
                 }
+                if (Part(snapshot, t, stands))
+                    continue;
             }
             SDL_memcpy(&snapshot->vertices[object->firstVertex + left], t, sizeof(t));
             left += 3;

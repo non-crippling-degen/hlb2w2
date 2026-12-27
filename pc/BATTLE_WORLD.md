@@ -272,7 +272,8 @@ upper third of the picture where the camera would lose it. Rooms and caves keep 
 
 While a ball is thrown `clearing.c` makes room for it: the whole tufts and plants round the spot where it lies, and in a
 wedge that narrows from there to each of the throw's cameras, are left out of a second list of draws. The vertices stay,
-so nothing is uploaded again. It then says whether every camera sees over the spot past all that is left.
+so nothing is uploaded again. A tuft's shadow is parted from the bed's by square (`Part` in `grass.c`), and goes and
+comes back with its leaves. It then says whether every camera sees over the spot past all that is left.
 
 ## Clouds and the sea
 

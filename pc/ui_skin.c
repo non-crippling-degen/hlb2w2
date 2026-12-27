@@ -23,7 +23,7 @@ PcMenuSkinGeometry PcMenuSkin_GetGeometry(PcMenuSkinAsset asset) {
     case PC_MENU_NAMING_KEY:
         return (PcMenuSkinGeometry){ 4, 30, 8, 8, 4, 0, 4, 0 };
     case PC_MENU_FIELD_ICON:
-        return (PcMenuSkinGeometry){ .states = 4 };
+        return (PcMenuSkinGeometry){ .states = 6 };
     default:
         return (PcMenuSkinGeometry){ .states = 1 };
     }

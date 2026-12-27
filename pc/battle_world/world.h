@@ -85,8 +85,9 @@ typedef struct {
     float fogColor[3], fogNear, fogFar;
 } PcBwLight;
 
-// One tuft of tall grass or one plant made for the battle: its run of vertices, and where it is rooted. Kept so that
-// whole ones can be left out round a ball; more than this many are not told apart from the ground
+// One tuft of tall grass or one plant made for the battle: its run of vertices, and where it is rooted. The shadow under
+// a tuft is in runs of its own with the same root. Kept so that whole ones can be left out round a ball; more than this
+// many are not told apart from the ground
 enum { PC_BW_TUFTS = 4096 };
 typedef struct {
     u32 first, count;

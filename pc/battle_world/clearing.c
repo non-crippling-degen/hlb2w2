@@ -31,6 +31,14 @@ void PcBwClearing_Note(const PcBwSnapshot *snapshot, const PcBwLayout *layout, c
         placed[(*placedCount)++] = (PcBwTuft){ first, count, { root[0], root[1], root[2] } };
 }
 
+// The run that speaks for a tuft: its leaves. The shadow under it has runs of its own, with the same root, after them
+static const PcBwTuft *Leaves(const PcBwPlaced *map, u32 tuft) {
+    u32 first = 0;
+    while (SDL_memcmp(map->tufts[first].root, map->tufts[tuft].root, sizeof(map->tufts[first].root)))
+        first++;
+    return &map->tufts[first];
+}
+
 // Whether a tuft goes: rooted in the circle round the spot or in the wedge that narrows from there to an eye, or with
 // leaves that would cross a line or reach a lens
 static bool InTheWay(const PcGxVertex *vertices, const PcBwTuft *tuft, const float spot[3], const float (*eyes)[3],
@@ -176,7 +184,7 @@ bool PcBwClearing_Open(PcBwClearing *clearing, const PcBwPlaced *map, const floa
         u32 from = draw->first;
         for (; tuft < map->tuftCount && map->tufts[tuft].first < end; tuft++) {
             const PcBwTuft *at = &map->tufts[tuft];
-            if (!InTheWay(map->vertices, at, spot, eyes, eyeCount))
+            if (!InTheWay(map->vertices, Leaves(map, tuft), spot, eyes, eyeCount))
                 continue;
             if (at->first > from)
                 draws[count++] = (PcBwDraw){ from, at->first - from, draw->pipeline };

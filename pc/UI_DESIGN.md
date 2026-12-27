@@ -204,7 +204,7 @@ For six commands: height `6 × 80 + 5 × 8 = 520`, top `(688 - 520) / 2 = 84`, l
 Pokémon `(904, 84)`, Pokédex `(904, 172)`, Bag `(904, 260)`, Trainer `(904, 348)`, Save `(904, 436)`, Options
 `(904, 524)`, each 360 × 80. Fewer commands: recentre the stack.
 
-Icons 44 × 44 at 20 from the left; label at `button.x + 84`; all labels share that edge; a restrained diagonal
+Icons 44 × 44 at 20 from the left, pixel art of 22 × 22 so that a pixel is the size of the label's; label at `button.x + 84`; all labels share that edge; a restrained diagonal
 accent behind the icon.
 
 Party preview at the left: `(16, 16)`, width 360, header 40, 8 to the rows, rows of 60 with gaps of 6, showing only
