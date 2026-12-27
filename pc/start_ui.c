@@ -62,6 +62,8 @@ static struct {
     bool failed;
     // The save being copied and the one it would replace, counted from 1, or 0
     unsigned copying, replacing;
+    // The save the player is asked about deleting, counted from 1, or 0
+    unsigned deleting;
     // The save being named, counted from 1, or 0. The keyboard types; a pad turns the last letter with up and down.
     unsigned naming, held;
     // Whether a key has gone down since: the one that opened the name may still be held, and repeat as a letter
@@ -336,6 +338,17 @@ static void CopyTo(unsigned target) {
     ReadListing();
 }
 
+static void Delete(unsigned profile) {
+    char path[1024], text[sizeof(saves.note)];
+    bool deleted = PcSave_ProfilePath(profile, path, sizeof(path)) && PcCard_DeleteSave(path) && PcSave_SetName(profile, "");
+    if (deleted)
+        SDL_snprintf(text, sizeof(text), "Save %u was deleted.", profile + 1);
+    else
+        SDL_snprintf(text, sizeof(text), "Save %u could not be deleted: %s", profile + 1, SDL_GetError());
+    Note(!deleted, text);
+    ReadListing();
+}
+
 static void NameKeys(PcUiAction action) {
     static const char letters[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-";
     const Uint16 directions = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
@@ -389,21 +402,23 @@ static void SavesKeys(Uint16 keys, Uint16 pressed, PcUiAction action) {
         NameKeys(action);
         return;
     }
-    if (saves.asking || saves.replacing) {
-        // Either puts a file in a save's place, so it is asked first, and the answer starts on No
+    if (saves.asking || saves.replacing || saves.deleting) {
+        // Each changes what is in a save's place, so it is asked first, and the answer starts on No
         if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))
             saves.answer ^= 1;
         bool yes = (action.kind == PC_UI_ACTION_MENU && action.value == 1) || ((pressed & PAD_BUTTON_A) && saves.answer);
         bool answered = yes || (pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) || action.kind != PC_UI_ACTION_NONE;
         if (yes && saves.replacing)
             CopyTo(saves.replacing - 1);
+        else if (yes && saves.deleting)
+            Delete(saves.deleting - 1);
         else if (yes && PcSave_Path(saves.save, sizeof(saves.save))) {
             saves.restore = saves.asking;
             saves.restart = true;
         } else if (yes)
             Note(true, "The copy could not be put back: the save's place was not found.");
         if (answered)
-            saves.asking = saves.replacing = 0;
+            saves.asking = saves.replacing = saves.deleting = 0;
         return;
     }
     if (action.kind == PC_UI_ACTION_ROW) {
@@ -461,6 +476,17 @@ static void SavesKeys(Uint16 keys, Uint16 pressed, PcUiAction action) {
             saves.copying = saves.row + 1;
         return;
     }
+    if ((pressed & PAD_BUTTON_SELECT) && !right) {
+        if (!listing.exists[saves.row])
+            Note(true, "There is nothing in this save to delete.");
+        else if (saves.row == played)
+            Note(true, "The save in use cannot be deleted. Play another one first.");
+        else {
+            saves.deleting = saves.row + 1;
+            saves.answer = 0;
+        }
+        return;
+    }
     if ((pressed & PAD_BUTTON_Y) && !right) {
         saves.naming = saves.row + 1;
         SDL_strlcpy(saves.name, listing.names[saves.row], sizeof(saves.name));
@@ -516,7 +542,7 @@ static void DrawSaves(Font *font) {
     char label[48], detail[160];
     saves.row = SDL_min(saves.row, rows - 1);
     // A question stands alone: the rows' text would show through its panel
-    const bool alone = saves.asking || saves.replacing || saves.naming;
+    const bool alone = saves.asking || saves.replacing || saves.deleting || saves.naming;
     PcUi_CutPanel(50, 90, 1180, 578, PC_UI_CUT + 4, PC_UI_PANEL, 0.97f, PC_UI_ACCENT, 3, -0.40f);
     PcUi_RoleLabel(font, "SAVE DATA", LEFT, 112, 700, 156, PC_UI_WHITE, PC_UI_TEXT_SCREEN_TITLE);
     PcUi_LineLabel(font, "SAVES", LEFT, 176, 600, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
@@ -567,6 +593,18 @@ static void DrawSaves(Font *font) {
         spec.lineCount = 1;
         spec.answers[0] = "KEEP AS IT IS";
         spec.answers[1] = "COPY OVER IT";
+    } else if (saves.deleting) {
+        const unsigned i = saves.deleting - 1;
+        SDL_snprintf(label, sizeof(label), listing.names[i][0] ? "Delete save %u, %s?" : "Delete save %u?", i + 1, listing.names[i]);
+        SDL_snprintf(detail, sizeof(detail), "%s   %.10s", listing.details[i][0] ? listing.details[i] : "Saved game", listing.dates[i]);
+        spec.title = label;
+        spec.lines[0] = detail;
+        spec.lines[1] = "Deletes this save and its kept copies.";
+        spec.lines[2] = "This cannot be undone.";
+        spec.lineCount = 3;
+        spec.answers[0] = "CANCEL";
+        spec.answers[1] = "DELETE";
+        spec.danger = true;
     } else if (saves.naming) {
         SDL_snprintf(label, sizeof(label), "Name save %u", saves.naming);
         SDL_snprintf(detail, sizeof(detail), "%s_", saves.name);
@@ -695,7 +733,7 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
             input.carried = PC_UI_KEYS_CARRIED;
             ReadListing();
             saves.row = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
-            saves.asking = saves.copying = saves.replacing = saves.naming = 0;
+            saves.asking = saves.copying = saves.replacing = saves.deleting = saves.naming = 0;
             saves.note[0] = 0;
         } else if (hostFocus == HOST_SETTINGS) {
             // The button that closes Settings is no press here while it is still held
@@ -911,11 +949,13 @@ bool PcStartUi_Draw(void) {
         DrawSaves(font);
         float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
         hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
-        if (!saves.copying && !saves.asking && !saves.naming && saves.row < listing.profiles) {
+        const bool asked = saves.asking || saves.replacing || saves.deleting || saves.naming;
+        if (!saves.copying && !asked && saves.row < listing.profiles) {
             hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_X, "Copy", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
             hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_Y, "Name", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+            hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_SELECT, "Delete", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
         }
-        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, saves.copying || saves.asking || saves.naming ? "Cancel" : "Back", hints, PcUiFrame_FooterCenter());
+        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, saves.copying || asked ? "Cancel" : "Back", hints, PcUiFrame_FooterCenter());
         return true;
     }
     // The version's heading, in the space above the card, which a notice takes for itself

@@ -22,6 +22,8 @@ BOOL PcCard_ReadBlock(const char *path, const SaveDataParams *params, u32 id, vo
 // Copies a save, which may be the open one, over another, which may not. What was there becomes that save's newest
 // kept copy first. A save the game could not load is refused.
 BOOL PcCard_CopySave(const char *from, const char *to, const SaveDataParams *params);
+// Deletes a save, which may not be the open one, and every kept copy of it. Nothing of it is kept.
+BOOL PcCard_DeleteSave(const char *save);
 // Puts a kept copy back as the save, which must not be open. The save it replaces becomes the newest copy first, so
 // nothing is lost by it. A copy the game could not load is refused.
 BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParams *params);

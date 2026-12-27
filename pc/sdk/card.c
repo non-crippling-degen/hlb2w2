@@ -448,6 +448,27 @@ BOOL PcCard_CopySave(const char *from, const char *to, const SaveDataParams *par
     return copied;
 }
 
+BOOL PcCard_DeleteSave(const char *save) {
+    char path[1024];
+    if (backup_path && !SDL_strcmp(save, backup_path))
+        return SDL_SetError("The save is open");
+    // Another running game may have it. The lock of the one open here is kept meanwhile.
+#ifdef _WIN32
+    HANDLE held = save_lock;
+    save_lock = INVALID_HANDLE_VALUE;
+#else
+    int held = save_lock;
+    save_lock = -1;
+#endif
+    // The save goes first: one that cannot be deleted keeps its copies
+    BOOL deleted = Lock(save) && SDL_RemovePath(save);
+    for (unsigned number = 1; deleted && number <= PC_CARD_BACKUPS; number++)
+        deleted = PcCard_BackupPath(save, number, path, sizeof(path)) && SDL_RemovePath(path);
+    Unlock();
+    save_lock = held;
+    return deleted;
+}
+
 unsigned PcCard_CopyFor(const char *save, const SaveDataParams *params) {
     char path[1024];
     SDL_PathInfo info;

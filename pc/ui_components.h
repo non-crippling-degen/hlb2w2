@@ -50,6 +50,8 @@ typedef struct {
     float width;
     // A question about something that cannot be undone: the warning's colours
     bool warning;
+    // The last answer deletes something: it is red
+    bool danger;
     // The panel's depth; its answers stand 0.02 nearer
     float depth;
 } PcUiModalSpec;

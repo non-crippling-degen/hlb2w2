@@ -294,6 +294,21 @@ int main(void) {
         // A save the game could not load is not copied, and the other stays
         CHECK(!PcCard_CopySave(copies[2], other, &save_params));
         CHECK(PcCard_ReadBlock(other, &save_params, 0, block, sizeof(block)) && block[0] == 0x23);
+        // Deleting takes the copies as well, and never the open save
+        CHECK(PcCard_OpenBackup(path) && !PcCard_DeleteSave(path) && SDL_GetPathInfo(path, NULL));
+        CHECK(PcCard_BackupPath(other, 1, kept, sizeof(kept)) && SDL_GetPathInfo(kept, NULL));
+        CHECK(PcCard_DeleteSave(other) && !SDL_GetPathInfo(other, NULL));
+        for (unsigned i = 1; i <= PC_CARD_BACKUPS; i++)
+            CHECK(PcCard_BackupPath(other, i, kept, sizeof(kept)) && !SDL_GetPathInfo(kept, NULL));
+#ifndef _WIN32
+        second = fork();
+        if (second == 0) {
+            PcCard_CloseBackup();
+            _exit(PcCard_OpenBackup(path) ? 1 : 0);
+        }
+        CHECK(second > 0 && waitpid(second, &status, 0) == second && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+#endif
+        PcCard_CloseBackup();
         SDL_RemovePath(other);
         for (unsigned i = 1; i <= PC_CARD_BACKUPS; i++)
             if (PcCard_BackupPath(other, i, kept, sizeof(kept)))

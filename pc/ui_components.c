@@ -356,8 +356,11 @@ void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
     for (unsigned i = 0; i < spec->answerCount && i < 3; i++) {
         const PcUiRect rect = modal.buttons[i];
         const float lit = spec->chosen == (int)i ? PcUi_Lit(rect) : 0;
-        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PcUi_Mix(PC_UI_BUTTON, PC_UI_ACCENT_DEEP, lit), 1,
-                      PcUi_Mix(PC_UI_PANEL_LINE, PC_UI_ACCENT_PALE, lit), 2, spec->depth - 0.02f);
+        const bool danger = spec->danger && i + 1 == spec->answerCount;
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6,
+                      PcUi_Mix(PC_UI_BUTTON, danger ? PcUi_Mix(PC_UI_DANGER, PC_UI_BUTTON, 0.35f) : PC_UI_ACCENT_DEEP, lit), 1,
+                      danger ? PcUi_Mix(PC_UI_DANGER, PC_UI_PURE_WHITE, lit) : PcUi_Mix(PC_UI_PANEL_LINE, PC_UI_ACCENT_PALE, lit), 2,
+                      spec->depth - 0.02f);
         PcUi_Control(PcUi_CutShape(rect, 6), spec->actions[i]);
         PcUi_BoxLabel(font, spec->answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
     }
