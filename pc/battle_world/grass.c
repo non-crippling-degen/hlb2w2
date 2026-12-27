@@ -148,10 +148,10 @@ static PcGxVertex Corner(const Tuft *tuft, float x, float y, float z, float u, f
     return corner;
 }
 
-// Whether all of what was made lies over the bed
-static bool Inside(const PcBwGrid *grid, const PcGxVertex *vertices, u32 count) {
+// Whether all of what was made lies over the bed, and none of it over stairs
+static bool Inside(const PcBwSnapshot *snapshot, const PcGxVertex *vertices, u32 count) {
     for (u32 i = 0; i < count; i++)
-        if (!Grassy(grid, vertices[i].clip[0], vertices[i].clip[2]))
+        if (!Grassy(&snapshot->grid, vertices[i].clip[0], vertices[i].clip[2]) || PcBwStairs_Cover(snapshot, vertices[i].clip[0], vertices[i].clip[2]))
             return false;
     return true;
 }
@@ -219,11 +219,30 @@ static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, fl
     return count;
 }
 
-// Where the tuft of the square round a point is rooted
-static void Root(float x, float z, float ground, float root[3]) {
+// Where the tuft of the square round a point is rooted. False where stairs leave it no room; where they lie over a part of the
+// square it is in the middle of the rest
+static bool Root(const PcBwSnapshot *snapshot, float x, float z, float ground, float root[3]) {
+    enum { SIDE = 8 };
+    float free[2] = { 0, 0 };
+    int count = 0;
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        const float at[2] = { x + ((i % SIDE + 0.5f) / SIDE - 0.5f) * PC_BW_TILE, z + ((i / SIDE + 0.5f) / SIDE - 0.5f) * PC_BW_TILE };
+        if (PcBwStairs_Cover(snapshot, at[0], at[1]))
+            continue;
+        free[0] += at[0];
+        free[1] += at[1];
+        count++;
+    }
+    if (count < SIDE * SIDE) {
+        root[0] = free[0] / SDL_max(count, 1);
+        root[1] = ground;
+        root[2] = free[1] / SDL_max(count, 1);
+        return count >= SIDE * SIDE / 4;
+    }
     root[0] = x + (PcBwShape_Chance(x, z, 0) - 0.5f) * 5.2f;
     root[1] = ground;
     root[2] = z + (PcBwShape_Chance(x, z, 1) - 0.5f) * 5.2f;
+    return true;
 }
 
 // Stands a tuft up on a square
@@ -233,7 +252,8 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
     const PcBwGrid *grid = &snapshot->grid;
 #define CHANCE(purpose, from, to) ((from) + PcBwShape_Chance(x, z, purpose) * ((to) - (from)))
     Tuft tuft = { grid, *sheet, { 0 } };
-    Root(x, z, ground, tuft.root);
+    if (!Root(snapshot, x, z, ground, tuft.root))
+        return;
     const u32 first = snapshot->vertexCount;
     // How big it is, which way the whole of it leans, and how bright it is
     const float size = low * CHANCE(2, 0.78f, 1.16f), turn = CHANCE(3, 0, 2 * SDL_PI_F), toward = CHANCE(4, 0, 2 * SDL_PI_F);
@@ -244,7 +264,7 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
     float radius = 4.4f * size;
     for (int tries = 0; near && tries < 5; tries++, radius *= 0.8f) {
         const u32 count = MakeHeap(&tuft, radius, 3.2f * size, turn, bright, made);
-        if (Inside(grid, made, count)) {
+        if (Inside(snapshot, made, count)) {
             PcBwSnapshot_AddVertices(snapshot, made, count);
             break;
         }
@@ -270,7 +290,7 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
         // One that would hang out of the bed is a smaller one, nearer to the middle
         for (int tries = 0; tries < 6; tries++) {
             const u32 count = MakeBlade(&tuft, &blade, near, made);
-            if (Inside(grid, made, count)) {
+            if (Inside(snapshot, made, count)) {
                 PcBwSnapshot_AddVertices(snapshot, made, count);
                 break;
             }
@@ -345,7 +365,7 @@ static bool Part(PcBwSnapshot *snapshot, const PcGxVertex t[3], const bool *stan
             if (!stands[square])
                 continue;
             float root[3];
-            Root(x + 0.5f * PC_BW_TILE, z + 0.5f * PC_BW_TILE, grid->heights[square], root);
+            Root(snapshot, x + 0.5f * PC_BW_TILE, z + 0.5f * PC_BW_TILE, grid->heights[square], root);
             PcBwSnapshot_AddTuft(snapshot, first, root);
         }
     }

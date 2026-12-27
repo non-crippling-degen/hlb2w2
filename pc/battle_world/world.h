@@ -88,7 +88,7 @@ typedef struct {
 // One tuft of tall grass or one plant made for the battle: its run of vertices, and where it is rooted. The shadow under
 // a tuft is in runs of its own with the same root. Kept so that whole ones can be left out round a ball; more than this
 // many are not told apart from the ground
-enum { PC_BW_TUFTS = 4096 };
+enum { PC_BW_TUFTS = 4096, PC_BW_COVERS = 256 };
 typedef struct {
     u32 first, count;
     float root[3];
@@ -116,6 +116,9 @@ typedef struct {
     // In map space, in the order of their vertices (grass.c, plants.c)
     PcBwTuft tufts[PC_BW_TUFTS];
     u32 tuftCount;
+    // What stairs lie over, as x and z from and to: nothing grows there (stairs.c)
+    float covers[PC_BW_COVERS][4];
+    u32 coverCount;
 } PcBwSnapshot;
 
 // What was added from first to the end of the list is one tuft, rooted there
@@ -311,10 +314,15 @@ void PcBwLight_Read(PcBwLight *light, float toTarget);
 void PcBwLight_FogRange(const PcBwLight *light, float scale, float range[2]);
 
 // overrides.c
+// Gives stairs their steps, for the place found, before anything grows round them; and whether they lie over a point (stairs.c)
+void PcBwStairs_Stand(PcBwSnapshot *snapshot);
+bool PcBwStairs_Cover(const PcBwSnapshot *snapshot, float x, float z);
 // Stands the tall grass up for the place found (grass.c)
 void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
 // And lavender and dry bushes, which until then are the field's pictures (plants.c)
 void PcBwPlants_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place);
+// Makes the dead trees of the Giant Chasm anew (deadwood.c)
+void PcBwDeadwood_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place);
 
 // sea.c, on the worker, before a place is looked for. PcBwSea_Level is for a battle on the water. PcBwSea_Extend
 // carries the sea on past the loaded map, as far as PC_BW_SEA_ENDS map units from the player, and tells for

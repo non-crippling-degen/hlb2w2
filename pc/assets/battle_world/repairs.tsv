@@ -9,11 +9,17 @@ texture ki02ax tree 0 ki02bx ki02dx
 texture ki03ax tree 0 ki03bx ki03dx
 texture 54ki02ax tree 0 54ki02bx 54ki02dx
 texture C12_ki01 tree 0
+texture c8k_ki02ax tree 0 c8k_ki02bx c8k_ki02dx
+texture 54ki02ay tree 0 54ki02by 54ki02dy
+texture out52_ki03_f tree 0 out52_ki03 out52_ki03_r
 tiers ki00a2 pointed 2 12 21 32 46
 tiers ki02ax pointed 2 13 22 32 46
 tiers ki03ax round 7 13 29 42 51
 tiers 54ki02ax round 1 14 27 40 53
 tiers C12_ki01 round 1 11 25 37 47
+tiers c8k_ki02ax pointed 2 13 22 32 46
+tiers 54ki02ay round 7 13 29 42 51
+tiers out52_ki03_f pointed 2 13 22 32 46
 # Fences and railings: how deep their rails are, in map units, and what kind of fence each is, by the names in fences.c.
 # The rest is read from the picture
 texture saku01a fence 2.5 pickets
@@ -42,6 +48,9 @@ model rock_01 boulder 2
 model rock_02 boulder 2
 model drock01 boulder 2
 model drock02 boulder 2
+texture h06rock01 boulder 2
+texture in30_rock01 boulder 0
+texture in81_drock1 boulder 5
 model searock_01 boulder 7 surf
 model searock_02 boulder 7 surf
 # Modelled without their backs

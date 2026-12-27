@@ -249,6 +249,23 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 picture, and each group of pictures that cross, becomes a plant with stalks, leaves, flowers or twigs of its own, in the picture's
 colours. Past 22 squares, and where a row was left out for a camera, nothing changes.
 
+What the field draws flat on the ground, as a picture from above, is given its shape there too (`kinds`): each blossom of a flower's
+picture is a cup of its own pixels on a stalk with leaves, each clump of grass is blades out of one root, and each stone or
+patch of snow is a low dome under its own pixels. What counts as one thing is read from which texels hang together (`ReadParts`).
+A new picture needs a row in one of the two tables.
+
+`deadwood.c` makes the dead trees of the Giant Chasm anew, whose boughs and roots are flat pictures. A trunk's middle line and
+thickness are read from its own triangles (`ReadTrunk`); along it goes one round trunk, with forking boughs toward where the
+field painted them and, where the roots' picture was, a torn-out root end. A trunk that cannot be read stays as it was. Past 8
+squares a tree has fewer parts, for they are many: about 50000 triangles in the fullest place seen.
+
+`stairs.c` gives stairs their steps, also after the place is found and before anything grows. The field draws a flight as one slope with
+steps painted on it. `pictures` says which textures are steps and how many one repeat shows; the slope's height over that is how many
+steps are made, all inside the slope's own length, the lighter half of a painted step on the tread and the darker on the riser. The
+flight's open sides are closed down to its foot. Curbs that rise as wedges at a flight's head get a level top, 1.3 units over the
+landing, and an upright end, and their feet reach the ground. What stairs lie over is kept (`covers`), and no grass, flower or stone
+stands there. A battle's place is still looked for on the slope.
+
 `grass.c` stands the tall grass up once the place is found: over every encounter square within reach, a tuft on a low
 closed mound of roots. Within ten squares of the battle it has 15 broad leaves, each folded along its rib and bent;
 farther off, eight that are not folded. How big a tuft is, how it is turned, how its leaves lean and how light they are

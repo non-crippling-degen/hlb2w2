@@ -1115,6 +1115,53 @@ int main(void) {
         CHECK(map->objects[over].min[1] == 3 && map->objects[drip].min[1] == 2);
         PcBwSnapshot_Free(map);
     }
+    // A flight painted on a slope gets as many steps as are painted, each tread level and light and each riser upright and dark,
+    // and nothing grows on it; the landing at its head stays
+    for (int uphill = 0; uphill < 2; uphill++) {
+        // Thirty-two texels by sixteen, repeated: eight rows of tread, then eight of riser
+        static const u32 bits = 1u << 16 | 1u << 17 | 2u << 20 | 1u << 23 | 3u << 26;
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        map->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        SDL_memset(map->textures, uphill ? 0x22 : 0x11, 128);
+        SDL_memset(map->textures + 128, uphill ? 0x11 : 0x22, 128);
+        map->palettes[2] = map->palettes[3] = 0xff;
+        map->textureNames[0].texture = bits & PC_BW_TEXTURE_BITS;
+        SDL_strlcpy(map->textureNames[0].name, "kaidan01a", sizeof(map->textureNames[0].name));
+        map->textureNameCount = 1;
+        const float x = map->encounter.player[0], z = map->encounter.player[2];
+        if (uphill)
+            Picture(map, PC_BW_TERRAIN, "stairs", bits, (float[3]){ x, 0, z + 16 }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, 0.25f, -0.25f }, 32, 64);
+        else
+            Picture(map, PC_BW_TERRAIN, "stairs", bits, (float[3]){ x, 16, z }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, -0.25f, 0.25f }, 32, 64);
+        Picture(map, PC_BW_TERRAIN, "landing", bits, (float[3]){ x, 16, z - 8 }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, 0, 1 }, 32, 8);
+        PcBwStairs_Stand(map);
+        CHECK(map->objects[1].vertexCount == 0 && map->objects[2].vertexCount == 6);
+        const PcBwObject *steps = &map->objects[map->objectCount - 1];
+        CHECK(steps->kind == PC_BW_TERRAIN && steps->flags & PC_BW_OBJECT_ADDED && steps->vertexCount);
+        float level[4] = { 0 }, risen = 0;
+        for (u32 v = steps->firstVertex; v < steps->firstVertex + steps->vertexCount; v += 3) {
+            const PcGxVertex *t = &map->vertices[v];
+            const float *a = t[0].clip, *b = t[1].clip, *c = t[2].clip;
+            const float n[3] = { (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+                                 (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) };
+            const float row = (t[0].uv[1] + t[1].uv[1] + t[2].uv[1]) / 3;
+            const bool light = ((int)floorf(row / 8) & 1) == uphill;
+            CHECK(a[1] > -0.01f && a[1] < 16.01f && b[2] > z - 0.01f && b[2] < z + 16.01f);
+            if (fabsf(n[1]) > 0.01f) {
+                CHECK(fabsf(n[0]) < 0.01f && fabsf(n[2]) < 0.01f && light);
+                level[(int)SDL_clamp(a[1] / 4 - 0.5f, 0.0f, 3.0f)] += fabsf(n[1]) / 2;
+            } else if (fabsf(n[2]) > 0.01f) {
+                CHECK(!light);
+                risen += fabsf(n[2]) / 2;
+            }
+        }
+        for (int i = 0; i < 4; i++)
+            CHECK(fabsf(level[i] - 128) < 0.5f);
+        CHECK(fabsf(risen - 16 * 32) < 0.5f);
+        CHECK(PcBwStairs_Cover(map, x + 16, z + 8) && PcBwStairs_Cover(map, x + 16, z - 4) && !PcBwStairs_Cover(map, x + 16, z + 20));
+        PcBwSnapshot_Free(map);
+    }
     // Rows of lavender become plants where their pictures stood; one that was left out, or is far off, stays as it was
     {
         static const u32 bits = 1u << 16 | 1u << 20 | 3u << 26 | 1u << 29;
@@ -1157,6 +1204,101 @@ int main(void) {
         }
         CHECK(stands[0] && stands[1] && stands[2] && stands[3]);
         PcBwSnapshot_Free(map);
+    }
+    // A stone drawn from above is raised under its own pixels, over each repeat, but not where stairs are
+    {
+        static const u32 bits = 1u << 16 | 1u << 17 | 1u << 20 | 1u << 23 | 3u << 26 | 1u << 29;
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        map->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        // Sixteen by sixteen, with a stone of eight by eight in its middle
+        for (int y = 4; y < 12; y++)
+            SDL_memset(map->textures + y * 8 + 2, 0x11, 4);
+        map->palettes[2] = 0x10;
+        map->textureNames[0].texture = bits & PC_BW_TEXTURE_BITS;
+        SDL_strlcpy(map->textureNames[0].name, "michi_isi", sizeof(map->textureNames[0].name));
+        map->textureNameCount = 1;
+        const float x = map->encounter.player[0], z = map->encounter.player[2];
+        Picture(map, PC_BW_TERRAIN, "stones", bits, (float[3]){ x, 0.2f, z }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, 0, 1 }, 48, 16);
+        // The last is under a flight
+        SDL_memcpy(map->covers[0], ((float[4]){ x + 32, z, x + 48, z + 16 }), sizeof(map->covers[0]));
+        map->coverCount = 1;
+        const PcBwPlacement here = { .x = x, .z = z };
+        const u32 before = map->objectCount;
+        PcBwPlants_Stand(map, &here);
+        CHECK(map->objectCount == before + 1 && map->objects[1].vertexCount == 0);
+        CHECK(map->tuftCount == 2);
+        for (u32 i = 0; i < 2; i++) {
+            const PcBwTuft *stone = &map->tufts[i];
+            float high = 0;
+            for (u32 v = stone->first; v < stone->first + stone->count; v++) {
+                const PcGxVertex *at = &map->vertices[v];
+                // Each corner has a texel of the stone's, the one under it or nearer to the middle
+                CHECK(at->uv[0] > 16 * i + 3.9f && at->uv[0] < 16 * i + 12.1f && at->uv[1] > 3.9f && at->uv[1] < 12.1f);
+                CHECK(at->clip[0] > x + 16 * i + 3 && at->clip[0] < x + 16 * i + 13);
+                high = fmaxf(high, at->clip[1]);
+            }
+            CHECK(high > 1.5f && high < 6);
+        }
+        PcBwSnapshot_Free(map);
+    }
+    // A dead tree is made anew, trunk, bough and roots, down to the ground and always the same; one that is no row of rings stays
+    for (int broken = 0; broken < 2; broken++) {
+        u32 counts[2];
+        for (int run = 0; run < 2; run++) {
+            PcBwSnapshot *map = Field();
+            static const char *const names[] = { "out52_touboku", "out52_ne" };
+            for (u32 i = 0; i < 2; i++) {
+                map->textureNames[i].texture = (i + 1) << 4;
+                SDL_strlcpy(map->textureNames[i].name, names[i], sizeof(map->textureNames[i].name));
+            }
+            map->textureNameCount = 2;
+            const float x = map->encounter.player[0], z = map->encounter.player[2];
+            PcBwObject *tree = PcBwSnapshot_AddObject(map, PC_BW_TERRAIN, 9);
+            const u32 own = map->objectCount - 1;
+            tree->firstVertex = map->vertexCount;
+            // Three lengths of four sides, thinner and thinner, whose thin end is over the ground
+            for (int part = 0; part < 3 - 2 * broken; part++)
+                for (int side = 0; side < 4; side++)
+                    for (int c = 0; c < 6; c++) {
+                        static const int corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+                        const int ring = part + corners[c][0];
+                        const float angle = (side + corners[c][1]) * pi / 2, wide = 5 - ring;
+                        PcBwSnapshot_AddVertices(map, &(PcGxVertex){ .clip = { x + ring * 12, 7 + cosf(angle) * wide, z + sinf(angle) * wide, 1 },
+                                                                     .uv = { corners[c][1] * 11.0f, ring * 12.0f }, .color = { 1, 1, 1, 1 }, .texture = 1 << 4 }, 1);
+                    }
+            // A bough's picture beside it, and the roots' across its thick end
+            static const float flat[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+            for (int c = 0; c < 12; c++) {
+                const float a = flat[c % 6][0], b = flat[c % 6][1];
+                PcGxVertex corner = { .clip = { x + 14 + b * 20, 7, z + 2 + a * 20, 1 }, .uv = { 11 + a * 21, b * 32 }, .color = { 1, 1, 1, 1 }, .texture = 1 << 4 };
+                if (c >= 6)
+                    corner = (PcGxVertex){ .clip = { x, 7 + (a - 0.5f) * 24, z + (b - 0.5f) * 24, 1 }, .uv = { a * 32, b * 32 }, .color = { 1, 1, 1, 1 }, .texture = 2 << 4 };
+                PcBwSnapshot_AddVertices(map, &corner, 1);
+            }
+            map->objects[own].vertexCount = map->vertexCount - map->objects[own].firstVertex;
+            const u32 had = map->objects[own].vertexCount, before = map->objectCount;
+            const PcBwPlacement here = { .x = x, .z = z };
+            PcBwDeadwood_Stand(map, &here);
+            counts[run] = map->vertexCount;
+            if (broken) {
+                CHECK(map->objectCount == before && map->objects[own].vertexCount == had);
+            } else {
+                CHECK(map->objectCount == before + 1 && map->objects[own].vertexCount == 0);
+                const PcBwObject *made = &map->objects[before];
+                float low = 100, high = -100, far = -100;
+                for (u32 v = made->firstVertex; v < made->firstVertex + made->vertexCount; v++) {
+                    const float *at = map->vertices[v].clip;
+                    CHECK(at[0] > x - 40 && at[0] < x + 60 && fabsf(at[2] - z) < 50);
+                    low = fminf(low, at[1]);
+                    high = fmaxf(high, at[1]);
+                    far = fmaxf(far, at[2] - z);
+                }
+                CHECK(low > -3 && low < 0.5f && high > 12 && high < 40 && far > 12);
+            }
+            PcBwSnapshot_Free(map);
+        }
+        CHECK(counts[0] == counts[1]);
     }
     // A dome and a post by themselves
     {
