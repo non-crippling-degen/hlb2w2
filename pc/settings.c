@@ -315,9 +315,16 @@ void PcSettings_OpenHostFile(const char *path) {
     SDL_free(text);
     loaded.gameValid = loaded.textSpeed = loaded.battleScene = loaded.battleStyle = loaded.saveBeforeIR = 0;
     loaded.sound = 0;
-    // A file that cannot be read as a whole is left alone and the defaults stand
+    // A file that cannot be read as a whole is not used and what was in force stands, but for the save that was
+    // being played: another save is not opened in its place. The file is set aside before one is written over it.
     if (!record || !Valid(&loaded)) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Host settings in %s are not valid; using the defaults", hostPath);
+        if (loaded.profile <= 2)
+            current.profile = loaded.profile;
+        char *aside = NULL;
+        if (SDL_asprintf(&aside, "%s.invalid", hostPath) >= 0)
+            SDL_RenamePath(hostPath, aside);
+        SDL_free(aside);
         return;
     }
     current = loaded;
@@ -330,6 +337,8 @@ void PcSettings_Load(void) {
     PcSettings host = current, loaded;
     PcSettings_Defaults(&loaded);
     bool saved = PcCard_ReadSettings(data, sizeof(data)) && Decode(data, &loaded);
+    // Which save is played is never in a save's record: it is the one that was opened
+    loaded.profile = host.profile;
     if (hostLoaded) {
         // The host file has the last word on everything but the game's own options
         CopyHost(&loaded, &host);
@@ -352,9 +361,9 @@ bool PcSettings_Save(const PcSettings *settings) {
     if (inSave && !PcCard_WriteSettings(data, sizeof(data)))
         return false;
     if (!WriteHostFile(settings)) {
+        // The host file has the last word at the next start, so settings it does not hold are not saved
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Writing host settings to %s: %s", hostPath, SDL_GetError());
-        if (!inSave)
-            return false;
+        return false;
     } else if (hostPath)
         hostLoaded = true;
     current = *settings;

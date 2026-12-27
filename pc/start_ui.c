@@ -54,6 +54,8 @@ static struct {
     bool open, restart;
     unsigned row, asking, answer, restore;
     char save[1024];
+    // Why the save asked for could not be chosen, shown until the next key
+    char error[160];
 } saves;
 
 static bool ReducedMotion(void) {
@@ -255,7 +257,8 @@ static void SavesKeys(Uint16 pressed, PcUiAction action) {
         if (yes && PcSave_Path(saves.save, sizeof(saves.save))) {
             saves.restore = saves.asking;
             saves.restart = true;
-        }
+        } else if (yes)
+            SDL_strlcpy(saves.error, "The copy could not be put back: the save's place was not found.", sizeof(saves.error));
         if (yes || (pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) || action.kind != PC_UI_ACTION_NONE)
             saves.asking = 0;
         return;
@@ -264,6 +267,8 @@ static void SavesKeys(Uint16 pressed, PcUiAction action) {
         saves.row = (unsigned)action.value;
         pressed |= PAD_BUTTON_A;
     }
+    if (pressed)
+        saves.error[0] = 0;
     if ((pressed & PAD_BUTTON_B) || (action.kind == PC_UI_ACTION_KEY && action.value == PAD_BUTTON_B)) {
         saves.open = false;
         return;
@@ -288,7 +293,8 @@ static void SavesKeys(Uint16 pressed, PcUiAction action) {
             saves.restore = 0;
             saves.save[0] = 0;
             saves.restart = true;
-        }
+        } else
+            SDL_snprintf(saves.error, sizeof(saves.error), "Save %u could not be chosen: %s", saves.row + 1, SDL_GetError());
     }
 }
 
@@ -340,6 +346,8 @@ static void DrawSaves(Font *font) {
         Row(font, label, detail, y, !saves.asking && saves.row == profiles + i, false,
             (PcUiAction){ saves.asking ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)(profiles + i) });
     }
+    if (saves.error[0] && !saves.asking)
+        PcUi_LineLabel(font, saves.error, 190, 620, 1090, PC_UI_WARNING, PC_UI_TEXT_LABEL);
     if (saves.asking) {
         PcUi_Modal(font, &(PcUiModalSpec){ .title = "Put this copy back as the save?",
                                            .lines = { "The save in use now is kept as the newest copy,", "and the game starts again at this menu." },

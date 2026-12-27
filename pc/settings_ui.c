@@ -451,6 +451,8 @@ static void Action(PcUiAction action, ConfigPanelNativeState *state) {
             ui.draft.battleStyle = game.battleStyle;
             ui.draft.saveBeforeIR = game.saveBeforeIR;
             ui.draft.sound = game.sound;
+            // Which save is played is not a setting of this screen, and the defaults do not change it
+            ui.draft.profile = game.profile;
             ui.game[0] = 1;
             ui.game[1] = 0;
             ui.game[2] = 0;

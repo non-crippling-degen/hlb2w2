@@ -218,9 +218,11 @@ void PcOverlayUi_ToggleFrameStats(void) {
     statsToggled = !statsToggled;
 }
 void PcOverlayUi_AskLeave(void) {
-    // Asked a second time, the window's close button is the answer
-    if (leaving)
-        leaveAnswer = PC_HOST_QUIT;
+    // The host's key pressed again takes the question away: the game goes on
+    if (leaving) {
+        leaving = false;
+        return;
+    }
     leaving = true;
     // Nothing clicked or pressed before the question was asked is an answer to it
     pendingRow = -1;

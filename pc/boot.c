@@ -230,7 +230,10 @@ void PcBoot_Update(void) {
     const PcUiSpace *space = PcUiSpace_Get();
     if (PcGx.edge_extend && space->scene.height)
         PcGx.projection_scale_x *= PcUiSpace_PictureScale(space) * space->frame.height / space->scene.height;
-    bool mouseDown = !PcSceneSpeech_IsActive() && !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
+    // A click on the question before leaving is not a touch, nor is its button until it has been let go
+    static bool answerClick;
+    answerClick = PcOverlayUi_Leaving() || (answerClick && (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK));
+    bool mouseDown = !answerClick && !PcSceneSpeech_IsActive() && !PcBattleUi_IsActive() && !PcDexUi_IsActive() && !PcPartyUi_IsActive() && !PcMenuUi_IsActive() &&
                      ((SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0 || PcBootTest_Touch(NULL, NULL) ||
                       PcBootTest_Press(NULL, NULL));
     touchPressed = mouseDown && !mouseHeld;
@@ -308,8 +311,14 @@ static u16 MapNativeUiKeys(u16 keys) {
     pendingBackKeys = 0;
     // The question before leaving takes every key, whatever screen is under it: none of that screen's own readers
     // sees them.
-    if (PcOverlayUi_Leaving())
+    static u16 answered;
+    if (PcOverlayUi_Leaving()) {
+        answered = 0xffff;
         return PcOverlayUi_FilterKeys(keys);
+    }
+    // A key that was down when the question was answered is not a press in the screen under it
+    answered &= keys;
+    keys &= ~answered;
     return PcBoxUi_FilterKeys(PcStartUi_FilterKeys(PcOverlayUi_FilterKeys(PcXtransceiverUi_FilterKeys(
         PcBattleUi_FilterKeys(PcMenuUi_FilterKeys(PcPartyUi_FilterKeys(PcDexUi_FilterKeys(keys))))))));
 }

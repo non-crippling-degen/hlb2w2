@@ -58,6 +58,30 @@ static void HostFile(void) {
     CHECK(file && SDL_WriteIO(file, "record=zz\nmusic=99\n", 20) == 20 && SDL_CloseIO(file));
     PcSettings_OpenHostFile(host);
     CHECK(PcSettings_Get()->musicVolume == 3); // what was in force stays in force
+    // It is set aside, not written over
+    char aside[300];
+    SDL_snprintf(aside, sizeof(aside), "%s.invalid", host);
+    CHECK(SDL_GetPathInfo(aside, NULL) && !SDL_GetPathInfo(host, NULL));
+    remove(aside);
+    // One value out of range does not lose the save that was being played
+    PcSettings chosen = *PcSettings_Get();
+    chosen.profile = 2;
+    CHECK(PcSettings_Save(&chosen));
+    size_t size;
+    char *text = SDL_LoadFile(host, &size);
+    chosen.profile = 0;
+    CHECK(text && PcSettings_Save(&chosen) && PcSettings_Get()->profile == 0);
+    file = SDL_IOFromFile(host, "wb");
+    CHECK(file && SDL_WriteIO(file, text, size) == size && SDL_WriteIO(file, "music=99\n", 9) == 9 && SDL_CloseIO(file));
+    SDL_free(text);
+    PcSettings_OpenHostFile(host);
+    CHECK(PcSettings_Get()->profile == 2);
+    // The save that is opened then keeps it: a save's record never names a save
+    CHECK(PcCard_OpenBackup(save));
+    PcSettings_Load();
+    CHECK(PcSettings_Get()->profile == 2);
+    PcCard_CloseBackup();
+    remove(aside);
     PcSettings_OpenHostFile(NULL);
     remove(save);
     remove(other);

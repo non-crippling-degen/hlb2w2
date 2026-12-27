@@ -675,6 +675,10 @@ int main(int argc, char **argv) {
                     continue;
                 if (boot && PcBoot_InGame() && PcSettings_Get()->quitConfirm && !PcOverlayUi_Leaving() && !scripted) {
                     PcOverlayUi_AskLeave();
+                    // The question has to be seen before closing again can be its answer
+                    if (SDL_GetWindowFlags(video.window) & SDL_WINDOW_MINIMIZED)
+                        SDL_RestoreWindow(video.window);
+                    SDL_RaiseWindow(video.window);
                     continue;
                 }
                 running = false;
@@ -757,7 +761,8 @@ int main(int argc, char **argv) {
                          !(SDL_GetWindowFlags(video.window) & SDL_WINDOW_INPUT_FOCUS);
         if (boot)
             PcAudio_SetMuted(unfocused && (host->muteUnfocused || host->pauseUnfocused));
-        if (unfocused && host->pauseUnfocused)
+        // The question before leaving is asked and answered even so
+        if (unfocused && host->pauseUnfocused && !PcOverlayUi_Leaving())
             updates = 0;
         if (frame_times)
             frameTicks[SDL_min(updates, 2u)]++;
@@ -964,9 +969,16 @@ cleanup:
     PcHeap_Shutdown();
     if (restart) {
         // A copy of the save goes back only now, with the save closed, and the game starts again at its menu
-        if (restore_number && !PcCard_RestoreBackup(restore_save, restore_number, &save_block_data))
+        if (restore_number && !PcCard_RestoreBackup(restore_save, restore_number, &save_block_data)) {
+            // The player is told before the game starts again on the save as it was
+            char text[1400];
+            SDL_snprintf(text, sizeof(text), "Copy %u could not be put back:\n%s\n\nThe save is as it was.", restore_number,
+                         SDL_GetError());
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Putting back copy %u of %s: %s", restore_number, restore_save,
                          SDL_GetError());
+            if (!test_turbo && !SDL_getenv("POKEBW2_TEST_OFFSCREEN"))
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Save Data", text, NULL);
+        }
         const char **arguments = SDL_calloc((size_t)argc + 1, sizeof(*arguments));
         for (int i = 0; arguments && i < argc; i++) {
             bool entry = !strcmp(argv[i], "--boot") || !strcmp(argv[i], "--title") || !strcmp(argv[i], "--new-game");
