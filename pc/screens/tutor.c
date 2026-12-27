@@ -21,7 +21,6 @@
 #include "text/system/evolution_demo_btl_main.h"
 #include "ui_assets.h"
 #include "ui_frame.h"
-#include "ui_motion.h"
 #include "ui_widgets.h"
 
 // Two columns of section 13's frame. At the left the moves on offer, and under them what the chosen one does; at the
@@ -48,18 +47,6 @@ static PcUiWalk walk = { .target = -1 };
 static MsgData *moveNames, *moveDescriptions, *texts;
 static u16 prompt[128];
 static u32 listStart;
-
-// What moves, by piece
-enum {
-    MOTION_OFFER = 0x100, MOTION_KNOWN = 0x200, MOTION_ANSWER = 0x300, MOTION_POKEMON = 0x400, MOTION_TRACK = 0x500,
-    MOTION_LEARNED = 0x600, MOTION_CHOSEN = 0x700
-};
-
-// What is drawn since from comes up out of x and y, after the pieces before it
-static void Rise(PcUiMotion from, unsigned part, unsigned order, float x, float y) {
-    const float shown = PcUi_Shown(&input, part, SDL_min(order, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-    PcUi_MotionEnd(from, (1 - shown) * x, (1 - shown) * y, shown);
-}
 
 static u32 Param(PartyPkm *pkm, u32 param) {
     return PokeParty_GetParam(pkm, param, NULL);
@@ -148,20 +135,16 @@ static void DrawOffer(const MoveTutorNativeState *state, PcUiRect panel) {
         const u32 i = listStart + row, move = state->moves[i];
         const PcUiRect rect = { panel.x + PC_UI_SPACE_LG, panel.y + TABLE_TOP + row * STEP, panel.width - 2 * PC_UI_SPACE_LG, ROW };
         char pp[16];
-        // By the row's place on the screen: a list that scrolls does not come up again
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, rect, i == state->index,
                          (PcUiAction){ state->text ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
         SDL_snprintf(pp, sizeof(pp), "%u", PcUi_MoveParam(move, MOVE_PARAM_PP));
         DrawRow(font, move, row, rect, columns, pp);
-        Rise(motion, MOTION_OFFER + row, row, -PC_UI_MOTION_TRAVEL, 0);
     }
     // How far down the list this is, at the panel's edge
     if (state->count > ROWS) {
         const float x = panel.x + panel.width - 10, y = panel.y + TABLE_TOP, height = ROWS * STEP - (STEP - ROW);
         PcUi_Fill(x, y, 4, height, -0.42f, PC_UI_DIVIDER, 1);
-        const float start = PcUi_Glide(&input, MOTION_TRACK, (float)listStart, PC_UI_MOTION_VALUE);
-        PcUi_Fill(x, y + height * start / state->count, 4, height * ROWS / state->count, -0.43f, PcUi_Category()->accent, 1);
+        PcUi_Fill(x, y + height * listStart / state->count, 4, height * ROWS / state->count, -0.43f, PcUi_Category()->accent, 1);
     }
 }
 
@@ -174,13 +157,11 @@ static void DrawChosen(const MoveTutorNativeState *state, PcUiRect panel) {
     const float left = panel.x + PC_UI_SPACE_LG, right = panel.x + panel.width - PC_UI_SPACE_LG;
     u16 name[64];
     GFL_MsgDataLoadRawStr(moveNames, move, name, SDL_arraysize(name));
-    const PcUiMotion motion = PcUi_MotionBegin();
     PcUi_LineText(font, name, left, panel.y + 8, right - 220, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
     PcUi_TypeBadge(PcUi_MoveParam(move, MOVE_PARAM_TYPE), BADGE_CHOSEN, 6, left + PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE) + PC_UI_SPACE_LG,
                    panel.y + 12, 72, 24);
     PcUi_RightLabel(font, CategoryText(move), right - 160, panel.y + 11, right, panel.y + 40, PcUi_Category()->second, PC_UI_TEXT_BODY);
     PcMenu_Paragraph(font, moveDescriptions, move, left, panel.y + 44, right, panel.y + panel.height - 6, PC_UI_WHITE, PC_UI_TEXT_BODY);
-    Rise(motion, MOTION_CHOSEN + (move << 16), 0, 0, 0);
 }
 
 static void DrawPokemon(const MoveTutorNativeState *state, PcUiRect panel) {
@@ -196,7 +177,6 @@ static void DrawPokemon(const MoveTutorNativeState *state, PcUiRect panel) {
     PcDexMedia_Update();
     PcDexMedia_DrawPokemon(0, panel.x + 116, panel.y + panel.height - 30, 190, panel.height - 50);
     PokeParty_GetParam(pkm, PKM_PARAM_NICKNAME_RAW, name);
-    const PcUiMotion motion = PcUi_MotionBegin();
     PcUi_LineText(font, name, left, panel.y + 18, right - 30, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
     PcUi_BattleGender(sex, right - 16, panel.y + 24, 22);
     SDL_snprintf(level, sizeof(level), "Lv. %u", Param(pkm, PKM_PARAM_LEVEL));
@@ -205,7 +185,6 @@ static void DrawPokemon(const MoveTutorNativeState *state, PcUiRect panel) {
     PcUi_TypeBadge(type1, BADGE_TYPE, 6, left, panel.y + 106, 96, 34);
     if (type2 != type1)
         PcUi_TypeBadge(type2, BADGE_TYPE + 1, 6, left + 108, panel.y + 106, 96, 34);
-    Rise(motion, MOTION_POKEMON, 0, PC_UI_MOTION_TRAVEL, 0);
 }
 
 static void DrawKnown(const MoveTutorNativeState *state, PcUiRect panel) {
@@ -219,11 +198,6 @@ static void DrawKnown(const MoveTutorNativeState *state, PcUiRect panel) {
     for (u32 i = 0; i < 4; i++) {
         const u32 move = Param(state->pkm, PKM_PARAM_MOVE1 + i);
         const PcUiRect rect = { panel.x + PC_UI_SPACE_LG, panel.y + TABLE_TOP + i * STEP, panel.width - 2 * PC_UI_SPACE_LG, ROW };
-        // A move just learned is lit
-        const float lit = PcUi_Changed(&input, MOTION_LEARNED + i, move, PC_UI_MOTION_FLASH);
-        if (lit > 0)
-            PcUi_Fill(rect.x, rect.y, rect.width, ROW, -0.39f, PcUi_Category()->accent, 0.45f * lit);
-        const PcUiMotion motion = PcUi_MotionBegin();
         // Nothing to choose here: lines of a table, not rows to press. The one to be forgotten is marked.
         PcUi_Fill(rect.x, rect.y + ROW + 2, rect.width, 1, -0.38f, PC_UI_DIVIDER, 1);
         if (i == state->slot && move != state->moves[state->index]) {
@@ -232,13 +206,11 @@ static void DrawKnown(const MoveTutorNativeState *state, PcUiRect panel) {
         }
         if (!move) {
             PcUi_BoxLabel(font, "—", (PcUiRect){ rect.x + PC_UI_SPACE_MD, rect.y, 72, ROW }, 0, PC_UI_MUTED, PC_UI_TEXT_BODY);
-            Rise(motion, MOTION_KNOWN + i, i, PC_UI_MOTION_TRAVEL, 0);
             continue;
         }
         char pp[16];
         SDL_snprintf(pp, sizeof(pp), "%u/%u", Param(state->pkm, PKM_PARAM_MOVE1_PP + i), Param(state->pkm, PKM_PARAM_MOVE1_MAX_PP + i));
         DrawRow(font, move, BADGE_KNOWN + i, rect, columns, pp);
-        Rise(motion, MOTION_KNOWN + i, i, PC_UI_MOTION_TRAVEL, 0);
     }
 }
 
@@ -304,19 +276,14 @@ static void DrawAsked(const MoveTutorNativeState *state, PcUiRect panel) {
     PcUiRect button = { right - BUTTON_WIDTH, panel.y + (panel.height - 80) / 2, BUTTON_WIDTH, 36 };
     AppTaskMenuNativeState answers;
     if (AppTaskMenu_GetNativeState(state->answers, &answers)) {
-        for (u32 i = 0; i < answers.count; i++, button.y += 44) {
-            const PcUiMotion motion = PcUi_MotionBegin();
+        for (u32 i = 0; i < answers.count; i++, button.y += 44)
             PcUi_Button(font, answers.labels[i], button, i == answers.cursor, (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
-            Rise(motion, MOTION_ANSWER + i, i, PC_UI_MOTION_TRAVEL, 0);
-        }
     } else if (state->ready) {
         static const u32 labels[] = { EvolutionDemoBtlMain_Text_Teach, EvolutionDemoBtlMain_Text_Quit };
         for (u32 i = 0; i < 2; i++, button.y += 44) {
             u16 text[32];
             GFL_MsgDataLoadRawStr(texts, labels[i], text, SDL_arraysize(text));
-            const PcUiMotion motion = PcUi_MotionBegin();
             PcUi_Button(font, text, button, false, (PcUiAction){ PC_UI_ACTION_KEY, i ? PAD_BUTTON_B : PAD_BUTTON_A });
-            Rise(motion, MOTION_ANSWER + 0x10 + i, i, PC_UI_MOTION_TRAVEL, 0);
         }
     } else if (state->waiting)
         PcUiFrame_ReadOnKey(font, PAD_BUTTON_A, right, panel.y + panel.height - 32, true);

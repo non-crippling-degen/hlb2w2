@@ -1,6 +1,5 @@
 #include "pokestar.h"
 #include "../menu_apps.h"
-#include "../ui_motion.h"
 #include "app/pkwd_selectscreen.h"
 #include "constants/sound.h"
 #include "gfl/key.h"
@@ -69,24 +68,16 @@ static void DrawMovie(const PkwdSelectScreenNativeState *state, PcUiRect rest, c
             PcFilm_Icon(i, movie->cast[i], 0, 0, rest.x + i * 80, rest.y + 14, 64);
     PcFilm_Section(font, PokewoodLines_Text_Featuring, NULL, rest, 0);
     rest.y += 86;
-    // What is below fades over as the details open and close
-    const float alpha = 1 - PcUi_Changed(&phase, 0, state->details, PC_UI_MOTION_PANEL);
     if (state->details) {
-        // The takings count up, by themselves
-        const u16 *gross = movie->watched ? PcFilm_Gross((s32)(movie->gross * PcUi_Shown(&pick, movie->movie, 0, PC_UI_MOTION_VALUE)))
-                                          : PcFilm_Text(PcFilm_Bank(), PokewoodLines_Text_Billion_2, NULL);
-        PcUi_LineText(font, gross, rest.x + 230, rest.y - 3, rest.x + rest.width, PC_UI_INK, PC_UI_TEXT_VALUE);
-        const PcUiMotion motion = PcUi_MotionBegin();
+        PcUi_LineText(font, movie->watched ? PcFilm_Gross(movie->gross) : PcFilm_Text(PcFilm_Bank(), PokewoodLines_Text_Billion_2, NULL), rest.x + 230,
+                      rest.y - 3, rest.x + rest.width, PC_UI_INK, PC_UI_TEXT_VALUE);
         PcFilm_Section(font, PokewoodLines_Text_BoxOfficeGrosses, NULL, rest, 0);
         rest.y += 32;
         PcFilm_Section(font, PokewoodLines_Text_Summary, PcFilm_Text(PcFilm_Bank(), movie->movie, NULL), rest, 2);
-        PcUi_MotionEnd(motion, 0, 0, alpha);
         return;
     }
-    const PcUiMotion motion = PcUi_MotionBegin();
     PcFilm_Section(font, PokewoodLines_Text_ReleaseDate, NULL, rest, 0);
     DrawDate(font, movie, rest.x, rest.y + 28);
-    PcUi_MotionEnd(motion, 0, 0, alpha);
 }
 
 static bool Draw(void) {
@@ -113,32 +104,23 @@ static bool Draw(void) {
     for (u32 row = 0; row < ROWS; row++) {
         const PcUiRect rect = PcFilm_Row(frame.left, row, ROWS);
         const bool list = !state.menu && !state.details && !state.question;
-        const PcUiMotion motion = PcUi_MotionBegin();
-        const float in = PcUi_Shown(&input, row, row * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
         PcFilm_Frame(rect, showing[row] ? PcFilm_Color(movies[row].movie) : PC_UI_DIVIDER, (int)row == selected && showing[row],
                      (PcUiAction){ showing[row] && list ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, row });
         const float text = rect.x + PC_FILM_ROW_HEAD + 20, right = rect.x + rect.width - 12;
         PcUi_LineText(font, PcFilm_Text(PcFilm_Bank(), PokewoodLines_Text_Screen1 + row, NULL), text, rect.y + 3, right, showing[row] ? PC_UI_SECONDARY : PC_UI_DISABLED,
                       PC_UI_TEXT_CAPTION);
-        if (!showing[row]) {
-            PcUi_MotionEnd(motion, (in - 1) * PC_UI_MOTION_TRAVEL, 0, in);
+        if (!showing[row])
             continue;
-        }
         if (!movies[row].watched)
             PcFilm_Mark(PC_FILM_NEW, rect.x + 9, rect.y + rect.height / 2 - 16, 2);
         PcUi_LineText(font, PcFilm_Title(movies[row].movie), text, rect.y + 23, right, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        PcUi_MotionEnd(motion, (in - 1) * PC_UI_MOTION_TRAVEL, 0, in);
     }
     PcUiFrame_SubPanel(frame.right);
     const PcUiRect rest = PcUi_InsetRect(frame.right, PC_UI_SPACE_LG);
-    // Another screen's movie fades in over the last one's place
-    const PcUiMotion details = PcUi_MotionBegin();
-    const float alpha = 1 - PcUi_Changed(&target, 0, selected + 1, PC_UI_MOTION_PANEL);
     if (selected >= 0 && showing[selected])
         DrawMovie(&state, rest, &movies[selected]);
     else
         PcUi_BoxLabel(font, count ? "Choose a screen." : "No movies are showing.", rest, 0, PC_UI_MUTED, PC_UI_TEXT_BODY);
-    PcUi_MotionEnd(details, 0, 0, alpha);
     return true;
 }
 

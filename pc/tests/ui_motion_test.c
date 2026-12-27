@@ -43,7 +43,11 @@ static void CheckTracks(void) {
     ticks += 80;
     CHECK(PcUi_Shown(&key, 0, 0, 160) == 1);
     CHECK(PcUi_Shown(&key, 1, 40, 160) == 0.25f);
-    ticks += 101;
+    // A slow tick does not start it over; seven without it do
+    ticks += 500;
+    CHECK(PcUi_Shown(&key, 0, 0, 160) == 1);
+    for (int i = 0; i < 7; i++)
+        Tick();
     CHECK(PcUi_Shown(&key, 0, 0, 160) == 0);
 
     CHECK(PcUi_Glide(&key, 0, 10, 240) == 10);
@@ -75,7 +79,8 @@ static void CheckTracks(void) {
 
     // More things than there are places for stand still, at their ends
     static char many[400];
-    ticks += 200;
+    for (int i = 0; i < 7; i++)
+        Tick();
     for (u32 i = 0; i < sizeof(many); i++)
         PcUi_Shown(&many[i], 0, 0, 160);
     CHECK(PcUi_Shown(&many[399], 0, 0, 160) == 1);
@@ -94,9 +99,9 @@ static void CheckMove(void) {
     PcGx.vertices[2].polygon = 0;
     PcUiMotion from = PcUi_MotionBegin();
     PcGx.vertex_count = 3;
-    PcUi_MotionEnd(from, 10, 20, 0.5f);
+    PcUi_MotionEnd(from, 10, 20);
     CHECK(PcGx.vertices[0].color[3] == 1 && PcGx.vertices[0].clip[0] == 0);
-    CHECK(PcGx.vertices[1].color[3] == 0.5f && PcGx.vertices[1].clip[0] == x1 - x0 && PcGx.vertices[1].clip[1] == y1 - y0);
+    CHECK(PcGx.vertices[1].color[3] == 1 && PcGx.vertices[1].clip[0] == x1 - x0 && PcGx.vertices[1].clip[1] == y1 - y0);
     // The game's own picture is not the port's to move
     CHECK(PcGx.vertices[2].color[3] == 1 && PcGx.vertices[2].clip[0] == 0);
 }

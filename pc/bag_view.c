@@ -29,7 +29,6 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     const PcUiRect detail = { frame.right.x, top, frame.right.width, PC_BAG_DETAIL_HEIGHT };
     const PcUiRect action = { frame.right.x, top + PC_BAG_DETAIL_HEIGHT + PC_UI_SPACE_SM, frame.right.width,
                               left.height - PC_BAG_DETAIL_HEIGHT - PC_UI_SPACE_SM };
-    PcUiFrame_Page(view->selectedPocket, left);
     PcUiFrame_SubPanel(detail);
     PcUiFrame_SubPanel(action);
     // Rows of one height with gutters of 8: six that fill the column, or compact ones in a panel
@@ -38,13 +37,13 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     const float inset = compact ? PC_UI_SPACE_MD : 0;
     if (compact)
         PcUiFrame_SubPanel(left);
-    // The rows come up in order with the list, again for another pocket, never as it scrolls. The compact list has
-    // pages too, which its heading names.
-    static char rowsKey, detailKey;
-    const u32 page = compact && view->heading ? SDL_crc32(0, view->heading, SDL_strlen(view->heading)) : 0;
-    for (u32 i = 0; i < view->rowCount; i++) {
-        const float shown = PcUi_Shown(&rowsKey, page * 64 + view->selectedPocket * 8 + i, i * PC_UI_MOTION_STAGGER,
-                                       PC_UI_MOTION_PANEL);
+    // The rows slide in as the Bag opens, and at no other time: every place is asked for, so that a longer pocket than
+    // the last brings none up again
+    static char rows;
+    for (u32 i = 0; i < SDL_arraysize(view->rows); i++) {
+        const float shown = PcUi_Shown(&rows, i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        if (i >= view->rowCount)
+            continue;
         const PcUiMotion motion = PcUi_MotionBegin();
         const PcBagViewRow *row = &view->rows[i];
         PcUiRect rect = { left.x + inset, left.y + inset + i * (rowHeight + PC_UI_SPACE_SM), left.width - 2 * inset, rowHeight };
@@ -65,7 +64,7 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
             PcUi_RightLabel(font, quantity, rect.x + rect.width - 104, nameTop, rect.x + rect.width - PC_UI_SPACE_LG,
                             nameTop + 16 * nameScale + 1, row->selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_VALUE);
         }
-        PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0, shown);
+        PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0);
     }
     const float inner = detail.x + PC_UI_SPACE_LG, innerRight = detail.x + detail.width - PC_UI_SPACE_LG;
     if (!view->selectedItem) {
@@ -73,9 +72,6 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
         PcUi_LineLabel(font, "NO ITEMS", inner, detail.y + PC_UI_SPACE_LG, innerRight, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
         return;
     }
-    // Another item's details fade over
-    const float faded = PcUi_Shown(&detailKey, view->selectedItem, 0, PC_UI_MOTION_MODAL);
-    const PcUiMotion details = PcUi_MotionBegin();
     PcUi_ItemIcon(view->selectedItem, 6, inner, detail.y + PC_UI_SPACE_LG, 88);
     ItemName(view, view->selectedItem, inner + 88 + PC_UI_SPACE_MD, detail.y + PC_UI_SPACE_LG + 10, innerRight, PC_UI_INK,
              PC_UI_TEXT_CARD_TITLE);
@@ -103,5 +99,4 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     }
     PcUi_RoleParagraph(font, cache->description, inner, detail.y + PC_UI_SPACE_LG + 88 + PC_UI_SPACE_MD, innerRight,
                        detail.y + detail.height - PC_UI_SPACE_MD, PC_UI_INK, PC_UI_TEXT_BODY);
-    PcUi_MotionEnd(details, 0, 0, faded);
 }

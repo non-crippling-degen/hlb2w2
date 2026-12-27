@@ -2,6 +2,7 @@
 #include "gx_backend.h"
 #include "settings.h"
 #include "texture_detail.h"
+#include "field_fences.h"
 #include "system/wipe.h"
 #include "ui_draw.h"
 #include "ui_theme.h"
@@ -278,6 +279,7 @@ static bool ReserveVertices(PcVideo *video, Uint32 count) {
     SDL_GPUBufferCreateInfo buffer_info = { .usage = SDL_GPU_BUFFERUSAGE_VERTEX, .size = bytes };
     SDL_GPUTransferBufferCreateInfo transfer_info = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
                                                       .size = bytes + sizeof(PcGx.textures) + sizeof(PcGx.palettes) +
+                                                              PC_FIELD_FENCES_TEX_BYTES + PC_FIELD_FENCES_PLTT_BYTES +
                                                               2 * sizeof(PcGxBackgroundState) +
                                                               256 * 192 * sizeof(PcGxRearPixel) + sizeof(PcGxWideCapture) +
                                                               PC_GX_TEX_BYTES + PC_GX_PLTT_BYTES + PC_UI_TEX_BYTES };
@@ -423,9 +425,9 @@ bool PcGxVideo_Init(PcVideo *video) {
     if (!CreatePipelines(video, 0))
         return false;
     SDL_GPUBufferCreateInfo buffer_info = { .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-                                            .size = sizeof(PcGx.textures) };
+                                            .size = sizeof(PcGx.textures) + PC_FIELD_FENCES_TEX_BYTES };
     renderer.textures = SDL_CreateGPUBuffer(video->device, &buffer_info);
-    buffer_info.size = sizeof(PcGx.palettes);
+    buffer_info.size = sizeof(PcGx.palettes) + PC_FIELD_FENCES_PLTT_BYTES;
     renderer.palettes = SDL_CreateGPUBuffer(video->device, &buffer_info);
     renderer.backdropPalettes = SDL_CreateGPUBuffer(video->device, &buffer_info);
     buffer_info.size = sizeof(PcGx.textures);
@@ -785,6 +787,8 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         SDL_SubmitGPUCommandBuffer(commands);
         return false;
     }
+    const bool fencesChanged = PcFieldFences_Resolve(PcGx.vertices, PcGx.vertex_count, PcGx.textures, PcGx.palettes,
+                                                     (u64)PcGxTextureVersion << 32 | PcGxPaletteVersion);
     PcTextureDetail_Resolve(PC_TEXTURE_DETAIL_FRAME, PcGx.vertices, PcGx.vertex_count, PcGx.textures, PcGx.palettes,
                             (u64)PcGxTextureVersion << 32 | PcGxPaletteVersion);
     sending.mapped = mapped;
@@ -801,6 +805,10 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
         SendChanged(renderer.textures, 0, renderer.sentTextures, PcGx.textures, sizeof(PcGx.textures));
     if (palettesChanged)
         SendChanged(renderer.palettes, 0, renderer.sentPalettes, PcGx.palettes, sizeof(PcGx.palettes));
+    if (fencesChanged) {
+        Send(renderer.textures, PC_GX_TEX_BYTES, PcFieldFenceTextures, PC_FIELD_FENCES_TEX_BYTES);
+        Send(renderer.palettes, PC_GX_PLTT_BYTES, PcFieldFencePalettes, PC_FIELD_FENCES_PLTT_BYTES);
+    }
     SendBackgrounds();
     SendRearPlane();
     if (captureChanged)

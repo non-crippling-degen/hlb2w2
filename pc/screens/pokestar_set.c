@@ -69,7 +69,7 @@ bool PcPokestar_DrawSetPage(Font *font) {
     }
     // The page comes up over the set
     const float in = PcUi_Shown(&page, page, 0, PC_UI_MOTION_PANEL);
-    PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
+    PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL);
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     const float next = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER);
     if (page == SCENARIO)

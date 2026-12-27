@@ -83,8 +83,38 @@ static void Sound(const PcThrowMesh *mesh) {
     }
 }
 
+static float Side(const PcThrowVertex *a, const PcThrowVertex *b) {
+    return hypotf(hypotf(b->at[0] - a->at[0], b->at[1] - a->at[1]), b->at[2] - a->at[2]);
+}
+
+// Pixel art: every block is of one flat colour, and what is not see-through is whole pixels wide and high. Returns how
+// much light hangs in the air: the see-through blocks' areas by their alpha.
+static float Blocks(const PcThrowMesh *mesh) {
+    float light = 0.0f;
+
+    CHECK(mesh->count % 6 == 0);
+    for (u32 i = 0; i < mesh->count; i += 6) {
+        const PcThrowVertex *block = &mesh->vertices[i];
+        float width = Side(&block[0], &block[1]), height = Side(&block[1], &block[2]);
+
+        for (int j = 1; j < 6; j++)
+            CHECK(!memcmp(block[j].color, block[0].color, sizeof(block[0].color)));
+        if (block[0].color[3] == 1.0f) {
+            width /= PC_THROW_PIXEL;
+            height /= PC_THROW_PIXEL;
+            CHECK(width > 0.99f && fabsf(width - roundf(width)) < 0.01f);
+            CHECK(height > 0.99f && fabsf(height - roundf(height)) < 0.01f);
+        } else if (block[0].at[1] != block[2].at[1]) {
+            light += width * height * block[0].color[3];
+        }
+    }
+    return light;
+}
+
 static void Walk(const PcThrowCues *all) {
-    int shut = all->hit + 66, streamed = 0, returned = 0;
+    int shut = all->hit + 66, streamed = 0, returned = 0, swells = 0;
+    float turned = 0.0f;
+    bool rising = false;
 
     for (int now = 0; now <= all->home + 40; now++) {
         PcThrowCues cues = At(all, now);
@@ -92,6 +122,16 @@ static void Walk(const PcThrowCues *all) {
 
         Build(&cues, &pose, &sPixels, &sMesh);
         Sound(&sMesh);
+        // Calm: the light is never large, and swells only as the lid opens and at the verdict
+        float light = Blocks(&sMesh);
+        CHECK(light < 0.5f);
+        if (rising ? light < turned - 0.1f : light > turned + 0.1f) {
+            rising = !rising;
+            swells += rising;
+            turned = light;
+        } else if (rising == (light > turned)) {
+            turned = light;
+        }
         Build(&cues, &pose, &sPixels, &sAgain);
         CHECK(Same(&sMesh, &sAgain));
         Build(&cues, &pose, &sNone, &sBare);
@@ -110,6 +150,7 @@ static void Walk(const PcThrowCues *all) {
         else
             streamed += sMesh.count > sBare.count;
     }
+    CHECK(swells <= 2);
     CHECK(streamed > 30);
     CHECK(all->out < 0 || returned > 15);
 }

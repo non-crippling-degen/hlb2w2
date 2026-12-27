@@ -9,7 +9,6 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
-#include "ui_motion.h"
 #include "ui_space.h"
 #include "ui_theme.h"
 #include "ui_widgets.h"
@@ -64,11 +63,6 @@ bool PcLinkUi_Draw(void) {
     }
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "UNOVA LINK", section, NULL, PC_UI_CATEGORY_VERSION,
                                           state.listCount ? "Up/Down: Choose   {A}: Confirm   {B}: Back" : "{A}: Continue   {B}: Back");
-    // The game goes from one of its screens to another under the same heading's place: a page of the menu
-    u32 page = state.listCount;
-    for (const char *c = section; *c; c++)
-        page = page * 31 + (u8)*c;
-    PcUiFrame_Page(page, frame.content);
     PcUiFrame_SubPanel(frame.left);
     PcUiFrame_SubPanel(frame.right);
     // The list: rows of 48 with gutters of 8
@@ -124,13 +118,9 @@ bool PcLinkUi_Draw(void) {
             Font *listFont;
             const u16 *text = BmpMenuList_GetNativeOption(i, &label, &listFont);
             const PcUiRect button = { left, frame.right.y + frame.right.height - PC_UI_SPACE_LG - (answerCount - i) * 44.0f + 8, right - left, 36 };
-            // The answers come up from the foot of the column, one after another
-            const float shown = PcUi_Shown(&answerCount, i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-            const PcUiMotion motion = PcUi_MotionBegin();
             PcUi_SkinControl(PC_MENU_BUTTON, button, i == (walk.target >= 0 && walkAsked ? walk.target : answerCursor), (PcUiAction){ PC_UI_ACTION_MENU, i });
             if (text)
                 PcUi_BoxText(font, text, button, PC_UI_SPACE_MD, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
-            PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
         }
     } else if (!state.listCount) {
         // Nothing to choose: a click anywhere is the confirming key

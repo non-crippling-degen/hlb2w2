@@ -101,7 +101,8 @@ target_sources(bw2_g3d PRIVATE
     ../src/gfl/savedata.c ../src/gfl/backup_system.c ../src/gfl/backup_card.c
     ../src/gfl/gf_standard.c ../lib/nitro/src/math/math_crc.c
     sdk/cp.c sdk/memory.c sdk/gx.c sdk/bg.c sdk/obj.c sdk/fs.c sdk/g2d_resources.c sdk/display.c sdk/card.c sdk/power.c sdk/mic.c
-    sdk/rtc.c sdk/wireless.c sdk/network.c sdk/math.c texture_detail.c)
+    sdk/rtc.c sdk/wireless.c sdk/network.c sdk/math.c texture_detail.c
+    field_fences.c fence_art.c fence_depth.c)
 target_link_libraries(bw2_g3d PUBLIC SDL3::SDL3)
 include(game_sources.cmake)
 if(WIN32)
@@ -164,7 +165,7 @@ set_property(SOURCE ../src/ov168/btlv_mcss.c APPEND PROPERTY COMPILE_DEFINITIONS
 # A ball thrown at a wild Pokémon is shown from close by (ball_throw/): what the game's script does is listened to, and
 # its picture is left out while the port's own is shown.
 set_property(SOURCE ../src/ov167/btl_client.c APPEND PROPERTY COMPILE_DEFINITIONS BtlvEffect_StartBallThrow=PcThrow_Start)
-set_property(SOURCE ../src/ov168/btlv_effect.c APPEND PROPERTY COMPILE_DEFINITIONS BtlvCamera_Main=PcThrow_CameraMain
+set_property(SOURCE ../src/ov168/btlv_effect.c APPEND PROPERTY COMPILE_DEFINITIONS BtlvCamera_Main=PcThrow_CameraMain BtlvEffvm_Start=PcDeploy_EffectStart
     BtlvMcss_Draw=PcThrow_DrawSprites Particle_DrawAndUpdateAll=PcThrow_DrawParticles)
 set_property(SOURCE ../src/ov168/btlv_effvm.c APPEND PROPERTY COMPILE_DEFINITIONS GFL_SndSEPlay=PcThrow_Sound
     BtlvClact_SetAnimSeq=PcThrow_ActorAnim)
@@ -210,7 +211,7 @@ endfunction()
 add_library(pc_layout STATIC layout.c ui_space.c)
 include(sequence.cmake)
 target_include_directories(pc_layout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-add_executable(pokebw2-pc main.c log.c file_map.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ability_banner.c ui_motion.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c mail_paper.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c cell_art.c medal_view.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c cgear_ui.c field_windows.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c scene_speech.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/plants.c battle_world/sea.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/rebuild.c battle_world/shapes.c battle_world/trees.c battle_world/texels.c battle_world/scene.c battle_world/debug.c battle_world/audit.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c battle_world/clearing.c ball_throw/throw.c ball_throw/timeline.c ball_throw/ball.c ball_throw/light.c ball_throw/sprite.c ball_throw/draw.c screens/tutor.c screens/mailbox.c screens/hall_of_fame.c screens/manual.c screens/monolith.c screens/pass_power.c screens/mission.c screens/pal_pad.c screens/picture.c screens/boards.c screens/diplomas.c screens/pokestar.c screens/pokestar_film.c screens/pokestar_book.c screens/pokestar_theater.c screens/pokestar_records.c screens/pokestar_cinema.c screens/pokestar_set.c screens/facilities.c screens/medals.c screens/extras.c scenery/scenery.c scenery/edges.c scenery/pictures.c audio.c bgm.c save.c save_guard.c timing.c
+add_executable(pokebw2-pc main.c log.c file_map.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ability_banner.c ui_motion.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c mail_paper.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c cell_art.c medal_view.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c cgear_ui.c field_windows.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c scene_speech.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/plants.c battle_world/sea.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/rebuild.c battle_world/shapes.c battle_world/fences.c battle_world/trees.c battle_world/texels.c battle_world/scene.c battle_world/debug.c battle_world/audit.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c battle_world/clearing.c ball_throw/throw.c ball_throw/timeline.c ball_throw/ball.c ball_throw/light.c ball_throw/sprite.c ball_throw/draw.c ball_throw/sendout.c ball_throw/deploy.c screens/tutor.c screens/mailbox.c screens/hall_of_fame.c screens/manual.c screens/monolith.c screens/pass_power.c screens/mission.c screens/pal_pad.c screens/picture.c screens/boards.c screens/diplomas.c screens/pokestar.c screens/pokestar_film.c screens/pokestar_book.c screens/pokestar_theater.c screens/pokestar_records.c screens/pokestar_cinema.c screens/pokestar_set.c screens/facilities.c screens/medals.c screens/extras.c scenery/scenery.c scenery/edges.c scenery/pictures.c audio.c bgm.c save.c save_guard.c timing.c
     ${CMAKE_CURRENT_BINARY_DIR}/skin_vert.h ${CMAKE_CURRENT_BINARY_DIR}/skin_frag.h
     ${CMAKE_CURRENT_BINARY_DIR}/gx_vert.h ${CMAKE_CURRENT_BINARY_DIR}/gx_frag.h
     ${CMAKE_CURRENT_BINARY_DIR}/gx_scene_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_solid_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_cut_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_scene_frag_distance.h ${CMAKE_CURRENT_BINARY_DIR}/gx_detail_frag.h
@@ -352,7 +353,7 @@ if(BUILD_TESTING)
     pc_warnings(pc-backup-test)
     add_test(NAME pc-backup COMMAND pc-backup-test)
     add_executable(pc-battle-world-test tests/battle_world_test.c battle_world/grass.c battle_world/plants.c battle_world/sea.c battle_world/placement.c battle_world/visibility.c
-        battle_world/chunk.c battle_world/snapshot.c battle_world/validate.c battle_world/layout.c battle_world/repair.c battle_world/rebuild.c battle_world/shapes.c battle_world/trees.c battle_world/texels.c)
+        battle_world/chunk.c battle_world/snapshot.c battle_world/validate.c battle_world/layout.c battle_world/repair.c battle_world/rebuild.c battle_world/shapes.c battle_world/fences.c battle_world/trees.c battle_world/texels.c)
     target_link_libraries(pc-battle-world-test PRIVATE bw2_g3d)
     pc_dead_strip(pc-battle-world-test)
     pc_warnings(pc-battle-world-test)
@@ -382,6 +383,12 @@ if(BUILD_TESTING)
     pc_warnings(pc-throw-sprite-test)
     add_test(NAME pc-throw-sprite COMMAND pc-throw-sprite-test)
     set_tests_properties(pc-throw-sprite PROPERTIES LABELS "cpu")
+    add_executable(pc-throw-sendout-test tests/throw_sendout_test.c ball_throw/sendout.c)
+    target_link_libraries(pc-throw-sendout-test PRIVATE bw2_g3d)
+    pc_dead_strip(pc-throw-sendout-test)
+    pc_warnings(pc-throw-sendout-test)
+    add_test(NAME pc-throw-sendout COMMAND pc-throw-sendout-test)
+    set_tests_properties(pc-throw-sendout PROPERTIES LABELS "cpu")
     add_executable(pc-battle-clearing-test tests/clearing_test.c battle_world/clearing.c battle_world/placement.c battle_world/layout.c)
     target_link_libraries(pc-battle-clearing-test PRIVATE bw2_g3d)
     pc_dead_strip(pc-battle-clearing-test)
@@ -400,6 +407,18 @@ if(BUILD_TESTING)
     pc_warnings(pc-texture-detail-test)
     add_test(NAME pc-texture-detail COMMAND pc-texture-detail-test)
     set_tests_properties(pc-texture-detail PROPERTIES LABELS "cpu")
+    add_executable(pc-field-fences-test tests/field_fences_test.c)
+    target_link_libraries(pc-field-fences-test PRIVATE bw2_g3d)
+    pc_dead_strip(pc-field-fences-test)
+    pc_warnings(pc-field-fences-test)
+    add_test(NAME pc-field-fences COMMAND pc-field-fences-test)
+    set_tests_properties(pc-field-fences PROPERTIES LABELS "cpu")
+    add_executable(pc-fence-depth-test tests/fence_depth_test.c)
+    target_link_libraries(pc-fence-depth-test PRIVATE bw2_g3d)
+    pc_dead_strip(pc-fence-depth-test)
+    pc_warnings(pc-fence-depth-test)
+    add_test(NAME pc-fence-depth COMMAND pc-fence-depth-test)
+    set_tests_properties(pc-fence-depth PROPERTIES LABELS "cpu")
     add_test(NAME pc-texture-ownership COMMAND ${CMAKE_COMMAND} -DPC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/texture_ownership.cmake)
     set_tests_properties(pc-texture-ownership PROPERTIES LABELS "cpu")

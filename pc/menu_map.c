@@ -6,7 +6,6 @@
 #include "gx_backend.h"
 #include "menu_apps.h"
 #include "ui_frame.h"
-#include "ui_motion.h"
 #include "ui_widgets.h"
 
 static Font *font;
@@ -81,9 +80,6 @@ static void DrawMap(TownMapNativeState *state) {
                 PcUi_Control((PcUiShape){ .rect = { x - reach, y - reach, 2 * reach, 2 * reach } }, (PcUiAction){ PC_UI_ACTION_ROW, row });
             }
         if (i == state->selected) {
-            // The marker glides from the place it was at
-            x = PcUi_Glide(mapPoints, 0, x, PC_UI_MOTION_VALUE);
-            y = PcUi_Glide(mapPoints, 1, y, PC_UI_MOTION_VALUE);
             PcUi_Solid(x - 8, y - 8, 16, 2, PC_UI_PURE_WHITE, 1);
             PcUi_Solid(x - 8, y + 6, 16, 2, PC_UI_PURE_WHITE, 1);
             PcUi_Solid(x - 8, y - 6, 2, 12, PC_UI_PURE_WHITE, 1);
@@ -103,13 +99,9 @@ static void DrawMap(TownMapNativeState *state) {
     if (state->selected < state->count) {
         TownMapNativePlace place;
         TownMap_GetNativePlace(state->selected, &place);
-        // Another place's words fade in
-        const float changed = PcUi_Changed(mapPlaces, 0, state->selected, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_RoleParagraph(font, place.description, rx, 503, rr, 596, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
         PcUi_LineLabel(font, place.canFly ? PcUi_Hint("{A}: Fly here") : "Not available for Fly", rx, 603, rr,
                        place.canFly ? PcUi_Category()->accent : PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
-        PcUi_MotionEnd(motion, 0, 0, 1 - changed);
     }
     PcUi_Origin(0, 0);
 }

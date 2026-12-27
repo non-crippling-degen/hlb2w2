@@ -443,6 +443,10 @@ static bool ReadCard(const PcBwSnapshot *snapshot, const PcBwRule *rule, const T
            PcBwCard_Read(t + 3, &other) && SameCard(card, &other);
 }
 
+static float Length(const float way[3]) {
+    return SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+}
+
 // How much a way in map space goes up: 1 upright, 0 level
 static float Upward(const float way[3]) {
     return fabsf(way[1]) / fmaxf(SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), 1e-6f);
@@ -529,11 +533,50 @@ static int Under(const Piece *pieces, u32 count, const float at[3], float reach,
     return found;
 }
 
+// Where two standing lengths meet, as a model of the fence's kind needs it: the straightest way on from an end counts. One
+// that comes from the side upon two that go straight on ends between them
+static void Join(Piece *pieces, u32 count, u32 index, int end) {
+    const float near = 4.5f, *at = pieces[index].ends[end], *off = pieces[index].ends[!end], *across = pieces[index].card.across;
+    PcBwFence *fence = &pieces[index].fence;
+    const float length = fmaxf(hypotf(at[0] - off[0], at[2] - off[2]), 1e-3f), x = (at[0] - off[0]) / length, z = (at[2] - off[2]) / length;
+    float best = -0.5f;
+    u32 others = 0;
+    for (u32 j = 0; j < count; j++)
+        for (int side = 0; side < 2 && j != index && pieces[j].stands && !pieces[j].post; side++) {
+            const float *to = pieces[j].ends[side], *on = pieces[j].ends[!side];
+            if (hypotf(at[0] - to[0], at[2] - to[2]) > near || fabsf(at[1] - to[1]) > near)
+                continue;
+            const float far = fmaxf(hypotf(on[0] - to[0], on[2] - to[2]), 1e-3f), nextX = (on[0] - to[0]) / far, nextZ = (on[2] - to[2]) / far;
+            const float turn = x * nextX + z * nextZ, cross = x * nextZ - z * nextX;
+            // Two in one line with a gap between them are two fences
+            if (turn <= -0.5f || (fabsf(cross) < 0.1f && hypotf(at[0] - to[0], at[2] - to[2]) > 1))
+                continue;
+            others++;
+            if (turn <= best)
+                continue;
+            best = turn;
+            // The way across, as the panel has it: at a right angle to the picture's two
+            const float *down = pieces[index].card.down;
+            const float normal[2] = { across[1] * down[2] - across[2] * down[1], across[0] * down[1] - across[1] * down[0] };
+            const float out = (normal[0] * nextX + normal[1] * nextZ) / fmaxf(hypotf(normal[0], normal[1]), 1e-6f);
+            fence->joined[end] = true;
+            fence->corner[end] = turn < 0.5f;
+            fence->yields[end] = index > j;
+            fence->on[end] = fabsf(cross) > 0.1f ? SDL_clamp(((to[0] - at[0]) * nextZ - (to[2] - at[2]) * nextX) / cross, -near, near) : 0;
+            fence->mitre[end] = fabsf(out) > 0.01f ? (turn - 1) / out : 0;
+        }
+    if (others > 1 && best < 0.5f) {
+        fence->yields[end] = true;
+        fence->mitre[end] = 0;
+    }
+}
+
 // Where two lengths meet at a corner the first has it and the other ends at its side; in a bend both go on until their
 // outer sides meet
 static void Meet(Piece *pieces, u32 count) {
     for (u32 i = 0; i < count; i++)
         for (int end = 0; end < 2 && pieces[i].stands && !pieces[i].post; end++) {
+            Join(pieces, count, i, end);
             const float *at = pieces[i].ends[end], *off = pieces[i].ends[!end];
             for (u32 j = 0; j < count; j++)
                 for (int side = 0; side < 2 && j != i && pieces[j].stands && !pieces[j].post; side++) {
@@ -596,6 +639,23 @@ static void Lean(Piece *post, const Piece *rail) {
     post->slid[2] = (away > 0 ? x : -x) / length * over;
 }
 
+static float Tall(const Piece *piece) {
+    const int up = Upward(piece->card.down) > Upward(piece->card.across);
+    return fabsf((up ? piece->card.down : piece->card.across)[1]) * (piece->card.to[up] - piece->card.from[up]);
+}
+
+// How high a level picture lies over the top of a piece's own picture; far less if it lies on the ground
+static float Above(const Piece *lying, const Piece *under) {
+    const float(*ends)[3] = under->ends, x = ends[1][0] - ends[0][0], z = ends[1][2] - ends[0][2];
+    const float along = SDL_clamp(((lying->middle[0] - ends[0][0]) * x + (lying->middle[2] - ends[0][2]) * z) / fmaxf(x * x + z * z, 1e-3f), 0.0f, 1.0f);
+    return lying->middle[1] - (ends[0][1] + (ends[1][1] - ends[0][1]) * along) - Tall(under) / 2;
+}
+
+// Whether it is the piece's top as it is seen from above, and not on the ground
+static bool IsTop(const Piece *lying, const Piece *under) {
+    return Above(lying, under) > 3 - Tall(under);
+}
+
 // Puts what lies over a piece onto the part of it that it is the top of
 static float Onto(const PcBwFence *fence, float at) {
     float best = -1e30f;
@@ -609,6 +669,7 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
     enum { PIECE = 4 * PC_BW_TILE };
     Piece *pieces = NULL;
     LooseList loose = { 0 };
+    PcBwFencePaints paints = { 0 };
     u32 count = 0, room = 0;
     for (u32 v = 0; v + 2 < taken->count; v += 3) {
         PcBwCard card;
@@ -622,7 +683,7 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
         }
         const int length = Upward(card.down) > 0.5f || (Upward(card.across) < 0.5f && card.to[0] - card.from[0] > card.to[1] - card.from[1]) ? 0 : 1;
         const float *way = length ? card.down : card.across, *other = length ? card.across : card.down;
-        const float unit = SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), whole = card.to[length] - card.from[length];
+        const float unit = Length(way), whole = card.to[length] - card.from[length];
         const u32 cuts = SDL_max((u32)(whole * unit / PIECE + 0.5f), 1u);
         // Between two repeats of the picture
         const u32 texture = taken->vertices[v].texture;
@@ -642,10 +703,22 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
             *piece = (Piece){ .card = card, .paint = taken->vertices[v], .stands = Upward(other) > 0.8f, .with = -1, .fence = { .depth = rule->amount } };
             piece->card.from[length] = from;
             piece->card.to[length] = to;
+            // The plain boards round a fence's corners are its picture's post, drawn out to half a panel's width. A model has
+            // half a panel there
+            const float tall = Length(other);
+            if (piece->stands && *rule->with[0] && unit > 3 * tall) {
+                const float wide = tall * 0.8f / unit;
+                float *axis = length ? piece->card.down : piece->card.across;
+                for (int i = 0; i < 3; i++) {
+                    piece->card.origin[i] += axis[i] * from * (1 - wide);
+                    axis[i] *= wide;
+                }
+                piece->card.to[length] = to = from + (to - from) / wide;
+            }
             piece->post = piece->stands && PcBwShape_IsPost(snapshot, &piece->paint, &piece->card);
             for (int end = 0; end < 2; end++) {
                 const float along = end ? to : from, middle = (card.from[!length] + card.to[!length]) / 2;
-                PcBwCard_At(&card, length ? middle : along, length ? along : middle, piece->ends[end]);
+                PcBwCard_At(&piece->card, length ? middle : along, length ? along : middle, piece->ends[end]);
             }
             for (int i = 0; i < 3; i++)
                 piece->middle[i] = (piece->ends[0][i] + piece->ends[1][i]) / 2;
@@ -684,12 +757,15 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
         }
         if (drop == LIFT)
             drop = 0;
+        for (u32 part = 0; part < count; part++)
+            if (pieces[part].stands && OF((int)part)) {
+                pieces[part].card.origin[1] -= drop;
+                pieces[part].inside.origin[1] -= drop;
+            }
         for (u32 part = 0; part < count; part++) {
             Piece *piece = &pieces[part];
             if (!piece->stands || !OF((int)part))
                 continue;
-            piece->card.origin[1] -= drop;
-            piece->inside.origin[1] -= drop;
             if (piece->post)
                 Lean(piece, &pieces[i]);
             for (int axis = 0; axis < 3; axis += 2)
@@ -710,8 +786,21 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
             }
             if (solid)
                 paint.texture = solid;
+            piece->fence.paints = &paints;
+            if (piece->post && part != i) {
+                piece->fence.yields[0] = true;
+                piece->fence.carries = &pieces[i].card;
+            }
+            // Its own top, or that of one like it: the two are not always cut at the same places
+            for (u32 top = 0; top < count; top++) {
+                const Piece *under = pieces[top].with >= 0 ? &pieces[pieces[top].with] : NULL;
+                if (pieces[top].stands || !under || !under->stands || under->post != piece->post || (piece->fence.over && under != piece) || !IsTop(&pieces[top], under))
+                    continue;
+                piece->fence.over = &pieces[top].card;
+                piece->fence.above = Above(&pieces[top], under);
+            }
             const u32 before = snapshot->vertexCount;
-            if (!PcBwShape_Fence(snapshot, &paint, &piece->card, &piece->fence)) {
+            if (!PcBwFence_Model(snapshot, &paint, &piece->card, &piece->fence, rule->with[0])) {
                 snapshot->vertexCount = before;
                 PcBwShape_Thick(snapshot, &paint, &piece->card, rule->amount);
             }
@@ -721,6 +810,8 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
             if (lying->stands || !(part == i || OF(lying->with)))
                 continue;
             const Piece *under = part != i ? &pieces[lying->with] : lying;
+            if (part != i && under->fence.capped && IsTop(lying, under))
+                continue;
             for (int axis = 0; axis < 3; axis += 2)
                 lying->card.origin[axis] += under->slid[axis];
             // The shadow lies on the ground, and what is seen from above is the top of a part
@@ -732,6 +823,9 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
         for (u32 part = 0; part < loose.count; part++) {
             PcGxVertex *corners = loose.items[part].corners;
             if (!OF(loose.items[part].piece))
+                continue;
+            // The top or the end of a piece that has its own
+            if (pieces[loose.items[part].piece].fence.capped && (Low(corners) > foot + 3 || High(corners) - Low(corners) > 3))
                 continue;
             const float down = Low(corners) < foot + 3 ? fmaxf(Drop(snapshot, corners[0].clip, LIFT), 0.15f) - 0.15f
                                                        : drop - Onto(&pieces[loose.items[part].piece].fence, Low(corners) - drop);

@@ -727,13 +727,6 @@ bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     }
     return PcUiInput_Event(&ui.input, video, event);
 }
-// A value is lit for a moment when it changes
-static void ValueLight(unsigned part, const char *value, PcUiRect rect) {
-    const float light = PcUi_Changed(&ui.draft, part, SDL_crc32(0, value, SDL_strlen(value)), PC_UI_MOTION_FLASH);
-    if (light > 0)
-        PcUi_Fill(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4, -0.425f, PcUi_Category()->pale, light * 0.4f);
-}
-
 static void Help(Font *font) {
     const char *lines[5] = { "", "", "", "", "" };
     if (ui.category == CATEGORY_GRAPHICS) {
@@ -850,15 +843,13 @@ bool PcSettingsUi_Draw(void) {
         PcUi_Tab(font, categories[i], tab, i == ui.category, (PcUiAction){ PC_UI_ACTION_TAB, i });
         // While the keys move among the kinds, the one in view is underlined
         if (i == ui.category && ui.sidebar && !ui.pageTabs)
-            PcUi_Fill(PcUi_Glide(&ui.sidebar, 0, tab.x, PC_UI_MOTION_PANEL) + 8, tab.y + TAB_HEIGHT + 2, tab.width - 16, 2, -0.42f, PcUi_Category()->pale, 1);
+            PcUi_Fill(tab.x + 8, tab.y + TAB_HEIGHT + 2, tab.width - 16, 2, -0.42f, PcUi_Category()->pale, 1);
     }
     const float columnsTop = frame.content.y + TAB_HEIGHT + PC_UI_SPACE_MD;
     const PcUiRect leftPanel = { frame.left.x, columnsTop, frame.left.width, frame.content.y + frame.content.height - columnsTop };
     const PcUiRect rightPanel = { frame.right.x, columnsTop, frame.right.width, leftPanel.height };
     PcUiFrame_SubPanel(leftPanel);
     PcUiFrame_SubPanel(rightPanel);
-    const unsigned page = ui.category | ui.page << 4 | (unsigned)ui.mousePage << 5 | (unsigned)ui.controllerBindings << 6;
-    PcUiFrame_Page(page, (PcUiRect){ frame.content.x, columnsTop, frame.content.width, leftPanel.height });
     // The settings' block was laid out from x = 312 and y = 160; it starts 16 inside the left panel
     const float mainX = leftPanel.x + (leftPanel.width - 510) / 2 - 312, mainY = leftPanel.y + PC_UI_SPACE_SM - 160;
     // What stands beside it was laid out from x = 876; it is centred in the right panel
@@ -892,14 +883,9 @@ bool PcSettingsUi_Draw(void) {
     }
     if (ui.sidebar && ui.pageTabs) {
         const bool second = controller ? ui.controllerBindings : ui.mousePage;
-        PcUi_Fill(PcUi_Glide(&ui.pageTabs, ui.category, second ? 582 : 320, PC_UI_MOTION_PANEL), 200, 232, 2, -0.42f,
-                  PcUi_Category()->pale, 1);
+        PcUi_Fill(second ? 582 : 320, 200, 232, 2, -0.42f, PcUi_Category()->pale, 1);
     }
     for (unsigned i = 0; i < RowCount(); i++) {
-        // The rows come from the left one after another; a part is a page's row
-        const unsigned part = page << 8 | i;
-        const float shown = PcUi_Shown(&ui.row, part, SDL_min(i, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         if (bindings) {
             PcUiRect rect = { 312, 245 + i * 51, 510, 46 };
             PcUi_Plate(PC_MENU_LIGHT_ROW, rect.x, rect.y, rect.width, rect.height, !ui.sidebar && ui.row == i);
@@ -912,9 +898,7 @@ bool PcSettingsUi_Draw(void) {
                 PcUi_CenteredButtonLabel(font, label, button,
                                          !ui.sidebar && ui.row == i && (controller || ui.column == column), true,
                                          (PcUiAction){ PC_UI_ACTION_MARK, slot });
-                ValueLight(part | column << 16, BindingName(slot), button);
             }
-            PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0, shown);
             continue;
         }
         bool graphics = ui.category == CATEGORY_GRAPHICS;
@@ -936,10 +920,8 @@ bool PcSettingsUi_Draw(void) {
         PcUi_Plate(PC_MENU_BUTTON, plate.x, plate.y, plate.width, plate.height, 0);
         char value[64];
         Value(i, value, sizeof(value));
-        ValueLight(part, value, plate);
         PcUi_BoxLabel(font, unavailable ? "In game" : value, plate, PC_UI_SPACE_SM, unavailable ? PC_UI_DISABLED : PC_UI_WHITE,
                       PC_UI_TEXT_LABEL);
-        PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0, shown);
     }
     if (bindings)
         PcUi_CenteredButtonLabel(font, ui.page ? "Previous bindings" : "More bindings", (PcUiRect){ 550, 576, 272, 40 },
@@ -987,8 +969,6 @@ bool PcSettingsUi_Draw(void) {
                                                 : "APPLY CHANGES";
     PcUi_LineLabel(font, heading, 890, 405, 1235, PC_UI_CYAN, PC_UI_TEXT_BUTTON);
     if (ui.conflict >= 0) {
-        const float shown = PcUi_Shown(&ui.conflict, 0, 0, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_LineLabel(font, controller ? "BUTTON ALREADY ASSIGNED" : "KEY ALREADY ASSIGNED", 890, 465, 1235, PC_UI_INK,
                        PC_UI_TEXT_BUTTON);
         PcUi_LineLabel(font, keyLabels[ui.conflict % PC_SETTINGS_KEYS], 890, 500, 1235, PC_UI_INK, PC_UI_TEXT_LABEL);
@@ -996,7 +976,6 @@ bool PcSettingsUi_Draw(void) {
                                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 6 });
         PcUi_CenteredButtonLabel(font, "Cancel", (PcUiRect){ 1065, 545, 170, 42 }, false, true,
                                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 7 });
-        PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
     } else {
         Help(font);
         if (ui.binding >= 0)

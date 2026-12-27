@@ -199,31 +199,19 @@ bool PcBwShape_Thick(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBw
     return true;
 }
 
-// A fence's picture, read along the fence (columns) and upward (rows), whichever way it lies in the texture
 enum { COLUMNS = 512, HEIGHT = 128 };
-typedef struct {
-    PcBwSnapshot *snapshot;
-    const PcGxVertex *paint;
-    PcBwCard card;
-    // The texture's axis that goes up, and whether its rows are counted downward
-    int up;
-    bool turned;
-    int left, right, low, high;
-    // Map units to a texel, along and up; and the way across the fence, one unit long
-    float wide, tall, across[3];
-    bool okay;
-} Panel;
+typedef PcBwPanel Panel;
 
 static int Texel(const Panel *p, int row) {
     return p->turned ? -row - 1 : row;
 }
 
-static bool Solid(const Panel *p, int column, int row) {
+bool PcBwPanel_Solid(const Panel *p, int column, int row) {
     const int at = Texel(p, row);
     return row >= p->low && row < p->high && PcBwTexels_Alpha(p->snapshot, p->paint->texture, p->up ? column : at, p->up ? at : column) >= 128;
 }
 
-static u32 Colour(const Panel *p, int column, int row) {
+u32 PcBwPanel_Colour(const Panel *p, int column, int row) {
     const int at = Texel(p, row);
     return PcBwTexels_Colour(p->snapshot, p->paint->texture, p->up ? column : at, p->up ? at : column);
 }
@@ -291,7 +279,7 @@ static void Beam(Panel *p, float left, float right, float low, float high, float
 // How far the picture is drawn to one side (-1, 1) of a place in a row, up to so many columns
 static int Drawn(const Panel *p, float at, int side, int row, int most) {
     int count = 0;
-    while (count < most && Solid(p, side < 0 ? (int)ceilf(at) - 1 - count : (int)floorf(at) + count, row))
+    while (count < most && PcBwPanel_Solid(p, side < 0 ? (int)ceilf(at) - 1 - count : (int)floorf(at) + count, row))
         count++;
     return count;
 }
@@ -305,9 +293,9 @@ static void Post(Panel *p, int left, int right, int from, int to, float low, int
         return;
     }
     int first = from, last = to;
-    while (first < to - 1 && !Solid(p, first, peak - 1))
+    while (first < to - 1 && !PcBwPanel_Solid(p, first, peak - 1))
         first++;
-    while (last > first + 1 && !Solid(p, last - 1, peak - 1))
+    while (last > first + 1 && !PcBwPanel_Solid(p, last - 1, peak - 1))
         last--;
     const float tip = first == from ? (float)from : last == to ? (float)to : (from + to) / 2.0f;
     const float reach[2] = { tip - from, to - tip };
@@ -338,9 +326,9 @@ static void Fill(Panel *p, int left, int right, int low, int high, float depth) 
     bool any = false;
     for (int row = low; row < high; row++)
         for (int column = left; column < right; column++) {
-            const bool here = Solid(p, column, row);
+            const bool here = PcBwPanel_Solid(p, column, row);
             any |= here;
-            edges += (column > left && here != Solid(p, column - 1, row)) + (row > low && here != Solid(p, column, row - 1));
+            edges += (column > left && here != PcBwPanel_Solid(p, column - 1, row)) + (row > low && here != PcBwPanel_Solid(p, column, row - 1));
         }
     if (!any)
         return;
@@ -366,7 +354,7 @@ static void Top(const Panel *p, PcBwFence *fence, float row) {
         fence->tops[fence->topCount++] = at[1];
 }
 
-static bool Read(Panel *p, PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card) {
+bool PcBwPanel_Read(Panel *p, PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card) {
     *p = (Panel){ .snapshot = snapshot, .paint = paint, .card = *card, .okay = true };
     const float *a = card->across, *d = card->down;
     p->up = fabsf(d[1]) > fabsf(a[1]);
@@ -387,8 +375,7 @@ static bool Read(Panel *p, PcBwSnapshot *snapshot, const PcGxVertex *paint, cons
     return p->right > p->left && p->right - p->left <= COLUMNS && p->high > p->low && p->high - p->low <= HEIGHT;
 }
 
-// Whether a picture is of one post and nothing else, and the columns and rows it fills
-static bool OnePost(const Panel *p, int *from, int *to, int *low, int *top) {
+bool PcBwPanel_OnePost(const Panel *p, int *from, int *to, int *low, int *top) {
     const int middle = (p->low + p->high) / 2;
     if ((p->right - p->left) * p->wide > (p->high - p->low) * p->tall / 2)
         return false;
@@ -400,7 +387,7 @@ static bool OnePost(const Panel *p, int *from, int *to, int *low, int *top) {
     for (int row = p->low; row < p->high; row++) {
         bool whole = *to > *from;
         for (int column = p->left; column < p->right; column++) {
-            const bool within = column >= *from && column < *to, here = Solid(p, column, row);
+            const bool within = column >= *from && column < *to, here = PcBwPanel_Solid(p, column, row);
             if (here && !within)
                 return false;
             whole = whole && (here || !within);
@@ -416,17 +403,17 @@ static bool OnePost(const Panel *p, int *from, int *to, int *low, int *top) {
 bool PcBwShape_IsPost(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card) {
     Panel p;
     int columns[2], rows[2];
-    return Read(&p, snapshot, paint, card) && OnePost(&p, &columns[0], &columns[1], &rows[0], &rows[1]);
+    return PcBwPanel_Read(&p, snapshot, paint, card) && PcBwPanel_OnePost(&p, &columns[0], &columns[1], &rows[0], &rows[1]);
 }
 
 bool PcBwShape_Fence(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card, PcBwFence *fence) {
     enum { RAILS = 6 };
     Panel p;
     fence->topCount = 0;
-    if (!Read(&p, snapshot, paint, card))
+    if (!PcBwPanel_Read(&p, snapshot, paint, card))
         return false;
     int from, to, low, top;
-    if (OnePost(&p, &from, &to, &low, &top)) {
+    if (PcBwPanel_OnePost(&p, &from, &to, &low, &top)) {
         p.card.origin[1] -= (low - p.low) * p.tall + 0.3f;
         Beam(&p, (float)from, (float)to, (float)low, (float)top, (to - from) * p.wide, (float)from, (float)to);
         Top(&p, fence, (float)top);
@@ -438,7 +425,7 @@ bool PcBwShape_Fence(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBw
     for (int row = p.low; row < p.high; row++) {
         int drawn = 0;
         for (int column = p.left; column < p.right; column++)
-            drawn += Solid(&p, column, row);
+            drawn += PcBwPanel_Solid(&p, column, row);
         if (drawn)
             foot = SDL_min(foot, row);
         if (drawn < p.right - p.left)
@@ -456,7 +443,7 @@ bool PcBwShape_Fence(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBw
     bool stands = false;
     for (int column = p.left; column < p.right; column++) {
         int *top = &tops[column - p.left];
-        for (*top = foot; *top < p.high && Solid(&p, column, *top);)
+        for (*top = foot; *top < p.high && PcBwPanel_Solid(&p, column, *top);)
             ++*top;
         if (foot == rails[0][0] || *top < rails[0][1])
             *top = 0x7fff;
@@ -490,9 +477,9 @@ bool PcBwShape_Fence(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBw
         int differ = 0, rows = 0;
         from = column;
         to = end;
-        while (column == p.left && from > column - 8 && Solid(&p, from - 1, foot) && Solid(&p, from - 1, rails[0][0] - 1))
+        while (column == p.left && from > column - 8 && PcBwPanel_Solid(&p, from - 1, foot) && PcBwPanel_Solid(&p, from - 1, rails[0][0] - 1))
             from--;
-        while (end == p.right && to < end + 8 && Solid(&p, to, foot) && Solid(&p, to, rails[0][0] - 1))
+        while (end == p.right && to < end + 8 && PcBwPanel_Solid(&p, to, foot) && PcBwPanel_Solid(&p, to, rails[0][0] - 1))
             to++;
         // It is before the rails if they are not drawn across it
         int beside = p.left;
@@ -501,7 +488,7 @@ bool PcBwShape_Fence(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBw
         for (int rail = 0; rail < railCount && beside < p.right; rail++)
             for (int row = rails[rail][0]; row < rails[rail][1]; row++)
                 for (int at = column; at < end; at++, rows++)
-                    differ += Colour(&p, at, row) != Colour(&p, beside, row);
+                    differ += PcBwPanel_Colour(&p, at, row) != PcBwPanel_Colour(&p, beside, row);
         const bool ahead = differ * 3 > rows;
         const float depth = fminf((to - from) * p.wide, fence->depth * (ahead ? 2 : 0.6f));
         // A rail that lies on it hides its end

@@ -55,8 +55,11 @@ layout(set=3, binding=0) uniform CaptureState {
     vec4 clouds;
 };
 #ifdef SCENE
-uint textureWord(uint at) { return texels[at & 131071u]; }
+// The field's fences, drawn anew, lie past the game's own textures and palettes (pc/field_fences.c)
+bool redrawn = (attributes.z & 256u) != 0u;
+uint textureWord(uint at) { return texels[redrawn ? at + 131072u : at & 131071u]; }
 #else
+const bool redrawn = false;
 // The port's own pictures are read from memory of their own, so that drawing them never touches the game's textures.
 bool uiTexture = false;
 uint textureWord(uint at) { return uiTexture ? uiTexels[at & 131071u] : texels[at & 131071u]; }
@@ -64,7 +67,7 @@ uint textureWord(uint at) { return uiTexture ? uiTexels[at & 131071u] : texels[a
 vec3 rgb(uint value) { return vec3(value & 31u, (value >> 5u) & 31u, (value >> 10u) & 31u) / 31.0; }
 vec3 palette(uint address) {
     if (address >= 98304u) return vec3(1,0,1);
-    return rgb((palettes[address >> 2u] >> ((address & 2u) * 8u)) & 65535u);
+    return rgb((palettes[(address >> 2u) + (redrawn ? 24576u : 0u)] >> ((address & 2u) * 8u)) & 65535u);
 }
 #ifndef SCENE
 uint objectByte(uint engine, uint address) {

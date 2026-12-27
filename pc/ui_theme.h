@@ -189,24 +189,19 @@ enum {
 };
 // How long things take (section 17), in milliseconds, by the clock: PcUi_Ease gives how far along one is
 enum {
-    PC_UI_MOTION_SELECT = 80,
     PC_UI_MOTION_PRESS = 60,
     PC_UI_MOTION_MENU_OPEN = 140,
-    PC_UI_MOTION_MENU_CLOSE = 110,
-    PC_UI_MOTION_MODAL = 120,
-    PC_UI_MOTION_SCREEN = 180,
-    // A panel, window or list that comes up in the scene; each row of a list after the one above it; a bar or a
-    // switch on its way; the light on what has just changed
+    // A panel, window or list that slides into the scene; each of the Bag's rows after the one above it; a bar
+    // on its way
     PC_UI_MOTION_PANEL = 160,
     PC_UI_MOTION_STAGGER = 18,
     PC_UI_MOTION_VALUE = 240,
-    PC_UI_MOTION_FLASH = 360,
     // The furthest a menu moves as it opens
     PC_UI_MOTION_TRAVEL = 12
 };
 // The corner cut of the port's panels, shared by their drawing and their hit tests, and how long its short
 // transitions take, in milliseconds
-enum { PC_UI_CUT = 12, PC_UI_TRANSITION_MS = PC_UI_MOTION_SCREEN / 2 };
+enum { PC_UI_CUT = 12, PC_UI_TRANSITION_MS = 90 };
 
 typedef enum {
     PC_UI_TEXT_SCREEN_TITLE,

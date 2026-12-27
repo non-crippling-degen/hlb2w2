@@ -37,9 +37,6 @@ static u32 shownKeyboard = ~0u;
 // and a run of moves goes back to its own column after a wide key
 static unsigned landed = ~0u;
 static float column;
-// The press last given to the keyboard, whose key is lit for a moment
-static int lastPress;
-static Uint64 pressedAt;
 
 static void AddKey(PcUiRect rect, int press, unsigned row) {
     if (keyCount < SDL_arraysize(keys))
@@ -198,8 +195,6 @@ static void Feed(const NameEntryNativeState *state) {
         return;
     int press = presses[0];
     SDL_memmove(presses, presses + 1, --pressCount * sizeof(presses[0]));
-    lastPress = press;
-    pressedAt = SDL_GetTicks();
     if (press >= PRESS_CHAR)
         NameEntry_PressNativeChar((u16)(press - PRESS_CHAR));
     else if (press >= PRESS_KIND) {
@@ -219,12 +214,6 @@ static void Key(Font *font, const char *label, const u16 *text, PcUiRect rect, u
         look = 1;
     AddKey(rect, press, row);
     PcUi_SkinControl(PC_MENU_NAMING_KEY, rect, look, (PcUiAction){ PC_UI_ACTION_CUSTOM, press });
-    // A character typed on the keyboard is asked for by itself, not by its place
-    const float light = press == lastPress || (text && lastPress == PRESS_CHAR + text[0])
-                            ? 1 - PcUi_Ease(pressedAt, PC_UI_MOTION_FLASH)
-                            : 0;
-    if (light > 0)
-        PcUi_Fill(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4, -0.40f, PC_UI_PURE_WHITE, light * 0.35f);
     if (label)
         PcUi_BoxLabel(font, label, rect, 6, PC_UI_WHITE, role);
     else if (text)
@@ -248,14 +237,12 @@ bool PcNamingUi_Draw(void) {
         session = NULL;
         keyCount = 0;
         shownKeyboard = ~0u;
-        pressedAt = 0;
         return false;
     }
     if (session != state.param) {
         session = state.param;
         pressCount = 0;
         clickedPad = 0;
-        pressedAt = 0;
     }
     if (!PcUi_Begin())
         return false;
@@ -267,8 +254,6 @@ bool PcNamingUi_Draw(void) {
     PcMenuSkin_Add(PC_MENU_NAMING, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
     PcUiFrame_FooterStrip();
     PcUiFrame_Opens("NAME");
-    PcUiFrame_Page(state.keyboard, (PcUiRect){ PC_UI_KEYBOARD_LEFT, PC_UI_KEYBOARD_GRID_TOP,
-                                               PC_UI_KEYBOARD_RIGHT - PC_UI_KEYBOARD_LEFT, PC_UI_KEYBOARD_GRID_HEIGHT });
 
     // Section 11's numbers, from pc/ui_theme.h: everything stands between the same two edges
     enum { LEFT = PC_UI_KEYBOARD_LEFT, RIGHT = PC_UI_KEYBOARD_RIGHT, GAP = PC_UI_KEYBOARD_GAP };
@@ -314,20 +299,6 @@ bool PcNamingUi_Draw(void) {
     float nameScale = PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale;
     float nameTop = PcUi_RoleLineTop(font, PC_UI_TEXT_CARD_TITLE, nameScale, field.y + field.height / 2);
     float x = field.x + PC_UI_SPACE_MD + PcUi_RoleTextWidth(font, name, PC_UI_TEXT_CARD_TITLE);
-    // A letter new to its place is lit for a moment
-    for (u32 i = 0; i < SDL_min(state.maxLength, SDL_arraysize(name) - 1); i++) {
-        const float light = PcUi_Changed(&column, i, i < length ? name[i] : 0, PC_UI_MOTION_FLASH);
-        if (i >= length || light <= 0)
-            continue;
-        u16 before[SDL_arraysize(name)];
-        SDL_memcpy(before, name, sizeof(before));
-        before[i + 1] = 0xffff;
-        const float to = PcUi_RoleTextWidth(font, before, PC_UI_TEXT_CARD_TITLE);
-        before[i] = 0xffff;
-        const float from = PcUi_RoleTextWidth(font, before, PC_UI_TEXT_CARD_TITLE);
-        PcUi_Fill(field.x + PC_UI_SPACE_MD + from, field.y + 8, to - from, field.height - 16, -0.40f, PC_UI_ACCENT,
-                  light * 0.6f);
-    }
     PcUi_RoleText(font, name, field.x + PC_UI_SPACE_MD, nameTop, RIGHT - PC_UI_SPACE_MD, nameTop + 16 * nameScale + 1,
                   PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
     if (state.length < state.maxLength && PcUi_Blink(1000))

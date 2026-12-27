@@ -8,9 +8,7 @@
 #include "speaker_point.h"
 #include "system/wordset.h"
 #include "glyph.h"
-#include "ui_draw.h"
 #include "ui_frame.h"
-#include "ui_motion.h"
 #include "ui_space.h"
 #include "ui_theme.h"
 #include "ui_widgets.h"
@@ -361,25 +359,13 @@ void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float
     PcDialogueText_Capital(font, &capTop, &capBottom);
     const float x = PcDialogue_Right() - width, y = under ? top : bottom - height;
     const bool dark = choices->dark;
-    // Section 17: the list comes from the right, its rows one after the other, eight apart at most. A row is known by its
-    // place, so that scrolling brings none up again
-    const unsigned list = (unsigned)count << 8 | (unsigned)dark << 16;
-    const float up = PcUi_Shown(&first, list, 0, PC_UI_MOTION_PANEL), away = (1 - up) * PC_UI_MOTION_TRAVEL;
-    PcUiMotion motion = PcUi_MotionBegin();
     Frame(x, y, width, height, dark);
-    PcUi_MotionEnd(motion, away, 0, up);
     for (int k = 0; k < fit; k++) {
         int i = first + k;
         const PcUiRect row = { x + 6, y + PC_UI_SPACE_SM + k * (float)CHOICE_ROW, width - 12, CHOICE_ROW };
-        const float in = PcUi_Shown(&first, list | (unsigned)(k + 1), SDL_min(k, 7) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-        motion = PcUi_MotionBegin();
         if (i == choices->cursor) {
-            // The chosen row takes its colours from the panel's own
-            const float lit = PcUi_Lit(row);
-            const u32 ground = dark ? PC_UI_PANEL : PC_UI_SPEECH_PAPER;
-            PcUi_CutPanel(row.x, row.y + 2, row.width, row.height - 4, 6, PcUi_Mix(ground, dark ? PC_UI_ACCENT_DEEP : PC_UI_ACCENT_PALE, lit), 1,
-                          PcUi_Mix(ground, dark ? PC_UI_ACCENT_PALE : PC_UI_ACCENT_DEEP, lit), 2, -0.46f);
-            PcUi_Fill(row.x + 8, row.y + 14, 6, row.height - 28, -0.47f, dark ? PC_UI_ACCENT_PALE : PC_UI_ACCENT_DEEP, lit);
+            PcUi_CutPanel(row.x, row.y + 2, row.width, row.height - 4, 6, dark ? PC_UI_ACCENT_DEEP : PC_UI_ACCENT_PALE, 1, dark ? PC_UI_ACCENT_PALE : PC_UI_ACCENT_DEEP, 2, -0.46f);
+            PcUi_Fill(row.x + 8, row.y + 14, 6, row.height - 28, -0.47f, dark ? PC_UI_ACCENT_PALE : PC_UI_ACCENT_DEEP, 1);
         }
         const float capHeight = (capBottom - capTop) * PC_DIALOGUE_SCALE, textTop = row.y + (row.height - capHeight) / 2 - capTop * PC_DIALOGUE_SCALE;
         // Left-aligned after the mark, its capitals centred in the row; words longer than the widest row are cut
@@ -407,16 +393,13 @@ void PcDialogue_Choices(const PcDialogueChoices *choices, float speechTop, float
             PcDialogueText_Draw(font, words, length, x + CHOICE_LEFT, textTop, ink, shadow, -0.6f);
             PcDialogueText_Draw(font, rows[i] + asides[i], lengths[i] - asides[i], ends - aside, textTop, ink, shadow, -0.6f);
         }
-        PcUi_MotionEnd(motion, (1 - in) * PC_UI_MOTION_TRAVEL, 0, in);
         if (!choices->isLabel[i])
             PcUi_Control(PcUi_CutShape(row, 6), (PcUiAction){ PC_UI_ACTION_ROW, i });
     }
     // More above or below, in these rows or in the game's own list: a mark at that edge
-    motion = PcUi_MotionBegin();
     for (int end = 0; end < 2; end++)
         if (end ? first + fit < count || choices->moreBelow : first > 0 || choices->moreAbove)
             for (int step = 0; step < 3; step++)
                 PcUi_Fill(x + width / 2 - 9 + step * 3, end ? y + height - 9 + step * 2 - 4 : y + 9 - step * 2, 18 - step * 6, 2, -0.47f,
                           dark ? PC_UI_ACCENT : PC_UI_ACCENT_DEEP, 1);
-    PcUi_MotionEnd(motion, away, 0, up);
 }

@@ -2,6 +2,7 @@
 // of one texture, its own palette for the picture and the shadows' for the shadow's quad after each, so a sprite is a
 // run of triangles with one texture, and its picture those of the run that have the palette of the first.
 #include "ball_throw.h"
+#include "deploy.h"
 
 #include "../gx_backend.h"
 
@@ -249,6 +250,26 @@ void PcThrowSprite_Sample(const u32 range[2], const float foot[3], PcThrowPixels
                 pixel->color[k] = cells[i].color[k];
         }
     pixels->size = side / PC_THROW_UNIT;
+}
+
+void PcThrowSprite_Grow(const u32 range[2], const float foot[3], float times) {
+    const Matrix m = Projection();
+    const u32 end = Limit(range[1]);
+    float clip[4];
+    for (int j = 0; j < 4; j++)
+        clip[j] = foot[0] * m.m[0][j] + foot[1] * m.m[1][j] + foot[2] * m.m[2][j] + m.m[3][j];
+    if (clip[3] <= 0)
+        return;
+    float at[2] = { clip[0] / clip[3], clip[1] / clip[3] };
+    if (PcGx.wide_scene || PcGx.edge_extend) {
+        at[0] *= PcGx.projection_scale_x;
+        at[1] = at[1] * PcGx.projection_scale_y + PcGx.projection_shift_y;
+    }
+    for (u32 v = range[0]; v < end; v++)
+        for (int k = 0; k < 2; k++) {
+            float *corner = &PcGx.vertices[v].clip[k], middle = at[k] * PcGx.vertices[v].clip[3];
+            *corner = middle + (*corner - middle) * times;
+        }
 }
 
 void PcThrowSprite_Fade(const u32 range[2], float light, float body) {

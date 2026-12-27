@@ -273,8 +273,7 @@ stat window shows them and the new totals once it has moved on. The two stages s
 first, and the totals join them at the next press. The message box keeps only the game's own line
 (`Snivy grew to Lv. 8!`), at its usual width.
 
-The panel rises 12 px and fades in over 140 ms. A row with a gain is lit for a moment, each 40 ms after the one
-above, at both stages. None of it holds input back: the game reads the keys as it always did. With reduced motion
+The panel rises 12 px over 140 ms. None of it holds input back: the game reads the keys as it always did. With reduced motion
 on, the panel is simply there.
 
 In a double or rotation battle the player's HP panels stack, and in a triple they stand in a row over the message
@@ -482,14 +481,16 @@ dimmed 45–55 %. A destructive question starts on the safe answer.
 
 ## 17. Motion
 
-Selection colour 80 ms, button press 60, menu opening 140, closing 110, modal opening 120, screen change 180. A
-menu moves 12 at most; selection moves nothing. Timed by the clock, not by frames. Reduced Motion is honoured.
+Nothing fades in or out, and nothing is lit for a moment and then not: a piece slides into place, or it is there at once.
+Button press 60 ms, menu opening 140; a menu goes away at once. A menu moves 12 at most; selection
+moves nothing. Timed by the clock, not by frames. Reduced Motion is honoured.
 Motion never holds input back longer than it must.
 
-In the scene, a panel comes up over 160 ms from 12 px away, on the side it belongs to; the rows of a list follow each
-other by 18 ms, eight at most, and only when the list comes up, never as it scrolls. A bar, a switch or a counter goes
-to its new value over 240. What has just changed is lit for 360, falling away. Nothing overshoots, bounces or loops,
-but for the caret, the read-on key and the title. All of it goes through `ui_motion.h`, which moves what was drawn and
+In the scene, a panel slides in over 160 ms from 12 px away, on the side it belongs to, solid from the first. Only a
+window that opens as one piece does so. A dialogue box, a question, a list of choices, the words on a page and the cursor have no
+motion at all. The Bag's rows follow each other by 18 ms as it opens, and at no other time. HP, money and a counter that
+the player sees change go to their new value over 240. Nothing overshoots, bounces or loops,
+but for the caret, the read-on key and the title, whose white alone clears over the menu it leads to. All of it goes through `ui_motion.h`, which moves what was drawn and
 never the hit shapes.
 
 Sounds are the game's own, by meaning (`PcUi_Sound`): move, choose, back, open, close, page, refuse. A key that does
@@ -563,7 +564,7 @@ is accepted for good. A deviation is closed by a change that meets the number, o
 | 10 Battle | Foe panel `(12, 12, 352, 56)`, player panel `(908, 608, 360, 68)`, dialogue `(12, 592, 884, 84)` with padding 16 and 10, command grid `(908, 488, 360, 112)` of 176 by 52 with gutters of 8; the move grid in its place | by the code's rectangles and a scaled picture |
 | 11 Keyboard | Panel, header, tabs, field, grid of 88 by 68 with gaps of 8 (five rows of 52 for a long page), the picture's square when a Pokémon is named, and the three wide keys, all from constants in `ui_theme.h` that the screen, its pictures and the test share | `ui_controls_test.c`; measured: lit edge within 1 of the key's rectangle, gaps 8; a real nickname entry seen |
 | 16 Modals | The three questions (leave, exit, restore a save) use `PcUi_ModalLayout` | `ui_controls_test.c` |
-| 17 Motion | Timings in `ui_theme.h`; `PcUi_Ease` and `PcUi_Blink` by the clock, still under Reduced Motion | selection and press in the shared controls, selection in the start menu and the modals, the modal, the title fade, caret, field menu, level-up panel; full-screen menus and the keyboard open (140) and close (110) and their pages turn (180) through `PcUiFrame_Opens`, `PcUiFrame_Page` and `PcUiFrame_EndFrame`, which move the drawn picture and never the hit areas |
+| 17 Motion | Timings in `ui_theme.h`; `PcUi_Ease` and `PcUi_Blink` by the clock, still under Reduced Motion | press in the shared controls, the title fade, caret, field menu, level-up panel; full-screen menus and the keyboard slide in (140) through `PcUiFrame_Opens` and `PcUiFrame_EndFrame`, which move the drawn picture and never the hit areas |
 | Unova Link | Lists, titles, explanations and questions are the port's; the game's sprites are drawn in the panel when it has any. Sending and receiving keys, Memory Link and 3DS Link stop at the game's "wireless communications are off" message, so their inner pictures were never on screen to be seen | The port has no wireless |
 | 7 Footers | Groups are made from the game's buttons and what is bound to each, all at the left; a footer with no room for a group shows "..." and logs a layout check. Keys of the host that no binding changes (Tab, V, T, D, E, H, C, /, F10, Enter, Esc) are shown as written. A controller was never attached: its marks are code only | No controller on the test machine |
 | 19 Checks | Overlapping, off-screen and too-small controls; text cut, made much smaller to fit, off the window or over other text; a control moved by selection; a control's picture with no hit area; conversions at every size and scale; the keyboard's and the modal's numbers; no colour outside the theme. `POKEBW2_UI_DEBUG_LAYOUT=1` or `2` draws hit areas, text boxes and middle lines, margins, the strip and a grid | `ui_controls_test.c`, `ui_space_test.c`, run-time `Layout check:` lines |

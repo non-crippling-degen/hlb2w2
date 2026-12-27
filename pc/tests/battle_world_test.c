@@ -949,6 +949,72 @@ int main(void) {
         CHECK(!SDL_strcmp(blots->name, "blots") && blots->vertexCount > 12 && fabsf(blots->max[2] - blots->min[2] - 2) < 0.01f);
         PcBwSnapshot_Free(map);
     }
+    // The same as models of their kind: closed, no higher and hardly wider than their picture, and painted with a picture of
+    // their own. Two posts, each at the middle of a repeat of 16 texels, a rail on top and one low down, and a mesh between
+    {
+        static const u32 bits = 4u << 26 | 1u << 29 | 1u << 20 | 1u << 23 | 1u << 16;
+        static const char *const kinds[] = { "pickets", "planks", "logs", "balusters", "balustrade", "stubs", "bars", "scrolls", "ornate", "lattice", "frame", "tubes" };
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        map->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        for (int i = 1; i < 6; i++)
+            map->palettes[i * 2] = (u8)(i * 5);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                const bool rail = (y >= 1 && y < 4) || (y >= 7 && y < 9) || (y >= 11 && y < 13), post = x >= 6 && x < 10;
+                map->textures[y * 16 + x] = rail ? 3 : post ? 2 : y < 13 && y > 3 && (x + y) % 4 == 0 ? 1 : 0;
+                // Beside it a post alone
+                map->textures[256 + y * 16 + x] = post ? 4 : 0;
+                // And rails alone, as lit tubes are drawn: the frame they are in is another picture
+                map->textures[512 + y * 16 + x] = rail ? 3 : 0;
+            }
+        const PcGxVertex paint = { .color = { 1, 1, 1, 1 }, .texture = bits };
+        // The map has all three, so nothing is painted over them
+        for (u32 i = 0; i < 3; i++) {
+            const PcGxVertex drawn = { .texture = bits + i * 32 };
+            PcBwSnapshot_AddVertices(map, (PcGxVertex[3]){ drawn, drawn, drawn }, 3);
+        }
+        u8 pictures[768];
+        SDL_memcpy(pictures, map->textures, sizeof(pictures));
+        for (u32 kind = 0; kind < SDL_arraysize(kinds); kind++)
+            for (int form = 0; form < 5; form++) {
+                // Level, on stairs, with a corner at both ends, a post alone, and where no memory is left for its paint
+                PcGxVertex picture = paint;
+                picture.texture += form == 3 ? 32 : !SDL_strcmp(kinds[kind], "tubes") ? 64 : 0;
+                const PcBwCard card = { { 100, 16, 100 }, { 1, form == 1 ? 0.5f : 0, 0 }, { 0, -1, 0 }, { form == 3 ? 6 : 0, 0 }, { form == 3 ? 10 : 32, 16 } };
+                PcBwFence fence = { .depth = 2 };
+                for (int end = 0; end < 2 && form == 2; end++) {
+                    fence.joined[end] = fence.corner[end] = true;
+                    fence.yields[end] = end;
+                    fence.mitre[end] = end ? 1 : -1;
+                }
+                map->vertices[0].texture = form == 4 ? 7u << 20 | 6u << 23 | 4u << 26 : 0;
+                const u32 first = map->vertexCount;
+                CHECK(PcBwFence_Model(map, &picture, &card, &fence, kinds[kind]));
+                const u32 count = map->vertexCount - first;
+                CHECK(count && Closed(map, first, count) && fence.topCount && fence.capped == (form != 4));
+                const float rise = form == 1 ? 16 : 0;
+                for (u32 v = first; v < map->vertexCount; v++) {
+                    const PcGxVertex *vertex = &map->vertices[v];
+                    CHECK((vertex->texture != picture.texture) == (form != 4));
+                    CHECK(vertex->clip[0] > 97.5f && vertex->clip[0] < 134.5f && fabsf(vertex->clip[2] - 100) < 3.5f);
+                    CHECK(vertex->clip[1] > -2 && vertex->clip[1] < 18.5f + rise);
+                }
+                map->vertices[0].texture = 0;
+                map->vertexCount = first;
+            }
+        CHECK(!SDL_memcmp(pictures, map->textures, sizeof(pictures)));
+        // One picture is painted once for all lengths, and a name that is no kind's leaves the fence its picture's boxes
+        PcBwFencePaints paints = { 0 };
+        const PcBwCard card = { { 100, 16, 100 }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 0 }, { 32, 16 } };
+        for (int i = 0; i < 2; i++) {
+            PcBwFence fence = { .depth = 2, .paints = &paints };
+            CHECK(PcBwFence_Model(map, &paint, &card, &fence, "lattice") && paints.count == 1);
+        }
+        PcBwFence fence = { .depth = 2 };
+        CHECK(PcBwFence_Model(map, &paint, &card, &fence, "") && !fence.capped);
+        PcBwSnapshot_Free(map);
+    }
     // What stands in a block's mesh a little over the ground comes down to it, unless something may hold it up
     {
         static const u32 whole = 4u << 26, cut = whole | 1u << 29;

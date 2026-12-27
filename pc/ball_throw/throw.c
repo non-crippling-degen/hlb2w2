@@ -1,6 +1,7 @@
 // The throw as it happens: what the game's effect script does is taken as cues, and the port's picture is put together
-// from them each frame (see ball_throw.h)
+// from them each frame (see ball_throw.h). While no capture is shown the same calls go on to deploy.c, for the send-outs.
 #include "ball_throw.h"
+#include "deploy.h"
 
 #include "battle/btlv_camera.h"
 #include "battle/btlv_clact.h"
@@ -74,6 +75,25 @@ static void SetLookAt(const float eye[3], const float target[3]) {
     GFL_G3DSysMtxSetViewLookAt(&lookAt);
 }
 
+void PcThrow_ViewFrom(const float eye[3], const float target[3], const float foot[3], PcThrowView *view) {
+    float length = 0;
+    for (int i = 0; i < 3; i++) {
+        view->eye[i] = (eye[i] - foot[i]) / PC_THROW_UNIT;
+        view->forward[i] = target[i] - eye[i];
+        length += view->forward[i] * view->forward[i];
+    }
+    for (int i = 0; i < 3; i++)
+        view->forward[i] /= sqrtf(length);
+    const float *f = view->forward;
+    const float level = sqrtf(f[0] * f[0] + f[2] * f[2]);
+    view->right[0] = -f[2] / level;
+    view->right[1] = 0;
+    view->right[2] = f[0] / level;
+    view->up[0] = view->right[1] * f[2] - view->right[2] * f[1];
+    view->up[1] = view->right[2] * f[0] - view->right[0] * f[2];
+    view->up[2] = view->right[0] * f[1] - view->right[1] * f[0];
+}
+
 // Puts the frame's view over the game's, which its camera has just had its say about: the camera itself is not touched,
 // so that its moves and the script's waits for them go on. The game sets its view only when it moves, so the port puts
 // it back once it has no more use for its own.
@@ -99,23 +119,7 @@ static void PlaceView(BtlvCamera *camera) {
     throwing.viewHeld = follow > 0;
 
     // The same view in throw space, for what is drawn to face it
-    PcThrowView *view = &throwing.view;
-    float length = 0;
-    for (int i = 0; i < 3; i++) {
-        view->eye[i] = (eye[i] - throwing.place.foot[i]) / PC_THROW_UNIT;
-        view->forward[i] = target[i] - eye[i];
-        length += view->forward[i] * view->forward[i];
-    }
-    for (int i = 0; i < 3; i++)
-        view->forward[i] /= sqrtf(length);
-    const float *f = view->forward;
-    const float level = sqrtf(f[0] * f[0] + f[2] * f[2]);
-    view->right[0] = -f[2] / level;
-    view->right[1] = 0;
-    view->right[2] = f[0] / level;
-    view->up[0] = view->right[1] * f[2] - view->right[2] * f[1];
-    view->up[1] = view->right[2] * f[0] - view->right[0] * f[2];
-    view->up[2] = view->right[0] * f[1] - view->right[1] * f[0];
+    PcThrow_ViewFrom(eye, target, throwing.place.foot, &throwing.view);
 }
 
 static void Pose(const PcThrowCues *cues, PcThrowPose *pose) {
@@ -200,6 +204,7 @@ void PcThrow_Reset(void) {
     if (throwing.cleared)
         PcBattleWorld_Unclear();
     SDL_zero(throwing);
+    PcDeploy_Reset();
 }
 
 // What the game's files call in place of their own (CMakeLists.txt)
@@ -237,8 +242,10 @@ void PcThrow_Start(u8 pos, u16 itemNo, u8 shakes, u32 caught, u32 critical) {
 
 void PcThrow_CameraMain(BtlvCamera *camera) {
     BtlvCamera_Main(camera);
-    if (!throwing.shown)
+    if (!throwing.shown) {
+        PcDeploy_CameraMain(camera);
         return;
+    }
     PcThrowCues *cues = &throwing.cues;
     // The script plays the hit's sound on a player of its own, which does not come by PcThrow_Sound (that hears player
     // 5's only): it is listened for here, after the script has had this tick's turn
@@ -273,7 +280,7 @@ void PcThrow_CameraMain(BtlvCamera *camera) {
 
 void PcThrow_DrawSprites(BtlvMcss *work) {
     if (!throwing.shown) {
-        BtlvMcss_Draw(work);
+        PcDeploy_DrawSprites(work);
         return;
     }
     NNS_G3dGeFlushBuffer();
@@ -293,7 +300,7 @@ void PcThrow_DrawSprites(BtlvMcss *work) {
 
 void PcThrow_DrawParticles(void) {
     if (!throwing.shown) {
-        Particle_DrawAndUpdateAll();
+        PcDeploy_DrawParticles();
         return;
     }
     // The throw's own are not seen. Once its script has ended and the view is back, any there are belong to others.
@@ -305,7 +312,7 @@ void PcThrow_DrawParticles(void) {
     PcThrowDraw_Shade(throwing.pose.shade);
     mesh.count = 0;
     if (throwing.pose.ball.shown)
-        PcThrowBall_Build(&throwing.pose.ball, throwing.ball, &mesh);
+        PcThrowBall_Build(&throwing.pose.ball, throwing.ball, &throwing.view, &mesh);
     PcThrowDraw_Solid(&mesh, &throwing.place);
     mesh.count = 0;
     PcThrowLight_Build(&throwing.cues, &throwing.pose, &throwing.view, &throwing.pixels, &mesh);
@@ -314,6 +321,8 @@ void PcThrow_DrawParticles(void) {
 
 void PcThrow_Sound(u32 se) {
     GFL_SndSEPlay(se);
+    if (!throwing.shown)
+        PcDeploy_Sound(se);
     if (!throwing.shown || throwing.scriptDone)
         return;
     PcThrowCues *cues = &throwing.cues;

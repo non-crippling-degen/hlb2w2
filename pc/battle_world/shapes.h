@@ -83,11 +83,61 @@ typedef struct {
     // How high the parts end that something may lie on: set by PcBwShape_Fence
     float tops[8];
     u32 topCount;
+    // For a model of its kind (fences.c). Where another length meets an end: how much further along this one the two meet,
+    // and how much more for each unit across it, so that both are cut along one line
+    float on[2], mitre[2];
+    // Whether one does, whether it goes round a corner, and whether what stands there is the other's
+    bool joined[2], corner[2], yields[2];
+    // The top of such a fence as the field draws it from above, or NULL, and how far that is over the standing picture's top
+    const PcBwCard *over;
+    float above;
+    // Of a post by itself: the picture of the rails it carries, or NULL
+    const PcBwCard *carries;
+    // Where the pictures its parts are painted with are kept for the next length. NULL makes them anew
+    struct PcBwFencePaints *paints;
+    // Set where the model has a top of its own: what is drawn from above is not needed
+    bool capped;
 } PcBwFence;
+// A fence's picture, read along the fence (columns) and upward (rows), whichever way it lies in the texture
+typedef struct {
+    PcBwSnapshot *snapshot;
+    const PcGxVertex *paint;
+    PcBwCard card;
+    // The texture's axis that goes up, and whether its rows are counted downward
+    int up;
+    bool turned;
+    int left, right, low, high;
+    // Map units to a texel, along and up; and the way across the fence, one unit long
+    float wide, tall, across[3];
+    bool okay;
+} PcBwPanel;
+bool PcBwPanel_Read(PcBwPanel *panel, PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card);
+bool PcBwPanel_Solid(const PcBwPanel *panel, int column, int row);
+u32 PcBwPanel_Colour(const PcBwPanel *panel, int column, int row);
+// Whether it is of one post and nothing else, and the columns and rows that fills
+bool PcBwPanel_OnePost(const PcBwPanel *panel, int *from, int *to, int *low, int *top);
 // Whether a picture is of one post and nothing else
 bool PcBwShape_IsPost(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card);
 // False, with nothing made, where the picture shows neither rails nor a post
 bool PcBwShape_Fence(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card, PcBwFence *fence);
+
+// fences.c. The same length as a model of its kind: a board fence of boards, a lattice of laths. style is the kind's name, the
+// word after the amount in repairs.tsv's row. Without a style it is PcBwShape_Fence's. It keeps what that promises: ends
+// and tops, a closed body, and false with nothing made where the picture shows no fence
+enum { PC_BW_FENCE_STRIPS = 8 };
+typedef struct {
+    int first, rows;
+} PcBwFenceStrip;
+typedef struct PcBwFencePaints {
+    // For which picture and rows of it each was made, and where on it each part's strip is
+    struct {
+        u32 texture, palette, sheet;
+        int low, high;
+        PcBwFenceStrip strips[PC_BW_FENCE_STRIPS];
+    } made[16];
+    u32 count;
+} PcBwFencePaints;
+bool PcBwFence_Model(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card, PcBwFence *fence, const char *style);
 
 // trees.c. A crown's tiers, by rows of the picture: where the crown begins, and where each tier ends. A pointed tree's
 // tiers stand out, a round one's hang, and its last is the crown's underside.

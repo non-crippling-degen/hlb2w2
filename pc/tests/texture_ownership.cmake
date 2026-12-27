@@ -7,6 +7,7 @@ set(allowed
     gx_video.c                              # sends both to the GPU
     ball_throw/sprite.c                     # reads the thrown-at Pokémon's pixels, to turn it to light
     battle_world/capture.c                  # copies them, to keep a field map's textures through a battle
+    fence_depth.c                           # reads a fence's picture, to find its posts and rails
     dex_media.c                             # reads a model's texels to trace its outline
     boot_scene.c)                           # POKEBW2_TEST_TEXTURE_GUARD compares them before and after drawing
 file(GLOB_RECURSE sources RELATIVE ${PC_DIR} ${PC_DIR}/*.c ${PC_DIR}/*.h)

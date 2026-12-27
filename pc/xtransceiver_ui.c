@@ -30,8 +30,6 @@ static PcUiRepeat repeat = { .previous = PC_UI_KEYS_CARRIED };
 // PHASE_*, as the screen was last drawn
 static unsigned phase;
 static float rowsX, rowsY;
-// Which list the column holds, as it was last drawn
-static unsigned listShown;
 // How far the pictures have made room for the column, on its way from one end to the other
 static float roomFrom;
 static bool roomWanted;
@@ -171,18 +169,10 @@ static PcUiRect Row(u32 row) {
     return (PcUiRect){ rowsX, rowsY + row * ROW_STEP, ROW_WIDTH, ROW_HEIGHT };
 }
 
-// The column's header and rows come in from its side, one after another. The header is slot 0.
-static void ComeIn(PcUiMotion from, u32 slot) {
-    const float shown = PcUi_Shown(&listShown, listShown | slot << 8, SDL_min(slot, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-    PcUi_MotionEnd(from, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
-}
-
 static void TextRow(Font *font, const u16 *text, u32 row, bool selected, u32 color, PcUiAction action) {
     PcUiRect rect = Row(row);
-    const PcUiMotion motion = PcUi_MotionBegin();
     PcUi_SkinControl(PC_MENU_BUTTON, rect, selected, action);
     PcUi_BoxText(font, text, rect, 16, color, PC_UI_TEXT_VALUE);
-    ComeIn(motion, row + 1);
 }
 
 // Keeps the static down behind rows: the menus' shade, twice over, with the footer's strip on the shade's own, which
@@ -195,19 +185,15 @@ static void Shade(float left, const float scene[4]) {
 }
 
 static void Header(Font *font, const char *section) {
-    const PcUiMotion motion = PcUi_MotionBegin();
     PcMenuSkin_Add(PC_MENU_CALL_HEADER, rowsX, rowsY - 64, ROW_WIDTH, 56, 0);
     PcUi_RoleLabel(font, "Xtransceiver", rowsX + 49, rowsY - 47, rowsX + 175, rowsY - 10, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
     PcUi_RoleLabel(font, section, rowsX + 205, rowsY - 47, rowsX + 301, rowsY - 10, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    ComeIn(motion, 0);
 }
 
 static void BackRow(Font *font, u32 row) {
     PcUiRect back = Row(row);
-    const PcUiMotion motion = PcUi_MotionBegin();
     PcUi_SkinControl(PC_MENU_BUTTON, back, false, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
     PcUi_BoxLabel(font, "Back", back, 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-    ComeIn(motion, row + 1);
 }
 
 static float Room(void) {
@@ -221,8 +207,6 @@ enum { LINE = 2 };
 typedef struct {
     PcUiRect rect;
     SDL_FRect source;
-    // How far in it has come, 0 to 1
-    float shown;
 } Tile;
 
 // The callers' places: two beside each other from top to bottom; three or four in two rows, one alone in its row in
@@ -235,7 +219,6 @@ static void Tiles(const LocalTvtCharaNativeState *call, Tile tiles[LOCAL_TVT_FAC
     // The console's: a half or a quarter of its screen for each, the eyes this far down it
     const float sourceHeight = 192.0f / rows, eyes = rows == 1 ? 104 : 48;
     static u8 callers;
-    unsigned order = 0;
     for (unsigned i = 0; i < LOCAL_TVT_FACES; i++) {
         const unsigned column = i % 2, row = i / 2;
         const bool alone = !call->present[i ^ 1];
@@ -246,11 +229,9 @@ static void Tiles(const LocalTvtCharaNativeState *call, Tile tiles[LOCAL_TVT_FAC
         source.x = column * 128.0f + (128 - source.w) / 2;
         source.y = row * sourceHeight + SDL_clamp(eyes - 0.4f * source.h, 0.0f, sourceHeight - source.h);
         tile->source = source;
-        // The callers come in one after another, each from its own side
-        tile->shown = call->present[i] ? PcUi_Shown(&callers, i | call->nameMsgs[i] << 8, order++ * (PC_UI_MOTION_PANEL / 2),
-                                                    PC_UI_MOTION_PANEL)
-                                       : 0;
-        tile->rect.x += (column ? 1 : -1) * (1 - tile->shown) * PC_UI_MOTION_TRAVEL;
+        // Each caller comes in from its own side
+        if (call->present[i])
+            tile->rect.x += (column ? 1 : -1) * (1 - PcUi_Shown(&callers, i | call->nameMsgs[i] << 8, 0, PC_UI_MOTION_PANEL)) * PC_UI_MOTION_TRAVEL;
     }
 }
 
@@ -286,12 +267,9 @@ static void DrawSprites(const LocalTvtCharaNativeState *call, const Tile tiles[L
         PcUiRect rect;
         SDL_FRect source;
         const bool isMark = attributes >> 12 == 0;
-        float shown = 1;
         if (isMark) {
             if (!mark)
                 continue;
-            if (call->speaker >= 0 && call->speaker < LOCAL_TVT_FACES)
-                shown = tiles[call->speaker].shown;
             source = (SDL_FRect){ from[0], from[1], to[0] - from[0], to[1] - from[1] };
             rect = *mark;
         } else {
@@ -301,7 +279,6 @@ static void DrawSprites(const LocalTvtCharaNativeState *call, const Tile tiles[L
                 continue;
             rect = tile->rect;
             source = tile->source;
-            shown = tile->shown;
         }
         from[0] = SDL_max(from[0], source.x);
         from[1] = SDL_max(from[1], source.y);
@@ -315,7 +292,6 @@ static void DrawSprites(const LocalTvtCharaNativeState *call, const Tile tiles[L
             vertex.uv[0] = x - origin[0];
             vertex.uv[1] = y - origin[1];
             Place(&vertex, rect.x + (x - source.x) * rect.width / source.w, rect.y + (y - source.y) * rect.height / source.h);
-            vertex.color[3] *= shown;
             if (isMark) {
                 vertex.polygon = (vertex.polygon & ~PC_GX_POLYGON_SCENE_SPACE) | PC_GX_POLYGON_UI;
                 vertex.clip[2] = -0.5f;
@@ -364,14 +340,11 @@ static bool DrawNames(Font *font, const LocalTvtCharaNativeState *call, const Ti
         const bool low = call->count != 2 && i < 2;
         const PcUiRect plate = { tile->x + PC_UI_SPACE_LG, low ? tile->y + tile->height - PC_UI_SPACE_LG - HEIGHT : tile->y + PC_UI_SPACE_LG,
                                  width, HEIGHT };
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_CutPanel(plate.x, plate.y, plate.width, plate.height, 8, speaker ? PC_UI_ACCENT_DARK : PC_UI_PANEL, 1,
                       speaker ? PC_UI_ACCENT : PC_UI_PANEL_LINE, 2, -0.42f);
         const float scale = PcUi_Style(PC_UI_TEXT_VALUE)->scale, top = PcUi_RoleLineTop(font, PC_UI_TEXT_VALUE, scale, plate.y + HEIGHT / 2.0f);
         PcUi_RoleText(font, name, plate.x + PC_UI_SPACE_LG, top, plate.x + plate.width - PC_UI_SPACE_LG - MARK, top + PC_UI_FONT_CELL * scale + 1,
                       PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        // It has moved with its picture
-        PcUi_MotionEnd(motion, 0, 0, tiles[i].shown);
         if (speaker) {
             *mark = (PcUiRect){ plate.x + plate.width - PC_UI_SPACE_LG - MARK + 4, plate.y + (HEIGHT - MARK) / 2.0f, MARK, MARK };
             speaks = true;
@@ -399,13 +372,8 @@ static void DrawTalk(const LocalTvtTalkNativeState *talk, const LocalTvtCharaNat
     spec.from = words;
     spec.to = words + length;
     spec.atTop = call->count != 2 && speaker >= 2;
-    // The words come up from the edge their window stands at
-    static u8 window;
-    const float shown = PcUi_Shown(&window, spec.atTop, 0, PC_UI_MOTION_PANEL);
     PcDialogue_Begin();
-    const PcUiMotion motion = PcUi_MotionBegin();
     PcDialogue_Window(&spec, 0, PcDialogue_Edge(spec.atTop), NULL);
-    PcUi_MotionEnd(motion, 0, (spec.atTop ? -1 : 1) * (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
     PcDialogue_End();
 }
 
@@ -418,7 +386,6 @@ static void DrawParty(Font *font, PokeParty *party, int cursor) {
         PcUiRect rect = Row(i);
         u16 name[32];
         char level[16];
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_MENU_BUTTON, rect, cursor == (int)i, (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
         PcUi_PokemonIcon(pkm, i, rect.x + 8, rect.y - 8, 64);
         if (egg)
@@ -432,7 +399,6 @@ static void DrawParty(Font *font, PokeParty *party, int cursor) {
             PcUi_RightLabel(font, level, rect.x + rect.width - 84, rect.y + 15, rect.x + rect.width - 14, rect.y + rect.height,
                             PC_UI_MUTED, PC_UI_TEXT_LABEL);
         }
-        ComeIn(motion, i + 1);
     }
     BackRow(font, count);
 }
@@ -447,22 +413,16 @@ static void DrawContacts(const LocalTvtCallSelectNativeState *list) {
                 (PcUiAction){ list->disabled[i] ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
     // The prompt becomes a Call button once a contact is selected
     PcUiRect rect = Row(list->count);
-    // The prompt and the button fade over into each other
-    const float changed = PcUi_Changed(&listShown, 0, list->callShown, PC_UI_MOTION_PANEL);
-    const PcUiMotion motion = PcUi_MotionBegin();
     if (list->callShown)
         TextRow(list->font, list->call, list->count, list->cursor == (int)list->count, PC_UI_WHITE,
                 (PcUiAction){ PC_UI_ACTION_ROW, (int)list->count });
     else {
-        const PcUiMotion prompt = PcUi_MotionBegin();
         PcMenuSkin_Add(PC_BATTLE_ACTION, rect.x, rect.y, rect.width, rect.height, PC_MENU_SKIN_FRAME);
         if (list->count)
             PcUi_BoxText(list->font, list->prompt, rect, 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
         else
             PcUi_BoxLabel(list->font, "No one can be called here.", rect, 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        ComeIn(prompt, list->count + 1);
     }
-    PcUi_MotionEnd(motion, 0, 0, 1 - changed);
     BackRow(list->font, list->count + 1);
 }
 
@@ -470,12 +430,10 @@ static void DrawContacts(const LocalTvtCallSelectNativeState *list) {
 static void DrawCalling(Font *font, const u16 *text, u32 ringTime) {
     const PcUiRect rect = Row(1);
     Header(font, "CONTACTS");
-    const PcUiMotion motion = PcUi_MotionBegin();
     PcMenuSkin_Add(PC_BATTLE_ACTION, rect.x, rect.y - ROW_STEP, rect.width, rect.height, PC_MENU_SKIN_FRAME);
     PcUi_BoxText(font, text, Row(0), 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
     for (u32 i = 0; i < 5; i++)
         PcUi_Fill(rect.x + rect.width / 2 - 54 + i * 24.0f, rect.y + 4, 12, 12, -0.45f, PC_UI_ACCENT, ringTime / 8 % 5 == i ? 1 : 0.3f);
-    ComeIn(motion, 1);
 }
 
 static void Footer(Font *font, bool choose, bool back) {
@@ -534,16 +492,12 @@ void PcXtransceiverUi_Draw(void) {
             if (!call.present[i])
                 continue;
             const PcUiRect *rect = &tiles[i].rect;
-            const float shown = tiles[i].shown;
-            const u32 first = PcGx.vertex_count;
             DrawLayers(*rect, tiles[i].source, 1u << 2 | 1u << 3);
-            for (u32 v = first; v < PcGx.vertex_count; v++)
-                PcGx.vertices[v].color[3] *= shown;
             // A line between two pictures, half of it on each
-            PcUi_Fill(rect->x, rect->y, LINE, rect->height, -0.12f, PC_UI_BORDER, shown);
-            PcUi_Fill(rect->x + rect->width - LINE, rect->y, LINE, rect->height, -0.12f, PC_UI_BORDER, shown);
+            PcUi_Fill(rect->x, rect->y, LINE, rect->height, -0.12f, PC_UI_BORDER, 1);
+            PcUi_Fill(rect->x + rect->width - LINE, rect->y, LINE, rect->height, -0.12f, PC_UI_BORDER, 1);
             if (call.count != 2)
-                PcUi_Fill(rect->x, i < 2 ? rect->y + rect->height - LINE : rect->y, rect->width, LINE, -0.12f, PC_UI_BORDER, shown);
+                PcUi_Fill(rect->x, i < 2 ? rect->y + rect->height - LINE : rect->y, rect->width, LINE, -0.12f, PC_UI_BORDER, 1);
         }
         const bool speaks = DrawNames(talk.font, &call, tiles, &mark);
         DrawSprites(&call, tiles, speaks ? &mark : NULL);
@@ -556,13 +510,12 @@ void PcXtransceiverUi_Draw(void) {
         Shade(scene[0], scene);
     }
 
-    // The rows come into their place while the pictures make room for them
+    // The rows stand in their place at once; the pictures make room for them
     const float edge = scene[2] - Room() * COLUMN_WIDTH;
     if (call.visible && (roomWanted || edge < scene[2]))
         Shade(edge, scene);
     rowsX = call.visible ? scene[2] - PC_UI_EDGE_MARGIN - ROW_WIDTH : (PC_UI_WIDTH - ROW_WIDTH) / 2.0f;
     rowsY = calling || (hasContacts && !contacts.count) ? FEW_ROWS_Y : ROWS_Y;
-    listShown = hasParty ? 1 : hasTopics ? 2 : hasContacts ? 3 : 4;
     if (hasParty)
         DrawParty(talk.font, party, partyCursor);
     else if (hasTopics) {

@@ -133,27 +133,19 @@ bool PcPartyUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
 }
 
 static void DrawActions(PokeListWork *wk, const PcPartyView *view) {
-    // The choices and the game's message come up
-    static char actionsKey;
     PokeListNativeMenu menu;
     if (PokeListMenu_GetNativeState(wk->menu, &menu)) {
         menuStart = menu.cursor >= 5 ? menu.cursor - 4 : 0;
-        const float shown = PcUi_Shown(&actionsKey, menu.count, 0, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         for (u32 row = 0; row < 5 && menuStart + row < menu.count; row++)
             PcPartyView_Choice(wk->font, NULL, menu.labels[menuStart + row], row, menuStart + row == menu.cursor,
                                (PcUiAction){ PC_UI_ACTION_MENU, (int)(menuStart + row) });
-        PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
         return;
     }
     if (PokeList_GetNativePhase(wk) == POKELIST_NATIVE_MESSAGE) {
         PcUi_Control((PcUiShape){ .rect = { PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
         const u16 *message = PokeListMessage_GetNativeText(wk->message);
-        const float shown = PcUi_Shown(&actionsKey, 0, 0, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         if (message)
             PcUi_RoleParagraph(wk->font, message, PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y, PC_PARTY_DETAIL_R, PC_PARTY_DETAIL_Y + 159, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
         return;
     }
     PcPartyView_DrawHeldItem(view);

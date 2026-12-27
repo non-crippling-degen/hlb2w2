@@ -52,15 +52,8 @@ static int exitAnswer;
 static PcUiInput input;
 static PcUiWalk walk = { .target = -1 };
 static Uint64 menuOpened;
-// How long the menu's parts wait for what goes before them: the title's white, or the saves' panel on its way out,
-// which left at savesClosed (0 for never)
+// How long the menu's parts wait for the title's white, which they come out of
 static unsigned menuWait;
-static Uint64 savesClosed;
-// The save last copied to, named or deleted, whose row is lit for a moment
-static struct {
-    unsigned row;
-    Uint64 since;
-} changed;
 // The saves and the kept copies of the one being played: the row the cursor is on, the profiles first, and the copy
 // the player is being asked about, or 0
 static struct {
@@ -331,11 +324,6 @@ static unsigned SaveRows(unsigned *profiles, unsigned copies[PC_CARD_BACKUPS]) {
     return listing.profiles + listing.copyCount;
 }
 
-static void Changed(unsigned row) {
-    changed.row = row;
-    changed.since = SDL_GetTicks();
-}
-
 // What the last thing asked for came to, which is heard as well
 static void Note(bool failed, const char *text) {
     PcUi_Sound(failed ? PC_UI_SOUND_REFUSE : PC_UI_SOUND_CHOOSE);
@@ -349,7 +337,6 @@ static void CopyTo(unsigned target) {
     bool copied = PcSave_ProfilePath(source, from, sizeof(from)) && PcSave_ProfilePath(target, to, sizeof(to)) &&
                   PcCard_CopySave(from, to, &save_block_data);
     if (copied) {
-        Changed(target);
         SDL_snprintf(text, sizeof(text), "Save %u was copied to save %u.", source + 1, target + 1);
         if (!PcSave_SetName(target, listing.names[source]))
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Naming save %u: %s", target + 1, SDL_GetError());
@@ -364,7 +351,6 @@ static void Delete(unsigned profile) {
     char path[1024], text[sizeof(saves.note)];
     bool deleted = PcSave_ProfilePath(profile, path, sizeof(path)) && PcCard_DeleteSave(path) && PcSave_SetName(profile, "");
     if (deleted) {
-        Changed(profile);
         SDL_snprintf(text, sizeof(text), "Save %u was deleted.", profile + 1);
     } else
         SDL_snprintf(text, sizeof(text), "Save %u could not be deleted: %s", profile + 1, SDL_GetError());
@@ -409,9 +395,7 @@ static void NameKeys(PcUiAction action) {
             start++;
         for (length = SDL_strlen(start); length && start[length - 1] == ' ';)
             start[--length] = 0;
-        if (PcSave_SetName(saves.naming - 1, start))
-            Changed(saves.naming - 1);
-        else {
+        if (!PcSave_SetName(saves.naming - 1, start)) {
             char text[sizeof(saves.note)];
             SDL_snprintf(text, sizeof(text), "The name could not be kept: %s", SDL_GetError());
             Note(true, text);
@@ -470,8 +454,7 @@ static void SavesKeys(Uint16 keys, Uint16 pressed, PcUiAction action) {
         } else {
             saves.open = false;
             input.carried = PC_UI_KEYS_CARRIED;
-            savesClosed = SDL_GetTicks();
-            menuWait = PC_UI_MOTION_MENU_CLOSE;
+            menuWait = 0;
             PcUi_Sound(PC_UI_SOUND_CLOSE);
         }
         return;
@@ -571,14 +554,12 @@ static void SavesKeys(Uint16 keys, Uint16 pressed, PcUiAction action) {
 }
 
 static void Row(Font *font, const char *label, const char *detail, PcUiRect rect, float split, bool selected, bool marked,
-                PcUiAction action, float light) {
+                PcUiAction action) {
     bool contrast = PcSettings_Get()->highContrast != 0;
-    const float lit = selected ? PcUi_Lit(rect) : 0;
+    const float lit = selected;
     PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, PcUi_Mix(PC_UI_PANEL_RAISED, PC_UI_ACCENT_DEEP, lit), 1,
                   PcUi_Mix(PC_UI_PANEL_LINE, contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE, lit), 2, -0.42f);
     PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), action);
-    if (light > 0)
-        PcUi_Fill(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4, -0.43f, PC_UI_ACCENT_PALE, light * 0.4f);
     if (marked)
         PcUi_Fill(rect.x + 14, rect.y + 12, 6, rect.height - 24, -0.44f, PC_UI_ACCENT, 1);
     PcUi_LineLabel(font, label, rect.x + 34, rect.y + 11, rect.x + split - 10, PC_UI_WHITE, PC_UI_TEXT_VALUE);
@@ -586,13 +567,7 @@ static void Row(Font *font, const char *label, const char *detail, PcUiRect rect
                    PC_UI_TEXT_BODY);
 }
 
-// The rows come up one after another; a panel on its way out has them all in place
-static float RowShown(unsigned row, unsigned down, bool leaving) {
-    return leaving ? 1 : PcUi_Shown(&listing, row, SDL_min(down, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-}
-
-// Leaving, it is only a picture: nothing on it takes a click
-static void DrawSaves(Font *font, bool leaving) {
+static void DrawSaves(Font *font) {
     enum { LEFT = 84, SAVES_WIDTH = 700, COPIES_LEFT = 808, COPIES_WIDTH = 388, TOP = 204, PITCH = 52, HEIGHT = 46 };
     unsigned profiles, copies[PC_CARD_BACKUPS];
     unsigned rows = SaveRows(&profiles, copies);
@@ -600,21 +575,12 @@ static void DrawSaves(Font *font, bool leaving) {
     saves.row = SDL_min(saves.row, rows - 1);
     // A question stands alone: the rows' text would show through its panel
     const bool alone = saves.asking || saves.replacing || saves.deleting || saves.naming;
-    const float in = leaving ? 1 : PcUi_Shown(&saves, 0, 0, PC_UI_MOTION_PANEL);
+    const float in = PcUi_Shown(&saves, 0, 0, PC_UI_MOTION_PANEL);
     const PcUiMotion panel = PcUi_MotionBegin();
     PcUi_CutPanel(50, 90, 1180, 578, PC_UI_CUT + 4, PC_UI_PANEL, 0.97f, PC_UI_ACCENT, 3, -0.40f);
     PcUi_RoleLabel(font, "SAVE DATA", LEFT, 112, 700, 156, PC_UI_WHITE, PC_UI_TEXT_SCREEN_TITLE);
     PcUi_LineLabel(font, "SAVES", LEFT, 176, 600, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
     PcUi_LineLabel(font, "KEPT COPIES OF THE SAVE IN USE", COPIES_LEFT, 176, COPIES_LEFT + COPIES_WIDTH, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-    if (rows == profiles && !alone)
-        PcUi_LineLabel(font, "None yet", COPIES_LEFT, TOP + 8, COPIES_LEFT + COPIES_WIDTH, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    if (saves.note[0] && !alone)
-        PcUi_LineLabel(font, saves.note, LEFT, 632, 1196, saves.failed ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_LABEL);
-    else if (saves.copying && !alone) {
-        SDL_snprintf(detail, sizeof(detail), "Copy save %u to which save?", saves.copying);
-        PcUi_LineLabel(font, detail, LEFT, 632, 1196, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-    }
-    PcUi_MotionEnd(panel, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
     const unsigned played = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
     for (unsigned i = 0; i < profiles && !alone; i++) {
         SDL_snprintf(label, sizeof(label), listing.names[i][0] ? "%u  %s" : "SAVE %u", i + 1, listing.names[i]);
@@ -623,24 +589,24 @@ static void DrawSaves(Font *font, bool leaving) {
             SDL_snprintf(detail, sizeof(detail), "%s   In use", listing.exists[i] ? state : "New");
         else
             SDL_snprintf(detail, sizeof(detail), "%s   %.10s", state, listing.dates[i]);
-        const float shown = RowShown(i, i, leaving);
-        const PcUiMotion motion = PcUi_MotionBegin();
         Row(font, label, detail, (PcUiRect){ LEFT, TOP + (float)i * PITCH, SAVES_WIDTH, HEIGHT }, 290, saves.row == i,
-            i == played || i + 1 == saves.copying,
-            (PcUiAction){ leaving ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i },
-            changed.row == i ? 1 - PcUi_Ease(changed.since, PC_UI_MOTION_FLASH) : 0);
-        PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
+            i == played || i + 1 == saves.copying, (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
     }
+    if (rows == profiles && !alone)
+        PcUi_LineLabel(font, "None yet", COPIES_LEFT, TOP + 8, COPIES_LEFT + COPIES_WIDTH, PC_UI_MUTED, PC_UI_TEXT_LABEL);
     for (unsigned i = 0; i < rows - profiles && !alone; i++) {
         SDL_snprintf(label, sizeof(label), "COPY %u", copies[i]);
         SDL_snprintf(detail, sizeof(detail), "%s", listing.damaged[i] ? "Damaged" : listing.copyDates[i]);
-        const float shown = RowShown(profiles + i, i, leaving);
-        const PcUiMotion motion = PcUi_MotionBegin();
         Row(font, label, detail, (PcUiRect){ COPIES_LEFT, TOP + (float)i * PITCH, COPIES_WIDTH, HEIGHT }, 150,
-            saves.row == profiles + i, false,
-            (PcUiAction){ leaving ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)(profiles + i) }, 0);
-        PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
+            saves.row == profiles + i, false, (PcUiAction){ PC_UI_ACTION_ROW, (int)(profiles + i) });
     }
+    if (saves.note[0] && !alone)
+        PcUi_LineLabel(font, saves.note, LEFT, 632, 1196, saves.failed ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_LABEL);
+    else if (saves.copying && !alone) {
+        SDL_snprintf(detail, sizeof(detail), "Copy save %u to which save?", saves.copying);
+        PcUi_LineLabel(font, detail, LEFT, 632, 1196, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    }
+    PcUi_MotionEnd(panel, 0, (1 - in) * PC_UI_MOTION_TRAVEL);
     PcUiModalSpec spec = { .lineCount = 2,
                            .actions = { { PC_UI_ACTION_MENU, 0 }, { PC_UI_ACTION_MENU, 1 } },
                            .answerCount = 2,
@@ -857,20 +823,17 @@ static PcUiRect CommandRect(u32 index, u32 count) {
     return (PcUiRect){ COLUMN_LEFT, y, COLUMN_WIDTH, (float)(height + (index < extra ? 1 : 0)) };
 }
 
-// Section 17: a part of the menu comes up after those before it
-static float Arrive(const void *key, unsigned at) {
-    return PcUi_Shown(key, at, menuWait + SDL_min(at, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-}
-
-// One of the column's commands. Selection is the accent's fill, a brighter border and a marker, which the menu draws:
-// it does not rest on colour alone, and the command stays where it is.
+// One of the column's commands. Selection is the accent's fill, a brighter border and a marker: it does not rest on
+// colour alone, and it moves nothing.
 static void Command(Font *font, const u16 *text, const char *label, PcUiRect rect, bool selected, PcUiAction action) {
     bool contrast = PcSettings_Get()->highContrast != 0;
-    const float lit = selected ? PcUi_Lit(rect) : 0;
+    const float lit = selected;
     PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PcUi_Mix(PC_UI_BUTTON, PC_UI_ACCENT_DEEP, lit),
                   selected ? 1 : 0.92f, PcUi_Mix(PC_UI_PANEL_LINE, contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT_PALE, lit),
                   selected && contrast ? 4 : 2, -0.40f);
     PcUi_Fill(rect.x + 2, rect.y + 6, 4, rect.height - 12, -0.43f, PcUi_Mix(PC_UI_PANEL_LINE, PC_UI_ACCENT_PALE, lit), 1);
+    if (selected)
+        Marker(rect.x + PC_UI_SPACE_LG, rect.y + (rect.height - 32) / 2);
     PcUi_Control(PcUi_CutShape(rect, 6), action);
     // The label starts 16 in, after the marker's place whether the marker is shown or not, on the button's middle
     PcUiTextRole role = rect.height >= 40 ? PC_UI_TEXT_CARD_TITLE : PC_UI_TEXT_BODY;
@@ -933,7 +896,7 @@ static void Card(const StartMenuNativeState *menu, bool selected) {
     bool contrast = PcSettings_Get()->highContrast != 0;
     const PcUiRect card = { CARD_LEFT, MENU_TOP, CARD_WIDTH, MENU_HEIGHT };
     const float left = card.x + CARD_PADDING, right = card.x + card.width - CARD_PADDING;
-    const float lit = selected ? PcUi_Lit(card) : 0;
+    const float lit = selected;
     PcUi_CutPanel(card.x, card.y, card.width, card.height, 10, PcUi_Mix(PC_UI_PANEL, PC_UI_ACCENT_DARK, lit), 0.96f,
                   PcUi_Mix(PC_UI_PANEL_LINE, contrast ? PC_UI_PURE_WHITE : PC_UI_ACCENT, lit), 2, -0.40f);
     // The header, 44 high, in the accent while the card is the cursor's
@@ -1023,14 +986,13 @@ bool PcStartUi_Draw(void) {
     if (!menuOpened) {
         menuOpened = SDL_GetTicks();
         menuWait = PC_UI_TRANSITION_MS;
-        savesClosed = 0;
     }
     Font *font = menu.font;
     PcUi_BeginControls(&menuOpened, saves.open ? OWNER_SAVES : OWNER_MENU);
     PcMenuSkin_Add(PC_MENU_START, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
     PcUiFrame_FooterStrip();
     if (saves.open) {
-        DrawSaves(font, false);
+        DrawSaves(font);
         float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
         hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
         const bool asked = saves.asking || saves.replacing || saves.deleting || saves.naming;
@@ -1042,16 +1004,11 @@ bool PcStartUi_Draw(void) {
         PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, saves.copying || asked ? "Cancel" : "Back", hints, PcUiFrame_FooterCenter());
         return true;
     }
-    const float gone = savesClosed ? PcUi_Ease(savesClosed, PC_UI_MOTION_MENU_CLOSE) : 1;
-    if (gone < 1) {
-        const PcUiMotion motion = PcUi_MotionBegin();
-        DrawSaves(font, true);
-        PcUi_MotionEnd(motion, 0, gone * PC_UI_MOTION_TRAVEL, 1 - gone);
-    }
+    // Section 17: the card comes from the left and the commands from the right, all at once
+    const float shown = PcUi_Shown(&menuWait, 0, menuWait, PC_UI_MOTION_PANEL);
+    PcUiMotion motion = PcUi_MotionBegin();
     // The version's heading, in the space above the card, which a notice takes for itself
     if (!menu.notice) {
-        const float shown = Arrive(&walk, 0);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_Fill(CARD_LEFT, 152, 8, 40, -0.40f, PC_UI_ACCENT, 1);
         float headingScale = PcUi_Style(PC_UI_TEXT_SCREEN_TITLE)->scale;
         float headingTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SCREEN_TITLE, headingScale, 172);
@@ -1066,7 +1023,6 @@ bool PcStartUi_Draw(void) {
         float sectionTop = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, sectionScale, 196);
         PcUi_RoleLabel(font, "MAIN MENU", COLUMN_LEFT, sectionTop, COLUMN_LEFT + COLUMN_WIDTH, sectionTop + 16 * sectionScale + 1,
                        PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-        PcUi_MotionEnd(motion, 0, 0, shown);
     }
 
     bool covered = Covered(&menu);
@@ -1075,56 +1031,26 @@ bool PcStartUi_Draw(void) {
     const u32 cursor = walk.target >= 0 && !covered ? (u32)walk.target : menu.cursor;
     // A notice or the question before leaving stands alone: the menu's text would show through its panel
     bool alone = menu.notice || confirmExit;
-    if (!alone) {
-        // The card from the left, the commands from the right
-        const float shown = Arrive(&portraitSex, 0);
-        const PcUiMotion motion = PcUi_MotionBegin();
+    motion = PcUi_MotionBegin();
+    if (!alone)
         Card(&menu, card && hostFocus < 0 && cursor == 0 && !covered);
-        PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0, shown);
-    }
+    PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0);
+    motion = PcUi_MotionBegin();
     // The column fits whatever the game offers: N commands share its 400 with gaps of 8
     u32 entries = menu.count - (card ? 1 : 0) + HOST_ITEMS, at = 0;
-    PcUiRect marked = { 0 };
-    float markedShown = 1;
     for (u32 i = card ? 1 : 0; i < menu.count && !alone; i++, at++) {
         u16 name[64];
         GFL_MsgDataLoadRawStr(menu.msgData, menu.names[i], name, SDL_arraysize(name));
-        const bool selected = hostFocus < 0 && i == cursor && !covered;
-        const PcUiRect rect = CommandRect(at, entries);
-        const float shown = Arrive(hostNames, at);
-        const PcUiMotion motion = PcUi_MotionBegin();
-        Command(font, name, NULL, rect, selected, (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
-        PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
-        if (selected) {
-            marked = rect;
-            markedShown = shown;
-        }
+        Command(font, name, NULL, CommandRect(at, entries), hostFocus < 0 && i == cursor && !covered,
+                (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
     }
-    for (int i = 0; i < HOST_ITEMS && !alone; i++, at++) {
-        const bool selected = hostFocus == i && !covered;
-        const PcUiRect rect = CommandRect(at, entries);
-        const float shown = Arrive(hostNames, at);
-        const PcUiMotion motion = PcUi_MotionBegin();
-        Command(font, NULL, hostNames[i], rect, selected,
+    for (int i = 0; i < HOST_ITEMS && !alone; i++, at++)
+        Command(font, NULL, hostNames[i], CommandRect(at, entries), hostFocus == i && !covered,
                 (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_CUSTOM, i });
-        PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
-        if (selected) {
-            marked = rect;
-            markedShown = shown;
-        }
-    }
-    // The marker glides from one command to the next, and comes up with the one it is on
-    if (marked.height > 0) {
-        const PcUiMotion motion = PcUi_MotionBegin();
-        Marker(marked.x + PC_UI_SPACE_LG,
-               PcUi_Glide(&hostFocus, 0, marked.y + (marked.height - 32) / 2, PC_UI_MOTION_PANEL));
-        PcUi_MotionEnd(motion, (1 - markedShown) * PC_UI_MOTION_TRAVEL, 0, markedShown);
-    }
+    PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0);
 
     if (menu.notice == START_MENU_NOTICE_NEW_GAME || menu.notice == START_MENU_NOTICE_CGEAR) {
         bool newGame = menu.notice == START_MENU_NOTICE_NEW_GAME;
-        const float shown = PcUi_Shown(&menuOpened, menu.notice, 0, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_CutPanel(160, 140, 960, newGame ? 450 : 290, PC_UI_CUT + 4, PC_UI_PANEL, 1,
                       newGame ? PC_UI_DANGER : PC_UI_WARNING, 4, -0.40f);
         Message(&menu, newGame ? StartmenuFieldmapCtrlHybrid_Text_Warning_2 : StartmenuFieldmapCtrlHybrid_Text_Warning,
@@ -1139,18 +1065,12 @@ bool PcStartUi_Draw(void) {
             Message(&menu, StartmenuFieldmapCtrlHybrid_Text_BButtonReturnMenu, 200, 518, 1080, 556, PC_UI_ACCENT,
                     PC_UI_TEXT_BODY);
         }
-        PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
     }
     if (menu.message) {
-        const float shown = PcUi_Shown(&menuWait, 0, 0, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 1);
         PcUi_RoleParagraph(font, menu.message, 30, 592, 820, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
-        PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
     }
     if (menu.asking) {
-        const float shown = PcUi_Shown(&menuWait, 1, 0, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         static const char *const answers[] = { "Yes", "No" };
         for (u32 i = 0; i < 2; i++) {
             PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), menu.answer == i ? 1 : 4,
@@ -1158,7 +1078,6 @@ bool PcStartUi_Draw(void) {
             PcUi_BoxLabel(font, answers[i], PcUi_AnswerRect(i), 22,
                           menu.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
-        PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
     }
     if (confirmExit) {
         PcUi_Modal(font, &(PcUiModalSpec){ .title = "Exit the game?",

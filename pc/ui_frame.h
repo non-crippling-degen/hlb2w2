@@ -59,8 +59,6 @@ PcUiMenuFrame PcUiFrame_Panel(Font *font, const char *title, const char *section
 // same way. PcUiFrame_Panel says so for its menus; a full-screen menu without that panel calls it as it begins to draw
 // what moves, after its footer's strip.
 void PcUiFrame_Opens(const char *title);
-// Which of a menu's pages is in view, and where it stands: a new page comes in out of the panel's colour over 180 ms
-void PcUiFrame_Page(unsigned page, PcUiRect area);
 // Once in each tick, when everything is drawn: the motion of what was
 void PcUiFrame_EndFrame(void);
 // A panel inside a column: raised, corners cut by 6

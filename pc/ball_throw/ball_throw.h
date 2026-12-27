@@ -20,6 +20,10 @@
 #define PC_THROW_UNIT 3.2f
 // The ball's radius, in throw space
 #define PC_THROW_RADIUS 0.13f
+// All that is drawn for a throw is pixel art: the ball is this many pixels across, its outline among them, and light, dust
+// and stars are made of squares of the same size
+enum { PC_THROW_BALL_PIXELS = 32 };
+#define PC_THROW_PIXEL (2 * PC_THROW_RADIUS / PC_THROW_BALL_PIXELS)
 
 // What has happened so far, in ticks (sixtieths of a second) since the throw. -1 for what has not.
 enum { PC_THROW_SHAKES = 3 };
@@ -95,8 +99,11 @@ typedef struct {
 void PcThrowTimeline_At(const PcThrowCues *cues, const float from[3], PcThrowPose *pose);
 void PcThrowTimeline_View(const PcThrowCamera *camera, PcThrowView *view);
 
-// ball.c: ball is the game's number for the kind, 1 to 25 (PML_ItemGetMonsBallID)
-void PcThrowBall_Build(const PcThrowBall *pose, unsigned ball, PcThrowMesh *mesh);
+// ball.c: ball is the game's number for the kind, 1 to 25 (PML_ItemGetMonsBallID); any other is a Poke Ball. It is a flat
+// picture that faces the view, made anew for the way the ball is held.
+void PcThrowBall_Build(const PcThrowBall *pose, unsigned ball, const PcThrowView *view, PcThrowMesh *mesh);
+// The two colours that tell the kind: its upper half's, and its marking's or, for a plain one, a lighter shade
+void PcThrowBall_Colors(unsigned ball, float top[3], float mark[3]);
 
 // light.c: also a pure function of what it is given. Everything it draws is see-through and faces the view, but for
 // the rings and the shadow, which lie on the ground.
@@ -118,5 +125,21 @@ void PcThrowDraw_Shade(float strength);
 // throw.c. Whether a throw is being shown, and with it whether the game's own ball and lights are left out
 bool PcThrow_Active(void);
 void PcThrow_Reset(void);
+
+// sendout.c: a Pokémon sent out of its ball, seen by the game's own camera. A pure function of the cues, as the throw is.
+typedef struct {
+    int now;                     // ticks since the ball was thrown
+    int open;                    // the lid opens, or -1
+    bool foe;                    // thrown from the far side
+} PcSendCues;
+typedef struct {
+    PcThrowBall ball;
+    float body;                  // how solid the game's own picture of the Pokémon is: 0 while the port's light stands for it
+} PcSendPose;
+// from: where the ball leaves the thrower; to: where it opens. Both in throw space, whose origin is the Pokémon's foot
+void PcSendOut_At(const PcSendCues *cues, const float from[3], const float to[3], PcSendPose *pose);
+// All but the ball itself. pixels: the Pokémon's picture at its full size, in throw space; none before it is known
+void PcSendOut_Light(const PcSendCues *cues, const PcSendPose *pose, unsigned ball, const PcThrowView *view,
+                     const PcThrowPixels *pixels, PcThrowMesh *mesh);
 
 #endif

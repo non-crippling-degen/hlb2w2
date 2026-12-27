@@ -1,4 +1,6 @@
 #include "texture_detail.h"
+#include "fence_depth.h"
+#include "field_fences.h"
 #include "nnsys/g3d.h"
 #include <SDL3/SDL.h>
 
@@ -20,8 +22,11 @@ static void Mark(bool scenery) {
 }
 
 void PcTextureDetail_DispatchDraw(NNSG3dRenderObj *object) {
+    PcFieldFences_Note(object->resMdl);
     Mark(true);
+    const u32 first = PcFenceDepth_Begin();
     GFL_G3DSysDispatchDraw(object);
+    PcFenceDepth_End(first);
     Mark(false);
 }
 
@@ -277,6 +282,13 @@ static u32 CopyTexels(int width, int height) {
         if (w == 1 && h == 1)
             return total;
     }
+}
+
+void PcTextureDetail_Read(u32 texture, u32 palette, const u8 *textures, const u8 *palettes, u32 *out) {
+    const Picture picture = Read(texture, palette);
+    for (int y = 0; y < picture.height; y++)
+        for (int x = 0; x < picture.width; x++)
+            *out++ = Texel(&picture, textures, palettes, x, y);
 }
 
 // The copy and, after it, every smaller version down to one texel

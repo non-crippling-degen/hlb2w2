@@ -240,34 +240,10 @@ void PcUi_SkinControl(PcMenuSkinAsset asset, PcUiRect rect, unsigned state, PcUi
         PcUi_Control(PcUi_SkinShape(asset, rect), action);
 }
 
-// Section 17: a control that comes to be the chosen one takes its colours over 80 ms. Which ones are lit is kept from
-// frame to frame by where they are; one that was not lit for a tenth of a second is newly chosen.
-float PcUi_Lit(PcUiRect rect) {
-    static struct {
-        PcUiRect rect;
-        Uint64 since, seen;
-    } lit[8];
-    const Uint64 now = SDL_GetTicks();
-    rect.x += PcUi_OriginX();
-    rect.y += PcUi_OriginY();
-    u32 oldest = 0;
-    for (u32 i = 0; i < SDL_arraysize(lit); i++) {
-        if (SDL_memcmp(&lit[i].rect, &rect, sizeof(rect)) == 0 && now - lit[i].seen <= 100) {
-            lit[i].seen = now;
-            return PcUi_Ease(lit[i].since, PC_UI_MOTION_SELECT);
-        }
-        if (lit[i].seen < lit[oldest].seen)
-            oldest = i;
-    }
-    lit[oldest].rect = rect;
-    lit[oldest].since = lit[oldest].seen = now;
-    return PcUi_Ease(now, PC_UI_MOTION_SELECT);
-}
-
 static void DrawNative(PcMenuSkinAsset asset, PcUiRect rect, bool selected, bool disabled) {
     {
         const PcUiCategoryColors *colors = PcUi_Category();
-        const float lit = selected ? PcUi_Lit(rect) : 0;
+        const float lit = selected;
         float cut = NativeCut(asset);
         // Chosen: the category's colour darkened for the ground, its pale tone for an edge of 2, a slanted lighter
         // band and a leading stripe. Plain: the button's fill in two tones with a light inside its upper edge and a
@@ -341,17 +317,12 @@ void PcUi_CenteredButtonLabel(Font *font, const char *label, PcUiRect rect, bool
 
 void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
     const PcUiModal modal = PcUi_ModalLayout(spec->width > 0 ? spec->width : PC_UI_MODAL_WIDTH, spec->lineCount, spec->answerCount);
-    // Section 17: a modal comes up over 120 ms, rising the standard's travel into its place. One that was not drawn
-    // for a tenth of a second is a new one.
-    static Uint64 opened, drawn;
-    Uint64 now = SDL_GetTicks();
-    if (now - drawn > 100) {
-        opened = now;
+    // One that was not drawn for a tenth of a second is a new one, and is heard
+    static Uint64 drawn;
+    const Uint64 now = SDL_GetTicks();
+    if (now - drawn > 100)
         PcUi_Sound(PC_UI_SOUND_OPEN);
-    }
     drawn = now;
-    const float originX = PcUi_OriginX(), originY = PcUi_OriginY();
-    PcUi_Origin(originX, originY + (1 - PcUi_Ease(opened, PC_UI_MOTION_MODAL)) * PC_UI_MOTION_TRAVEL);
     PcUi_CutPanel(modal.panel.x, modal.panel.y, modal.panel.width, modal.panel.height, 10, spec->warning ? PC_UI_PANEL_RAISED : PC_UI_PANEL, 1,
                   spec->warning ? PC_UI_WARNING : PC_UI_ACCENT, 2, spec->depth);
     PcUi_BoxLabel(font, spec->title, modal.title, 0, spec->warning ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
@@ -359,7 +330,7 @@ void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
         PcUi_BoxLabel(font, spec->lines[i], modal.lines[i], 0, spec->warning ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_LABEL);
     for (unsigned i = 0; i < spec->answerCount && i < 3; i++) {
         const PcUiRect rect = modal.buttons[i];
-        const float lit = spec->chosen == (int)i ? PcUi_Lit(rect) : 0;
+        const float lit = spec->chosen == (int)i;
         const bool danger = spec->danger && i + 1 == spec->answerCount;
         PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6,
                       PcUi_Mix(PC_UI_BUTTON, danger ? PcUi_Mix(PC_UI_DANGER, PC_UI_BUTTON, 0.35f) : PC_UI_ACCENT_DEEP, lit), 1,
@@ -368,5 +339,4 @@ void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
         PcUi_Control(PcUi_CutShape(rect, 6), spec->actions[i]);
         PcUi_BoxLabel(font, spec->answers[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
     }
-    PcUi_Origin(originX, originY);
 }

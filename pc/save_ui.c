@@ -172,14 +172,6 @@ bool PcSaveUi_Draw(void) {
     Sidebar(game, frame.right);
     Summary(game, saved, summary);
     PcUiFrame_SubPanel(action);
-    // The card is lit as the save is done
-    const float light = PcUi_Changed(&hasDex, 0, saved, PC_UI_MOTION_FLASH);
-    if (saved && light > 0)
-        PcUi_Fill(action.x + 2, action.y + 2, action.width - 4, action.height - 4, -0.38f, PcUi_Category()->accent,
-                  light * 0.35f);
-    // What each step says and offers comes up on the card; the first comes up with the screen itself
-    const float shown = state.phase == REPORT_NATIVE_OPENING ? 1 : PcUi_Shown(&owner, state.phase, 0, PC_UI_MOTION_PANEL);
-    const PcUiMotion motion = PcUi_MotionBegin();
     const float left = action.x + PC_UI_SPACE_LG, right = action.x + action.width - PC_UI_SPACE_LG;
     const char *heading = state.phase == REPORT_NATIVE_OPENING   ? "GETTING READY"
                           : state.phase == REPORT_NATIVE_CONFIRM ? "READY TO SAVE"
@@ -226,7 +218,6 @@ bool PcSaveUi_Draw(void) {
                                      true, true, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
         }
     }
-    PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
     PcUiFrame_Footer(font, writing ? "Saving in progress" : "Arrows: Choose   {A}: Confirm   {B}: Back", "Select", false,
                      !writing);
     return true;

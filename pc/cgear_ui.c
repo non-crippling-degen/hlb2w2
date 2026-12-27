@@ -328,7 +328,7 @@ static void Button(Font *font, const char *label, PcUiRect rect, int button) {
     const PcUiMotion motion = PcUi_MotionBegin();
     PcUi_CenteredButtonLabel(font, label, rect, gear.cursor == button, Enabled(button),
                              (PcUiAction){ taking || gear.page == PAGE_POWER ? PC_UI_ACTION_CUSTOM : PC_UI_ACTION_NONE, button });
-    PcUi_MotionEnd(motion, 0, 2 * down, 1);
+    PcUi_MotionEnd(motion, 0, 2 * down);
 }
 
 static void DrawHeader(Font *font, const char *title, float x, float y) {
@@ -341,17 +341,11 @@ static void DrawHeader(Font *font, const char *title, float x, float y) {
     PcUi_RoleCenteredLabel(font, clock, x + 241, y + 16, x + 425, y + 54, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
 }
 
-// power is how far the switch's word has gone from OFF to ON
-static void DrawDial(Font *font, float power) {
+static void DrawDial(Font *font) {
     const int x = PANEL_X, y = PANEL_Y;
     const bool on = GSYS_IsCGearOn(g_GameSystem);
     PcUi_RoleCenteredLabel(font, "POWER", x + 170, y + 197, x + 270, y + 225, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    // The old word goes out upwards or downwards and the new one comes in after it
-    const bool says = power >= 0.5f;
-    const PcUiMotion word = PcUi_MotionBegin();
-    PcUi_RoleCenteredLabel(font, says ? "ON" : "OFF", x + 170, y + 233, x + 270, y + 268,
-                           PcUi_Mix(PC_UI_MUTED, PC_UI_CYAN, power), PC_UI_TEXT_VALUE);
-    PcUi_MotionEnd(word, 0, (says - power) * PC_UI_MOTION_TRAVEL, SDL_fabsf(2 * power - 1));
+    PcUi_RoleCenteredLabel(font, on ? "ON" : "OFF", x + 170, y + 233, x + 270, y + 268, on ? PC_UI_CYAN : PC_UI_MUTED, PC_UI_TEXT_VALUE);
     // Communication services are unavailable on this host
     static const char *const labels[] = { "IR", "WIRELESS", "RADAR", "ONLINE" };
     for (unsigned i = 0; i < SDL_arraysize(labels); i++) {
@@ -412,13 +406,7 @@ static void Stat(Font *font, MsgData *names, u32 label, const char *value, PcUiR
                   PC_UI_TEXT_HERO_VALUE);
 }
 
-// The light on what is new, between a panel and its words
-static void Flash(PcUiRect rect, float light) {
-    if (light > 0)
-        PcUi_Fill(rect.x, rect.y, rect.width, rect.height, -0.375f, PC_UI_PURE_WHITE, 0.18f * light);
-}
-
-static void DrawMission(Font *font, float turned) {
+static void DrawMission(Font *font) {
     const FMissionView *view = FMissionView_GetNativeWork();
     const PcUiRect panel = { PANEL_X, MISSION_Y, PANEL_WIDTH, MISSION_HEIGHT };
     const float x = panel.x + 20, width = panel.width - 40, y = panel.y;
@@ -445,13 +433,12 @@ static void DrawMission(Font *font, float turned) {
     LinkFestival_GetRanking(view->festival, &ranking);
     SDL_snprintf(text, sizeof(text), "%u:%02u", seconds / 60, seconds % 60);
     Stat(font, names, Title4_Text_TimeLeft, text, first, seconds < 30 ? PC_UI_WARNING : PC_UI_WHITE);
-    // The score counts up to what it has come to and is lit as it does
+    // The score counts up to what it has come to
     const unsigned score = (unsigned)(PcUi_Glide(view, 0, ranking.total, PC_UI_MOTION_VALUE) + 0.5f);
     SDL_snprintf(text, sizeof(text), "%u / %u", score, view->config->info.count);
     const PcUiRect total = PcUi_GridRect(first, PC_UI_SPACE_MD, 1, 0);
     Stat(font, names, Title4_Text_TotalScore, text, total,
          ranking.total >= view->config->info.count ? PC_UI_SUCCESS : PC_UI_WHITE);
-    Flash(total, PcUi_Changed(view, 1, ranking.total, PC_UI_MOTION_FLASH));
     GFL_MsgDataFree(names);
 
     // Who has done what, the newest first: the lines of the lower screen's list
@@ -464,8 +451,6 @@ static void DrawMission(Font *font, float turned) {
         const float top = log.y + 6 + 68.0f * line->slot, left = log.x + PC_UI_SPACE_MD, edge = log.x + log.width - PC_UI_SPACE_MD;
         if (line->slot)
             PcUi_Fill(left, top - 1, edge - left, 1, -0.38f, PC_UI_DIVIDER, 1);
-        else
-            Flash((PcUiRect){ log.x + 2, top, log.width - 4, 64 }, PcUi_Changed(view, 2, line->logIndex, PC_UI_MOTION_FLASH));
         static const u32 colors[] = { PC_UI_WHITE, PC_UI_SECONDARY, PC_UI_MUTED };
         const PcUiRect at[] = { { left, top + 6, 220, 0 }, { left, top + 34, edge - left, 0 }, { left + 230, top + 6, edge - left - 230, 0 } };
         for (u32 s = 0; s < FMISSION_VIEW_PANEL_LINE_COUNT; s++) {
@@ -477,7 +462,6 @@ static void DrawMission(Font *font, float turned) {
     }
 
     const PcUiRect button = { x, y + 486, (width - PC_UI_SPACE_MD) / 2, 36 };
-    const PcUiMotion foot = PcUi_MotionBegin();
     if (gear.page == PAGE_QUIT) {
         GFL_MsgDataLoadRawStr(view->msgData, FmissionViewSetup_Text_QuitFunfestMission, words, SDL_arraysize(words));
         PcUi_BoxText(font, words, (PcUiRect){ x, button.y, width, button.height }, 0, PC_UI_WARNING, PC_UI_TEXT_VALUE);
@@ -488,7 +472,6 @@ static void DrawMission(Font *font, float turned) {
         for (int i = 0; i < MISSION_BUTTONS; i++)
             Button(font, labels[i], PcUi_GridRect(button, PC_UI_SPACE_MD, (unsigned)i % 2, (unsigned)i / 2), i);
     }
-    PcUi_MotionEnd(foot, 0, 0, turned);
 }
 
 void PcCGear_Draw(void) {
@@ -498,27 +481,21 @@ void PcCGear_Draw(void) {
         return;
     PcUiInput_Sync(&input, &gear, gear.page);
     PcUi_BeginControls(input.owner, input.phase);
-    // The panel comes up from its side of the screen; what it then shows in place of what it showed fades in
+    // The panel comes up from its side of the screen
     const bool mission = gear.page == PAGE_MISSION || gear.page == PAGE_QUIT;
     const float shown = PcUi_Shown(&gear, mission, 0, PC_UI_MOTION_PANEL);
-    const float turned = 1 - PcUi_Changed(&gear.page, mission, gear.page | (u32)TurnedOn() << 8, PC_UI_MOTION_SCREEN);
     const PcUiMotion panel = PcUi_MotionBegin();
     if (mission) {
-        DrawMission(font, turned);
+        DrawMission(font);
     } else {
-        // The switch's word goes over when the dial is up again; while its question is up, it keeps what it said
-        const float power = PcUi_Glide(&gear.switching, 0, gear.page == PAGE_POWER ? gear.wasOn : GSYS_IsCGearOn(g_GameSystem),
-                                       PC_UI_MOTION_VALUE);
         PcMenuSkin_Add(PC_MENU_CGEAR, PANEL_X, PANEL_Y, PANEL_WIDTH, PANEL_HEIGHT, 0);
         DrawHeader(font, "C-GEAR", PANEL_X, PANEL_Y);
-        const PcUiMotion page = PcUi_MotionBegin();
         if (gear.page == PAGE_POWER)
             DrawPower(font);
         else
-            DrawDial(font, power);
-        PcUi_MotionEnd(page, 0, 0, turned);
+            DrawDial(font);
     }
-    PcUi_MotionEnd(panel, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
+    PcUi_MotionEnd(panel, (1 - shown) * PC_UI_MOTION_TRAVEL, 0);
     const PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     float hints = PcUiFrame_DirectionHintAt(font, "Choose", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
     hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;

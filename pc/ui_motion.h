@@ -19,13 +19,12 @@ float PcUi_Glide(const void *key, unsigned part, float target, unsigned millisec
 // 1 falling to 0 over the milliseconds after the value changes, and 0 otherwise: the light on something that is new
 float PcUi_Changed(const void *key, unsigned part, u32 value, unsigned milliseconds);
 
-// What is drawn between the two is moved by logical pixels, and its shapes and words faded, 0 to 1. The pictures of
-// PcMenuSkin_Add move and cannot fade. Hit shapes stay where they were given.
+// What is drawn between the two is moved by logical pixels. Hit shapes stay where they were given.
 typedef struct {
     u32 vertex, layer;
 } PcUiMotion;
 PcUiMotion PcUi_MotionBegin(void);
-void PcUi_MotionEnd(PcUiMotion from, float x, float y, float alpha);
+void PcUi_MotionEnd(PcUiMotion from, float x, float y);
 
 // The game's own sounds, by what they mean. One is dropped if the game makes any sound effect of its own in the same
 // tick or the next, so that a key it answers too is never heard twice.

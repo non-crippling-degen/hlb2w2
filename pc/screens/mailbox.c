@@ -10,7 +10,6 @@
 #include "screens.h"
 #include "system/pms_word.h"
 #include "ui_frame.h"
-#include "ui_motion.h"
 
 enum { COLUMNS = 2, ROWS = 5, TABS = 2, GAP = PC_UI_SPACE_SM, CELL_TOP = PC_UI_TAB_HEIGHT + GAP, NO_MAIL = 0xff };
 static PcUiInput input;
@@ -83,15 +82,6 @@ static PcMail Blank(u32 design) {
     return blank;
 }
 
-// What moves, by piece
-enum { MOTION_PLACE = 0x100, MOTION_PAPER = 0x200, MOTION_SPOKEN = 0x300, MOTION_ANSWER = 0x400, MOTION_ABOUT = 0x500, MOTION_READ = 0x600 };
-
-// What is drawn since from comes up out of x and y, after the pieces before it
-static void Rise(PcUiMotion from, unsigned part, unsigned order, float x, float y) {
-    const float shown = PcUi_Shown(&input, part, SDL_min(order, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-    PcUi_MotionEnd(from, (1 - shown) * x, (1 - shown) * y, shown);
-}
-
 static void DrawList(const MailBoxWork *work, u32 state, PcUiRect area, u32 cursor, u32 first) {
     const MailBoxView *view = work->view;
     const bool choosing = state == MAILBOX_STATE_SELECT_MAIL;
@@ -103,19 +93,14 @@ static void DrawList(const MailBoxWork *work, u32 state, PcUiRect area, u32 curs
                  (PcUiAction){ other ? PC_UI_ACTION_TAB : PC_UI_ACTION_NONE, (int)page });
     }
     const PcUiRect grid = { area.x, area.y + CELL_TOP, area.width, area.height - CELL_TOP };
-    PcUiFrame_Page(work->page, grid);
     const PcUiRect cell = { grid.x, grid.y, (grid.width - GAP) / COLUMNS, SDL_floorf((grid.height - (ROWS - 1) * GAP) / ROWS) };
     for (u32 i = 0; i < MAILBOX_PAGE_SIZE; i++) {
         const PcUiRect rect = PcUi_GridRect(cell, GAP, i % COLUMNS, i / COLUMNS);
         const u32 index = view->pageMails[first + i];
         MailData *mail = index == NO_MAIL ? NULL : view->mails[index];
-        const unsigned part = MOTION_PLACE + i + (work->page << 16);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_MENU_ROW, rect, i == cursor, (PcUiAction){ choosing && mail ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
-        if (!mail) {
-            Rise(motion, part, i / COLUMNS, -PC_UI_MOTION_TRAVEL, 0);
+        if (!mail)
             continue;
-        }
         const float middle = rect.y + rect.height / 2, left = rect.x + 2 * PC_UI_SPACE_SM + 64, right = rect.x + rect.width - PC_UI_SPACE_MD;
         const float nameScale = PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale;
         PcMailPaper_Icon(MailData_GetDesign(mail), i, rect.x + PC_UI_SPACE_LG, middle - 24, 64);
@@ -124,45 +109,36 @@ static void DrawList(const MailBoxWork *work, u32 state, PcUiRect area, u32 curs
         PcMailPaper_Name(work->font, MailData_GetDesign(mail), left,
                          PcUi_RoleLineTop(work->font, PC_UI_TEXT_LABEL, PcUi_Style(PC_UI_TEXT_LABEL)->scale, middle + 17), right,
                          i == cursor ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_LABEL);
-        Rise(motion, part, i / COLUMNS, -PC_UI_MOTION_TRAVEL, 0);
     }
 }
 
 // Under the paper: what the game says or asks and its answers side by side, or else what the paper is
-static void DrawBelow(const MailBoxWork *work, u32 state, PcUiRect box, MailData *mail, u32 index) {
+static void DrawBelow(const MailBoxWork *work, u32 state, PcUiRect box, MailData *mail) {
     const float left = box.x + PC_UI_SPACE_LG, right = box.x + box.width - PC_UI_SPACE_LG, bottom = box.y + box.height - PC_UI_SPACE_MD;
     PcUiFrame_SubPanel(box);
-    PcUiMotion motion = PcUi_MotionBegin();
     if (Speaking(work, state)) {
         const bool waits = state == MAILBOX_STATE_WAIT_MESSAGE && work->view->waitForInput;
         PcUi_RoleParagraph(work->font, GFL_StrBufGetStringPtr(work->view->strbuf), left, box.y + PC_UI_SPACE_MD, right, bottom - 38,
                            PC_UI_WHITE, PC_UI_TEXT_BODY);
-        // The prompt comes up with the words; the answers, which come later, on their own
-        if (waits && !Menu(work, state))
-            PcUi_LineLabel(work->font, PcUi_Hint("{A}: Continue"), left, bottom - 28, right, PcUi_Category()->accent, PC_UI_TEXT_BODY);
-        Rise(motion, MOTION_SPOKEN, 0, 0, PC_UI_MOTION_TRAVEL);
         AppTaskMenuNativeState menu;
         if (Menu(work, state) && AppTaskMenu_GetNativeState(Menu(work, state), &menu)) {
             for (u32 i = 0; i < menu.count; i++) {
                 const PcUiRect answer = PcUi_TabRect((PcUiRect){ left, bottom - PC_UI_TAB_HEIGHT, right - left, 0 }, menu.count, i);
-                motion = PcUi_MotionBegin();
                 PcUi_SkinControl(PC_MENU_BUTTON, answer, i == menu.cursor, (PcUiAction){ menu.ready ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, (int)i });
                 PcUi_BoxText(work->font, menu.labels[i], answer, PC_UI_SPACE_SM, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
-                Rise(motion, MOTION_ANSWER + i, i, 0, PC_UI_MOTION_TRAVEL);
             }
-        }
+        } else if (waits)
+            PcUi_LineLabel(work->font, PcUi_Hint("{A}: Continue"), left, bottom - 28, right, PcUi_Category()->accent, PC_UI_TEXT_BODY);
         return;
     }
     if (!mail) {
         PcUi_LineLabel(work->font, work->view->mailCount ? "NO MAIL HERE" : "THE MAILBOX IS EMPTY", left, box.y + PC_UI_SPACE_MD, right, PC_UI_WHITE,
                        PC_UI_TEXT_CARD_TITLE);
         PcUi_LineLabel(work->font, "Mail taken from a Pokémon can be kept here.", left, box.y + PC_UI_SPACE_MD + 44, right, PC_UI_SECONDARY, PC_UI_TEXT_BODY);
-        Rise(motion, MOTION_ABOUT + (NO_MAIL << 16), 0, 0, 0);
         return;
     }
     PcMailPaper_Name(work->font, MailData_GetDesign(mail), left, box.y + PC_UI_SPACE_SM, right, PcUi_Category()->pale, PC_UI_TEXT_CARD_TITLE);
     PcMailPaper_About(work->font, MailData_GetDesign(mail), left, box.y + 46, right, bottom);
-    Rise(motion, MOTION_ABOUT + (index << 16), 0, 0, 0);
 }
 
 static bool Draw(void) {
@@ -190,9 +166,7 @@ static bool Draw(void) {
         PcUiFrame_Footer(work->font, "{A} or {B}: Return", NULL, false, false);
         const PcMail written = Written(mail);
         PcUi_Control((PcUiShape){ .rect = frame.content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcMailPaper_DrawReading(work->font, &written, frame.content);
-        Rise(motion, MOTION_READ, 0, 0, PC_UI_MOTION_TRAVEL);
         return true;
     }
     if (speaking && state == MAILBOX_STATE_WAIT_MESSAGE && view->waitForInput)
@@ -201,15 +175,12 @@ static bool Draw(void) {
     // The console's screen twice its size, and under it what is left of the column
     const PcUiRect paper = { frame.right.x, frame.right.y, frame.right.width, 384 };
     const float below = paper.y + paper.height + GAP;
-    // Another Mail's paper, or the envelope in its place, comes up anew
-    const PcUiMotion motion = PcUi_MotionBegin();
     if (mail || erased) {
         const PcMail written = erased ? Blank(PML_ItemGetMailID(work->item)) : Written(mail);
         PcMailPaper_Draw(work->font, &written, paper);
     } else
         PcMailPaper_DrawEnvelope(paper);
-    Rise(motion, MOTION_PAPER + ((mail || erased ? index : NO_MAIL) << 16), 0, PC_UI_MOTION_TRAVEL, 0);
-    DrawBelow(work, state, (PcUiRect){ paper.x, below, paper.width, frame.right.y + frame.right.height - below }, mail, index);
+    DrawBelow(work, state, (PcUiRect){ paper.x, below, paper.width, frame.right.y + frame.right.height - below }, mail);
     return true;
 }
 

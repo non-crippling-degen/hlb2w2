@@ -26,6 +26,9 @@ void PcTextureDetail_Upload(SDL_GPUDevice *device, SDL_GPUCopyPass *copy, unsign
 void PcTextureDetail_Bind(SDL_GPUDevice *device, SDL_GPURenderPass *pass, unsigned set);
 void PcTextureDetail_Destroy(SDL_GPUDevice *device);
 
+// A texture's texels as the console would show them, 8 bits a channel, red lowest, rows from the top
+void PcTextureDetail_Read(u32 texture, u32 palette, const u8 *textures, const u8 *palettes, u32 *out);
+
 // A picture of w x h texels, 8 bits a channel, made twice as wide and tall. repeat and mirror are per axis.
 void PcTextureDetail_Double(const u32 *from, int w, int h, const bool repeat[2], const bool mirror[2], u32 *to);
 #endif

@@ -5,12 +5,15 @@
 #include "constants/sound.h"
 #include "gfl/sound.h"
 
-enum { FORGOTTEN_MS = 100 };
+// A thing not drawn for this many ticks has gone. Ticks and not time, so that a slow one starts nothing over
+enum { FORGOTTEN_TICKS = 6 };
+static u32 tick;
 
 typedef enum { TRACK_NONE, TRACK_SHOWN, TRACK_GLIDE, TRACK_CHANGED } TrackKind;
 typedef struct {
     const void *key;
     Uint64 since, seen;
+    u32 drawn;
     TrackKind kind;
     unsigned part;
     u32 word;
@@ -24,7 +27,7 @@ static Track *Find(TrackKind kind, const void *key, unsigned part, Uint64 now, b
     Track *open = NULL;
     for (u32 i = 0; i < SDL_arraysize(tracks); i++) {
         Track *track = &tracks[i];
-        const bool forgotten = track->kind == TRACK_NONE || now - track->seen > FORGOTTEN_MS;
+        const bool forgotten = track->kind == TRACK_NONE || tick - track->drawn > FORGOTTEN_TICKS;
         if (!forgotten && track->kind == kind && track->key == key && track->part == part) {
             *new = false;
             return track;
@@ -34,7 +37,7 @@ static Track *Find(TrackKind kind, const void *key, unsigned part, Uint64 now, b
     }
     *new = true;
     if (open)
-        *open = (Track){ .key = key, .since = now, .seen = now, .kind = kind, .part = part };
+        *open = (Track){ .key = key, .since = now, .seen = now, .drawn = tick, .kind = kind, .part = part };
     return open;
 }
 
@@ -45,6 +48,7 @@ float PcUi_Shown(const void *key, unsigned part, unsigned delay, unsigned millis
     if (!track)
         return 1;
     track->seen = now;
+    track->drawn = tick;
     return PcUi_Ease(track->since + delay, milliseconds);
 }
 
@@ -62,6 +66,7 @@ float PcUi_Glide(const void *key, unsigned part, float target, unsigned millisec
     if (SDL_fabsf(target - track->value) < 0.002f)
         track->value = target;
     track->seen = now;
+    track->drawn = tick;
     return track->value;
 }
 
@@ -72,6 +77,7 @@ float PcUi_Changed(const void *key, unsigned part, u32 value, unsigned milliseco
     if (!track)
         return 0;
     track->seen = now;
+    track->drawn = tick;
     if (new) {
         track->word = value;
         track->since = 0;
@@ -86,8 +92,8 @@ PcUiMotion PcUi_MotionBegin(void) {
     return (PcUiMotion){ PcGx.vertex_count, PcGx.menu_layer_count };
 }
 
-void PcUi_MotionEnd(PcUiMotion from, float x, float y, float alpha) {
-    if (x == 0 && y == 0 && alpha >= 1)
+void PcUi_MotionEnd(PcUiMotion from, float x, float y) {
+    if (x == 0 && y == 0)
         return;
     const PcUiSpace *space = PcUiSpace_Get();
     float left, top, right, bottom;
@@ -99,7 +105,6 @@ void PcUi_MotionEnd(PcUiMotion from, float x, float y, float alpha) {
             continue;
         v->clip[0] += right - left;
         v->clip[1] += bottom - top;
-        v->color[3] *= alpha;
     }
     for (u32 i = from.layer; i < PcGx.menu_layer_count; i++) {
         PcGx.menu_layers[i].x += x;
@@ -137,4 +142,5 @@ void PcUi_SoundEndFrame(void) {
     }
     wanted.late = wanted.waiting;
     wanted.heard = false;
+    tick++;
 }

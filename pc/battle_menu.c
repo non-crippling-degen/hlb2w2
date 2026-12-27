@@ -512,13 +512,7 @@ static void DrawBag(BBagWork *work) {
         for (u32 i = 0; i < 2; i++)
             PcUi_CenteredButtonLabel(font, i ? "Next page" : "Previous page", (PcUiRect){ PC_BAG_LIST_LEFT + i * 304, PC_BAG_LIST_BOTTOM - 40, 296, 40 },
                                      false, true, (PcUiAction){ offered ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, 7 + i });
-    // What is asked or said about an item comes up
-    static char actionsKey;
-    const u32 asked = phase == BBAG_NATIVE_MESSAGE ? 1 : work->page == 2 ? 2 : 0;
-    const float shown = asked ? PcUi_Shown(&actionsKey, asked, 0, PC_UI_MOTION_PANEL) : 1;
-    const PcUiMotion motion = PcUi_MotionBegin();
     DrawBagActions(work, phase);
-    PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
     // The hints of the moment
     if (phase == BBAG_NATIVE_MESSAGE)
         PcUiFrame_Footer(font, "{A}: Continue", NULL, false, false);
@@ -634,10 +628,6 @@ static void DrawParty(BPlistWork *work) {
     BPlistPokemon *mon = &work->pokemon[BPlistMain_GetPartySlot(work, shownParty)];
     if (work->page >= 3 && work->page <= 7) {
         char text[96];
-        // Each Pokémon's moves come up
-        static char movesKey;
-        const float shown = PcUi_Shown(&movesKey, shownParty, 0, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_LineLabel(font,
                        work->page == 5   ? "RESTORE PP"
                        : work->page >= 6 ? "LEARN A MOVE"
@@ -661,7 +651,6 @@ static void DrawParty(BPlistWork *work) {
             } else
                 PcUi_LineLabel(font, "—", PC_PARTY_INFO_X + 22, y, PC_PARTY_INFO_R - 100, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
         }
-        PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
     } else {
         PcPartyView_DrawDetails(&view);
     }
@@ -673,14 +662,7 @@ static void DrawParty(BPlistWork *work) {
         PcUi_Control((PcUiShape){ .rect = { PC_PARTY_RIGHT_X, PC_PARTY_DETAIL_TOP, PC_PARTY_RIGHT_WIDTH, PC_PARTY_DETAIL_HEIGHT } }, (PcUiAction){ PC_UI_ACTION_MENU, shownParty });
         PcUiFrame_ButtonCap(font, PAD_BUTTON_A, "Switch, summary or moves", PC_PARTY_DETAIL_X, PC_PARTY_DETAIL_Y + 164);
     } else {
-        // The choices and the game's message come up
-        static char actionsKey;
-        const bool asked = phase == BPLIST_NATIVE_ACTIONS || phase == BPLIST_NATIVE_MOVES ||
-                           phase == BPLIST_NATIVE_CONFIRM || phase == BPLIST_NATIVE_MESSAGE;
-        const float shown = asked ? PcUi_Shown(&actionsKey, phase, 0, PC_UI_MOTION_PANEL) : 1;
-        const PcUiMotion motion = PcUi_MotionBegin();
         DrawPartyActions(work, phase, cursor);
-        PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
     }
     PcUiFrame_Footer(font,
                      phase == BPLIST_NATIVE_SUMMARY ? "Left/Right: Pokémon   {A}: Moves   {B}: Back"

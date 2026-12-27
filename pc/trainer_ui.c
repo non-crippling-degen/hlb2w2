@@ -327,10 +327,6 @@ static void Badges(TrainerCardWork *wk) {
     for (u32 i = 0; i < 8; i++) {
         float x = lx + (i % 4) * (tile + PC_UI_SPACE_SM), y = upper.y + 56 + (i / 4) * 92;
         bool obtained = (wk->data->badges & (1u << i)) != 0;
-        // The badges come up in their order
-        static u8 tiles;
-        const float in = PcUi_Shown(&tiles, i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ x, y, tile, 84 }, i == badgeCursor,
                          (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
         Picture(x + 12, y + 10, BADGE_WIDTH, BADGE_HEIGHT, i * BADGE_WIDTH, 96, BADGE_WIDTH, BADGE_HEIGHT,
@@ -338,7 +334,6 @@ static void Badges(TrainerCardWork *wk) {
         PcUi_LineLabel(font, badgeNames[i], x + 54, y + 22, x + tile - 6, PC_UI_INK, PC_UI_TEXT_CAPTION);
         PcUi_LineLabel(font, obtained ? "EARNED" : "NOT YET", x + 54, y + 46, x + tile - 6, PC_UI_INK_MUTED,
                        PC_UI_TEXT_KEY_HINT);
-        PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
     }
     bool obtained = (wk->data->badges & (1u << badgeCursor)) != 0;
     char text[80];
@@ -457,13 +452,9 @@ static void DrawGreetings(PMSSelectNativeState *state) {
     if (AppTaskMenu_GetNativeState(state->menu, &menu)) {
         for (u32 i = 0; i < menu.count; i++) {
             const PcUiRect rect = { rx, r.y + 190 + i * 44, rw, 36 };
-            static u8 answers;
-            const float in = PcUi_Shown(&answers, i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-            const PcUiMotion motion = PcUi_MotionBegin();
             PcUi_SkinControl(PC_MENU_BUTTON, rect, i == menu.cursor,
                              (PcUiAction){ menu.ready ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, (int)i });
             PcUi_BoxText(font, menu.labels[i], rect, 12, PC_UI_WHITE, PC_UI_TEXT_BODY);
-            PcUi_MotionEnd(motion, (1 - in) * PC_UI_MOTION_TRAVEL, 0, in);
         }
     }
 }
@@ -511,7 +502,6 @@ bool PcTrainerUi_Draw(void) {
     PcUiFrame_SubPanel(upper);
     PcUiFrame_SubPanel(lower);
     // The trainer in the right column stays while the page beside it turns
-    PcUiFrame_Page(page, (PcUiRect){ upper.x, upper.y, upper.width, lower.y + lower.height - upper.y });
     Sidebar(wk);
     if (page == PAGE_PROFILE)
         Profile(wk);

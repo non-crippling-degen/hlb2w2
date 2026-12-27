@@ -14,28 +14,29 @@ tiers ki02ax pointed 2 13 22 32 46
 tiers ki03ax round 7 13 29 42 51
 tiers 54ki02ax round 1 14 27 40 53
 tiers C12_ki01 round 1 11 25 37 47
-# Fences and railings: how deep their rails are, in map units. The rest is read from the picture
-texture saku01a fence 2.5
-texture t2_saku01 fence 2.5
-texture c13_saku01 fence 2.5
-texture out34_saku01 fence 2.5
-texture out07saku fence 5
-texture c01saku fence 2
-texture fence_01 fence 2
-texture out57fence fence 2
-texture c8_fence_b2 fence 1.6
-texture 54saku2 fence 2
-texture 54saku fence 2.5
-texture 17saku fence 2.5
-texture c8_fence_b fence 2
-texture c8k_fence_b fence 2
-texture c8b_saku01 fence 2
-texture c8k_fence fence 2
-texture c8kb_fence fence 2
-texture c7_tesuri fence 2.5
-texture out09_tesuri fence 2.5
-texture c12_tesuri fence 3.4
-texture c12_tesuri02 fence 3.4
+# Fences and railings: how deep their rails are, in map units, and what kind of fence each is, by the names in fences.c.
+# The rest is read from the picture
+texture saku01a fence 2.5 pickets
+texture t2_saku01 fence 2.5 balusters
+texture c13_saku01 fence 2.5 balusters
+texture out34_saku01 fence 2.5 logs
+texture out07saku fence 5 balusters
+texture c01saku fence 2 ornate
+texture fence_01 fence 2 lattice
+texture out57fence fence 2 lattice
+texture c8_fence_b2 fence 1.6 tubes
+texture 54saku2 fence 1.3 planks
+texture 54saku fence 2.5 pickets
+texture 17saku fence 2.5 stubs
+texture c8_fence_b fence 2 frame
+texture c8k_fence_b fence 2 frame
+texture c8b_saku01 fence 2 lattice
+texture c8k_fence fence 2 lattice
+texture c8kb_fence fence 2 lattice
+texture c7_tesuri fence 2.5 balustrade
+texture out09_tesuri fence 2.5 bars
+texture c12_tesuri fence 3.4 scrolls
+texture c12_tesuri02 fence 3.4 bars
 # Rocks: how many texels at the foot of the picture are its shadow, or surf and water (surf)
 model rock_01 boulder 2
 model rock_02 boulder 2

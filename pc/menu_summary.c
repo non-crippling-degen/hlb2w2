@@ -62,13 +62,7 @@ static void DrawSummaryPortrait(PStatusNativeState *state) {
             PcUi_CenteredTypeBadge(type2, 1, 6, 221, 453, 122, 34);
         SDL_snprintf(label, sizeof(label), "HP  %u / %u", Param(pkm, PKM_PARAM_HP), Param(pkm, PKM_PARAM_MAX_HP));
         PcUi_RoleCenteredLabel(font, label, 44, 500, 379, 530, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        // The bar grows from nothing for each Pokémon that comes up, in the colour it ends in
-        static u8 health;
-        const u32 hp = Param(pkm, PKM_PARAM_HP), maximum = Param(pkm, PKM_PARAM_MAX_HP);
-        const float grown = PcUi_Shown(&health, Param(pkm, PKM_PARAM_PID), 0, PC_UI_MOTION_VALUE);
-        PcUi_HpBar(72, 535, 278, 7, 0, maximum, 0);
-        if (hp && maximum)
-            PcUi_Solid(72, 535, SDL_max(2.0f, 278 * SDL_min(hp, maximum) / (float)maximum) * grown, 7, PcUi_HpColor(hp, maximum), 1);
+        PcUi_HpBar(72, 535, 278, 7, Param(pkm, PKM_PARAM_HP), Param(pkm, PKM_PARAM_MAX_HP), 0);
         static const char *const marks[] = { "●", "▲", "■", "♥", "★", "◆" };
         u32 markings = Param(pkm, PKM_PARAM_MARKINGS);
         for (u32 i = 0; i < 6; i++) {
@@ -158,11 +152,6 @@ static void DrawMoves(PStatusNativeState *state) {
                         (state->moveCursor == i || ((state->confirming || state->swapping) && state->swapSource == i));
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx, y, lw, forget ? 35 : 44 }, selected,
                          (PcUiAction){ move && state->ready ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
-        // A move that has come to another row is lit there. Another Pokémon's rows are other things.
-        static u8 moved;
-        const float lit = PcUi_Changed(&moved, Param(state->pkm, PKM_PARAM_PID) << 3 | i, move, PC_UI_MOTION_FLASH);
-        if (lit > 0)
-            PcUi_Fill(lx, y, lw, forget ? 35 : 44, -0.416f, PcUi_Category()->pale, 0.35f * lit);
         if (!move) {
             PcUi_LineLabel(font, "—", lx + 20, y + 6, lr, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
             continue;
@@ -271,7 +260,6 @@ static void DrawSummary(PStatusNativeState *state) {
     PcUiFrame_SubPanel(upper);
     PcUiFrame_SubPanel(lower);
     // The Pokémon in the right column stays while the page beside it turns
-    PcUiFrame_Page(on[2] ? 2 : on[1], (PcUiRect){ upper.x, upper.y, upper.width, lower.y + lower.height - upper.y });
     DrawSummaryPortrait(state);
     if (state->page == PSTATUS_PAGE_INFO)
         DrawInfo(state);

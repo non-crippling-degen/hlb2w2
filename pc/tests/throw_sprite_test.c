@@ -1,4 +1,5 @@
 #include "../ball_throw/ball_throw.h"
+#include "../ball_throw/deploy.h"
 #include "../gx_backend.h"
 #include "check.h"
 
@@ -103,6 +104,18 @@ int main(void) {
     Sprite(0.5f, -1, 4, TEXTURE(128), 2);
     Sprite(FAR_FOOT[0], FAR_FOOT[1], FAR_FOOT[2], TEXTURE(64), 1);
     CHECK(PcThrowSprite_Find(0, PcGx.vertex_count, FAR_FOOT, range) && range[0] == 24);
+    // One that has only begun to grow is made larger from its foot and read at that size
+    PcGx.vertex_count = 0;
+    Quad(FAR_FOOT[0] - 0.2f, FAR_FOOT[1] + 0.1f, 0.4f, 0.3f, FAR_FOOT[2], TEXTURE(64), 1);
+    range[0] = 0;
+    range[1] = PcGx.vertex_count;
+    PcThrowSprite_Grow(range, FAR_FOOT, 10);
+    PcThrowSprite_Sample(range, FAR_FOOT, &pixels);
+    CHECK(pixels.count > PC_THROW_PIXELS / 2);
+    for (u32 i = 0; i < pixels.count; i++) {
+        const float x = pixels.pixels[i].at[0] * PC_THROW_UNIT, y = pixels.pixels[i].at[1] * PC_THROW_UNIT;
+        CHECK(x > -0.02f && x < 2.02f && y > 0.98f && y < 4.02f);
+    }
     Scene();
 
     // The right half of each quad shows, red: x in 0..2 and 2..4 from the left edge, which is at -2

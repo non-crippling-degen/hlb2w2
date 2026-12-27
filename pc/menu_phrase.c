@@ -18,8 +18,6 @@ static PcUiInput input;
 static PcUiRepeat repeat;
 // searchRow is the row of letters the cursor left for the buttons
 static u32 wordStart, searchRow;
-// The pages of words turned so far, and where the last one seen began
-static u32 wordTurns, wordPage;
 // The letters to a row, and the first of the three buttons beside them as the game numbers it
 enum { LETTER_COLUMNS = 7, SEARCH_BUTTONS = 0xfc };
 static void DrawPhrase(PMSInputNativeState *state) {
@@ -123,11 +121,6 @@ static void DrawPhrase(PMSInputNativeState *state) {
     }
     GFL_StrBufFree(label);
     PcUi_Origin(0, 0);
-    // A jump of more than the one row that moving the cursor scrolls by is a page
-    if (SDL_abs((int)wordStart - (int)wordPage) > 2)
-        wordTurns++;
-    wordPage = wordStart;
-    PcUiFrame_Page(state->phase | state->categoryMode << 8 | wordTurns << 16, frame.content);
 }
 
 static void Sync(const PMSInputNativeState *state) {
@@ -136,7 +129,7 @@ static void Sync(const PMSInputNativeState *state) {
 void PcMenuPhrase_Reset(void) {
     input = (PcUiInput){ 0 };
     repeat = (PcUiRepeat){ 0 };
-    wordStart = searchRow = wordTurns = wordPage = 0;
+    wordStart = searchRow = 0;
 }
 bool PcMenuPhrase_Draw(void) {
     PMSInputNativeState state;

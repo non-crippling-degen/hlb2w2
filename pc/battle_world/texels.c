@@ -59,17 +59,19 @@ bool PcBwTexels_Room(const PcBwSnapshot *snapshot, u32 from, u32 bytes, u32 *add
     if (!used)
         return false;
     u32 last = 0;
-    for (u32 v = 0; v < snapshot->vertexCount; v += 3) {
-        u32 texture = snapshot->vertices[v].texture;
+    // The map's by their names too: what is being rebuilt has no vertices for a while
+    const u32 triangles = (snapshot->vertexCount + 2) / 3;
+    for (u32 i = 0; i < triangles + snapshot->textureNameCount; i++) {
+        u32 texture = i < triangles ? snapshot->vertices[i * 3].texture : snapshot->textureNames[i - triangles].texture;
         if (texture == last || !PcBwTexels_Bits(texture))
             continue;
         last = texture;
         u32 base = texture & 0xffff, units = PcBwTexels_Bytes(texture) / UNIT;
-        for (u32 i = 0; i < units; i++)
-            used[(base + i) % UNITS] = true;
+        for (u32 unit = 0; unit < units; unit++)
+            used[(base + unit) % UNITS] = true;
         if (((texture >> 26) & 7) == 5)
-            for (u32 i = 0; i <= units / 2; i++)
-                used[(Second(base * UNIT) / UNIT + i) % UNITS] = true;
+            for (u32 unit = 0; unit <= units / 2; unit++)
+                used[(Second(base * UNIT) / UNIT + unit) % UNITS] = true;
     }
     u32 need = (bytes + UNIT - 1) / UNIT, run = 0, unit = (from + UNIT - 1) / UNIT;
     while (unit < UNITS && run < need)

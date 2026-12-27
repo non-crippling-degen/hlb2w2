@@ -98,8 +98,6 @@ enum {
     LEVEL_UP_GAIN_RIGHT = 344,
     LEVEL_UP_SLIDE = 12,
     LEVEL_UP_SLIDE_MS = 140,
-    LEVEL_UP_STAGGER_MS = 40,
-    LEVEL_UP_FLASH_MS = 320,
     LEVEL_UP_GAIN = PC_UI_HP_HEALTHY
 };
 // The message box, in the group held to the bottom left: it ends 12 short of the player's panels, which are held
@@ -510,7 +508,6 @@ static void LevelUp(const BtlvNativeState *state) {
     float travel = SDL_min((float)LEVEL_UP_SLIDE, playerGaugeTop - top - LEVEL_UP_HEIGHT - 2);
     float y = top + (1 - in) * SDL_max(0.0f, travel);
     Font *font = state->font;
-    u32 first = PcGx.vertex_count;
     PcUi_CutPanel(x, y, PLAYER_PANEL_WIDTH, LEVEL_UP_HEIGHT, PC_UI_CUT, PC_UI_PANEL_RAISED, 0.96f, PC_UI_ACCENT, 2,
                   -0.40f);
     // The header: a rule in the version's colour that ends in three steps, down for Black 2 and up for White 2
@@ -540,11 +537,6 @@ static void LevelUp(const BtlvNativeState *state) {
         float rowY = y + LEVEL_UP_HEADER + LEVEL_UP_ROWS_TOP + i * LEVEL_UP_ROW;
         if (i & 1)
             PcUi_Fill(x + 2, rowY, PLAYER_PANEL_WIDTH - 4, LEVEL_UP_ROW, -0.42f, PC_UI_PURE_WHITE, 0.04f);
-        // A gain lights its row for a moment, each row a little after the one above
-        float since = (float)(now - staged) - i * LEVEL_UP_STAGGER_MS;
-        if (!still && gains[i] && since >= 0 && since < LEVEL_UP_FLASH_MS)
-            PcUi_Fill(x + 2, rowY, PLAYER_PANEL_WIDTH - 4, LEVEL_UP_ROW, -0.43f, PC_UI_ACCENT,
-                      0.16f * (1 - since / LEVEL_UP_FLASH_MS));
         float scale = PcUi_Style(PC_UI_TEXT_BODY)->scale, middle = rowY + LEVEL_UP_ROW / 2.0f;
         float textY = PcUi_RoleLineTop(font, PC_UI_TEXT_BODY, scale, middle), bottom = textY + 16 * scale + 1;
         PcUi_RoleLabel(font, names[i], x + LEVEL_UP_PADDING, textY, x + 170, bottom, PC_UI_MUTED, PC_UI_TEXT_BODY);
@@ -556,8 +548,6 @@ static void LevelUp(const BtlvNativeState *state) {
         PcUi_RightLabel(font, text, x + LEVEL_UP_TOTAL_RIGHT + 8, textY, x + LEVEL_UP_GAIN_RIGHT, bottom,
                         gains[i] ? LEVEL_UP_GAIN : PC_UI_DISABLED, PC_UI_TEXT_BODY);
     }
-    for (u32 i = first; i < PcGx.vertex_count; i++)
-        PcGx.vertices[i].color[3] *= in;
 }
 
 // The hints of the moment: what confirms (NULL while there are only words to read on) and whether there is a way back
@@ -643,19 +633,6 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
     const float in = PcUi_Shown(&panels[pos], id, 0, PC_UI_MOTION_PANEL);
     const PcUiMotion motion = PcUi_MotionBegin();
     PcMenuSkin_Add(showExp ? PC_BATTLE_PLAYER_HP : PC_BATTLE_ENEMY_HP, x, y, width, height, 0);
-    // Lit as its HP falls, and not as it is healed: what changes is the count of the falls
-    static struct {
-        u32 id, falls;
-        s32 hp;
-    } seen[BTLV_GAUGE_POS_MAX];
-    if (seen[pos].id == id && gauge.hp < seen[pos].hp)
-        seen[pos].falls++;
-    seen[pos].id = id;
-    seen[pos].hp = gauge.hp;
-    const float hurt = PcUi_Changed(&seen[pos], id, seen[pos].falls, PC_UI_MOTION_FLASH);
-    // Inside the panel's cut corners
-    if (hurt > 0)
-        PcUi_Fill(x + 8, y + 6, width - 16, height - 12, -0.405f, PC_UI_DANGER, 0.22f * hurt);
     if (player)
         playerGaugeTop = SDL_min(playerGaugeTop, y);
     // The panel with the experience bar holds three rows in the height the others give two
@@ -709,7 +686,7 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
         PcUi_Solid(x + 64, y + 53, width - 82, 4, PC_UI_DIVIDER, 1);
         PcUi_Solid(x + 64, y + 53, (width - 82) * exp, 4, PC_UI_EXPERIENCE, 1);
     }
-    PcUi_MotionEnd(motion, (player ? 1 : -1) * (1 - in) * PC_UI_MOTION_TRAVEL, 0, in);
+    PcUi_MotionEnd(motion, (player ? 1 : -1) * (1 - in) * PC_UI_MOTION_TRAVEL, 0);
     PcUiSpace_Anchor(before);
 }
 
@@ -742,9 +719,6 @@ static void DrawTargets(const BtlvNativeState *state, const BtlvInputNativeState
     float left = 1274 - columns * 178.0f;
     // Its rows are higher than the move grid's, so it starts higher and ends where that one does
     const float top = gridTop - TARGETS_RISE;
-    static char up;
-    const float in = PcUi_Shown(&up, 0, 0, PC_UI_MOTION_PANEL);
-    const PcUiMotion motion = PcUi_MotionBegin();
     for (u32 i = 0; i < columns * 2; i++) {
         const BtlvInputTargetEntry *target = &input->targets[i];
         PcUiRect rect = { left + targetCells[triple][i][1] * 178, top + targetCells[triple][i][0] * 64, 172, 60 };
@@ -768,7 +742,6 @@ static void DrawTargets(const BtlvNativeState *state, const BtlvInputNativeState
                      (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
     PcUi_BoxLabel(state->font, "BACK", (PcUiRect){ left, top - 38, 1268 - left, 36 }, 8, back ? PC_UI_INK : PC_UI_WHITE,
                   PC_UI_TEXT_LABEL);
-    PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
 }
 
 static void MoveInfo(Font *font, u16 move) {
@@ -795,16 +768,10 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
     static const u32 colors[] = { PC_UI_FIGHT, PC_UI_BAG, PC_UI_POKEMON, PC_UI_RUN };
     Font *font = state->font;
     BattleMon *chooser = Chooser(state, input);
-    // The grid comes up from below as the choice begins. A grid that takes another's place turns in from the side:
-    // the moves from the right, the commands back from the left.
-    static char up, turn, details;
+    // The grid comes up from below as the choice begins
+    static char up;
     const float risen = PcUi_Shown(&up, 0, 0, PC_UI_MOTION_PANEL);
-    const float turned = PcUi_Shown(&turn, input->screen | (chooser ? (unsigned)GetMonID(chooser) << 8 : 0), 0,
-                                    PC_UI_MOTION_PANEL);
-    const float slide = risen < 1 ? 0 : (input->screen == 1 ? -1 : 1) * (1 - turned) * PC_UI_MOTION_TRAVEL;
-    const float rise = (1 - risen) * PC_UI_MOTION_TRAVEL, alpha = SDL_min(risen, turned);
-    u16 chosen = 0;
-    PcUiMotion motion = PcUi_MotionBegin();
+    const PcUiMotion motion = PcUi_MotionBegin();
     for (int i = 0; i < 4; i++) {
         PcUiRect rect = ChoiceRect(state, input, i);
         float x = rect.x, y = rect.y;
@@ -834,18 +801,9 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         PcUi_RightLabel(font, value, x + 95, y + 31, x + 155, y + 55, pp ? PC_UI_WHITE : PC_UI_DANGER,
                         PC_UI_TEXT_LABEL);
         if (selected)
-            chosen = move;
-    }
-    PcUi_MotionEnd(motion, slide, rise, alpha);
-    // The details move with the grid, and their words fade over when another move is in hand
-    if (chosen) {
-        const float over = PcUi_Shown(&details, chosen, 0, PC_UI_MOTION_PANEL);
-        motion = PcUi_MotionBegin();
-        MoveInfo(font, chosen);
-        PcUi_MotionEnd(motion, slide, rise, SDL_min(alpha, over));
+            MoveInfo(font, move);
     }
     static const char *const extras[] = { "Shift", "Rotate left", "Rotate right" };
-    motion = PcUi_MotionBegin();
     for (int choice = CHOICE_SHIFT; choice < CHOICE_COUNT; choice++) {
         if (!ChoiceExists(state, input, choice))
             continue;
@@ -859,7 +817,7 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         }
         PcUi_BoxLabel(font, extras[choice - CHOICE_SHIFT], rect, 8, cursor == choice ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_LABEL);
     }
-    PcUi_MotionEnd(motion, slide, rise, alpha);
+    PcUi_MotionEnd(motion, 0, (1 - risen) * PC_UI_MOTION_TRAVEL);
     Footer(font, input->screen == 1 ? "Select" : "Use", input->screen != 1 || input->later);
 }
 
@@ -955,15 +913,9 @@ static void DrawParties(const BtlvNativeState *state, u32 rule, float top) {
         const float y = !side ? top - PC_UI_SPACE_XS - PARTY_ROW_HEIGHT : over < 2 ? 72 : 12 + over * 64.0f;
         // The panel of a move's details
         PcMenuSkin_Add(PC_BATTLE_ACTION, x, y, PARTY_ROW_WIDTH, PARTY_ROW_HEIGHT, PC_MENU_SKIN_FRAME);
-        for (u32 i = 0; i < 6; i++) {
-            // The balls come up one after another
-            static char rows[2];
-            const float in = PcUi_Shown(&rows[side], i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-            const PcUiMotion motion = PcUi_MotionBegin();
+        for (u32 i = 0; i < 6; i++)
             // The first of the party stands at the outer end of either row's own side
             DrawBall(x + 10 + (side ? i : 5 - i) * PARTY_BALL_STEP, y + (PARTY_ROW_HEIGHT - PARTY_BALL) / 2, balls[i]);
-            PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
-        }
         PcUiSpace_Anchor(before);
     }
 }
@@ -1033,19 +985,15 @@ static bool Draw(void) {
     if (!choosing) {
         if (input.screen == 4) {
             PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
-            static char up;
-            const float in = PcUi_Shown(&up, 0, 0, PC_UI_MOTION_PANEL);
-            const PcUiMotion motion = PcUi_MotionBegin();
             for (u32 i = 0; i < 2; i++) {
                 // Shapes, as the box is one in a wide scene and would cover the buttons' picture
                 const PcUiRect rect = Answer(i);
-                const float lit = cursor == (int)i ? PcUi_Lit(rect) : 0;
+                const float lit = cursor == (int)i;
                 PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PcUi_Mix(PC_UI_BUTTON, PC_UI_ACCENT_DEEP, lit), 1,
                               PcUi_Mix(PC_UI_PANEL_LINE, PC_UI_ACCENT_PALE, lit), 2, -0.42f);
                 PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
                 PcUi_BoxText(state.font, input.choices[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
             }
-            PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
             Footer(state.font, "Confirm", true);
             return true;
         }

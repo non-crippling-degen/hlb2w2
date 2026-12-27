@@ -686,9 +686,6 @@ static void DrawFilters(Font *font, PokeDexSave *pokedex) {
         // The words stand in the rectangles the clicks are taken in.
         const PcUiRect line = { 848, rows[row] - 3, 400, 32 };
         const PcUiRect less = { line.x, line.y, 182, line.height }, more = { line.x + less.width, line.y, line.width - less.width, line.height };
-        static u8 options;
-        const float in = PcUi_Shown(&options, row, row * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
-        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_Control((PcUiShape){ .rect = less }, (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2) });
         PcUi_Control((PcUiShape){ .rect = more }, (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2 + 1) });
         u32 color = row < 4 ? PC_UI_INK : PC_UI_WHITE;
@@ -699,7 +696,6 @@ static void DrawFilters(Font *font, PokeDexSave *pokedex) {
         PcUi_RoleLabel(font, "<", less.x + 160, top, less.x + 180, bottom, color, PC_UI_TEXT_STAT_VALUE);
         PcUi_RoleLabel(font, values[row], more.x + 4, top, more.x + 188, bottom, color, PC_UI_TEXT_STAT_VALUE);
         PcUi_RoleLabel(font, ">", more.x + 194, top, more.x + 214, bottom, color, PC_UI_TEXT_STAT_VALUE);
-        PcUi_MotionEnd(motion, (1 - in) * PC_UI_MOTION_TRAVEL, 0, in);
     }
     const PcUiRect reset = { 850, 590, 180, 35 }, apply = { 1105, 590, 135, 35 };
     PcUi_Control((PcUiShape){ .rect = reset }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_RESET_FILTERS });
@@ -1318,7 +1314,6 @@ static void DrawScreen(void) {
         PcUi_PlateControl(PC_MENU_TAB, tab, activeTab == i, filtersOpen ? (PcUiAction){ 0 } : (PcUiAction){ PC_UI_ACTION_TAB, (int)i });
         PcUi_BoxLabel(font, tabLabels[i], tab, PC_UI_SPACE_SM, activeTab == i ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_TAB);
     }
-    PcUiFrame_Page(activeTab, (PcUiRect){ frame.right.x, DEX_TOP, frame.right.width, DEX_BOTTOM - DEX_TOP });
     if (!filtersOpen) {
         PcUi_Control(PcUi_CutShape(searchBox, 6), (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_SEARCH });
         PcUi_Control(PcUi_CutShape(filterButton, 6), (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_FILTERS });
@@ -1344,21 +1339,10 @@ static void DrawScreen(void) {
         compareForms = false;
     areaPaged = false;
     LoadLanguage();
-    // Another species' picture and words fade in where the last one's were. One that changes while they are still
-    // coming in does not start them over, so that a held key never keeps them dark.
-    static u32 looked, turns;
-    static float fading;
-    if (species != looked) {
-        looked = species;
-        if (fading <= 0)
-            turns++;
-    }
-    fading = PcUi_Changed(&turns, 0, turns, PC_UI_MOTION_PANEL);
     PcDexMedia_Play(animationPlaying && activeTab == PC_DEX_FORMS);
     if (activeTab == PC_DEX_AREA && !filtersOpen)
         DrawHabitatMap(&state);
     PcUi_Origin(DEX_STAGE_SHIFT, 0);
-    const PcUiMotion picture = PcUi_MotionBegin();
     if (activeTab == PC_DEX_AREA && !filtersOpen) {
     } else if (PokeDex_IsSeen(state.pokedex, species)) {
         if (activeTab == PC_DEX_FORMS && !filtersOpen) {
@@ -1379,7 +1363,6 @@ static void DrawScreen(void) {
     }
     if (activeTab != PC_DEX_FORMS)
         DrawWave(state.font);
-    PcUi_MotionEnd(picture, 0, 0, 1 - fading);
     PcUi_Origin(0, 0);
 
     u16 name[32];
@@ -1388,15 +1371,11 @@ static void DrawScreen(void) {
     // The list: nine rows of 51 with gutters of 8. Picture, number, name.
     const u32 start = PcUi_ListCentered(selected, DEX_LIST_ROWS, resultCount);
     listStart = start;
-    // Where the list scrolls the highlight stays in its place: it is lit as another Pokémon comes under it
-    const float scrolled = PcUi_Changed(&listStart, 0, start, PC_UI_MOTION_FLASH);
     for (u32 row = 0; row < DEX_LIST_ROWS && start + row < resultCount; row++) {
         u16 item = results[start + row];
         const PcUiRect rect = { DEX_LIST_X, DEX_LIST_TOP + 3 + row * (DEX_ROW_HEIGHT + PC_UI_SPACE_SM), DEX_LIST_WIDTH, DEX_ROW_HEIGHT };
         PcUi_PlateControl(PC_MENU_ROW, rect, start + row == selected,
                           filtersOpen ? (PcUiAction){ 0 } : (PcUiAction){ PC_UI_ACTION_ROW, (int)(start + row) });
-        if (start + row == selected && scrolled > 0)
-            PcUi_Fill(rect.x, rect.y, rect.width, rect.height, -0.416f, PC_UI_PURE_WHITE, 0.18f * scrolled);
         bool seen = PokeDex_IsSeen(state.pokedex, item);
         SDL_snprintf(number, sizeof(number), "%03u", dexNumbers[item]);
         if (seen)
@@ -1428,7 +1407,6 @@ static void DrawScreen(void) {
     if (activeTab != PC_DEX_AREA)
         PcUi_Control((PcUiShape){ .rect = { stage.x + 44, 250, stage.width - 88, 285 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     PcUi_Origin(DEX_INFO_SHIFT, 0);
-    const PcUiMotion words = PcUi_MotionBegin();
     SDL_snprintf(number, sizeof(number), "%03u", dexNumbers[species]);
     PcUi_RoleLabel(state.font, number, 850, 165, 1000, 198, PC_UI_INK, PC_UI_TEXT_VALUE);
     if (PokeDex_IsSeen(state.pokedex, species)) {
@@ -1441,7 +1419,6 @@ static void DrawScreen(void) {
                       language < 6 ? PC_UI_TEXT_VALUE : PC_UI_TEXT_PANEL_TITLE);
         if (activeTab != PC_DEX_ENTRY) {
             DrawExtraPanel(&state, species);
-            PcUi_MotionEnd(words, 0, 0, 1 - fading);
             return;
         }
         const PcUiRect languageBox = { 1134, 165, 106, 33 };
@@ -1480,7 +1457,6 @@ static void DrawScreen(void) {
         else
             PcUi_RoleLabel(state.font, "Not yet seen.", 850, 260, 1235, 310, PC_UI_INK, PC_UI_TEXT_VALUE);
     }
-    PcUi_MotionEnd(words, 0, 0, 1 - fading);
 }
 
 void PcDexUi_Draw(void) {
