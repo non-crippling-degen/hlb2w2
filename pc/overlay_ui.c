@@ -42,6 +42,7 @@
 #include "start_ui.h"
 #include "system/game_data.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "system/app_taskmenu.h"
 #include "system/bmp_menulist.h"
 #include "system/game_system.h"
@@ -91,6 +92,8 @@ static bool shopOpen;
 static bool barHidden;
 static u16 barPlace[64];
 static u32 barZone = 0xffffffff;
+// When the host's key last put the bar away, for it to leave by
+static Uint64 barPut;
 // The frame-rate display and the question before leaving
 static bool statsToggled;
 static float statsRate, statsTime;
@@ -100,16 +103,20 @@ static PcHostAnswer leaveAnswer;
 static Uint16 leavePrevious;
 enum { LEAVE_STAY, LEAVE_TITLE, LEAVE_QUIT, LEAVE_ANSWERS };
 
-// The bar shows while the player walks about: not in a script, a conversation or a cutscene, which run as events,
+// The bar has its place while the player walks about: not in a script, a conversation or a cutscene, which run as events,
 // and not while the place's own banner is up.
-static bool BarShown(void) {
-    if (barHidden || !PcSettings_Get()->hud || GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem)
+static bool BarStands(void) {
+    if (!PcSettings_Get()->hud || GCTX_ProcMgrCurrentFunctions() != &FIELDMAP_PROC_FUNCS || !g_GameSystem)
         return false;
     Field *field = GSYS_GetField(g_GameSystem);
     int wipe;
     float progress;
     return field && Field_CheckMapLoadFinished(field) && !GSYS_CheckNowEvent(g_GameSystem) &&
            !FieldPlaceName_IsNativeActive(Field_GetPlaceName(field)) && !GFL_WipeGetHostState(&wipe, &progress);
+}
+
+static bool BarShown(void) {
+    return !barHidden && BarStands();
 }
 
 bool PcOverlayUi_CGearRunning(void) {
@@ -264,7 +271,13 @@ static Uint16 ShopKeys(Uint16 keys) {
 }
 
 void PcOverlayUi_ToggleBar(void) {
+    const bool was = Current() == LAYER_BAR;
     barHidden = !barHidden;
+    // Only a bar that comes or goes is heard and seen to
+    if (was == (Current() == LAYER_BAR))
+        return;
+    barPut = was ? SDL_GetTicks() : 0;
+    PcUi_Sound(was ? PC_UI_SOUND_CLOSE : PC_UI_SOUND_OPEN);
 }
 void PcOverlayUi_SetFrameStats(float framesPerSecond, float milliseconds) {
     statsRate = framesPerSecond;
@@ -277,6 +290,7 @@ void PcOverlayUi_AskLeave(void) {
     // The host's key pressed again takes the question away: the game goes on
     if (leaving) {
         leaving = false;
+        PcUi_Sound(PC_UI_SOUND_CLOSE);
         return;
     }
     leaving = true;
@@ -312,12 +326,13 @@ Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
             leaveCursor = (leaveCursor + 1) % LEAVE_ANSWERS;
         if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))
             GFL_SndSEPlay(SEQ_SE_SELECT1);
-        if (pressed & PAD_BUTTON_B)
+        if (pressed & PAD_BUTTON_B) {
             AnswerLeave(LEAVE_STAY);
-        else if (pressed & PAD_BUTTON_A)
-            AnswerLeave(leaveCursor);
-        else if (pendingRow >= 0)
-            AnswerLeave((unsigned)pendingRow);
+            PcUi_Sound(PC_UI_SOUND_BACK);
+        } else if ((pressed & PAD_BUTTON_A) || pendingRow >= 0) {
+            AnswerLeave(pressed & PAD_BUTTON_A ? leaveCursor : (unsigned)pendingRow);
+            PcUi_Sound(PC_UI_SOUND_CHOOSE);
+        }
         pendingRow = -1;
         return 0;
     }
@@ -470,7 +485,9 @@ static void DrawFieldMenu(void) {
             PokeParty *party = data ? GameData_GetParty(data) : NULL;
             if (party) {
                 PcUiSpace_Anchor(PC_UI_ANCHOR_LEFT);
+                const PcUiMotion motion = PcUi_MotionBegin();
                 PcPartyView_DrawPreview(menu.font, party);
+                PcUi_MotionEnd(motion, -slide, 0, 1);
                 PcUiSpace_Anchor(PC_UI_ANCHOR_RIGHT);
             }
         }
@@ -508,6 +525,11 @@ static void DrawFieldMenu(void) {
     PcUiSpace_Anchor(before);
 }
 
+// Section 17: what comes up in the scene does so from 12 px away, on the side it belongs to; x and y point to that side
+static void EndFrom(PcUiMotion motion, float shown, float x, float y) {
+    PcUi_MotionEnd(motion, x * (1 - shown) * PC_UI_MOTION_TRAVEL, y * (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
+}
+
 // The game's own shop windows and sprites are left out of the picture while this draws the shop.
 bool PcOverlayUi_ShopOpen(void) {
     return Current() == LAYER_SHOP;
@@ -523,12 +545,21 @@ static void DrawShop(void) {
     float bounds[4];
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
     PcMenuSkin_Add(PC_MENU_FIELD_SHADE, bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], 0);
+    // The shop's name and money come from the left, its list from the right, row after row, and its foot from below.
+    // The list's rows are known by their place in it, so that scrolling brings none up again
+    const float header = PcUi_Shown(&shop, 0, 0, PC_UI_MOTION_PANEL), foot = PcUi_Shown(&shop, 1, 0, PC_UI_MOTION_PANEL);
+    PcUiMotion motion = PcUi_MotionBegin();
     PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 40, 320, 52, PC_MENU_SKIN_FRAME);
     PcUi_RoleLabel(font, titles[shop.currency], 44, 50, 330, 90, PC_UI_CYAN, PC_UI_TEXT_CARD_TITLE);
     PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 100, 320, 52, PC_MENU_SKIN_FRAME);
     PcUi_RoleLabel(font, funds[shop.currency], 44, 114, 180, 146, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.balance);
+    // Money runs to its new sum in whole units. The last one is not left to the glide, which a float this large may
+    // never finish
+    const float held = PcUi_Glide(&shop, shop.currency, (float)shop.balance, PC_UI_MOTION_VALUE);
+    const u32 money = SDL_fabsf(held - (float)shop.balance) < 2 ? (u32)shop.balance : (u32)held;
+    SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)money);
     PcUi_RightLabel(font, text, 180, 108, 326, 148, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    EndFrom(motion, header, -1, 0);
 
     // The game's list keeps seven rows on screen. While its cursor is on the way, it is drawn as it will stand.
     u32 cursor = shop.top + shop.row, top = shop.top, answer = shop.answer;
@@ -544,17 +575,22 @@ static void DrawShop(void) {
         PcUiRect rect = { 796, 40 + i * 64.0f, 460, 60 };
         // A row takes clicks only while the list is being browsed
         bool browsing = !shop.message && !shop.choosing && !shop.asking;
+        const float row = PcUi_Shown(&shop, 0x100 + i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_BATTLE_MOVE, rect, selected,
                          (PcUiAction){ browsing ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)entry });
         PcUi_RoleText(font, shop.labels[entry], rect.x + 20, rect.y + 14, rect.x + 330, rect.y + 52,
                       cancel ? PC_UI_MUTED : PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        if (cancel)
+        if (cancel) {
+            EndFrom(motion, row, 1, 0);
             continue;
+        }
         if (shop.listMode == 2)
             PcUi_CenteredTypeBadge(PML_MoveGetType(shop.items[entry]), i, 6, rect.x + 256, rect.y, 84, rect.height);
         SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.prices[entry]);
         PcUi_RightLabel(font, text, rect.x + 330, rect.y + 14, rect.x + 440, rect.y + 52,
                         shop.prices[entry] > shop.balance ? PC_UI_DANGER : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        EndFrom(motion, row, 1, 0);
     }
     // More above and below: each mark and its click are one rectangle
     const PcUiRect more[2] = { { 796, 10, 460, 30 }, { 796, 484, 460, 30 } };
@@ -569,6 +605,7 @@ static void DrawShop(void) {
 
     // What it says stands on the window's own foot, with the hints
     PcUi_Origin(0, PcUiFrame_FooterDrop());
+    motion = PcUi_MotionBegin();
     PcMenuSkin_Add(PC_BATTLE_NOTICE, bounds[0], 570, bounds[2] - bounds[0], 150, 1);
     u32 item = shop.message ? shop.item : cursor < (u32)shop.count - 1 ? shop.items[cursor] : 0;
     float left = 30;
@@ -591,6 +628,10 @@ static void DrawShop(void) {
         GFL_MsgDataLoadRawStr(shop.info, item, info, SDL_arraysize(info));
         PcUi_RoleParagraph(font, info, left, 586, 1250, 670, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
     }
+    EndFrom(motion, foot, 0, 1);
+    // The amount, or the answers, come up over the foot
+    const float asked = shop.choosing || shop.asking ? PcUi_Shown(&shop, shop.choosing ? 2 : 3, 0, PC_UI_MOTION_PANEL) : 1;
+    motion = PcUi_MotionBegin();
     if (shop.choosing) {
         PcMenuSkin_Add(PC_BATTLE_ACTION, 848, 582, 400, 88, 1);
         SDL_snprintf(text, sizeof(text), "x %02d", shop.amount);
@@ -606,17 +647,20 @@ static void DrawShop(void) {
                           answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
+    EndFrom(motion, asked, 0, 1);
     PcUi_Origin(0, 0);
+    motion = PcUi_MotionBegin();
     float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) +
                   PC_UI_KEY_GROUP_GAP;
     hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", hints, PcUiFrame_FooterCenter()) +
             PC_UI_KEY_GROUP_GAP;
     PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PcUiFrame_FooterCenter());
+    EndFrom(motion, foot, 0, 1);
 }
 
 // A slim bar along the top of the field: where the player is, the time, and the keys of the two things the lower
-// screen was for. Nothing the port cannot do is shown on it.
-static void DrawBar(void) {
+// screen was for. Nothing the port cannot do is shown on it. shown is how far in it is, from the top.
+static void DrawBar(float shown) {
     FieldMsgBG *printer = Field_GetMsgBGSys(GSYS_GetField(g_GameSystem));
     Font *font = printer ? MsgBGPrinter_GetFont(printer) : NULL;
     if (!font)
@@ -641,6 +685,7 @@ static void DrawBar(void) {
     // The bar spans the scene whatever its shape: the place at the top left, the clock in the middle, the hints
     // at the top right
     float bounds[4];
+    const PcUiMotion motion = PcUi_MotionBegin();
     PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_TOP_LEFT);
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_TOP_LEFT, bounds);
     // 36 high (section 8): the panel's colour over the scene, with a thin edge of the version's accent
@@ -664,6 +709,7 @@ static void DrawBar(void) {
     if (PcOverlayUi_CGearRunning())
         PcUiFrame_ButtonHint(font, PAD_BUTTON_SELECT, "C-Gear", right, BAR / 2.0f);
     PcUiSpace_Anchor(before);
+    EndFrom(motion, shown, 0, -1);
 }
 
 void PcOverlayUi_DrawHost(void) {
@@ -689,7 +735,8 @@ void PcOverlayUi_DrawHost(void) {
     PcUi_BeginControls(&pendingRow, LAYER_LEAVE);
     float scene[4];
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, scene);
-    PcUi_Solid(scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1], PC_UI_PURE_BLACK, 0.62f);
+    PcUi_Solid(scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1], PC_UI_PURE_BLACK,
+               0.62f * PcUi_Shown(&leaving, 0, 0, PC_UI_MOTION_MODAL));
     // In front of everything, the text included, so these are drawn nearer than the text of what is underneath
     // Section 16's window; three answers need 780 across
     PcUi_FrontText(true);
@@ -771,9 +818,17 @@ static void DrawStarter(void) {
     PcUiAnchor before = PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM);
     PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_BOTTOM, bounds);
     const float wide = bounds[2] - bounds[0];
+    // The band comes up from below; the one it tells of, and what it says, come up again when they become others
+    static u8 starter;
+    const bool own = asking || !named || choice < 0;
+    const float band = PcUi_Shown(&starter, 0, 0, PC_UI_MOTION_PANEL);
+    PcUiMotion motion = PcUi_MotionBegin();
     PcUi_Fill(bounds[0], TOP, wide, PC_UI_FOOTER_BAR_TOP - TOP, -0.40f, PC_UI_PANEL, 1);
     PcUi_Fill(bounds[0], TOP, wide, 6, -0.42f, choice >= 0 ? accents[choice] : PC_UI_ACCENT, 1);
+    EndFrom(motion, band, 0, 1);
     if (choice >= 0) {
+        const float told = PcUi_Shown(&starter, 0x10 + choice, 0, PC_UI_MOTION_PANEL);
+        motion = PcUi_MotionBegin();
         PcUi_PokemonPicture(species[choice], 270, PC_UI_FOOTER_BAR_TOP - 8, 4, -0.43f);
         const float nameScale = PcUi_Style(PC_UI_TEXT_HERO_VALUE)->scale;
         const float top = PcUi_RoleLineTop(font, PC_UI_TEXT_HERO_VALUE, nameScale, TOP + 42);
@@ -785,23 +840,30 @@ static void DrawStarter(void) {
         const float kindTop = PcUi_RoleLineTop(font, PC_UI_TEXT_BODY, kindScale, TOP + 43);
         PcUi_RoleText(font, StarterText(&categories, categoryBank, species[choice]), TEXT_LEFT + width + 136, kindTop,
                       TEXT_RIGHT, kindTop + 16 * kindScale + 1, PC_UI_SECONDARY, PC_UI_TEXT_BODY);
+        EndFrom(motion, told, 0, 1);
     }
     // What the Pokédex says of it; the game's own words while it asks, or before any was looked at
-    const bool own = asking || !named || choice < 0;
+    const float said = PcUi_Shown(&starter, 0x20 + (choice + 1) * 2 + own, 0, PC_UI_MOTION_PANEL);
+    motion = PcUi_MotionBegin();
     const u16 *words = own ? text : StarterText(&entries, entryBank, species[choice]);
     if (words[0] != 0xffff)
         PcUi_RoleParagraph(font, words, TEXT_LEFT, TOP + (choice >= 0 ? 76 : 40), asking ? ANSWER_LEFT - 24 : TEXT_RIGHT, PC_UI_FOOTER_BAR_TOP - 8,
                            PC_UI_WHITE, PC_UI_TEXT_BODY);
+    EndFrom(motion, said, 0, 1);
     for (u32 i = 0; asking && i < answers.count && i < 2; i++) {
         const PcUiRect rect = { ANSWER_LEFT, TOP + 26 + i * 64.0f, TEXT_RIGHT - ANSWER_LEFT, 56 };
-        bool chosen = answers.cursor == i;
-        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, chosen ? PC_UI_ACCENT_DEEP : PC_UI_PANEL_RAISED, 1,
-                      chosen ? PC_UI_ACCENT_PALE : PC_UI_PANEL_LINE, 2, -0.43f);
+        const float lit = answers.cursor == i ? PcUi_Lit(rect) : 0;
+        const float row = PcUi_Shown(&starter, 0x100 + i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        motion = PcUi_MotionBegin();
+        PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, PcUi_Mix(PC_UI_PANEL_RAISED, PC_UI_ACCENT_DEEP, lit), 1,
+                      PcUi_Mix(PC_UI_PANEL_LINE, PC_UI_ACCENT_PALE, lit), 2, -0.43f);
         PcUi_Control(PcUi_CutShape(rect, 6),
                      (PcUiAction){ answers.ready ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
         PcUi_BoxText(font, answers.labels[i], rect, 12, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        EndFrom(motion, row, 1, 0);
     }
     // The keys, as the player bound them, along the foot of what shows
+    motion = PcUi_MotionBegin();
     PcMenuSkin_Add(PC_MENU_FOOTER, bounds[0], PC_UI_FOOTER_BAR_TOP, wide, bounds[3] - PC_UI_FOOTER_BAR_TOP, 0);
     float hints = bounds[0] + PC_UI_FOOTER_HINT_LEFT;
     if (asking) {
@@ -811,6 +873,7 @@ static void DrawStarter(void) {
         hints = PcUiFrame_SidewaysHintAt(font, "Choose", hints, PC_UI_FOOTER_HINT_CENTER) + PC_UI_KEY_GROUP_GAP;
         PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PC_UI_FOOTER_HINT_CENTER);
     }
+    EndFrom(motion, band, 0, 1);
     PcUiSpace_Anchor(before);
 }
 
@@ -1128,7 +1191,14 @@ static void DrawSpeech(void) {
         if (choiceShown)
             say->spec.click = (PcUiAction){ PC_UI_ACTION_NONE, 0 };
         float *edge = &edges[say->spec.atTop];
+        // A window comes up when a talk begins, with its words and its tail, and stays through its pages and lines. A
+        // sign already slides by the game's own count
+        static u8 talk;
+        const PcUiMotion motion = PcUi_MotionBegin();
         const float end = PcDialogue_Window(&say->spec, i, *edge, &tail);
+        if (say->spec.style != PC_DIALOGUE_SIGN)
+            EndFrom(motion, PcUi_Shown(&talk, say->spec.style * 2 + say->spec.atTop, 0, PC_UI_MOTION_PANEL), 0,
+                    say->spec.atTop ? -1 : 1);
         if (say->spec.hasSpeaker && SDL_getenv("POKEBW2_UI_DEBUG_SPEAKER"))
             SpeakerDiagnostic(&say->spec, &tail);
         *edge = say->spec.atTop ? end + PC_UI_SPACE_SM : end - PC_UI_SPACE_SM;
@@ -1196,7 +1266,9 @@ bool PcOverlayUi_Draw(void) {
     bool speech = (overlay == LAYER_NONE || overlay == LAYER_BAR || overlay == LAYER_CHOICE) && SpeechShown();
     speechShown = speech;
     const bool windows = PcFieldWindows_Any();
-    if ((overlay == LAYER_NONE && !speech && !windows) || !PcUi_Begin())
+    // A bar the player has put away is still drawn while it leaves; one the game takes away goes at once
+    const float leftBar = barHidden && overlay == LAYER_NONE && BarStands() ? PcUi_Ease(barPut, PC_UI_MOTION_MENU_CLOSE) : 1;
+    if ((overlay == LAYER_NONE && !speech && !windows && leftBar >= 1) || !PcUi_Begin())
         return false;
     PcGx.battle_ui = true; // drawn over the scene, which stays
     PcUi_BeginControls(&pendingRow, overlay);
@@ -1209,6 +1281,8 @@ bool PcOverlayUi_Draw(void) {
         FieldMsgBG *printer = Field_GetMsgBGSys(GSYS_GetField(g_GameSystem));
         speechFoot = PcFieldWindows_Draw(printer ? MsgBGPrinter_GetFont(printer) : NULL, speechFoot);
     }
+    if (leftBar < 1)
+        DrawBar(1 - leftBar);
     if (overlay == LAYER_NONE)
         return false;
     if (overlay == LAYER_FIELD_MENU)
@@ -1220,7 +1294,7 @@ bool PcOverlayUi_Draw(void) {
     else if (overlay == LAYER_SHOP)
         DrawShop();
     else if (overlay == LAYER_BAR) {
-        DrawBar();
+        DrawBar(PcUi_Shown(&barHidden, 0, 0, PC_UI_MOTION_PANEL));
         // The bar is only a strip of the field's own frame, which goes on being drawn as it was
         return false;
     } else {

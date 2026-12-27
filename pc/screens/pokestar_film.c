@@ -1,5 +1,6 @@
 #include "pokestar.h"
 #include "../ui_assets.h"
+#include "../ui_motion.h"
 #include "app/pkwd_selectscreen.h"
 #include "constants/arc.h"
 #include "constants/text_banks.h"
@@ -74,7 +75,9 @@ void PcFilm_Strip(PcUiRect panel, u32 first, u32 rows, u32 count) {
         return;
     const float x = panel.x + panel.width - 8;
     PcUi_Fill(x, panel.y, 8, panel.height, -0.36f, PC_UI_BORDER, 1);
-    PcUi_Fill(x, panel.y + panel.height * first / count, 8, panel.height * rows / count, -0.37f, PcUi_Category()->accent, 1);
+    static char thumb;
+    const float at = PcUi_Glide(&thumb, count, (float)first / count, PC_UI_MOTION_VALUE);
+    PcUi_Fill(x, panel.y + panel.height * at, 8, panel.height * rows / count, -0.37f, PcUi_Category()->accent, 1);
 }
 
 PcUiRect PcFilm_Row(PcUiRect panel, u32 row, u32 rows) {
@@ -253,15 +256,27 @@ float PcFilm_Section(Font *font, u32 heading, const u16 *text, PcUiRect rect, u3
     return rect.y + 26 + lines * 28 + PC_UI_SPACE_SM;
 }
 
+// A question and its answers, each from the foot as it comes
+static void Rise(PcUiMotion from, unsigned part) {
+    static char asked;
+    const float in = PcUi_Shown(&asked, part, 0, PC_UI_MOTION_PANEL);
+    PcUi_MotionEnd(from, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
+}
+
 void PcFilm_Question(Font *font, const u16 *question, AppTaskMenu *menu, PcUiRect rect) {
-    if (question)
+    if (question) {
+        const PcUiMotion words = PcUi_MotionBegin();
         PcUi_RoleParagraph(font, question, rect.x, rect.y, rect.x + rect.width, rect.y + 58, PC_UI_INK, PC_UI_TEXT_BODY);
+        Rise(words, 0);
+    }
     AppTaskMenuNativeState state;
     if (!AppTaskMenu_GetNativeState(menu, &state))
         return;
+    const PcUiMotion answers = PcUi_MotionBegin();
     for (u32 i = 0; i < state.count; i++)
         PcUi_Button(font, state.labels[i], PcUi_RowRect((PcUiRect){ rect.x, rect.y + rect.height - 48 * state.count + 8, rect.width, 40 }, 48, i),
                     i == state.cursor, (PcUiAction){ state.ready ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, i });
+    Rise(answers, 1);
 }
 
 Uint16 PcFilm_Answer(AppTaskMenu *menu, PcUiAction action) {

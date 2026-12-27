@@ -10,6 +10,7 @@
 #include "menu_apps.h"
 #include "system/pmsi_param.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 
 static Font *font;
@@ -17,6 +18,8 @@ static PcUiInput input;
 static PcUiRepeat repeat;
 // searchRow is the row of letters the cursor left for the buttons
 static u32 wordStart, searchRow;
+// The pages of words turned so far, and where the last one seen began
+static u32 wordTurns, wordPage;
 // The letters to a row, and the first of the three buttons beside them as the game numbers it
 enum { LETTER_COLUMNS = 7, SEARCH_BUTTONS = 0xfc };
 static void DrawPhrase(PMSInputNativeState *state) {
@@ -120,6 +123,11 @@ static void DrawPhrase(PMSInputNativeState *state) {
     }
     GFL_StrBufFree(label);
     PcUi_Origin(0, 0);
+    // A jump of more than the one row that moving the cursor scrolls by is a page
+    if (SDL_abs((int)wordStart - (int)wordPage) > 2)
+        wordTurns++;
+    wordPage = wordStart;
+    PcUiFrame_Page(state->phase | state->categoryMode << 8 | wordTurns << 16, frame.content);
 }
 
 static void Sync(const PMSInputNativeState *state) {
@@ -128,7 +136,7 @@ static void Sync(const PMSInputNativeState *state) {
 void PcMenuPhrase_Reset(void) {
     input = (PcUiInput){ 0 };
     repeat = (PcUiRepeat){ 0 };
-    wordStart = searchRow = 0;
+    wordStart = searchRow = wordTurns = wordPage = 0;
 }
 bool PcMenuPhrase_Draw(void) {
     PMSInputNativeState state;
@@ -211,10 +219,19 @@ Uint16 PcMenuPhrase_FilterKeys(Uint16 keys) {
     else
         // The game repeats by its own timing: it is given each of the port's steps as a press instead
         keys = (keys & ~PAD_PLUS_KEY_MASK) | steps;
-    if (action.kind == PC_UI_ACTION_ROW && PMSInput_SelectNative(action.value))
-        keys |= PAD_BUTTON_A;
-    if (action.kind == PC_UI_ACTION_CUSTOM)
+    if (action.kind == PC_UI_ACTION_ROW) {
+        if (PMSInput_SelectNative(action.value))
+            keys |= PAD_BUTTON_A;
+        else if (state.ready && state.phase == PMS_NATIVE_EDIT && (u32)action.value < state.editCount)
+            // A clicked word's categories open with no key, and so unheard
+            PcUi_Sound(PC_UI_SOUND_CHOOSE);
+    }
+    if (action.kind == PC_UI_ACTION_CUSTOM) {
         PMSInput_NativeConfirm(action.value != 0);
+        // The game sounds these only for its own keys and touches
+        if (state.ready && state.phase == PMS_NATIVE_EDIT)
+            PcUi_Sound(action.value ? PC_UI_SOUND_BACK : state.complete ? PC_UI_SOUND_CHOOSE : PC_UI_SOUND_REFUSE);
+    }
     GCTX_HIDSetUsingTouch(FALSE);
     return keys;
 }

@@ -12,6 +12,7 @@
 //   lighting.c   the sky, the fog and the light of the hour
 //   validate.c   whether the place found can be shown at all, judged apart from the search; the next best if not
 //   layout.c     the battle view's own places and cameras for each rule
+//   clearing.c   for a ball on the ground: the grass that goes from round it, and whether the cameras see it
 //   scene.c      runs them, hands the renderer each frame's view, and lays the shadow under each Pokémon
 //   debug.c      what a developer can ask to see
 // Map space is the field's: x east, y up, z south, 16 units to a grid square. Battle space is the battle view's: the
@@ -84,6 +85,14 @@ typedef struct {
     float fogColor[3], fogNear, fogFar;
 } PcBwLight;
 
+// One tuft of tall grass or one plant made for the battle: its run of vertices, and where it is rooted. Kept so that
+// whole ones can be left out round a ball; more than this many are not told apart from the ground
+enum { PC_BW_TUFTS = 4096 };
+typedef struct {
+    u32 first, count;
+    float root[3];
+} PcBwTuft;
+
 // Everything a battle takes from the field, read on the game's thread and not changed afterwards.
 typedef struct {
     // clip[] holds a map-space position (w = 1); the rest of a vertex is as the field drew it
@@ -103,7 +112,17 @@ typedef struct {
     // The trees among them, which are plain bodies until the battle has its place
     struct PcBwStandingTree *trees;
     u32 treeCount, treeCapacity;
+    // In map space, in the order of their vertices (grass.c, plants.c)
+    PcBwTuft tufts[PC_BW_TUFTS];
+    u32 tuftCount;
 } PcBwSnapshot;
+
+// What was added from first to the end of the list is one tuft, rooted there
+static inline void PcBwSnapshot_AddTuft(PcBwSnapshot *snapshot, u32 first, const float root[3]) {
+    if (snapshot->vertexCount > first && snapshot->tuftCount < PC_BW_TUFTS)
+        snapshot->tufts[snapshot->tuftCount++] =
+            (PcBwTuft){ first, snapshot->vertexCount - first, { root[0], root[1], root[2] } };
+}
 
 // The battle view's own measures, in battle units, for the rule being played
 enum { PC_BW_MAX_SLOTS = 6, PC_BW_EYES = 20 };
@@ -359,11 +378,39 @@ typedef struct {
     // A move's effect darkening or colouring the background: the colour, and how far toward it (0 to 1)
     float tint[4];
 } PcBwFrame;
+// clearing.c: the placed map as the frame draws it, with its tufts in battle space in the order of their vertices
+typedef struct {
+    const PcGxVertex *vertices;
+    const PcBwDraw *draws;
+    u32 drawCount;
+    const PcBwTuft *tufts;
+    u32 tuftCount;
+} PcBwPlaced;
+// The second list of draws, without the tufts that are in a ball's way. draws is NULL while there is none
+typedef struct {
+    PcBwDraw *draws;
+    u32 count;
+} PcBwClearing;
+// The placed vertices first .. first + count were made from the snapshot's vertex: notes them if that is of a tuft.
+// placed has room for PC_BW_TUFTS
+void PcBwClearing_Note(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, u32 vertex,
+                       u32 first, u32 count, PcBwTuft *placed, u32 *placedCount);
+// Makes the second list for a spot and the eyes that look at it, and returns whether every eye then sees it
+bool PcBwClearing_Open(PcBwClearing *clearing, const PcBwPlaced *map, const float spot[3], const float (*eyes)[3],
+                       u32 eyeCount);
+void PcBwClearing_Close(PcBwClearing *clearing);
+// The list to draw: the second while there is one, else the map's own
+const PcBwDraw *PcBwClearing_Draws(const PcBwClearing *clearing, const PcBwPlaced *map, u32 *count);
+
 // NULL unless a battle is standing on its map this frame
 const PcBwFrame *PcBattleWorld_Frame(void);
 // From the field, once a battle is certain; then every battle frame, and when the battle is over
 void PcBattleWorld_NewFrame(void);
 void PcBattleWorld_Compose(void);
+// Room for what lies at a spot of the battle's ground: until PcBattleWorld_Unclear the grass round it, and between it and
+// each of the eyes, is left out. Returns whether every eye then sees the spot; always so on the game's own background.
+bool PcBattleWorld_Clear(const float spot[3], const float (*eyes)[3], u32 eyeCount);
+void PcBattleWorld_Unclear(void);
 void PcBattleWorld_Shutdown(void);
 
 // audit.c. Test aid: places and judges battles from the encounter squares of the whole zone, and logs how many could not

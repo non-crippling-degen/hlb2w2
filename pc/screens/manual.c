@@ -12,6 +12,7 @@
 #include "screens.h"
 #include "text/system/title_7.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_space.h"
 #include "ui_widgets.h"
 
@@ -155,6 +156,8 @@ static void DrawContents(u16 category, int current, PcUiRect area) {
 
 // The list, whose first row stands at the panel's top but for a heading
 static void DrawList(const Entries *rows, bool categories, u32 cursor, bool inHand, PcUiRect area) {
+    // Which list this is: the categories, or the titles of one of them or of all
+    const unsigned list = categories ? 0 : 1u + manual.category;
     const u32 shown = categories ? CATEGORY_ROWS : TITLE_ROWS;
     const float step = SDL_floorf((area.height + PC_UI_SPACE_SM) / shown);
     listStart = PcUi_ListStart(listStart, cursor, shown, rows->count);
@@ -166,6 +169,7 @@ static void DrawList(const Entries *rows, bool categories, u32 cursor, bool inHa
         const PcUiRect rect = { area.x, area.y + row * step, width, step - PC_UI_SPACE_SM };
         const float center = rect.y + rect.height / 2;
         const bool lit = inHand && index == cursor;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_MENU_ROW, rect, lit, (PcUiAction){ PC_UI_ACTION_ROW, index });
         float right = rect.x + rect.width - PC_UI_SPACE_LG;
         if (!categories && !IsRead(id))
@@ -174,12 +178,16 @@ static void DrawList(const Entries *rows, bool categories, u32 cursor, bool inHa
         PcMenu_Name(font, manual.common->msgManual,
                     categories ? ManualData_GetCategoryMsg(manual.common->data, id) : ManualData_GetTitleMsg(manual.common->data, id),
                     rect.x + PC_UI_SPACE_LG, Middle(role, center), right, PC_UI_WHITE, role);
+        // The rows come up one after another; a list that scrolls stays
+        const float in = PcUi_Shown(&listStart, list << 4 | row, SDL_min(row, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        PcUi_MotionEnd(motion, (in - 1) * PC_UI_MOTION_TRAVEL, 0, in);
     }
     if (scrollCount) {
         scrollTrack = (PcUiRect){ area.x + area.width - SCROLL_WIDTH, area.y, SCROLL_WIDTH, shown * step - PC_UI_SPACE_SM };
         const float thumb = scrollTrack.height * shown / rows->count;
         PcUi_Fill(scrollTrack.x, scrollTrack.y, scrollTrack.width, scrollTrack.height, -0.42f, PC_UI_BUTTON, 1);
-        PcUi_Fill(scrollTrack.x + 2, scrollTrack.y + (scrollTrack.height - thumb) * listStart / (rows->count - shown), scrollTrack.width - 4,
+        const float at = PcUi_Glide(&scrollTrack, list, (float)listStart / (rows->count - shown), PC_UI_MOTION_VALUE);
+        PcUi_Fill(scrollTrack.x + 2, scrollTrack.y + (scrollTrack.height - thumb) * at, scrollTrack.width - 4,
                   thumb, -0.43f, dragging ? PcUi_Category()->pale : PcUi_Category()->accent, 1);
         PcUi_Control((PcUiShape){ .rect = scrollTrack }, (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
     }
@@ -286,14 +294,19 @@ static void DrawManual(void) {
         const u32 cursor = inHand ? manual.cursor : 0;
         DrawList(&rows, ListsCategories(), cursor, inHand, words);
         if (cursor < rows.count) {
+            // What another row holds fades in; another list's comes with its page
+            const PcUiMotion motion = PcUi_MotionBegin();
+            const unsigned list = ListsCategories() ? 0 : 1u + manual.category;
+            const float alpha = 1 - PcUi_Changed(&walk, list, rows.ids[cursor], PC_UI_MOTION_PANEL);
             if (ListsCategories())
                 DrawContents(rows.ids[cursor], -1, beside);
             else
                 DrawTitle(rows.ids[cursor], -1, beside);
+            PcUi_MotionEnd(motion, 0, 0, alpha);
         }
     }
     const PcUiRect body = { frame.content.x, top, frame.content.width, height };
-    PcUiFrame_Page(reading ? 0x100u + manual.cursor : Tab() * 2u + ListsCategories(), body);
+    PcUiFrame_Page(reading ? 0x100u + manual.cursor : Tab() * 2u + ListsCategories(), reading ? body : right);
 }
 
 static const void *Owner(void) {

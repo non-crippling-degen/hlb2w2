@@ -14,6 +14,7 @@
 #include "pml/move.h"
 #include "ui_assets.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 
 static Font *font;
@@ -61,7 +62,13 @@ static void DrawSummaryPortrait(PStatusNativeState *state) {
             PcUi_CenteredTypeBadge(type2, 1, 6, 221, 453, 122, 34);
         SDL_snprintf(label, sizeof(label), "HP  %u / %u", Param(pkm, PKM_PARAM_HP), Param(pkm, PKM_PARAM_MAX_HP));
         PcUi_RoleCenteredLabel(font, label, 44, 500, 379, 530, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_HpBar(72, 535, 278, 7, Param(pkm, PKM_PARAM_HP), Param(pkm, PKM_PARAM_MAX_HP), 0);
+        // The bar grows from nothing for each Pokémon that comes up, in the colour it ends in
+        static u8 health;
+        const u32 hp = Param(pkm, PKM_PARAM_HP), maximum = Param(pkm, PKM_PARAM_MAX_HP);
+        const float grown = PcUi_Shown(&health, Param(pkm, PKM_PARAM_PID), 0, PC_UI_MOTION_VALUE);
+        PcUi_HpBar(72, 535, 278, 7, 0, maximum, 0);
+        if (hp && maximum)
+            PcUi_Solid(72, 535, SDL_max(2.0f, 278 * SDL_min(hp, maximum) / (float)maximum) * grown, 7, PcUi_HpColor(hp, maximum), 1);
         static const char *const marks[] = { "●", "▲", "■", "♥", "★", "◆" };
         u32 markings = Param(pkm, PKM_PARAM_MARKINGS);
         for (u32 i = 0; i < 6; i++) {
@@ -151,6 +158,11 @@ static void DrawMoves(PStatusNativeState *state) {
                         (state->moveCursor == i || ((state->confirming || state->swapping) && state->swapSource == i));
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx, y, lw, forget ? 35 : 44 }, selected,
                          (PcUiAction){ move && state->ready ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
+        // A move that has come to another row is lit there. Another Pokémon's rows are other things.
+        static u8 moved;
+        const float lit = PcUi_Changed(&moved, Param(state->pkm, PKM_PARAM_PID) << 3 | i, move, PC_UI_MOTION_FLASH);
+        if (lit > 0)
+            PcUi_Fill(lx, y, lw, forget ? 35 : 44, -0.416f, PcUi_Category()->pale, 0.35f * lit);
         if (!move) {
             PcUi_LineLabel(font, "—", lx + 20, y + 6, lr, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
             continue;
@@ -309,8 +321,11 @@ bool PcMenuSummary_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (!PStatus_GetNativeState(&state))
         return false;
     Sync(&state);
-    if (PcUi_HostShortcut(event, SDL_SCANCODE_V))
+    if (PcUi_HostShortcut(event, SDL_SCANCODE_V)) {
         backView = !backView;
+        if (!Param(state.pkm, PKM_PARAM_IS_EGG))
+            PcUi_Sound(PC_UI_SOUND_CHOOSE);
+    }
     return PcUiInput_Event(&input, video, event);
 }
 Uint16 PcMenuSummary_FilterKeys(Uint16 keys) {
@@ -337,23 +352,32 @@ Uint16 PcMenuSummary_FilterKeys(Uint16 keys) {
         ribbonFocus = false;
     if (action.kind == PC_UI_ACTION_ROW) {
         if (state.page == PSTATUS_PAGE_RIBBON) {
+            if (ribbonCursor != (u32)action.value)
+                PcUi_Sound(PC_UI_SOUND_MOVE);
             ribbonCursor = action.value;
             ribbonFocus = true;
-        } else
-            PStatus_SetNativeMove(action.value);
+        } else if (PStatus_SetNativeMove(action.value) && (state.browsing || state.moveCursor != (u32)action.value))
+            PcUi_Sound(PC_UI_SOUND_MOVE);
     }
-    if (action.kind == PC_UI_ACTION_CUSTOM)
+    if (action.kind == PC_UI_ACTION_CUSTOM) {
         backView = !backView;
+        PcUi_Sound(PC_UI_SOUND_CHOOSE);
+    }
     if (action.kind == PC_UI_ACTION_MARK && action.value >= 0 && action.value < 6 && state.ready &&
-        state.param->mode != PSTATUS_MODE_LOCK_MARKINGS && !Param(state.pkm, PKM_PARAM_IS_EGG))
+        state.param->mode != PSTATUS_MODE_LOCK_MARKINGS && !Param(state.pkm, PKM_PARAM_IS_EGG)) {
         PokeParty_SetParam(state.pkm, PKM_PARAM_MARKINGS, Param(state.pkm, PKM_PARAM_MARKINGS) ^ (1u << action.value));
+        PcUi_Sound(PC_UI_SOUND_CHOOSE);
+    }
     if (state.page == PSTATUS_PAGE_RIBBON) {
         u16 name[100], desc[256];
         u32 icon, palette;
         u32 count = PStatus_GetNativeRibbon(0, name, 100, desc, 256, &icon, &palette);
         // With no Ribbons there is no list to go into, and turning the page leaves it
-        if (count && (pressed & PAD_BUTTON_A))
+        if (count && (pressed & PAD_BUTTON_A)) {
+            if (!ribbonFocus)
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
             ribbonFocus = true;
+        }
         if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))
             ribbonFocus = false;
         if (ribbonFocus) {
@@ -364,6 +388,7 @@ Uint16 PcMenuSummary_FilterKeys(Uint16 keys) {
             keys &= ~(PAD_KEY_UP | PAD_KEY_DOWN);
             if (pressed & PAD_BUTTON_B) {
                 ribbonFocus = false;
+                PcUi_Sound(PC_UI_SOUND_BACK);
                 swallowed |= PAD_BUTTON_B;
                 keys &= ~PAD_BUTTON_B;
             }

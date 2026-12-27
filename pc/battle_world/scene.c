@@ -4,6 +4,7 @@
 #include "shapes.h"
 #include "../settings.h"
 #include "host_battle_backdrop.h"
+#include "../ball_throw/ball_throw.h"
 #include "battle/btlv_camera.h"
 #include "battle/btlv_effect.h"
 #include "battle/btlv_mcss.h"
@@ -29,6 +30,10 @@ static struct {
     u32 vertexCount;
     PcBwDraw *draws;
     u32 drawCount, hidden;
+    // The placed map's tufts, and its draws without those in a ball's way (clearing.c)
+    PcBwTuft tufts[PC_BW_TUFTS];
+    u32 tuftCount;
+    PcBwClearing clearing;
     // What was wrong with the search's own choice, and how many places were judged before one could be shown
     PcBwVerdict verdict;
     u32 tries;
@@ -103,7 +108,7 @@ static bool PlaceMap(void) {
     if (!scene.vertices || !scene.draws)
         return false;
     PcBwGroundSpan span = PcBwLayout_GroundSpan(layout);
-    scene.vertexCount = scene.drawCount = 0;
+    scene.vertexCount = scene.drawCount = scene.tuftCount = 0;
     // Solid triangles first, then the ones that blend, each in the order the field drew them
     for (int blended = 0; blended < 2; blended++) {
         for (u32 i = 0; i < snapshot->objectCount; i++) {
@@ -160,6 +165,8 @@ static bool PlaceMap(void) {
                 }
                 if (scene.vertexCount == start)
                     continue;
+                PcBwClearing_Note(snapshot, layout, &scene.place, v, start, scene.vertexCount - start, scene.tufts,
+                                  &scene.tuftCount);
                 PcBwDraw *draw = scene.drawCount ? &scene.draws[scene.drawCount - 1] : NULL;
                 if (draw && draw->pipeline == pipeline)
                     draw->count += scene.vertexCount - start;
@@ -310,9 +317,11 @@ static void Join(void) {
 }
 
 void PcBattleWorld_End(void) {
+    PcThrow_Reset();
     Join();
     PcBwSnapshot_Free(scene.snapshot);
     SDL_free(scene.draws);
+    PcBwClearing_Close(&scene.clearing);
     // The placed map's own array stays for the next battle: tens of megabytes given back and asked for again each time
     // pile up with the system
     u32 generation = scene.generation, capacity = scene.vertexCapacity;
@@ -447,6 +456,21 @@ void PcBattleBackdrop_ArenaEnd(void) {
     scene.arenaEnd = PcGx.vertex_count;
 }
 
+static PcBwPlaced Placed(void) {
+    return (PcBwPlaced){ scene.vertices, scene.draws, scene.drawCount, scene.tufts, scene.tuftCount };
+}
+
+bool PcBattleWorld_Clear(const float spot[3], const float (*eyes)[3], u32 eyeCount) {
+    if (!PcBattleBackdrop_Active())
+        return true;
+    const PcBwPlaced map = Placed();
+    return PcBwClearing_Open(&scene.clearing, &map, spot, eyes, eyeCount);
+}
+
+void PcBattleWorld_Unclear(void) {
+    PcBwClearing_Close(&scene.clearing);
+}
+
 void PcBattleWorld_Compose(void) {
     u32 start = scene.arenaStart, end = scene.arenaEnd;
     scene.arenaStart = scene.arenaEnd = 0;
@@ -465,8 +489,8 @@ void PcBattleWorld_Compose(void) {
     frame->generation = scene.generation;
     frame->textures = scene.snapshot->textures;
     frame->palettes = scene.snapshot->palettes;
-    frame->draws = scene.draws;
-    frame->drawCount = scene.drawCount;
+    const PcBwPlaced map = Placed();
+    frame->draws = PcBwClearing_Draws(&scene.clearing, &map, &frame->drawCount);
     // The battle's camera and projection, as the geometry engine multiplies them, with the wide view's scale
     float cameraMatrix[4][4] = { 0 }, projection[4][4];
     for (int i = 0; i < 4; i++) {

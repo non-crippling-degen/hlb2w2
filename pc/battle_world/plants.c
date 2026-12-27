@@ -244,7 +244,9 @@ void PcBwPlants_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place) {
             if (!ReadColours(&plant))
                 continue;
         }
+        const u32 start = snapshot->vertexCount;
         kinds[spot->kind].make(&plant);
+        PcBwSnapshot_AddTuft(snapshot, start, plant.foot);
     }
     SDL_free(plant.wood);
     SDL_free(plant.flower);

@@ -31,6 +31,7 @@
 #include "ui_draw.h"
 #include "ui_frame.h"
 #include "ui_input.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 #include <SDL3/SDL.h>
 
@@ -108,6 +109,7 @@ static u16 previousKeys, pendingKeys, previousPad;
 static PcUiRepeat repeat;
 static bool backRequested;
 static u32 season, areaPage;
+static bool areaPaged; // whether the area's list, as last drawn, has another page to turn to
 static u16 areaZones[85];
 static u8 areaKinds[85];
 static u32 areaCount;
@@ -243,6 +245,7 @@ static void ChangeFilter(const PokedexNativeListState *state, int direction) {
                      &draftCriteria.type2,    &draftCriteria.color, &draftCriteria.shape };
     if (filterRow == 0 && !PokeDex_IsNationalObtained(state->pokedex))
         return;
+    PcUi_Sound(PC_UI_SOUND_MOVE);
     int value = *values[filterRow] == 0xff ? -1 : *values[filterRow];
     int first = filterRow < 2 ? 0 : -1;
     value += direction;
@@ -276,6 +279,8 @@ static bool CurrentState(PokedexNativeListState *state) {
 
 static void ChangeSelection(int direction) {
     StopCry();
+    if (resultCount > 1)
+        PcUi_Sound(PC_UI_SOUND_MOVE);
     // Round its ends, from the last to the first and back
     if (resultCount)
         selected = (selected + resultCount + direction) % resultCount;
@@ -284,9 +289,14 @@ static void ChangeSelection(int direction) {
 static void ChangeDetail(int direction) {
     if (activeTab == PC_DEX_FORMS && variantCount) {
         StopCry();
+        if (variantCount > 1)
+            PcUi_Sound(PC_UI_SOUND_MOVE);
         variantIndex = (variantIndex + variantCount + direction) % variantCount;
         artworkReady = false;
     } else if (activeTab == PC_DEX_AREA) {
+        // For a species not seen, the season shows only with the habitat list
+        if (variantCount || habitatsMode)
+            PcUi_Sound(PC_UI_SOUND_MOVE);
         season = (season + 4 + direction) % 4;
         detailsSpecies = 0;
     }
@@ -318,29 +328,36 @@ Uint16 PcDexUi_FilterKeys(Uint16 keys) {
     const Uint16 pad = PcSettings_MenuGamepad(), padPressed = pad & ~previousPad;
     previousPad = pad;
     if (filtersOpen) {
-        if (pressed & PAD_BUTTON_B)
+        if (pressed & PAD_BUTTON_B) {
             filtersOpen = false;
-        else if (pressed & PAD_BUTTON_A)
+            PcUi_Sound(PC_UI_SOUND_CLOSE);
+        } else if (pressed & PAD_BUTTON_A) {
             ApplyFilters(&state);
-        else if (direction & (PAD_KEY_UP | PAD_KEY_DOWN))
+            PcUi_Sound(PC_UI_SOUND_CHOOSE);
+        } else if (direction & (PAD_KEY_UP | PAD_KEY_DOWN)) {
             MoveFilterRow(state.pokedex, direction & PAD_KEY_UP ? -1 : 1);
-        else if (direction)
+            PcUi_Sound(PC_UI_SOUND_MOVE);
+        } else if (direction)
             ChangeFilter(&state, direction & PAD_KEY_LEFT ? -1 : 1);
         return 0;
     }
     if (searching) {
         // A pad cannot type: its A or B ends the search, as Enter and Escape do. Only the pad's own buttons: a letter
         // bound to either one is typed.
-        if (padPressed & (PAD_BUTTON_A | PAD_BUTTON_B))
+        if (padPressed & (PAD_BUTTON_A | PAD_BUTTON_B)) {
             EndSearch();
+            PcUi_Sound(PC_UI_SOUND_CLOSE);
+        }
         return 0;
     }
     if (pressed & PAD_BUTTON_X) {
         OpenFilters(state.pokedex);
+        PcUi_Sound(PC_UI_SOUND_OPEN);
         return 0;
     }
     if (pressed & PAD_BUTTON_START) {
         searching = true;
+        PcUi_Sound(PC_UI_SOUND_OPEN);
         if (textWindow)
             SDL_StartTextInput(textWindow);
     }
@@ -348,24 +365,33 @@ Uint16 PcDexUi_FilterKeys(Uint16 keys) {
         activeTab = (activeTab + PC_DEX_TAB_COUNT - 1) % PC_DEX_TAB_COUNT;
     if (pressed & PAD_BUTTON_R)
         activeTab = (activeTab + 1) % PC_DEX_TAB_COUNT;
+    if (pressed & (PAD_BUTTON_L | PAD_BUTTON_R))
+        PcUi_Sound(PC_UI_SOUND_PAGE);
     if (pressed & PAD_BUTTON_A)
         PlayCry(&state);
     if ((pressed & PAD_BUTTON_Y) && activeTab == PC_DEX_AREA && townmap) {
         for (u32 i = 1; i <= TOWNMAP_PLACE_COUNT; i++) {
             u16 place = mapPlace == TOWNMAP_PLACE_NONE ? i - 1 : (mapPlace + i) % TOWNMAP_PLACE_COUNT;
             if (MapPlaceVisible(&state, place)) {
+                if (mapPlace != place)
+                    PcUi_Sound(PC_UI_SOUND_MOVE);
                 mapPlace = place;
                 areaPage = 0;
                 break;
             }
         }
     }
-    if ((pressed & PAD_BUTTON_SELECT) && activeTab == PC_DEX_AREA)
+    if ((pressed & PAD_BUTTON_SELECT) && activeTab == PC_DEX_AREA) {
         areaPage++;
+        if (areaPaged)
+            PcUi_Sound(PC_UI_SOUND_PAGE);
+    }
     if (pressed & PAD_BUTTON_B) {
         if (activeTab != PC_DEX_ENTRY) {
             activeTab = PC_DEX_ENTRY;
+            PcUi_Sound(PC_UI_SOUND_BACK);
         } else if (search[0]) {
+            PcUi_Sound(PC_UI_SOUND_BACK);
             search[0] = 0;
             FilterResults(&state);
         } else {
@@ -398,12 +424,14 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             pendingKeys |= PcUi_MenuEventKey(event);
         }
         if (filtersOpen) {
-            if (key == SDL_SCANCODE_ESCAPE)
+            if (key == SDL_SCANCODE_ESCAPE) {
                 filtersOpen = false;
-            else if (key == SDL_SCANCODE_R && PcUi_KeyFree(key) && !event->key.repeat) {
+                PcUi_Sound(PC_UI_SOUND_CLOSE);
+            } else if (key == SDL_SCANCODE_R && PcUi_KeyFree(key) && !event->key.repeat) {
                 PokedexCommon_InitCriteria(state.pokedex, &draftCriteria);
                 filterRow = 0;
                 MoveFilterRow(state.pokedex, 0);
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
             }
             return true;
         }
@@ -421,6 +449,7 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
                 FilterResults(&state);
             } else if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_RETURN) {
                 EndSearch();
+                PcUi_Sound(PC_UI_SOUND_CLOSE);
                 previousKeys = 0xffff;
             }
             return true;
@@ -433,40 +462,53 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             if (key == SDL_SCANCODE_SPACE && PcUi_KeyFree(key) && activeTab == PC_DEX_FORMS) {
                 animationPlaying = !animationPlaying;
                 PcDexMedia_Play(animationPlaying);
+                if (variantCount)
+                    PcUi_Sound(PC_UI_SOUND_CHOOSE);
                 return true;
             }
             if (key == SDL_SCANCODE_V && PcUi_KeyFree(key) && activeTab == PC_DEX_FORMS) {
                 backView = !backView;
+                if (variantCount)
+                    PcUi_Sound(PC_UI_SOUND_CHOOSE);
                 return true;
             }
             if (key == SDL_SCANCODE_C && PcUi_KeyFree(key)) {
-                if (activeTab == PC_DEX_FORMS)
+                if (activeTab == PC_DEX_FORMS) {
                     compareForms = variantCount > 1 && !compareForms;
-                else
+                    if (variantCount)
+                        PcUi_Sound(variantCount > 1 ? PC_UI_SOUND_CHOOSE : PC_UI_SOUND_REFUSE);
+                } else {
                     showWave = !showWave;
+                    if (activeTab != PC_DEX_AREA)
+                        PcUi_Sound(PC_UI_SOUND_CHOOSE);
+                }
                 return true;
             }
             if (key == SDL_SCANCODE_H && PcUi_KeyFree(key) && activeTab == PC_DEX_AREA) {
                 habitatsMode = !habitatsMode;
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
                 return true;
             }
         }
         if (PcUi_HostShortcut(event, SDL_SCANCODE_TAB)) {
             activeTab = (activeTab + ((event->key.mod & SDL_KMOD_SHIFT) ? PC_DEX_TAB_COUNT - 1 : 1)) % PC_DEX_TAB_COUNT;
+            PcUi_Sound(PC_UI_SOUND_PAGE);
             return true;
         }
         if ((key == SDL_SCANCODE_SLASH && PcUi_KeyFree(key)) || (key == SDL_SCANCODE_F && (event->key.mod & SDL_KMOD_CTRL))) {
             searching = true;
             SDL_StartTextInput(video->window);
+            PcUi_Sound(PC_UI_SOUND_OPEN);
             return true;
         }
     }
     if (event->type == SDL_EVENT_MOUSE_WHEEL) {
         u16 key = PcUi_EventKey(event);
         if (key) {
-            if (filtersOpen)
+            if (filtersOpen) {
                 MoveFilterRow(state.pokedex, key == PAD_KEY_UP ? -1 : 1);
-            else
+                PcUi_Sound(PC_UI_SOUND_MOVE);
+            } else
                 ChangeSelection(key == PAD_KEY_UP ? -1 : 1);
         }
         return true;
@@ -475,15 +517,20 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         PcUiAction action = PcUi_PointerAction(video, event, sourceList, ControlPhase());
         if (action.kind == PC_UI_ACTION_NONE)
             return true;
+        const bool wasSearching = searching;
         if (action.kind != PC_UI_ACTION_CUSTOM || action.value != DEX_SEARCH)
             EndSearch();
         switch (action.kind) {
         case PC_UI_ACTION_KEY:
             if (filtersOpen) {
-                if (action.value == PAD_BUTTON_A)
+                if (action.value == PAD_BUTTON_A) {
                     ApplyFilters(&state);
-                if (action.value == PAD_BUTTON_B)
+                    PcUi_Sound(PC_UI_SOUND_CHOOSE);
+                }
+                if (action.value == PAD_BUTTON_B) {
                     filtersOpen = false;
+                    PcUi_Sound(PC_UI_SOUND_CLOSE);
+                }
             } else if (action.value == PAD_BUTTON_B)
                 backRequested = true;
             else if (action.value == PAD_BUTTON_A)
@@ -498,17 +545,23 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
                 pendingKeys |= action.value;
             break;
         case PC_UI_ACTION_TAB:
+            if (activeTab != (PcDexTab)action.value)
+                PcUi_Sound(PC_UI_SOUND_PAGE);
             activeTab = action.value;
             break;
         case PC_UI_ACTION_ROW:
             if ((u32)action.value < resultCount) {
                 StopCry();
+                if (selected != (u32)action.value)
+                    PcUi_Sound(PC_UI_SOUND_MOVE);
                 selected = action.value;
             }
             break;
         case PC_UI_ACTION_MENU:
             if ((u32)action.value < variantCount) {
                 StopCry();
+                if (variantIndex != (u32)action.value)
+                    PcUi_Sound(PC_UI_SOUND_MOVE);
                 variantIndex = action.value;
                 artworkReady = false;
             }
@@ -517,16 +570,20 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             if (action.value / 2 || PokeDex_IsNationalObtained(state.pokedex)) {
                 filterRow = action.value / 2;
                 ChangeFilter(&state, action.value % 2 ? 1 : -1);
-            }
+            } else
+                PcUi_Sound(PC_UI_SOUND_REFUSE);
             break;
         case PC_UI_ACTION_CUSTOM:
             switch (action.value) {
             case DEX_SEARCH:
                 searching = true;
                 SDL_StartTextInput(video->window);
+                if (!wasSearching)
+                    PcUi_Sound(PC_UI_SOUND_OPEN);
                 break;
             case DEX_FILTERS:
                 OpenFilters(state.pokedex);
+                PcUi_Sound(PC_UI_SOUND_OPEN);
                 break;
             case DEX_LANGUAGE:
                 ChangeLanguage(&state);
@@ -534,23 +591,32 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             case DEX_ANIMATION:
                 animationPlaying = !animationPlaying;
                 PcDexMedia_Play(animationPlaying);
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
                 break;
             case DEX_BACK_VIEW:
                 backView = !backView;
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
                 break;
             case DEX_COMPARE:
                 compareForms = variantCount > 1 && !compareForms;
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
                 break;
             case DEX_MAP: {
                 float x, y;
+                const u16 before = mapPlace;
                 if (PcVideo_PointerLogical(video, event->button.x, event->button.y, PC_UI_ANCHOR_FRAME, &x, &y))
                     PickMapPlace(&state, x, y);
+                if (mapPlace != before)
+                    PcUi_Sound(PC_UI_SOUND_MOVE);
                 break;
             }
             case DEX_HABITATS:
                 habitatsMode = !habitatsMode;
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
                 break;
             case DEX_AREA_PAGE:
+                if (areaPaged && (habitatsMode || areaCount > 5))
+                    PcUi_Sound(PC_UI_SOUND_PAGE);
                 if (habitatsMode)
                     areaPage++;
                 else if (areaCount > 5)
@@ -560,6 +626,7 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
                 PokedexCommon_InitCriteria(state.pokedex, &draftCriteria);
                 filterRow = 0;
                 MoveFilterRow(state.pokedex, 0);
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
                 break;
             }
             break;
@@ -619,6 +686,9 @@ static void DrawFilters(Font *font, PokeDexSave *pokedex) {
         // The words stand in the rectangles the clicks are taken in.
         const PcUiRect line = { 848, rows[row] - 3, 400, 32 };
         const PcUiRect less = { line.x, line.y, 182, line.height }, more = { line.x + less.width, line.y, line.width - less.width, line.height };
+        static u8 options;
+        const float in = PcUi_Shown(&options, row, row * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_Control((PcUiShape){ .rect = less }, (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2) });
         PcUi_Control((PcUiShape){ .rect = more }, (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2 + 1) });
         u32 color = row < 4 ? PC_UI_INK : PC_UI_WHITE;
@@ -629,6 +699,7 @@ static void DrawFilters(Font *font, PokeDexSave *pokedex) {
         PcUi_RoleLabel(font, "<", less.x + 160, top, less.x + 180, bottom, color, PC_UI_TEXT_STAT_VALUE);
         PcUi_RoleLabel(font, values[row], more.x + 4, top, more.x + 188, bottom, color, PC_UI_TEXT_STAT_VALUE);
         PcUi_RoleLabel(font, ">", more.x + 194, top, more.x + 214, bottom, color, PC_UI_TEXT_STAT_VALUE);
+        PcUi_MotionEnd(motion, (1 - in) * PC_UI_MOTION_TRAVEL, 0, in);
     }
     const PcUiRect reset = { 850, 590, 180, 35 }, apply = { 1105, 590, 135, 35 };
     PcUi_Control((PcUiShape){ .rect = reset }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_RESET_FILTERS });
@@ -808,6 +879,8 @@ static void ChangeLanguage(const PokedexNativeListState *state) {
     for (u32 i = 1; i <= 7; i++) {
         u32 next = (language + i) % 7;
         if (next == 6 || (species <= 493 && PokeDex_HasLanguage(state->pokedex, species, ids[next]))) {
+            // With English alone there is nothing to change to
+            PcUi_Sound(next != language ? PC_UI_SOUND_CHOOSE : PC_UI_SOUND_REFUSE);
             language = next;
             return;
         }
@@ -864,6 +937,7 @@ static void DrawExtraPanel(const PokedexNativeListState *state, u16 species) {
     if (activeTab == PC_DEX_AREA) {
         PcUi_Control((PcUiShape){ .rect = { 850, 445, 388, 185 } }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_AREA_PAGE });
         static const char *const seasons[] = { "SPRING", "SUMMER", "AUTUMN", "WINTER" };
+        areaPaged = !habitatsMode && areaCount > 5;
         PcUi_RoleLabel(font, "HABITAT", 850, 257, 1248, 292, PC_UI_INK, PC_UI_TEXT_VALUE);
         PcUi_RoleLabel(font, seasons[season], 850, 302, 1248, 338, PC_UI_INK, PC_UI_TEXT_VALUE);
         PcUi_RoleLabel(font, "Left / Right: change season", 870, 366, 1248, 402, PC_UI_INK, PC_UI_TEXT_LABEL);
@@ -906,6 +980,7 @@ static void DrawExtraPanel(const PokedexNativeListState *state, u16 species) {
                 }
                 if (areaPage * 4 >= total)
                     areaPage = 0;
+                areaPaged = total > 4;
                 SDL_snprintf(text, sizeof(text), "Seen %u/%u   Caught %u/%u", seen, total, caught, total);
                 PcUi_RoleLabel(font, text, 850, 572, 1238, 605, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
                 SDL_snprintf(text, sizeof(text), "%s  Page %u/%u", area->complete ? "Complete" : "In progress",
@@ -1267,11 +1342,23 @@ static void DrawScreen(void) {
     LoadDetails(&state, species);
     if (variantCount < 2)
         compareForms = false;
+    areaPaged = false;
     LoadLanguage();
+    // Another species' picture and words fade in where the last one's were. One that changes while they are still
+    // coming in does not start them over, so that a held key never keeps them dark.
+    static u32 looked, turns;
+    static float fading;
+    if (species != looked) {
+        looked = species;
+        if (fading <= 0)
+            turns++;
+    }
+    fading = PcUi_Changed(&turns, 0, turns, PC_UI_MOTION_PANEL);
     PcDexMedia_Play(animationPlaying && activeTab == PC_DEX_FORMS);
     if (activeTab == PC_DEX_AREA && !filtersOpen)
         DrawHabitatMap(&state);
     PcUi_Origin(DEX_STAGE_SHIFT, 0);
+    const PcUiMotion picture = PcUi_MotionBegin();
     if (activeTab == PC_DEX_AREA && !filtersOpen) {
     } else if (PokeDex_IsSeen(state.pokedex, species)) {
         if (activeTab == PC_DEX_FORMS && !filtersOpen) {
@@ -1292,6 +1379,7 @@ static void DrawScreen(void) {
     }
     if (activeTab != PC_DEX_FORMS)
         DrawWave(state.font);
+    PcUi_MotionEnd(picture, 0, 0, 1 - fading);
     PcUi_Origin(0, 0);
 
     u16 name[32];
@@ -1300,11 +1388,15 @@ static void DrawScreen(void) {
     // The list: nine rows of 51 with gutters of 8. Picture, number, name.
     const u32 start = PcUi_ListCentered(selected, DEX_LIST_ROWS, resultCount);
     listStart = start;
+    // Where the list scrolls the highlight stays in its place: it is lit as another Pokémon comes under it
+    const float scrolled = PcUi_Changed(&listStart, 0, start, PC_UI_MOTION_FLASH);
     for (u32 row = 0; row < DEX_LIST_ROWS && start + row < resultCount; row++) {
         u16 item = results[start + row];
         const PcUiRect rect = { DEX_LIST_X, DEX_LIST_TOP + 3 + row * (DEX_ROW_HEIGHT + PC_UI_SPACE_SM), DEX_LIST_WIDTH, DEX_ROW_HEIGHT };
         PcUi_PlateControl(PC_MENU_ROW, rect, start + row == selected,
                           filtersOpen ? (PcUiAction){ 0 } : (PcUiAction){ PC_UI_ACTION_ROW, (int)(start + row) });
+        if (start + row == selected && scrolled > 0)
+            PcUi_Fill(rect.x, rect.y, rect.width, rect.height, -0.416f, PC_UI_PURE_WHITE, 0.18f * scrolled);
         bool seen = PokeDex_IsSeen(state.pokedex, item);
         SDL_snprintf(number, sizeof(number), "%03u", dexNumbers[item]);
         if (seen)
@@ -1336,6 +1428,7 @@ static void DrawScreen(void) {
     if (activeTab != PC_DEX_AREA)
         PcUi_Control((PcUiShape){ .rect = { stage.x + 44, 250, stage.width - 88, 285 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     PcUi_Origin(DEX_INFO_SHIFT, 0);
+    const PcUiMotion words = PcUi_MotionBegin();
     SDL_snprintf(number, sizeof(number), "%03u", dexNumbers[species]);
     PcUi_RoleLabel(state.font, number, 850, 165, 1000, 198, PC_UI_INK, PC_UI_TEXT_VALUE);
     if (PokeDex_IsSeen(state.pokedex, species)) {
@@ -1348,6 +1441,7 @@ static void DrawScreen(void) {
                       language < 6 ? PC_UI_TEXT_VALUE : PC_UI_TEXT_PANEL_TITLE);
         if (activeTab != PC_DEX_ENTRY) {
             DrawExtraPanel(&state, species);
+            PcUi_MotionEnd(words, 0, 0, 1 - fading);
             return;
         }
         const PcUiRect languageBox = { 1134, 165, 106, 33 };
@@ -1386,6 +1480,7 @@ static void DrawScreen(void) {
         else
             PcUi_RoleLabel(state.font, "Not yet seen.", 850, 260, 1235, 310, PC_UI_INK, PC_UI_TEXT_VALUE);
     }
+    PcUi_MotionEnd(words, 0, 0, 1 - fading);
 }
 
 void PcDexUi_Draw(void) {

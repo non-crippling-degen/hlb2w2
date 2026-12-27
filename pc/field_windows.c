@@ -15,6 +15,7 @@
 #include "system/game_system.h"
 #include "system/printsys.h"
 #include "ui_draw.h"
+#include "ui_motion.h"
 #include "ui_space.h"
 #include "ui_theme.h"
 
@@ -194,7 +195,18 @@ static float DrawMoney(Font *font, float speechFoot) {
 }
 
 float PcFieldWindows_Draw(Font *font, float speechFoot) {
-    for (u32 i = 0; i < windowCount; i++)
+    // Section 17: each comes up as it opens, known by its place
+    for (u32 i = 0; i < windowCount; i++) {
+        const float shown = PcUi_Shown(windows, (unsigned)(windows[i].y * ACROSS + windows[i].x), 0, PC_UI_MOTION_PANEL);
+        const PcUiMotion motion = PcUi_MotionBegin();
         DrawWindow(&windows[i]);
-    return moneyShown && font ? DrawMoney(font, speechFoot) : speechFoot;
+        PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
+    }
+    if (!moneyShown || !font)
+        return speechFoot;
+    const float shown = PcUi_Shown(&moneyShown, 0, 0, PC_UI_MOTION_PANEL);
+    const PcUiMotion motion = PcUi_MotionBegin();
+    const float foot = DrawMoney(font, speechFoot);
+    PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
+    return foot;
 }

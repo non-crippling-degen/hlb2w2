@@ -195,6 +195,12 @@ enum {
     PC_UI_MOTION_MENU_CLOSE = 110,
     PC_UI_MOTION_MODAL = 120,
     PC_UI_MOTION_SCREEN = 180,
+    // A panel, window or list that comes up in the scene; each row of a list after the one above it; a bar or a
+    // switch on its way; the light on what has just changed
+    PC_UI_MOTION_PANEL = 160,
+    PC_UI_MOTION_STAGGER = 18,
+    PC_UI_MOTION_VALUE = 240,
+    PC_UI_MOTION_FLASH = 360,
     // The furthest a menu moves as it opens
     PC_UI_MOTION_TRAVEL = 12
 };
@@ -256,5 +262,7 @@ const PcUiCategoryColors *PcUi_CategoryColors(PcUiCategory category);
 // The category of the screen being drawn, which its controls take their selection's colours from
 void PcUi_SetCategory(PcUiCategory category);
 const PcUiCategoryColors *PcUi_Category(void);
+// The colour of a Pokémon type, TYPE_
+u32 PcUi_TypeColor(u32 type);
 
 #endif

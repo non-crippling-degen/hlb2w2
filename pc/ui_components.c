@@ -3,6 +3,7 @@
 #include "ui_space.h"
 #include "ui_components.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "gfl/key.h"
 #include "ui_widgets.h"
 
@@ -58,6 +59,7 @@ static void AuditFinished(void) {
 void PcUi_EndFrame(void) {
     static unsigned lastFaults;
     PcUiFrame_EndFrame();
+    PcUi_SoundEndFrame();
     if (!PcUi_DebugLayout() || !controls.owner)
         return;
     const PcUiSpace *space = PcUiSpace_Get();
@@ -343,8 +345,10 @@ void PcUi_Modal(Font *font, const PcUiModalSpec *spec) {
     // for a tenth of a second is a new one.
     static Uint64 opened, drawn;
     Uint64 now = SDL_GetTicks();
-    if (now - drawn > 100)
+    if (now - drawn > 100) {
         opened = now;
+        PcUi_Sound(PC_UI_SOUND_OPEN);
+    }
     drawn = now;
     const float originX = PcUi_OriginX(), originY = PcUi_OriginY();
     PcUi_Origin(originX, originY + (1 - PcUi_Ease(opened, PC_UI_MOTION_MODAL)) * PC_UI_MOTION_TRAVEL);

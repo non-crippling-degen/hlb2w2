@@ -2,9 +2,13 @@
 #include "../gx_backend.h"
 #include "../ui_components.h"
 #include "../ui_frame.h"
+#include "../ui_motion.h"
 #include "gfl/key.h"
 
 enum { WIDTH = 256, HEIGHT = 192 };
+
+// Whether the line at the foot offered to close the picture, when it was last drawn and lit
+static bool closes;
 
 PcUiRect PcPicture_Room(void) {
     float bounds[4];
@@ -66,6 +70,7 @@ void PcPicture_End(Font *font, const char *hint) {
     const u32 count = PcGx.vertex_count;
     PcUi_Control((PcUiShape){ .rect = room }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     PcGx.vertex_count = count;
+    closes = hint && SDL_strstr(hint, "Close") && light == 1;
     PcUiFrame_FooterStrip();
     if (hint)
         PcUiFrame_Footer(font, hint, NULL, false, false);
@@ -81,5 +86,11 @@ Uint16 PcPicture_Keys(PcUiInput *input, const void *owner, Uint16 keys) {
     Uint16 pressed;
     PcUiAction action;
     PcUiInput_Sync(input, owner, 0);
-    return PcUiInput_Read(input, keys, &pressed, &action);
+    keys = PcUiInput_Read(input, keys, &pressed, &action);
+    // The game closes these without a sound
+    if (closes && pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) {
+        PcUi_Sound(PC_UI_SOUND_CLOSE);
+        closes = false;
+    }
+    return keys;
 }

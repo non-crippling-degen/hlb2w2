@@ -32,6 +32,7 @@
 #include "app/local_tvt/local_tvt_util.h"
 #include "app/xtransceiver.h"
 #include "audio.h"
+#include "ball_throw/ball_throw.h"
 #include "battle_world/world.h"
 #include "battle/battle_proc.h"
 #include "battle/trainer_data.h"
@@ -472,7 +473,8 @@ static void DrawScene(void) {
     if (battleScene) {
         PcBattleWorld_Compose();
         // BG0 is the arena. Messages and gauges are composed from their original live state below.
-        EffectActors();
+        if (!PcThrow_Active())
+            EffectActors();
     } else if (wideCapture) {
         // While the place behind a door is made ready the game has its 3D layer off, and only the street it captured
         // shows: the room must not appear before its fade begins

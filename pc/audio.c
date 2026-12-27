@@ -13,6 +13,7 @@
 #include "sequence.h"
 #include "settings.h"
 #include "ui_input.h"
+#include "ui_motion.h"
 #include <SDL3/SDL.h>
 #include <limits.h>
 #include <math.h>
@@ -516,12 +517,14 @@ void GFL_SndBGMStop(u32 bgm) {
 void GFL_SndSEPlay(u32 se) {
     if (se == SEQ_SE_SELECT1 && PcUiWalk_UnderWay())
         return;
+    PcUi_SoundHeard();
     StartSequence(se, -1);
 }
 void GFL_SEPlayKeepVol(u32 se, s32 player) {
     if (player < 0 || player >= 5)
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Invalid sound-effect player %d", player);
     unsigned volume = PcBgm_Volume(player + 1);
+    PcUi_SoundHeard();
     StartSequence(se, player + 1);
     PcBgm_SetVolume(player + 1, volume);
 }

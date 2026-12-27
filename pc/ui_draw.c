@@ -784,9 +784,31 @@ static void CutFill(float x, float y, float width, float height, float cut, floa
         PcUi_Fill(x, y + height - cut + row, width - row - step, SDL_min(step, cut - row), depth, color, alpha);
 }
 
+// The border of a cut panel by itself, a pixel over the fill's edge. A panel that fades would show the whole of a
+// border drawn as a shape under it. Takes a cut wider than the border.
+static void CutBorder(float x, float y, float width, float height, float cut, float border, float depth, u32 color) {
+    const float step = 4;
+    cut = SDL_min(cut, SDL_min(width, height) / 2);
+    for (float row = 0; row < cut; row += step) {
+        const float left = x + cut - row, top = y + row, tall = SDL_min(step, cut - row);
+        const float foot = y + height - cut + row, end = x + width - row - step;
+        const bool whole = row < border, last = row + step > cut - border;
+        PcUi_Fill(left, top, whole ? x + width - left : border + step + 1, tall, depth, color, 1);
+        if (!whole)
+            PcUi_Fill(x + width - border - 1, top, border + 1, tall, depth, color, 1);
+        PcUi_Fill(x, foot, last ? end - x : border + 1, tall, depth, color, 1);
+        if (!last)
+            PcUi_Fill(end - border - 1, foot, border + 1, tall, depth, color, 1);
+    }
+    PcUi_Fill(x, y + cut, border + 1, height - 2 * cut, depth, color, 1);
+    PcUi_Fill(x + width - border - 1, y + cut, border + 1, height - 2 * cut, depth, color, 1);
+}
+
 void PcUi_CutPanel(float x, float y, float width, float height, float cut, u32 fill, float fillAlpha, u32 border,
                    float borderWidth, float depth) {
-    if (borderWidth > 0)
+    if (borderWidth > 0 && fillAlpha > 0.9f && SDL_min(cut, SDL_min(width, height) / 2) > borderWidth)
+        CutBorder(x, y, width, height, cut, borderWidth, depth, border);
+    else if (borderWidth > 0)
         CutFill(x, y, width, height, cut, depth, border, 1);
     CutFill(x + borderWidth, y + borderWidth, width - 2 * borderWidth, height - 2 * borderWidth,
             SDL_max(cut - borderWidth, 0), depth - 0.01f, fill, fillAlpha);

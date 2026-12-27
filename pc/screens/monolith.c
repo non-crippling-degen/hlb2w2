@@ -19,6 +19,7 @@
 #include "system/wordset.h"
 #include "ui_assets.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 
 // The Entralink's monolith. The game runs two processes at a time, one for each of the console's screens: a list and
 // what explains it. Here each pair is one page of one screen. What the game says and asks takes the lower part of a
@@ -96,6 +97,18 @@ static void Reset(void) {
     powers = (MonolithPowerNativeState){ 0 };
     rowWalk = levelWalk = (PcUiWalk){ .target = -1 };
 }
+
+// What is drawn since from comes up out of x and y, after the pieces before it
+static void Rise(PcUiMotion from, unsigned part, unsigned order, float x, float y) {
+    const float shown = PcUi_Shown(&input, part, SDL_min(order, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+    PcUi_MotionEnd(from, (1 - shown) * x, (1 - shown) * y, shown);
+}
+// What moves, by piece
+enum {
+    MOTION_STATUS = 0x100, MOTION_ITEM = 0x200, MOTION_POWER = 0x300, MOTION_RECORD = 0x400, MOTION_ROW = 0x500,
+    MOTION_ABOUT = 0x600, MOTION_ASKED = 0x700, MOTION_SLOT = 0x800, MOTION_TRACK = 0x900, MOTION_SHARE = 0xa00,
+    MOTION_COUNT = 0xb00
+};
 
 static void CopyMission(int id, int level, u16 *name, u16 *description) {
     FestMissionConfig config;
@@ -234,6 +247,7 @@ static void DrawStatus(PcUiRect rect) {
     const int white = levels->level1, black = levels->level2;
     const bool visited = EventWork_FlagGet(GameData_GetEventWork(Data()), MONOLITH_FLAG_VISITED) == TRUE;
     const u32 count = visited ? GetUnlockedPassPowerCount(wk->passPowerData, (PassPowerLevel *)levels, wk->screen.param->powerFlags) : 0;
+    const PcUiMotion motion = PcUi_MotionBegin();
     DrawCard(rect);
     const float x = rect.x + PC_UI_SPACE_XL, width = rect.width - 2 * PC_UI_SPACE_XL;
     RowText(Text(TEXT_TOTAL_LEVEL, white + black, 0, 0), (PcUiRect){ x, rect.y + 24, width, 44 }, PC_UI_WHITE,
@@ -243,12 +257,15 @@ static void DrawStatus(PcUiRect rect) {
     const float share = white + black ? (float)black / (white + black) : 0.5f;
     PcUi_Fill(bar.x - 2, bar.y - 2, bar.width + 4, bar.height + 4, -0.38f, PcUi_Category()->accent, 1);
     PcUi_Fill(bar.x, bar.y, bar.width, bar.height, -0.385f, PC_UI_WHITE, 1);
-    PcUi_Fill(bar.x, bar.y, bar.width * share, bar.height, -0.39f, PC_UI_CANVAS, 1);
+    const float grown = PcUi_Glide(&input, MOTION_SHARE, share, PC_UI_MOTION_VALUE) *
+                        PcUi_Shown(&input, MOTION_SHARE, 0, PC_UI_MOTION_VALUE);
+    PcUi_Fill(bar.x, bar.y, bar.width * grown, bar.height, -0.39f, PC_UI_CANVAS, 1);
     const PcUiRect under = { x, rect.y + 128, width, 32 };
     RowText(Text(TEXT_BLACK_LEVEL, black, 0, 0), under, PC_UI_WHITE, PC_UI_TEXT_VALUE, 0);
     RowText(Text(TEXT_WHITE_LEVEL, white, 0, 0), under, PC_UI_WHITE, PC_UI_TEXT_VALUE, 1);
     RowText(Text(TEXT_AVAILABLE_POWERS, (int)count, 0, 0), (PcUiRect){ x, rect.y + rect.height - 64, width, 40 }, PC_UI_WHITE,
             PC_UI_TEXT_VALUE, 0);
+    Rise(motion, MOTION_STATUS, 0, -PC_UI_MOTION_TRAVEL, 0);
 }
 
 static u32 CurrentPower(u32 slot) {
@@ -263,15 +280,18 @@ static void DrawCurrentPowers(PcUiRect column) {
         const PcUiRect card = PcUi_RowRect(first, first.height + PC_UI_SPACE_MD, i);
         const float x = card.x + PC_UI_SPACE_LG, right = card.x + card.width - PC_UI_SPACE_LG;
         const u32 power = CurrentPower(i);
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUiFrame_SubPanel(card);
         if (power >= PASS_POWER_MAX || power == PASS_POWER_NONE) {
             PcMenu_Name(font, wk->msgMonolith, TEXT_NONE, x, card.y + 14, right, PC_UI_DISABLED, PC_UI_TEXT_CARD_TITLE);
+            Rise(motion, MOTION_POWER + i, i, PC_UI_MOTION_TRAVEL, 0);
             continue;
         }
         PcMenu_Name(font, wk->msgPowerNames, wk->passPowerData[power].name, x, card.y + 14, right, PC_UI_WHITE,
                     PC_UI_TEXT_CARD_TITLE);
         PcMenu_Paragraph(font, wk->msgPowerInfo, wk->passPowerData[power].info, x, card.y + 58, right,
                          card.y + card.height - 8, PC_UI_SECONDARY, PC_UI_TEXT_BODY);
+        Rise(motion, MOTION_POWER + i, i, PC_UI_MOTION_TRAVEL, 0);
     }
 }
 
@@ -286,10 +306,13 @@ static void DrawRecords(PcUiRect column) {
                         { TEXT_TOP_SCORES, FestRecords_GetTopScores(records) } };
     Heading(TEXT_MISSION_RECORDS, column.x, column.y + 4, column.x + column.width);
     const PcUiRect first = { column.x, column.y + 38, column.width, (column.height - 38 - (RECORDS - 1) * PC_UI_SPACE_MD) / RECORDS };
+    // Asked once for all five: the counts grow together
+    const float counted = PcUi_Shown(&input, MOTION_COUNT, 0, PC_UI_MOTION_VALUE);
     for (u32 i = 0; i < RECORDS; i++) {
         const PcUiRect card = PcUi_RowRect(first, first.height + PC_UI_SPACE_MD, i);
         char number[8];
-        SDL_snprintf(number, sizeof(number), "%u", rows[i].value);
+        SDL_snprintf(number, sizeof(number), "%u", (u32)(rows[i].value * counted + 0.5f));
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUiFrame_SubPanel(card);
         const PcUiRect inside = { card.x + PC_UI_SPACE_LG, card.y, card.width - 2 * PC_UI_SPACE_LG, card.height };
         PcMenu_Name(font, wk->msgMonolith, rows[i].label, inside.x,
@@ -299,6 +322,7 @@ static void DrawRecords(PcUiRect column) {
         const float y = PcUi_RoleLineTop(font, PC_UI_TEXT_HERO_VALUE, scale, card.y + card.height / 2);
         PcUi_RightLabel(font, number, inside.x + inside.width - 120, y, inside.x + inside.width, y + 16 * scale + 1, PC_UI_WHITE,
                         PC_UI_TEXT_HERO_VALUE);
+        Rise(motion, MOTION_RECORD + i, i, PC_UI_MOTION_TRAVEL, 0);
     }
 }
 
@@ -312,12 +336,14 @@ static void DrawMenu(void) {
     for (int i = 0; i < 3; i++) {
         const PcUiRect rect = PcUi_RowRect((PcUiRect){ frame.left.x, frame.left.y + 266, frame.left.width, 80 }, 92, (unsigned)i);
         const bool chosen = i == menuCursor && !top.hidden, enabled = top.enabled[i];
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_MENU_BUTTON, rect, chosen,
                          (PcUiAction){ menu ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
         u16 text[NAME_LENGTH];
         GFL_MsgDataLoadRawStr(wk->msgMonolith, items[i], text, SDL_arraysize(text));
         RowText(text, (PcUiRect){ rect.x + PC_UI_SPACE_XL, rect.y, rect.width - 2 * PC_UI_SPACE_XL, rect.height },
                 !enabled || (!menu && !chosen) ? PC_UI_DISABLED : PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE, 0);
+        Rise(motion, MOTION_ITEM + i, i, -PC_UI_MOTION_TRAVEL, 0);
     }
     if (menu)
         DrawCurrentPowers(frame.right);
@@ -336,8 +362,9 @@ static void DrawTrack(PcUiRect left, int count) {
     if (count <= ROWS)
         return;
     const float x = left.x + left.width - 6, length = left.height * ROWS / count;
+    const float start = PcUi_Glide(&input, MOTION_TRACK + page, (float)listStart, PC_UI_MOTION_VALUE);
     PcUi_Fill(x, left.y, 6, left.height, -0.36f, PC_UI_PANEL_RAISED, 1);
-    PcUi_Fill(x, left.y + (left.height - length) * listStart / (count - ROWS), 6, length, -0.37f, PcUi_Category()->accent, 1);
+    PcUi_Fill(x, left.y + (left.height - length) * start / (count - ROWS), 6, length, -0.37f, PcUi_Category()->accent, 1);
 }
 
 // What the game says and asks, as far as it has printed it
@@ -349,6 +376,7 @@ static void DrawQuestion(PcUiRect column, PrintStream *message, AppTaskMenu *men
     const float height = list ? ASK_BOTTOM - ASK_TOP : ASK_HEIGHT;
     const PcUiRect panel = { column.x, ASK_BOTTOM - height, column.width, height };
     const float x = panel.x + PC_UI_SPACE_LG, right = panel.x + panel.width - PC_UI_SPACE_LG;
+    const PcUiMotion motion = PcUi_MotionBegin();
     PrintStream_GetNativeState(message, &stream);
     const u32 length = (u32)SDL_min(stream.cursor - stream.page, TEXT_LENGTH - 1);
     SDL_memcpy(text, stream.page, length * sizeof(u16));
@@ -360,6 +388,7 @@ static void DrawQuestion(PcUiRect column, PrintStream *message, AppTaskMenu *men
         PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
         if (stream.state != PRINT_STREAM_RUNNING)
             PcUi_LineLabel(font, PcUi_Hint("{A}: Continue"), x, ASK_BOTTOM - 40, right, PcUi_Category()->accent, PC_UI_TEXT_BODY);
+        Rise(motion, MOTION_ASKED, 0, 0, PC_UI_MOTION_TRAVEL);
         return;
     }
     // A yes and a no beside each other; the pass powers to give back under each other
@@ -368,6 +397,7 @@ static void DrawQuestion(PcUiRect column, PrintStream *message, AppTaskMenu *men
     for (u32 i = 0; i < state.count; i++)
         PcUi_Button(font, state.labels[i], list ? PcUi_RowRect(first, 40, i) : PcUi_GridRect(foot, PC_UI_SPACE_MD, i, 0),
                     i == state.cursor, (PcUiAction){ state.ready ? PC_UI_ACTION_MENU : PC_UI_ACTION_NONE, (int)i });
+    Rise(motion, MOTION_ASKED, 0, 0, PC_UI_MOTION_TRAVEL);
 }
 
 static void DrawPick(PcUiRect column, u32 id, bool enabled) {
@@ -388,6 +418,9 @@ static void DrawPowers(void) {
         listStart = PcUi_ListStart(listStart, (unsigned)powers.cursor, ROWS, (unsigned)powers.count);
     for (int i = (int)listStart; i < powers.count && i < (int)listStart + ROWS; i++) {
         const PassPowerData *power = &wk->passPowerData[powers.ids[i]];
+        // By the row's place on the screen: a list that scrolls does not come up again
+        const unsigned at = (unsigned)(i - (int)listStart);
+        const PcUiMotion motion = PcUi_MotionBegin();
         const PcUiRect rect = Row(frame.left, i, powers.cursor, !powers.message);
         const u32 color = !powers.locked[i] ? PC_UI_WHITE : i == powers.cursor ? PC_UI_SECONDARY : PC_UI_DISABLED;
         char price[8];
@@ -400,6 +433,7 @@ static void DrawPowers(void) {
         PcUi_RightLabel(font, price, rect.x + rect.width - 60,
                         PcUi_RoleLineTop(font, PC_UI_TEXT_BUTTON, PcUi_Style(PC_UI_TEXT_BUTTON)->scale, rect.y + rect.height / 2),
                         rect.x + rect.width - PC_UI_SPACE_LG, rect.y + rect.height, color, PC_UI_TEXT_BUTTON);
+        Rise(motion, MOTION_ROW + page * ROWS + at, at, -PC_UI_MOTION_TRAVEL, 0);
     }
     DrawTrack(frame.left, powers.count);
 
@@ -413,6 +447,7 @@ static void DrawPowers(void) {
         const PassPowerLevel *levels = GameData_GetMyPassPowerLevels(Data());
         for (u32 i = 0; i < SLOTS; i++)
             current |= CurrentPower(i) == id;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcMenu_Name(font, wk->msgPowerNames, power->name, x, info.y + 14, edge, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
         PcUi_Fill(x, info.y + 56, edge - x, 1, -0.38f, PC_UI_DIVIDER, 1);
         if (!powers.locked[powers.cursor] || current) {
@@ -426,6 +461,7 @@ static void DrawPowers(void) {
             Lines(Text(white ? TEXT_WHITE_NEEDED : TEXT_BLACK_NEEDED, white ? power->level1 : power->level2, levels->level1, levels->level2),
                   x, info.y + 68, edge, info.y + info.height - 12);
         }
+        Rise(motion, MOTION_ABOUT + (id << 16), 0, 0, 0);
     }
     // The three in use, shorter while something is asked, and gone while the question lists them itself
     AppTaskMenuNativeState menu;
@@ -443,6 +479,10 @@ static void DrawPowers(void) {
             const bool empty = id >= PASS_POWER_MAX || id == PASS_POWER_NONE;
             if (!powers.message)
                 PcUi_Fill(line.x, line.y, line.width, 1, -0.38f, PC_UI_DIVIDER, 1);
+            // A power just received is lit
+            const float lit = PcUi_Changed(&input, MOTION_SLOT + i, id, PC_UI_MOTION_FLASH);
+            if (lit > 0)
+                PcUi_Fill(line.x, line.y, line.width, line.height, -0.381f, PcUi_Category()->accent, 0.45f * lit);
             if (empty)
                 GFL_MsgDataLoadRawStr(wk->msgMonolith, TEXT_NONE, name, SDL_arraysize(name));
             else
@@ -473,6 +513,8 @@ static void DrawMissions(void) {
     if (missions.cursor >= 0)
         listStart = PcUi_ListStart(listStart, (unsigned)missions.cursor, ROWS, (unsigned)missions.count);
     for (int i = (int)listStart; i < missions.count && i < (int)listStart + ROWS; i++) {
+        const unsigned at = (unsigned)(i - (int)listStart);
+        const PcUiMotion motion = PcUi_MotionBegin();
         const PcUiRect rect = Row(frame.left, i, missions.cursor, !missions.message);
         RowText(i == mission.row ? mission.name : missionNames[i],
                 (PcUiRect){ rect.x + PC_UI_SPACE_LG, rect.y, rect.width - 172, rect.height }, PC_UI_WHITE, PC_UI_TEXT_BUTTON, 0);
@@ -482,6 +524,7 @@ static void DrawMissions(void) {
             PcUi_CutPanel(tag.x, tag.y, tag.width, tag.height, 6, PC_UI_PANEL, 1, PC_UI_SUCCESS, 1, -0.43f);
             PcUi_BoxLabel(font, "NEW", tag, 4, PC_UI_SUCCESS, PC_UI_TEXT_LABEL);
         }
+        Rise(motion, MOTION_ROW + page * ROWS + at, at, -PC_UI_MOTION_TRAVEL, 0);
     }
     DrawTrack(frame.left, missions.count);
 
@@ -489,10 +532,14 @@ static void DrawMissions(void) {
     const float x = info.x + PC_UI_SPACE_LG, edge = info.x + info.width - PC_UI_SPACE_LG;
     const bool chosen = missions.cursor >= 0;
     DrawCard(info);
+    // What is said of a mission and its numbers fade over as another is taken, or another level of it
+    const unsigned about = MOTION_ABOUT + ((unsigned)(missions.cursor * (SECRET_LEVEL + 1) + mission.level) << 16);
+    PcUiMotion motion = PcUi_MotionBegin();
     if (chosen) {
         PcUi_LineText(font, mission.name, x, info.y + 14, edge, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
         PcUi_Fill(x, info.y + 56, edge - x, 1, -0.38f, PC_UI_DIVIDER, 1);
         Lines(mission.description, x, info.y + 68, edge, info.y + info.height - 12);
+        Rise(motion, about, 0, 0, 0);
     }
     // The levels open for it; the secret code's stands alone
     const int count = missions.cheat ? 1 : missions.levelCount;
@@ -506,6 +553,7 @@ static void DrawMissions(void) {
                              ASK_BOTTOM - (missions.message ? ASK_HEIGHT : BUTTON_HEIGHT) - PC_UI_SPACE_SM - ASK_TOP - 44 };
     PcUiFrame_SubPanel(stats);
     if (chosen) {
+        motion = PcUi_MotionBegin();
         const PcUiRect first = { x, stats.y + 3, edge - x, missions.message ? 30 : 35 };
         FunfestSave *records = FestRecords_GetFromSave(GameData_GetSaveControl(Data()));
         const u8 id = missions.ids[missions.cursor];
@@ -523,6 +571,8 @@ static void DrawMissions(void) {
             SDL_snprintf(number, sizeof(number), best ? "%u" : "–", best);
             StatRow(TEXT_SCORE, NULL, number, PcUi_RowRect(first, first.height, 4));
         }
+        // A part of its own: two pieces of one tick do not share a track
+        Rise(motion, about + 1, 0, 0, 0);
     }
     if (missions.message) {
         DrawQuestion(right, missions.message, missions.menu);

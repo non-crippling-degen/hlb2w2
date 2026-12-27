@@ -8,6 +8,7 @@
 #include "../medal_view.h"
 #include "../menu_apps.h"
 #include "../ui_frame.h"
+#include "../ui_motion.h"
 #include "app/medal_info_viewer.h"
 #include "app/medalbox.h"
 #include "constants/text_banks.h"
@@ -30,6 +31,18 @@ static Font *font;
 static PcUiRect track;
 static bool sliding;
 static int slideColumn = -1, columnCount;
+
+// What moves, by piece
+enum {
+    MOTION_NAME = 0x100, MOTION_TILE = 0x200, MOTION_KNOB = 0x300, MOTION_DETAIL = 0x400, MOTION_RANK = 0x500,
+    MOTION_ORDERS = 0x600, MOTION_WORDS = 0x700, MOTION_VIEWED = 0x800, MOTION_TRAINER = 0x900, MOTION_COUNT = 0xa00
+};
+
+// What is drawn since from comes up out of x and y, after the pieces before it
+static void Rise(PcUiMotion from, unsigned part, unsigned order, float x, float y) {
+    const float shown = PcUi_Shown(&input, part, SDL_min(order, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+    PcUi_MotionEnd(from, (1 - shown) * x, (1 - shown) * y, shown);
+}
 
 // The pictures, five to a row of the screen's own picture page
 static void LoadSheet(void) {
@@ -65,9 +78,14 @@ static void Names(const MedalBoxNativeState *state, PcUiRect area) {
         const MedalBoxEntry *entry = Entry(state->data, index);
         const PcUiRect row = { area.x, area.y + i * (ROW + PC_UI_SPACE_SM), area.width - STAR - PC_UI_SPACE_SM, ROW };
         const PcUiRect star = { area.x + area.width - STAR, row.y, STAR, ROW };
+        // By the place on the screen, in this order of the medals: another column does not come up again
+        const unsigned part = MOTION_NAME + i + (state->data->sort << 16);
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, row, state->cursor == i, Custom(state->ready, ACTION_MEDAL + i));
-        if (!entry)
+        if (!entry) {
+            Rise(motion, part, i, -PC_UI_MOTION_TRAVEL, 0);
             continue;
+        }
         const bool received = entry->status == MEDAL_STATUS_OBTAINED;
         char text[64];
         Picture(EntryPicture(entry), row.x + PC_UI_SPACE_SM, row.y + (ROW - 2 * PC_MEDAL_HEIGHT) / 2, 2, 1);
@@ -84,6 +102,7 @@ static void Names(const MedalBoxNativeState *state, PcUiRect area) {
         const bool favorite = state->data->favoriteMedal == entry->id;
         PcUi_SkinControl(PC_MENU_LIGHT_ROW, star, favorite, Custom(state->ready, ACTION_FAVORITE + i));
         PcUi_BoxLabel(font, "★", star, 0, favorite ? PC_UI_WARNING : received ? PC_UI_MUTED : PC_UI_PANEL_LINE, PC_UI_TEXT_CARD_TITLE);
+        Rise(motion, part, i, -PC_UI_MOTION_TRAVEL, 0);
     }
 }
 
@@ -97,10 +116,14 @@ static void Columns(const MedalBoxNativeState *state, PcUiRect area) {
             const u32 index = shown * MEDALBOX_COLUMN_SIZE + i, place = (column - 1) * MEDALBOX_COLUMN_SIZE + i;
             const MedalBoxEntry *entry = Entry(state->data, index);
             const PcUiRect tile = { area.x + column * (WIDTH + PC_UI_SPACE_SM), area.y + i * (HEIGHT + PC_UI_SPACE_SM), WIDTH, HEIGHT };
+            const unsigned part = MOTION_TILE + column * MEDALBOX_COLUMN_SIZE + i + (state->data->sort << 16);
+            const PcUiMotion motion = PcUi_MotionBegin();
             PcUi_SkinControl(PC_MENU_LIGHT_ROW, tile, !side && state->cursor == place,
                              Custom(state->ready, !side ? (int)(ACTION_MEDAL + place) : column ? ACTION_RIGHT : ACTION_LEFT));
-            if (!entry)
+            if (!entry) {
+                Rise(motion, part, column + i, 0, PC_UI_MOTION_TRAVEL);
                 continue;
+            }
             char text[8];
             SDL_snprintf(text, sizeof(text), "%03u", index + 1);
             Picture(EntryPicture(entry), tile.x + WIDTH - 2 * PC_MEDAL_WIDTH + 6, tile.y + (HEIGHT - 2 * PC_MEDAL_HEIGHT) / 2, 2,
@@ -111,6 +134,7 @@ static void Columns(const MedalBoxNativeState *state, PcUiRect area) {
                 PcUi_LineLabel(font, "★", tile.x + WIDTH - 24, tile.y + 4, tile.x + WIDTH - 4, PC_UI_WARNING, PC_UI_TEXT_CAPTION);
             else if (entry->special && MedalBox_IsMedalSpecial(state->box, entry->id))
                 PcUi_Fill(tile.x + WIDTH - 14, tile.y + 8, 6, 6, -0.46f, PC_UI_WARNING, 1);
+            Rise(motion, part, column + i, 0, PC_UI_MOTION_TRAVEL);
         }
     }
 }
@@ -136,16 +160,22 @@ static void Medals(const MedalBoxNativeState *state, PcUiRect panel) {
     const float knob = SDL_max(track.width / columnCount, 24), step = columnCount > 1 ? (track.width - knob) / (columnCount - 1) : 0;
     PcUi_Control((PcUiShape){ .rect = track }, Custom(state->ready || state->sliding, ACTION_SLIDER));
     PcUi_CutPanel(track.x, foot + 14, track.width, 8, 0, PC_UI_PANEL, 1, PC_UI_PANEL_LINE, 1, -0.4f);
-    PcUi_CutPanel(track.x + state->column * step, foot + 8, knob, 20, 0, PcUi_Category()->accent, 1, PcUi_Category()->pale, 1, -0.42f);
+    const float at = PcUi_Glide(&input, MOTION_KNOB, state->column * step, PC_UI_MOTION_VALUE);
+    PcUi_CutPanel(track.x + at, foot + 8, knob, 20, 0, PcUi_Category()->accent, 1, PcUi_Category()->pale, 1, -0.42f);
 }
 
 static void Details(const MedalBoxNativeState *state, PcUiRect panel) {
     const PcUiRect inner = PcUi_InsetRect(panel, PC_UI_SPACE_LG);
     const float right = inner.x + inner.width, text = inner.x + 3 * PC_MEDAL_WIDTH + PC_UI_SPACE_LG;
-    const MedalBoxEntry *entry = Entry(state->data, state->column * MEDALBOX_COLUMN_SIZE + state->cursor);
+    const u32 index = state->column * MEDALBOX_COLUMN_SIZE + state->cursor;
+    const MedalBoxEntry *entry = Entry(state->data, index);
+    // Another medal's details fade over
+    const unsigned part = MOTION_DETAIL + ((index + state->data->sort * MEDAL_COUNT) << 16);
     PcUiFrame_SubPanel(panel);
+    const PcUiMotion motion = PcUi_MotionBegin();
     if (!entry) {
         PcUi_LineCenteredLabel(font, "No medal here", inner.x, inner.y + 130, right, PC_UI_MUTED, PC_UI_TEXT_BODY);
+        Rise(motion, part, 0, 0, 0);
         return;
     }
     const bool received = entry->status == MEDAL_STATUS_OBTAINED, favorite = state->data->favoriteMedal == entry->id;
@@ -163,6 +193,7 @@ static void Details(const MedalBoxNativeState *state, PcUiRect panel) {
         PcUi_CenteredButtonLabel(font, favorite ? "★ FAVORITE MEDAL — REMOVE" : "★ MAKE IT THE FAVORITE",
                                  (PcUiRect){ inner.x, inner.y + inner.height - 36, inner.width, 36 }, false, state->ready,
                                  (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+    Rise(motion, part, 0, 0, 0);
 }
 
 // The rank with the way to the next, and the medals received of each kind
@@ -172,6 +203,8 @@ static void Rally(const MedalBoxNativeState *state, PcUiRect panel) {
     const u32 rank = MedalBox_GetRank(state->box), received = MedalBox_GetObtainedCount(state->box, FALSE);
     char text[64];
     u16 name[32];
+    // The meter and the counts grow as the panel comes up
+    const float grown = PcUi_Shown(&input, MOTION_COUNT, 0, PC_UI_MOTION_VALUE);
     PcUiFrame_SubPanel(panel);
     PcMedal_Text(TEXT_BANK_MEDAL_RANKS, rank, name, SDL_arraysize(name));
     PcUi_LineText(font, name, inner.x, inner.y, inner.x + 160, PcUi_Category()->accent, PC_UI_TEXT_SECTION);
@@ -181,12 +214,14 @@ static void Rally(const MedalBoxNativeState *state, PcUiRect panel) {
     SDL_snprintf(text, sizeof(text), rank == MEDAL_RANK_MAX ? "%u of %u medals" : "%u of %u to the next", received, goal);
     PcUi_RightLabel(font, text, inner.x + 240, inner.y + 2, right, inner.y + 26, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
     PcUi_CutPanel(inner.x, inner.y + 36, inner.width, 12, 0, PC_UI_PANEL, 1, PC_UI_PANEL_LINE, 1, -0.4f);
-    PcUi_Fill(inner.x + 2, inner.y + 38, (inner.width - 4) * SDL_min(received, goal) / goal, 8, -0.42f, PcUi_Category()->accent, 1);
+    const float share = PcUi_Glide(&input, MOTION_RANK, (float)SDL_min(received, goal) / goal, PC_UI_MOTION_VALUE) * grown;
+    PcUi_Fill(inner.x + 2, inner.y + 38, (inner.width - 4) * share, 8, -0.42f, PcUi_Category()->accent, 1);
     const float half = (inner.width - PC_UI_SPACE_XL) / 2;
     for (u32 i = 0; i <= PC_MEDAL_KINDS; i++) {
         const float x = inner.x + i % 2 * (half + PC_UI_SPACE_XL), y = inner.y + 64 + i / 2 * 32;
         const bool all = i == PC_MEDAL_KINDS;
-        SDL_snprintf(text, sizeof(text), "%u / %u", all ? received : PcMedal_KindReceived(state->box, i), all ? MEDAL_COUNT : PcMedal_KindCount(i));
+        const u32 count = all ? received : PcMedal_KindReceived(state->box, i);
+        SDL_snprintf(text, sizeof(text), "%u / %u", (u32)(count * grown + 0.5f), all ? MEDAL_COUNT : PcMedal_KindCount(i));
         PcUi_LineLabel(font, all ? "ALL MEDALS" : PcMedalKindNames[i], x, y + 2, x + half - 90, PC_UI_MUTED, PC_UI_TEXT_CAPTION);
         PcUi_RightLabel(font, text, x + half - 90, y, x + half, y + 24, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
     }
@@ -195,11 +230,13 @@ static void Rally(const MedalBoxNativeState *state, PcUiRect panel) {
 static void Orders(const MedalBoxNativeState *state, PcUiRect panel) {
     const PcUiRect inner = PcUi_InsetRect(panel, PC_UI_SPACE_LG);
     static u32 start;
+    const PcUiMotion motion = PcUi_MotionBegin();
     PcUiFrame_SubPanel(panel);
     PcUi_LineLabel(font, "VIEW AND ORDER", inner.x, inner.y, inner.x + inner.width, PcUi_Category()->accent, PC_UI_TEXT_SECTION);
     PcMenu_Paragraph(font, state->messages, Title10_Text_HowShouldMedalsDisplayed, inner.x, inner.y + 36, inner.x + inner.width,
                      inner.y + 90, PC_UI_WHITE, PC_UI_TEXT_BODY);
     PcMenu_Actions(font, state->menu, &start, (PcUiRect){ inner.x, inner.y + 104, inner.width, 44 }, APP_TASKMENU_ITEM_MAX);
+    Rise(motion, MOTION_ORDERS, 0, PC_UI_MOTION_TRAVEL, 0);
 }
 
 // What the game says over the box, as far as it has printed it
@@ -216,8 +253,12 @@ static void Message(PrintStream *stream) {
     PcUi_Fill(0, 0, PC_UI_WIDTH, PC_UI_FOOTER_BAR_TOP, -0.63f, PC_UI_CANVAS, 0.5f);
     PcUi_FrontText(true);
     PcUi_Modal(font, &spec);
+    // The words rise with their window, by the window's own time
+    const float shown = PcUi_Shown(&input, MOTION_WORDS, 0, PC_UI_MOTION_MODAL);
+    const PcUiMotion motion = PcUi_MotionBegin();
     PcUi_RoleParagraph(font, words, modal.lines[0].x, modal.lines[0].y, modal.lines[0].x + modal.lines[0].width,
                        modal.lines[2].y + modal.lines[2].height, PC_UI_WHITE, PC_UI_TEXT_BODY);
+    PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, 1);
 }
 
 static void DrawBox(const MedalBoxNativeState *state) {
@@ -263,6 +304,8 @@ static void DrawViewer(const MedalInfoViewerNativeState *state) {
     PcUiFrame_SubPanel(frame.right);
     const PcUiRect left = PcUi_InsetRect(frame.left, PC_UI_SPACE_LG), right = PcUi_InsetRect(frame.right, PC_UI_SPACE_LG);
     const float edge = left.x + left.width, end = right.x + right.width;
+    // Another trainer's medal and name come up anew
+    PcUiMotion motion = PcUi_MotionBegin();
     if (has) {
         Picture(PcMedal_Picture(entry->medal), left.x + (left.width - 6 * PC_MEDAL_WIDTH) / 2, left.y + 24, 6, 1);
         PcMedal_Text(TEXT_BANK_MEDAL_NAMES, entry->medal, words, SDL_arraysize(words));
@@ -278,13 +321,17 @@ static void DrawViewer(const MedalInfoViewerNativeState *state) {
     } else {
         PcUi_LineCenteredLabel(font, "No favorite medal", left.x, left.y + 230, edge, PC_UI_MUTED, PC_UI_TEXT_VALUE);
     }
+    Rise(motion, MOTION_VIEWED + (state->index << 16), 0, 0, PC_UI_MOTION_TRAVEL);
+    motion = PcUi_MotionBegin();
     PcUi_BoxText(font, GFL_StrBufGetStringPtr(entry->name), (PcUiRect){ right.x, right.y + 24, right.width, 46 }, 0, PC_UI_WHITE,
                  PC_UI_TEXT_HERO_VALUE);
-    SDL_snprintf(text, sizeof(text), "%u", entry->count);
+    const float counted = PcUi_Shown(&input, MOTION_COUNT + 1 + (state->index << 16), 0, PC_UI_MOTION_VALUE);
+    SDL_snprintf(text, sizeof(text), "%u", (u32)(entry->count * counted + 0.5f));
     PcUi_StatCard(font, "MEDALS RECEIVED", text, (PcUiRect){ right.x, right.y + 96, right.width / 2, 68 });
     PcMedal_Text(TEXT_BANK_MEDAL_RANKS, SDL_min(entry->rank, MEDAL_RANK_MAX), words, SDL_arraysize(words));
     PcUi_StatCard(font, "RANK", "", (PcUiRect){ right.x + right.width / 2, right.y + 96, right.width / 2, 68 });
     PcUi_LineText(font, words, right.x + right.width / 2, right.y + 122, end, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
+    Rise(motion, MOTION_TRAINER + (state->index << 16), 1, 0, PC_UI_MOTION_TRAVEL);
     if (list) {
         PcUi_CenteredButtonLabel(font, "PREVIOUS TRAINER", (PcUiRect){ right.x, right.y + 280, right.width, 36 }, false, state->ready && state->index > 0,
                                  (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_UP });

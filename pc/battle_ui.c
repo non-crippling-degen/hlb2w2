@@ -1,5 +1,6 @@
 #include "ui_space.h"
 #include "battle_ui.h"
+#include "ability_banner.h"
 #include "battle/battle_proc.h"
 #include "battle/btl_main.h"
 #include "battle/btl_pokeparam.h"
@@ -29,10 +30,11 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 
 static BtlvCore *owner;
-static MsgData *moveNames, *abilityNames;
+static MsgData *moveNames;
 static Uint16 pendingKeys, previousKeys;
 // The command panel's choices after the four moves. Shift belongs to a triple battle's side Pokémon; the two rotations
 // to a rotation battle.
@@ -239,11 +241,13 @@ static void Submit(const BtlvNativeState *state, const BtlvInputNativeState *inp
         return;
     // The four commands and the four moves are the game's own buttons in the same order; Shift and the rotations
     // follow Back on the move screen
-    if (ChoiceExists(state, input, pendingChoice))
-        Press(state, input,
-              pendingChoice < CHOICE_BAG      ? (u32)pendingChoice
-              : pendingChoice == CHOICE_SHIFT ? 5
-                                              : (u32)(5 + pendingChoice - CHOICE_ROTATE_LEFT));
+    // A button the game has off, such as a move without PP, is not pressed, so the game says nothing
+    if (ChoiceExists(state, input, pendingChoice) &&
+        !Press(state, input,
+               pendingChoice < CHOICE_BAG      ? (u32)pendingChoice
+               : pendingChoice == CHOICE_SHIFT ? 5
+                                               : (u32)(5 + pendingChoice - CHOICE_ROTATE_LEFT)))
+        PcUi_Sound(PC_UI_SOUND_REFUSE);
     pendingChoice = -1;
 }
 
@@ -362,9 +366,12 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
         }
         if (pressed & PAD_BUTTON_B) {
             pendingChoice = -1;
-            cursor = 0;
+            // On the commands B only takes the cursor back to the first, without the game hearing of it
             if (input.screen != 1)
                 Press(&state, &input, 4);
+            else if (cursor)
+                PcUi_Sound(PC_UI_SOUND_MOVE);
+            cursor = 0;
         }
         Submit(&state, &input);
         return keys & ~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT | PAD_BUTTON_A | PAD_BUTTON_B |
@@ -630,7 +637,25 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
         y += slot * (player ? -64.0f : 64.0f);
     // The player's panels hold to the bottom right of the scene, the foe's to the top left
     PcUiAnchor before = PcUiSpace_Anchor(player ? PC_UI_ANCHOR_BOTTOM_RIGHT : PC_UI_ANCHOR_TOP_LEFT);
+    // A panel comes in from its own side of the screen, anew for another Pokémon
+    static char panels[BTLV_GAUGE_POS_MAX];
+    const u32 id = GetMonID(mon);
+    const float in = PcUi_Shown(&panels[pos], id, 0, PC_UI_MOTION_PANEL);
+    const PcUiMotion motion = PcUi_MotionBegin();
     PcMenuSkin_Add(showExp ? PC_BATTLE_PLAYER_HP : PC_BATTLE_ENEMY_HP, x, y, width, height, 0);
+    // Lit as its HP falls, and not as it is healed: what changes is the count of the falls
+    static struct {
+        u32 id, falls;
+        s32 hp;
+    } seen[BTLV_GAUGE_POS_MAX];
+    if (seen[pos].id == id && gauge.hp < seen[pos].hp)
+        seen[pos].falls++;
+    seen[pos].id = id;
+    seen[pos].hp = gauge.hp;
+    const float hurt = PcUi_Changed(&seen[pos], id, seen[pos].falls, PC_UI_MOTION_FLASH);
+    // Inside the panel's cut corners
+    if (hurt > 0)
+        PcUi_Fill(x + 8, y + 6, width - 16, height - 12, -0.405f, PC_UI_DANGER, 0.22f * hurt);
     if (player)
         playerGaugeTop = SDL_min(playerGaugeTop, y);
     // The panel with the experience bar holds three rows in the height the others give two
@@ -672,12 +697,19 @@ static void DrawGauge(const BtlvNativeState *state, u32 pos, u32 slot, u32 count
     PcUi_Solid(x + 61, row + 37, barWidth + 6, 13, PC_UI_BORDER, 1);
     PcUi_Solid(x + 64, row + 40, barWidth, 7, PC_UI_DIVIDER, 1);
     HealthBar(x + 64, row + 40, barWidth, 7, fill);
+    // Where HP was: a pale strip that follows the bar down
+    static char trails[BTLV_GAUGE_POS_MAX];
+    const float trail = PcUi_Glide(&trails[pos], id, fill, PC_UI_MOTION_VALUE);
+    if (trail > fill)
+        PcUi_Solid(x + 64 + barWidth * fill, row + 40, barWidth * (trail - fill), 7,
+                   PcUi_Mix(PcUi_HpColor((u32)(fill * 1000), 1000), PC_UI_PURE_WHITE, 0.65f), 1);
     if (showExp) {
         float exp = gauge.expMax ? SDL_clamp((float)gauge.exp / gauge.expMax, 0, 1) : 0;
         PcUi_LineLabel(state->font, "EXP", x + 18, y + 44, x + 60, PcUi_Mix(PC_UI_EXPERIENCE, PC_UI_PURE_WHITE, 0.4f), PC_UI_TEXT_CAPTION);
         PcUi_Solid(x + 64, y + 53, width - 82, 4, PC_UI_DIVIDER, 1);
         PcUi_Solid(x + 64, y + 53, (width - 82) * exp, 4, PC_UI_EXPERIENCE, 1);
     }
+    PcUi_MotionEnd(motion, (player ? 1 : -1) * (1 - in) * PC_UI_MOTION_TRAVEL, 0, in);
     PcUiSpace_Anchor(before);
 }
 
@@ -710,6 +742,9 @@ static void DrawTargets(const BtlvNativeState *state, const BtlvInputNativeState
     float left = 1274 - columns * 178.0f;
     // Its rows are higher than the move grid's, so it starts higher and ends where that one does
     const float top = gridTop - TARGETS_RISE;
+    static char up;
+    const float in = PcUi_Shown(&up, 0, 0, PC_UI_MOTION_PANEL);
+    const PcUiMotion motion = PcUi_MotionBegin();
     for (u32 i = 0; i < columns * 2; i++) {
         const BtlvInputTargetEntry *target = &input->targets[i];
         PcUiRect rect = { left + targetCells[triple][i][1] * 178, top + targetCells[triple][i][0] * 64, 172, 60 };
@@ -733,6 +768,7 @@ static void DrawTargets(const BtlvNativeState *state, const BtlvInputNativeState
                      (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_B });
     PcUi_BoxLabel(state->font, "BACK", (PcUiRect){ left, top - 38, 1268 - left, 36 }, 8, back ? PC_UI_INK : PC_UI_WHITE,
                   PC_UI_TEXT_LABEL);
+    PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
 }
 
 static void MoveInfo(Font *font, u16 move) {
@@ -759,6 +795,16 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
     static const u32 colors[] = { PC_UI_FIGHT, PC_UI_BAG, PC_UI_POKEMON, PC_UI_RUN };
     Font *font = state->font;
     BattleMon *chooser = Chooser(state, input);
+    // The grid comes up from below as the choice begins. A grid that takes another's place turns in from the side:
+    // the moves from the right, the commands back from the left.
+    static char up, turn, details;
+    const float risen = PcUi_Shown(&up, 0, 0, PC_UI_MOTION_PANEL);
+    const float turned = PcUi_Shown(&turn, input->screen | (chooser ? (unsigned)GetMonID(chooser) << 8 : 0), 0,
+                                    PC_UI_MOTION_PANEL);
+    const float slide = risen < 1 ? 0 : (input->screen == 1 ? -1 : 1) * (1 - turned) * PC_UI_MOTION_TRAVEL;
+    const float rise = (1 - risen) * PC_UI_MOTION_TRAVEL, alpha = SDL_min(risen, turned);
+    u16 chosen = 0;
+    PcUiMotion motion = PcUi_MotionBegin();
     for (int i = 0; i < 4; i++) {
         PcUiRect rect = ChoiceRect(state, input, i);
         float x = rect.x, y = rect.y;
@@ -788,9 +834,18 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         PcUi_RightLabel(font, value, x + 95, y + 31, x + 155, y + 55, pp ? PC_UI_WHITE : PC_UI_DANGER,
                         PC_UI_TEXT_LABEL);
         if (selected)
-            MoveInfo(font, move);
+            chosen = move;
+    }
+    PcUi_MotionEnd(motion, slide, rise, alpha);
+    // The details move with the grid, and their words fade over when another move is in hand
+    if (chosen) {
+        const float over = PcUi_Shown(&details, chosen, 0, PC_UI_MOTION_PANEL);
+        motion = PcUi_MotionBegin();
+        MoveInfo(font, chosen);
+        PcUi_MotionEnd(motion, slide, rise, SDL_min(alpha, over));
     }
     static const char *const extras[] = { "Shift", "Rotate left", "Rotate right" };
+    motion = PcUi_MotionBegin();
     for (int choice = CHOICE_SHIFT; choice < CHOICE_COUNT; choice++) {
         if (!ChoiceExists(state, input, choice))
             continue;
@@ -804,6 +859,7 @@ static void DrawGrid(const BtlvNativeState *state, const BtlvInputNativeState *i
         }
         PcUi_BoxLabel(font, extras[choice - CHOICE_SHIFT], rect, 8, cursor == choice ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_LABEL);
     }
+    PcUi_MotionEnd(motion, slide, rise, alpha);
     Footer(font, input->screen == 1 ? "Select" : "Use", input->screen != 1 || input->later);
 }
 
@@ -899,30 +955,15 @@ static void DrawParties(const BtlvNativeState *state, u32 rule, float top) {
         const float y = !side ? top - PC_UI_SPACE_XS - PARTY_ROW_HEIGHT : over < 2 ? 72 : 12 + over * 64.0f;
         // The panel of a move's details
         PcMenuSkin_Add(PC_BATTLE_ACTION, x, y, PARTY_ROW_WIDTH, PARTY_ROW_HEIGHT, PC_MENU_SKIN_FRAME);
-        for (u32 i = 0; i < 6; i++)
+        for (u32 i = 0; i < 6; i++) {
+            // The balls come up one after another
+            static char rows[2];
+            const float in = PcUi_Shown(&rows[side], i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+            const PcUiMotion motion = PcUi_MotionBegin();
             // The first of the party stands at the outer end of either row's own side
             DrawBall(x + 10 + (side ? i : 5 - i) * PARTY_BALL_STEP, y + (PARTY_ROW_HEIGHT - PARTY_BALL) / 2, balls[i]);
-        PcUiSpace_Anchor(before);
-    }
-}
-
-// The ability that has just acted, with whose it is: in from the left over the message box for the player's side, from the
-// right under the foe's Pokémon for the other. bottom is what the player's stands on
-static void DrawAbilities(const BtlvNativeState *state, float bottom) {
-    enum { WIDTH = 300, HEIGHT = 60, FOE_TOP = 216 };
-    for (u32 side = 0; side < 2; side++) {
-        BtlvNativeAbility popup;
-        if (!BtlvScu_GetNativeAbility(side, &popup) || !popup.mon)
-            continue;
-        const PcUiAnchor before = PcUiSpace_Anchor(side ? PC_UI_ANCHOR_TOP_RIGHT : PC_UI_ANCHOR_BOTTOM_LEFT);
-        const float out = PcSettings_Get()->reducedMotion ? 0 : popup.slide / 8.0f * (WIDTH + 24);
-        const float x = side ? 1268 - WIDTH + out : 12 - out, y = side ? FOE_TOP : bottom - PC_UI_SPACE_XS - HEIGHT;
-        u16 text[64];
-        PcMenuSkin_Add(PC_BATTLE_ACTION, x, y, WIDTH, HEIGHT, PC_MENU_SKIN_FRAME);
-        PokeParty_GetParam(BattleMon_GetViewSrcData(popup.mon), PKM_PARAM_NICKNAME_RAW, text);
-        PcUi_RoleText(state->font, text, x + 16, y + 6, x + WIDTH - 16, y + 28, PC_UI_CYAN, PC_UI_TEXT_LABEL);
-        GFL_MsgDataLoadRawStr(abilityNames, popup.ability, text, SDL_arraysize(text));
-        PcUi_RoleText(state->font, text, x + 16, y + 24, x + WIDTH - 16, y + HEIGHT - 4, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+            PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
+        }
         PcUiSpace_Anchor(before);
     }
 }
@@ -948,8 +989,6 @@ static bool Draw(void) {
     PcGx.battle_ui = true;
     if (!moveNames)
         moveNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_MOVE_NAMES, HEAPID_SYSTEM);
-    if (!abilityNames)
-        abilityNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_ABILITY_NAMES, HEAPID_SYSTEM);
     BtlvInput_GetNativeState(state.input, &input);
     PcUi_BeginControls(state.core, input.screen);
     bool choosing = Commands(input.screen), targeting = input.screen == 3;
@@ -978,7 +1017,7 @@ static bool Draw(void) {
     Message(&state, input.screen == 4);
     if (PcPokestar_DrawSetPage(state.font))
         return true;
-    DrawAbilities(&state, triple ? playerGaugeTop : messageBox.y);
+    PcAbilityBanner_Draw(state.font, triple ? playerGaugeTop : messageBox.y);
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
     if (studio == BTL_STUDIO_MODE_NONE && !state.statsMode)
         DrawParties(&state, input.rule, triple ? playerGaugeTop : messageBox.y);
@@ -994,6 +1033,9 @@ static bool Draw(void) {
     if (!choosing) {
         if (input.screen == 4) {
             PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
+            static char up;
+            const float in = PcUi_Shown(&up, 0, 0, PC_UI_MOTION_PANEL);
+            const PcUiMotion motion = PcUi_MotionBegin();
             for (u32 i = 0; i < 2; i++) {
                 // Shapes, as the box is one in a wide scene and would cover the buttons' picture
                 const PcUiRect rect = Answer(i);
@@ -1003,6 +1045,7 @@ static bool Draw(void) {
                 PcUi_Control(PcUi_CutShape(rect, 6), (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
                 PcUi_BoxText(state.font, input.choices[i], rect, 16, PC_UI_WHITE, PC_UI_TEXT_VALUE);
             }
+            PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
             Footer(state.font, "Confirm", true);
             return true;
         }

@@ -46,12 +46,16 @@ typedef struct {
     Uint32 first, count;
     unsigned pipeline;
     bool scene;
+    Uint8 part;
 } CaptureBatch;
+// What of a polygon is drawn: all of it, only what the edges of a cut-out cover in part, or only the solid pixels of a
+// texture with shades of alpha
+enum { PART_ALL, PART_EDGES, PART_SOLID };
 // Triangles of the frame that follow one another and are drawn alike
 typedef struct {
     Uint32 first, count;
     Uint8 layer, pipeline;
-    bool late, cutOut, scene, ui;
+    bool late, cutOut, shaded, scene, ui;
 } Run;
 
 static struct {
@@ -96,14 +100,15 @@ static struct {
     // One bright pixel of the game's own copy of the capture, by which a change the game makes to that copy is seen
     u32 probeAddress, probeValue;
     SDL_GPUTransferBuffer *captureWideDownload;
-    CaptureBatch batches[PC_GX_MAX_VERTICES / 3 + 1];
+    // A polygon with shades of alpha is drawn twice
+    CaptureBatch batches[PC_GX_MAX_VERTICES / 3 * 2 + 1];
     Uint32 batchCount;
     Run runs[PC_GX_MAX_VERTICES / 3];
     Uint32 runCount;
     float sceneMinDepth, sceneMaxDepth;
     float sceneProjectionScaleX;
-    // Only what the edges of cut-outs cover in part is being drawn
-    bool edges;
+    // PART_ of what is being drawn
+    Uint8 part;
     // Nothing of the scene can lie behind the rear plane
     bool rearFar;
 } renderer;
@@ -128,7 +133,7 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
         float rect[4], depth[4];
         Uint32 captureMode, spriteFilter, wideCaptureActive, wipeType;
         float wipeProgress;
-        Uint32 worldMode, shadowCount, edgePass;
+        Uint32 worldMode, shadowCount, part;
         float sky[4], shadowStyle[4], fog[4], fogRange[4], tint[4], shadows[8][4];
         Uint32 captureSize[4];
         float clouds[4];
@@ -137,7 +142,7 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
                 .captureMode = captureMode,
                 .spriteFilter = PcSettings_Get()->spriteFilter,
                 .wideCaptureActive = !captureMode && PcGx_WideCaptureActive(),
-                .edgePass = renderer.edges,
+                .part = renderer.part,
                 .captureSize = { PcGxWideCaptureWidth, PcGxWideCaptureHeight } };
     int wipeType;
     float wipeProgress;
@@ -221,6 +226,12 @@ static bool CutOut(const PcGxVertex *v) {
     return !(v->polygon & (0xc0000000u | PC_GX_POLYGON_UI)) && !DrawPipeline(v) && HasHoles(v);
 }
 
+// A polygon that blends for its texture alone, which has shades of alpha: a fence with its shadow in one picture. The
+// console decides pixel by pixel, and one that comes out solid is in the depth buffer whatever its polygon is.
+static bool Shaded(const PcGxVertex *v) {
+    return !(v->polygon & (0xc0000000u | PC_GX_POLYGON_UI)) && DrawPipeline(v) == 1 && v->color[3] >= 1;
+}
+
 static int DrawLayer(const PcGxVertex *vertex, float sceneDepth) {
     if (vertex->polygon & PC_GX_POLYGON_UI)
         return 3;
@@ -245,10 +256,10 @@ static void FindRuns(float sceneDepth) {
         const int kind = DrawPipeline(v);
         const bool scene = PcGx.composite_scene && !(v->polygon & (0xc0000000u | PC_GX_POLYGON_UI));
         // The port's own polygons and the 2D pictures carried past the frame share the scene's rectangle
-        const Run run = { i, 3, (Uint8)DrawLayer(v, sceneDepth), (Uint8)PipelineOf(v, scene), LateBlend(v, kind), CutOut(v), scene,
+        const Run run = { i, 3, (Uint8)DrawLayer(v, sceneDepth), (Uint8)PipelineOf(v, scene), LateBlend(v, kind), CutOut(v), Shaded(v), scene,
                           (v->polygon & (PC_GX_POLYGON_UI | PC_GX_POLYGON_SCENE_SPACE)) != 0 };
         Run *last = renderer.runCount ? &renderer.runs[renderer.runCount - 1] : NULL;
-        if (last && DrawnAlike(last, &run) && last->cutOut == run.cutOut)
+        if (last && DrawnAlike(last, &run) && last->cutOut == run.cutOut && last->shaded == run.shaded)
             last->count += 3;
         else
             renderer.runs[renderer.runCount++] = run;
@@ -970,7 +981,7 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
             SetViewport(commands, pass, &scene_viewport, captureMode, true);
             SDL_BindGPUGraphicsPipeline(pass, Pipeline(samples, BUILD_FLAT * KINDS + 1));
             PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, 6, 1, PcGx.vertex_count, 0);
-            renderer.batches[renderer.batchCount++] = (CaptureBatch){ PcGx.vertex_count, 6, BUILD_FLAT * KINDS + 1, true };
+            renderer.batches[renderer.batchCount++] = (CaptureBatch){ PcGx.vertex_count, 6, BUILD_FLAT * KINDS + 1, true, PART_ALL };
             if (world) {
                 // Behind BG0's depth interval: the sky at the back, and the map in front of it, drawn from its own
                 // triangles with the textures and palettes of its encounter
@@ -989,17 +1000,30 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                 SDL_BindGPUFragmentStorageBuffers(pass, 0, saved, 6);
                 PcTextureDetail_Bind(video->device, pass, PC_TEXTURE_DETAIL_WORLD);
                 SetWorldViewport(commands, pass, &world_viewport, captureMode, true, world, 1);
+                bool solid = false;
                 for (u32 i = 0; i < world->drawCount; i++) {
                     unsigned pipeline = world->draws[i].pipeline;
+                    // Before the first that blends, the solid pixels of all that do
+                    if (pipeline && !solid) {
+                        renderer.part = PART_SOLID;
+                        SetWorldViewport(commands, pass, &world_viewport, captureMode, true, world, 1);
+                        SDL_BindGPUGraphicsPipeline(pass, Pipeline(samples, BUILD_DISTANCE * KINDS + 2));
+                        for (u32 j = i; j < world->drawCount; j++)
+                            if (world->draws[j].pipeline == 1)
+                                PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, world->draws[j].count, 1, world->draws[j].first, 0);
+                        renderer.part = PART_ALL;
+                        SetWorldViewport(commands, pass, &world_viewport, captureMode, true, world, 1);
+                        solid = true;
+                    }
                     SDL_BindGPUGraphicsPipeline(pass, Pipeline(samples, BUILD_DISTANCE * KINDS + pipeline));
                     PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, world->draws[i].count, 1, world->draws[i].first, 0);
                     // The solid ones come first, in one draw: the edges of their cut-outs go over them
                     if (!pipeline) {
-                        renderer.edges = true;
+                        renderer.part = PART_EDGES;
                         SetWorldViewport(commands, pass, &world_viewport, captureMode, true, world, 1);
                         SDL_BindGPUGraphicsPipeline(pass, Pipeline(samples, BUILD_DISTANCE * KINDS + 1));
                         PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, world->draws[i].count, 1, world->draws[i].first, 0);
-                        renderer.edges = false;
+                        renderer.part = PART_ALL;
                         SetWorldViewport(commands, pass, &world_viewport, captureMode, true, world, 1);
                     }
                 }
@@ -1008,15 +1032,17 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                 PcTextureDetail_Bind(video->device, pass, PC_TEXTURE_DETAIL_FRAME);
             }
         }
-        // What is opaque, then the edges of its cut-outs, then what is translucent
-        enum { PHASE_OPAQUE, PHASE_EDGES, PHASE_TRANSLUCENT, PHASES };
+        // What is opaque, then what is solid of the rest, then the edges of cut-outs, then what is translucent
+        enum { PHASE_OPAQUE, PHASE_SOLID, PHASE_EDGES, PHASE_TRANSLUCENT, PHASES };
         for (int phase = 0; fitted.width && fitted.height && phase < PHASES; phase++) {
-            renderer.edges = phase == PHASE_EDGES;
+            const bool edges = phase == PHASE_EDGES, solid = phase == PHASE_SOLID;
+            renderer.part = edges ? PART_EDGES : solid ? PART_SOLID : PART_ALL;
             SDL_GPUGraphicsPipeline *active_pipeline = NULL;
             int active_scene = -1;
             for (Uint32 i = 0; i < renderer.runCount;) {
                 const Run *run = &renderer.runs[i++];
-                if (run->layer != layer || run->late != (phase == PHASE_TRANSLUCENT) || (renderer.edges && !run->cutOut))
+                if (run->layer != layer || run->late != (solid || phase == PHASE_TRANSLUCENT) || (edges && !run->cutOut) ||
+                    (solid && !run->shaded))
                     continue;
                 int target = run->scene ? 1 : run->ui ? 2 : 0;
                 if (target != active_scene) {
@@ -1024,18 +1050,20 @@ bool PcGxVideo_Present(PcVideo *video, bool *presented) {
                                 run->scene);
                     active_scene = target;
                 }
-                // An edge is blended: it takes the next kind of its polygon's build
-                SDL_GPUGraphicsPipeline *wanted = Pipeline(samples, run->pipeline + renderer.edges);
+                // An edge is blended, and what is solid of a blended polygon is in the depth buffer too: each takes the
+                // next kind of its polygon's build
+                const unsigned pipeline = run->pipeline + (edges || solid);
+                SDL_GPUGraphicsPipeline *wanted = Pipeline(samples, pipeline);
                 if (wanted != active_pipeline) {
                     SDL_BindGPUGraphicsPipeline(pass, wanted);
                     active_pipeline = wanted;
                 }
                 u32 count = run->count;
-                for (; i < renderer.runCount && DrawnAlike(run, &renderer.runs[i]) && (!renderer.edges || renderer.runs[i].cutOut); i++)
+                for (; i < renderer.runCount && DrawnAlike(run, &renderer.runs[i]) && (!edges || renderer.runs[i].cutOut) && (!solid || renderer.runs[i].shaded); i++)
                     count += renderer.runs[i].count;
                 PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, count, 1, run->first, 0);
-                if (!run->ui && !renderer.edges)
-                    renderer.batches[renderer.batchCount++] = (CaptureBatch){ run->first, count, run->pipeline, run->scene };
+                if (!run->ui && !edges)
+                    renderer.batches[renderer.batchCount++] = (CaptureBatch){ run->first, count, pipeline, run->scene, renderer.part };
             }
         }
     }
@@ -1216,6 +1244,7 @@ static void CaptureScreen(u32 control) {
                                      .h = 192,
                                      .min_depth = batch->scene ? renderer.sceneMinDepth : 0,
                                      .max_depth = batch->scene ? renderer.sceneMaxDepth : 1 };
+        renderer.part = batch->part;
         SetViewport(commands, pass, &viewport, mode, batch->scene);
         SDL_BindGPUGraphicsPipeline(pass, Pipeline(0, batch->pipeline));
         PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, batch->count, 1, batch->first, 0);
@@ -1237,6 +1266,7 @@ static void CaptureScreen(u32 control) {
             if (!batch->scene)
                 continue;
             SDL_GPUViewport viewport = { .w = (float)wideWidth, .h = (float)wideHeight, .min_depth = renderer.sceneMinDepth, .max_depth = renderer.sceneMaxDepth };
+            renderer.part = batch->part;
             SetViewport(commands, pass, &viewport, mode, true);
             SDL_BindGPUGraphicsPipeline(pass, Pipeline(0, batch->pipeline));
             PcGxVideoCounters.draws++, SDL_DrawGPUPrimitives(pass, batch->count, 1, batch->first, 0);
@@ -1244,6 +1274,7 @@ static void CaptureScreen(u32 control) {
         renderer.sceneProjectionScaleX = scale;
         SDL_EndGPURenderPass(pass);
     }
+    renderer.part = PART_ALL;
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
     SDL_GPUTextureRegion source = { .texture = renderer.captureColor, .w = 256, .h = 192, .d = 1 };
     SDL_GPUTextureTransferInfo destination = { .transfer_buffer = renderer.captureDownload };

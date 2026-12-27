@@ -7,6 +7,7 @@
 #include "gfl/key.h"
 #include "gfl/ui.h"
 #include "menu_apps.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 static PcUiInput input;
 static PcUiRepeat repeat;
@@ -69,6 +70,12 @@ bool PcMenuBag_Draw(void) {
         view.selectedCount = slot->count;
     }
     PcBagView_Draw(&view, &cache);
+    // What is asked or said about an item comes up
+    static char actionKey;
+    const bool asked =
+        phase == ITEMMENU_NATIVE_MENU || phase == ITEMMENU_NATIVE_QUANTITY || phase == ITEMMENU_NATIVE_MESSAGE;
+    const float shown = asked ? PcUi_Shown(&actionKey, phase, 0, PC_UI_MOTION_PANEL) : 1;
+    const PcUiMotion motion = PcUi_MotionBegin();
     if (phase == ITEMMENU_NATIVE_MENU) {
         PcUi_RoleParagraph(font, wk->nativeMessage, PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP, PC_BAG_ACTION_RIGHT, PC_BAG_ACTION_TOP + 42, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
         PcMenu_Actions(font, wk->taskMenu, &actionStart, (PcUiRect){ PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 46, PC_BAG_ACTION_RIGHT - PC_BAG_ACTION_LEFT, 36 }, 4);
@@ -95,6 +102,7 @@ bool PcMenuBag_Draw(void) {
                        PC_BAG_ACTION_LEFT, PC_BAG_ACTION_TOP + 44, PC_BAG_ACTION_RIGHT, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
         PcUi_LineLabel(font, "Mouse wheel or arrows to browse.", PC_BAG_ACTION_LEFT, PC_BAG_ACTION_BOTTOM - 26, PC_BAG_ACTION_RIGHT, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
     }
+    PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
     return true;
 }
 

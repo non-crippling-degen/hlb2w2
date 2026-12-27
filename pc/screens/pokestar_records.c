@@ -1,4 +1,5 @@
 #include "pokestar.h"
+#include "../ui_motion.h"
 #include "app/pkwd_record_monitor.h"
 #include "app/pkwd_selectscreen.h"
 #include "gfl/key.h"
@@ -25,7 +26,10 @@ static void Reset(void) {
     start = 0;
 }
 
+// The record fades in as another is chosen, but for its takings, which count up instead
 static void DrawRecord(const PkwdRecordMonitorNativeState *state, PcUiRect rest) {
+    const float alpha = 1 - PcUi_Changed(&input, 0, state->selected, PC_UI_MOTION_PANEL);
+    PcUiMotion motion = PcUi_MotionBegin();
     Font *font = state->font;
     PkwdRecordMonitorNativeMovie movie;
     PkwdRecordMonitor_GetNativeMovie(state->selected, &movie);
@@ -51,8 +55,11 @@ static void DrawRecord(const PkwdRecordMonitorNativeState *state, PcUiRect rest)
     }
     rest.y += poster.height + 18;
     PcFilm_Section(font, PokewoodLines_Text_RecordBoxOfficeGross, NULL, rest, 0);
-    const u16 *gross = PcFilm_Gross(SDL_clamp(record->score, -9998, 9999));
+    PcUi_MotionEnd(motion, 0, 0, alpha);
+    const float grown = PcUi_Shown(&walk, movie.movie, 0, PC_UI_MOTION_VALUE);
+    const u16 *gross = PcFilm_Gross((s32)(SDL_clamp(record->score, -9998, 9999) * grown));
     PcUi_LineText(font, gross, rest.x, rest.y + 30, rest.x + 300, PC_UI_WHITE, PC_UI_TEXT_HERO_VALUE);
+    motion = PcUi_MotionBegin();
     for (u32 i = 0; i < 3; i++)
         if (movie.stars & 1u << i)
             PcFilm_Mark(PC_FILM_STAR + i, right - 192 + i * 64, rest.y + 14, 2);
@@ -67,6 +74,7 @@ static void DrawRecord(const PkwdRecordMonitorNativeState *state, PcUiRect rest)
         if (record->famousCast & 1 << i)
             PcFilm_Mark(PC_FILM_FAMOUS, rest.x + i * 80 + 44, rest.y + 58, 2);
     }
+    PcUi_MotionEnd(motion, 0, 0, alpha);
 }
 
 static bool Draw(void) {
@@ -86,11 +94,15 @@ static bool Draw(void) {
         PkwdRecordMonitorNativeMovie movie;
         PkwdRecordMonitor_GetNativeMovie(index, &movie);
         const PcUiRect rect = PcFilm_Row(frame.left, row, ROWS);
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcFilm_Frame(rect, PcFilm_Color(movie.movie), index == (u32)state.selected, (PcUiAction){ PC_UI_ACTION_ROW, index });
         if (movie.isNew || movie.isNewRecord)
             PcFilm_Mark(movie.isNew ? PC_FILM_NEW : PC_FILM_RECORD, rect.x + (movie.isNew ? 9 : 17), rect.y + rect.height / 2 - 16, 2);
         PcUi_BoxText(state.font, PcFilm_Title(movie.movie), (PcUiRect){ rect.x + PC_FILM_ROW_HEAD, rect.y, rect.width - PC_FILM_ROW_HEAD, rect.height }, 16,
                      PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+        // The rows come up one after another; a list that scrolls stays
+        const float in = PcUi_Shown(&start, row, row * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        PcUi_MotionEnd(motion, (in - 1) * PC_UI_MOTION_TRAVEL, 0, in);
     }
     PcUiFrame_SubPanel(frame.right);
     if (state.count)

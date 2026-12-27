@@ -23,6 +23,7 @@
 #include "ui_assets.h"
 #include "ui_components.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 
 static PcUiInput input;
@@ -37,6 +38,18 @@ static Uint16 Directions(Uint16 keys) {
     previous = keys;
     return keys && PcUi_RepeatDue(held) ? keys : 0;
 }
+
+// What is drawn since from comes up out of x and y, after the pieces before it
+static void Rise(PcUiMotion from, unsigned part, unsigned order, float x, float y) {
+    const float shown = PcUi_Shown(&input, part, SDL_min(order, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+    PcUi_MotionEnd(from, (1 - shown) * x, (1 - shown) * y, shown);
+}
+// What rises, by screen and piece
+enum {
+    MOTION_ENTERED = 0x100, MOTION_CHOICE = 0x200, MOTION_RULE = 0x300, MOTION_ORDER = 0x400,
+    MOTION_PLAYER = 0x500, MOTION_WINS = 0x600, MOTION_COUNT = 0x700,
+    MOTION_CARD = 0x800, MOTION_NAMED = 0x900, MOTION_PLATE = 0xa00, MOTION_FINALIST = 0xb00, MOTION_SPEECH = 0xc00
+};
 
 // The team choice: the party's screen (pc/party_view.c) with the order, the rules and the two buttons. The list with
 // partners and a time limit, mode 1, is for wireless play and stays the game's own.
@@ -78,9 +91,13 @@ static void TeamOrder(Font *font, int entry, PcUiRect badge) {
 static void TeamRow(PokeListWork *wk, const PcPartyView *view, u32 slot, PcUiRect column) {
     int entry = PokeListPlate_GetEntry(wk->plates[slot]);
     const PcUiRect badge = { column.x + 412, column.y + 2 + slot * 89 + 18, 45, 45 };
-    if (entry < POKELIST_ENTRY_ABLE)
+    // A place in the team that has just been given or changed is lit
+    const float lit = PcUi_Changed(&input, MOTION_ORDER + slot, entry, PC_UI_MOTION_FLASH);
+    if (entry < POKELIST_ENTRY_ABLE) {
         TeamOrder(wk->font, entry, badge);
-    else if (entry == POKELIST_ENTRY_ABLE)
+        if (lit > 0)
+            PcUi_CutPanel(badge.x, badge.y, badge.width, badge.height, 6, PC_UI_PURE_WHITE, 0.5f * lit, PC_UI_BORDER, 0, -0.435f);
+    } else if (entry == POKELIST_ENTRY_ABLE)
         PcUi_CutPanel(badge.x, badge.y, badge.width, badge.height, 6, PC_UI_PANEL, 1, PC_UI_PANEL_LINE, 2, -0.43f);
     else
         PcUi_BoxLabel(wk->font, "BANNED", (PcUiRect){ badge.x - 8, badge.y, 76, badge.height }, 0, PC_UI_DANGER,
@@ -107,6 +124,7 @@ static void TeamEntered(PokeListWork *wk, const PcPartyView *view) {
         const float x = PC_PARTY_DETAIL_X + (wide ? 0 : entry % 2 * 248);
         const float y = PC_PARTY_INFO_Y + 36 + (wide ? entry : entry / 2) * 68;
         const float right = wide ? PC_PARTY_DETAIL_R - 100 : x + 240;
+        const PcUiMotion motion = PcUi_MotionBegin();
         TeamOrder(wk->font, entry, (PcUiRect){ x, y + 12, 36, 36 });
         // The row's own icon, which the list has just drawn into the atlas (pc/party_view.c)
         PcUi_Quad(x + 40, y - 6, 64, 64, -0.45f, 1, 1, 1, PcUi_FontTexture(), 32 + slot * 32, 160, 32, 32);
@@ -117,6 +135,7 @@ static void TeamEntered(PokeListWork *wk, const PcPartyView *view) {
         SDL_snprintf(level, sizeof(level), "Lv.%u", view->members[slot].level);
         if (!wide) {
             PcUi_RoleLabel(wk->font, level, x + 112, y + 31, right, y + 53, PC_UI_MUTED, PC_UI_TEXT_CAPTION);
+            Rise(motion, MOTION_ENTERED + slot, entry, PC_UI_MOTION_TRAVEL, 0);
             continue;
         }
         PcUi_RightLabel(wk->font, level, right, y + 6, PC_PARTY_DETAIL_R, y + 32, PC_UI_WHITE, PC_UI_TEXT_LABEL);
@@ -124,15 +143,19 @@ static void TeamEntered(PokeListWork *wk, const PcPartyView *view) {
             GFL_MsgDataLoadRawStr(itemNames, view->members[slot].item, name, SDL_arraysize(name));
             PcUi_RoleText(wk->font, name, x + 112, y + 33, right, y + 55, PC_UI_SECONDARY, PC_UI_TEXT_CAPTION);
         }
+        Rise(motion, MOTION_ENTERED + slot, entry, PC_UI_MOTION_TRAVEL, 0);
     }
 }
 
 static void TeamActions(PokeListWork *wk, PokeListNativePhase phase) {
     PokeListNativeMenu menu;
     if (PokeListMenu_GetNativeState(wk->menu, &menu)) {
-        for (u32 row = 0; row < menu.count; row++)
+        for (u32 row = 0; row < menu.count; row++) {
+            const PcUiMotion motion = PcUi_MotionBegin();
             PcPartyView_Choice(wk->font, NULL, menu.labels[row], row, row == menu.cursor,
                                (PcUiAction){ PC_UI_ACTION_MENU, (int)row });
+            Rise(motion, MOTION_CHOICE + row, row, PC_UI_MOTION_TRAVEL, 0);
+        }
         return;
     }
     if (phase == POKELIST_NATIVE_MESSAGE) {
@@ -146,8 +169,10 @@ static void TeamActions(PokeListWork *wk, PokeListNativePhase phase) {
     }
     for (u32 i = 0; i < RULE_COUNT; i++) {
         const float x = PC_PARTY_DETAIL_X + (i % 2) * 248, y = PC_PARTY_DETAIL_TOP + 10 + (i / 2) * 50;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_RoleText(wk->font, rules[i][0], x, y, x + 232, y + 22, PC_UI_MUTED, PC_UI_TEXT_CAPTION);
         PcUi_RoleText(wk->font, rules[i][1], x, y + 21, x + 232, y + 46, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+        Rise(motion, MOTION_RULE + i, i / 2, 0, PC_UI_MOTION_TRAVEL);
     }
     for (int i = 0; i < 2; i++) {
         bool open = phase == POKELIST_NATIVE_BROWSE;
@@ -203,7 +228,7 @@ static bool TeamDraw(PokeListWork *wk) {
     return true;
 }
 
-static Uint16 TeamFilter(PokeListWork *wk, Uint16 keys, Uint16 pressed, PcUiAction action) {
+static Uint16 TeamKeys(PokeListWork *wk, Uint16 keys, Uint16 pressed, PcUiAction action) {
     PokeListNativePhase phase = PokeList_GetNativePhase(wk);
     Uint16 directions = Directions(keys);
     if (keys & PAD_BUTTON_START)
@@ -269,6 +294,15 @@ static Uint16 TeamFilter(PokeListWork *wk, Uint16 keys, Uint16 pressed, PcUiActi
     return keys;
 }
 
+static Uint16 TeamFilter(PokeListWork *wk, Uint16 keys, Uint16 pressed, PcUiAction action) {
+    const bool overview = teamOverview;
+    keys = TeamKeys(wk, keys, pressed, action);
+    // The page is the port's own: the game has no sound for turning it
+    if (teamOverview != overview)
+        PcUi_Sound(PC_UI_SOUND_PAGE);
+    return keys;
+}
+
 static void TeamOpen(PokeListWork *wk) {
     teamOverview = teamBack = false;
     teamShown = 0;
@@ -327,18 +361,22 @@ static void RecordDraw(const WinRecordNativeState *record) {
     enum { SIDE = 320, GAP = 16, HEAD = 48 };
     const PcUiRect player = { area.x, area.y, SIDE, area.height };
     const PcUiRect list = { area.x + SIDE + GAP, area.y, area.width - SIDE - GAP, area.height };
-    PcUiFrame_SubPanel(player);
-    PcUiFrame_SubPanel(list);
     u16 text[40];
     char number[16];
+    // The wins are counted up as the record opens
+    const float counted = PcUi_Shown(&input, MOTION_COUNT, 0, PC_UI_MOTION_VALUE);
+    PcUiMotion motion = PcUi_MotionBegin();
+    PcUiFrame_SubPanel(player);
     PcUi_BoxText(font, record->playerInfo->name, (PcUiRect){ player.x, player.y + 14, SIDE, 46 }, PC_UI_SPACE_LG, PC_UI_WHITE,
                  PC_UI_TEXT_HERO_VALUE);
     Picture(player.x + (SIDE - 280) / 2, player.y + 84, 280, 1, 0, 0, TRAINER_SIDE);
     PcUi_Fill(player.x + 16, player.y + 384, SIDE - 32, 1, -0.38f, PC_UI_DIVIDER, 1);
     GFL_MsgDataLoadRawStr(record->msgData, WinRecord_Text_TotalWins, text, SDL_arraysize(text));
     PcUi_RoleCenteredText(font, text, player.x, player.y + 404, player.x + SIDE, player.y + 434, PC_UI_MUTED, PC_UI_TEXT_BODY);
-    SDL_snprintf(number, sizeof(number), "%d", record->totalWins);
+    SDL_snprintf(number, sizeof(number), "%d", (int)(record->totalWins * counted + 0.5f));
     PcUi_RoleCenteredLabel(font, number, player.x, player.y + 440, player.x + SIDE, player.y + 486, PC_UI_WARNING, PC_UI_TEXT_HERO_VALUE);
+    Rise(motion, MOTION_PLAYER, 0, -PC_UI_MOTION_TRAVEL, 0);
+    PcUiFrame_SubPanel(list);
     GFL_MsgDataLoadRawStr(record->msgData, WinRecord_Text_NumberWins, text, SDL_arraysize(text));
     PcUi_RoleText(font, text, list.x + 16, list.y + 11, list.x + list.width - 16, list.y + 41, PC_UI_MUTED, PC_UI_TEXT_BODY);
     // Up to eight tournaments have a line of the whole width; more stand in two columns, down the first and then the second
@@ -348,14 +386,16 @@ static void RecordDraw(const WinRecordNativeState *record) {
         const float x = list.x + 16 + (i / rows) * (width + GAP), y = list.y + HEAD + (i % rows) * step;
         const PcUiRect row = { x, y, width, step - (step > 40 ? 6 : 3) };
         const PcUiTextRole role = step > 40 ? PC_UI_TEXT_BODY : PC_UI_TEXT_LABEL;
+        motion = PcUi_MotionBegin();
         PcUi_CutPanel(row.x, row.y, row.width, row.height, 6, PC_UI_PANEL, 1, PC_UI_DIVIDER, 1, -0.41f);
         const float scale = PcUi_Style(role)->scale, top = PcUi_RoleLineTop(font, role, scale, row.y + row.height / 2);
         const u32 color = record->wins[i] ? PC_UI_WHITE : PC_UI_SECONDARY;
         GFL_MsgDataLoadRawStr(record->msgData, record->names[i], text, SDL_arraysize(text));
         PcUi_RoleText(font, text, row.x + 16, top, row.x + row.width - 90, top + 16 * scale + 1, color, role);
-        SDL_snprintf(number, sizeof(number), "%d", record->wins[i]);
+        SDL_snprintf(number, sizeof(number), "%d", (int)(record->wins[i] * counted + 0.5f));
         PcUi_RightLabel(font, number, row.x + row.width - 90, top, row.x + row.width - 16, top + 16 * scale + 1,
                         record->wins[i] ? PC_UI_WARNING : PC_UI_MUTED, role);
+        Rise(motion, MOTION_WINS + i, i % rows, PC_UI_MOTION_TRAVEL, 0);
     }
 }
 
@@ -416,17 +456,21 @@ static void Joint(float x, float y1, float y2, float joint, float end, float to,
     Line(joint, to, end, to, true);
 }
 
-static void Plate(Font *font, const WbtListNativeState *list, int entrant, float x, float middle, bool selected, bool lost) {
+static void Plate(Font *font, const WbtListNativeState *list, int place, int entrant, float x, float middle, bool selected,
+                  bool lost) {
     const PcUiRect rect = { x, middle - PLATE_HEIGHT / 2, PLATE_WIDTH, PLATE_HEIGHT };
     PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, 6, selected ? PcUi_Category()->deep : PC_UI_PANEL, 1,
                   selected ? PcUi_Category()->pale : PC_UI_PANEL_LINE, 2, -0.40f);
     if (entrant < 0)
         return;
+    // A winner comes up in the place that it has gone on to
+    const PcUiMotion motion = PcUi_MotionBegin();
     Picture(rect.x + 2, rect.y - 4, 56, lost ? 0.35f : 1, entrant * 32, 0, 32);
     const float scale = PcUi_Style(PC_UI_TEXT_LABEL)->scale;
     Name(font, entrant, rect.x + 60, PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, scale, middle),
          rect.x + rect.width - 8, false,
          lost ? PC_UI_DISABLED : list->setup->entrants[entrant].isPlayer ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_LABEL);
+    Rise(motion, MOTION_PLATE + place, 0, 0, 0);
 }
 
 static void BracketDraw(const WbtListNativeState *list) {
@@ -460,9 +504,14 @@ static void BracketDraw(const WbtListNativeState *list) {
         const PcUiRect card = { far ? right - CARD_WIDTH : area.x,
                                 area.y + (i % 4) * (CARD_HEIGHT + 8) + (i % 4 / 2) * 22, CARD_WIDTH, CARD_HEIGHT };
         middles[i] = card.y + CARD_HEIGHT / 2;
+        const float from = far ? PC_UI_MOTION_TRAVEL : -PC_UI_MOTION_TRAVEL;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_PlateControl(PC_MENU_ROW, card, pair >> i & 1, (PcUiAction){ 0 });
-        if (!named)
+        if (!named) {
+            Rise(motion, MOTION_CARD + i, i % 4, from, 0);
             continue;
+        }
+        const PcUiMotion names = PcUi_MotionBegin();
         // The sprites stand at the outer ends, 64 by 64
         Picture(far ? card.x + CARD_WIDTH - 80 : card.x + 16, card.y + 12, 64, out[i] ? 0.35f : 1, i * 32, 0, 32);
         const float x = card.x + (far ? 16 : 92), end = card.x + CARD_WIDTH - (far ? 92 : 16);
@@ -472,6 +521,10 @@ static void BracketDraw(const WbtListNativeState *list) {
         if (note)
             PcUi_AlignedLabel(font, note, x, card.y + 50, end, card.y + 74, out[i] ? PC_UI_DISABLED : PC_UI_SECONDARY,
                               PcUi_Style(PC_UI_TEXT_LABEL)->scale, PcUi_Style(PC_UI_TEXT_LABEL)->font, far ? 1 : 0);
+        // The opening names the entrants a while after their cards are up
+        if (opening)
+            Rise(names, MOTION_NAMED + i, i, 0, 0);
+        Rise(motion, MOTION_CARD + i, i % 4, from, 0);
     }
     for (int side = 0; side < 2; side++) {
         const float to = side ? -1 : 1;
@@ -484,7 +537,7 @@ static void BracketDraw(const WbtListNativeState *list) {
             Joint(edge, middles[first], middles[first + 1], edge + to * 20, edge + to * 40, semi[half],
                   winner < 0 ? -1 : winner - first);
             // The pair of the second round is lit where it now stands
-            Plate(font, list, winner, plate, semi[half], winner >= 0 && list->winners[side + 4] < 0 && pair >> winner & 1,
+            Plate(font, list, match, winner, plate, semi[half], winner >= 0 && list->winners[side + 4] < 0 && pair >> winner & 1,
                   winner >= 0 && out[winner]);
         }
         const int finalist = list->winners[side + 4];
@@ -493,16 +546,21 @@ static void BracketDraw(const WbtListNativeState *list) {
         PcUi_CutPanel(center - 58, place - 30, 116, 60, 6, PC_UI_PANEL, 1, finalist < 0 ? PC_UI_PANEL_LINE : PcUi_Category()->pale, 2, -0.40f);
         Joint(inner, semi[0], semi[1], post, center - to * 58, place,
               finalist < 0 ? -1 : finalist == list->winners[side * 2 + 1]);
-        if (finalist >= 0)
+        if (finalist >= 0) {
+            const PcUiMotion motion = PcUi_MotionBegin();
             Picture(center - 32, place - 38, 64, 1, finalist * 32, 0, 32);
+            Rise(motion, MOTION_FINALIST + side, 0, 0, PC_UI_MOTION_TRAVEL);
+        }
     }
     const PcUiRect speech = { area.x, area.y + area.height - SPEECH_HEIGHT, area.width, SPEECH_HEIGHT };
+    const PcUiMotion motion = PcUi_MotionBegin();
     PcUiFrame_SubPanel(speech);
     if (list->message)
         PcUi_RoleParagraph(font, list->message, speech.x + 24, speech.y + 18, speech.x + speech.width - 80,
                            speech.y + SPEECH_HEIGHT - 10, PC_UI_WHITE, PC_UI_TEXT_DIALOGUE);
     if (list->waits)
         PcUiFrame_ReadOnKey(font, PAD_BUTTON_A, speech.x + speech.width - 20, speech.y + SPEECH_HEIGHT - 26, true);
+    Rise(motion, MOTION_SPEECH, 0, 0, PC_UI_MOTION_TRAVEL);
 }
 
 static WinRecordNativeState record;
@@ -572,8 +630,11 @@ static bool Event(PcVideo *video, const SDL_Event *event) {
     if (kind == TEAM) {
         if (PcUi_HostShortcut(event, SDL_SCANCODE_V))
             teamBack = !teamBack;
-        if (PcUi_HostShortcut(event, SDL_SCANCODE_TAB))
+        if (PcUi_HostShortcut(event, SDL_SCANCODE_TAB)) {
             teamOverview = !teamOverview;
+            if (PokeList_GetNativePhase(Team()) == POKELIST_NATIVE_BROWSE)
+                PcUi_Sound(PC_UI_SOUND_PAGE);
+        }
     }
     return PcUiInput_Event(&input, video, event);
 }

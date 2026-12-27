@@ -24,6 +24,7 @@
 #include "system/wordset.h"
 #include "text/system/wifi_note.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 
 enum {
@@ -200,6 +201,15 @@ static void DrawKey(u64 key, PcUiRect rect, PcUiTextRole role) {
     DrawCode(key ? digits : NULL, rect, role);
 }
 
+// What moves, by piece
+enum { MOTION_CELL = 0x100, MOTION_FRIEND = 0x200, MOTION_QUESTION = 0x300 };
+
+// What is drawn since from comes up out of x and y, after the pieces before it
+static void Rise(PcUiMotion from, unsigned part, unsigned order, float x, float y) {
+    const float shown = PcUi_Shown(&input, part, SDL_min(order, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+    PcUi_MotionEnd(from, (1 - shown) * x, (1 - shown) * y, shown);
+}
+
 static void DrawRoster(PcUiRect area) {
     const int page = Page(), cursor = Cursor();
     const bool free = pad.phase == WIFI_NOTE_NATIVE_INPUT;
@@ -210,10 +220,15 @@ static void DrawRoster(PcUiRect area) {
         const PcUiRect cell = { area.x + (i / PAGE_ROWS) * (cellWidth + PC_UI_SPACE_MD), area.y + (i % PAGE_ROWS) * (cellHeight + PC_UI_SPACE_MD),
                                 cellWidth, cellHeight };
         const float center = cell.y + cell.height / 2;
+        // Another page's cells come up anew
+        const unsigned part = MOTION_CELL + page * PAGE_SIZE + i;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_PlateControl(PC_MENU_ROW, cell, position == cursor,
                           (PcUiAction){ friend >= 0 && free ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, position });
-        if (friend < 0)
+        if (friend < 0) {
+            Rise(motion, part, i % PAGE_ROWS, -PC_UI_MOTION_TRAVEL, 0);
             continue;
+        }
         const PcUiRect look = { cell.x + PC_UI_SPACE_MD, center - LOOK_SIDE, 2 * LOOK_SIDE, 2 * LOOK_SIDE };
         if (Met(friend)) {
             const u32 view = SDL_min(Param(friend, WIFI_LIST_FRIEND_TRAINER_VIEW), VIEW_COUNT - 1u);
@@ -223,6 +238,7 @@ static void DrawRoster(PcUiRect area) {
         const float left = look.x + look.width + PC_UI_SPACE_MD;
         PcUi_LineText(font, WifiList_GetFriendName(wifiList, friend), left, Middle(PC_UI_TEXT_CARD_TITLE, center), cell.x + cell.width - PC_UI_SPACE_MD,
                       GenderColor(friend), PC_UI_TEXT_CARD_TITLE);
+        Rise(motion, part, i % PAGE_ROWS, -PC_UI_MOTION_TRAVEL, 0);
     }
     const PcUiRect strip = { area.x, area.y + area.height - PAGE_HEIGHT, area.width, PAGE_HEIGHT };
     for (int i = 0; i < PAGE_COUNT; i++) {
@@ -237,6 +253,7 @@ static void DrawQuestion(PcUiRect area) {
     AppTaskMenuNativeState menu = { 0 };
     if (pad.menu)
         AppTaskMenu_GetNativeState(pad.menu, &menu);
+    const PcUiMotion motion = PcUi_MotionBegin();
     const float answers = area.y + area.height - menu.count * ANSWER_STEP + (ANSWER_STEP - ANSWER_HEIGHT);
     const PcUiTextStyle *style = PcUi_Style(PC_UI_TEXT_VALUE);
     PcUi_Text(font, pad.message, area.x, area.y, area.x + area.width, menu.count ? answers : area.y + area.height, PC_UI_WHITE, style->scale,
@@ -248,6 +265,7 @@ static void DrawQuestion(PcUiRect area) {
         const PcUiRect button = { area.x, area.y + area.height - ANSWER_HEIGHT, area.width, ANSWER_HEIGHT };
         PcUi_CenteredButtonLabel(font, "CONTINUE", button, true, true, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
     }
+    Rise(motion, MOTION_QUESTION, 0, 0, PC_UI_MOTION_TRAVEL);
 }
 
 static void DrawDetail(u32 id, const char *value, PcUiRect area, u32 row) {
@@ -274,6 +292,7 @@ static void DrawRecord(int friend, PcUiRect area) {
 
 static void DrawFriend(int friend, PcUiRect area) {
     const PcUiRect card = { area.x, area.y, CARD_SIDE, CARD_SIDE };
+    const PcUiMotion motion = PcUi_MotionBegin();
     PcUi_CutPanel(card.x, card.y, card.width, card.height, 10, PC_UI_SPEECH_PAPER, 1, PcUi_Category()->accent, 2, -0.42f);
     if (Met(friend)) {
         LoadTrainer(UnionView_GetTrainerClass(Param(friend, WIFI_LIST_FRIEND_TRAINER_VIEW)));
@@ -292,10 +311,12 @@ static void DrawFriend(int friend, PcUiRect area) {
     }
     const float top = card.y + card.height + PC_UI_SPACE_MD;
     const PcUiRect under = { area.x, top, area.width, area.y + area.height - top };
+    if (!pad.message && Met(friend))
+        DrawRecord(friend, under);
+    // Another friend's card and record fade over; what the game says of them comes up on its own
+    Rise(motion, MOTION_FRIEND + (friend << 16), 0, 0, 0);
     if (pad.message)
         DrawQuestion(under);
-    else if (Met(friend))
-        DrawRecord(friend, under);
 }
 
 static void DrawField(const char *label, float top, PcUiRect area) {

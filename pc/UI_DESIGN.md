@@ -237,8 +237,11 @@ for an empty place; two trainers on a side have three places each. The foe's sta
 starts at its left end; the player's starts at its right end and stands 4 over the right end of the message box, or over
 the HP panels that a triple battle has there. A row shows while its trainer or any HP panel does.
 
-Ability pop-ups: when the game shows one, the Pokémon's name over its ability in a panel 300 by 60, in from the left and
-4 over the message box for the player's side, from the right at y = 216 for the foe's. Its time, sound and slide are the
+Ability pop-ups (`ability_banner.c`): when the game shows one, a slanted banner 372 by 58 in the colours of the Pokémon's
+own types, 8 over the message box at the left for the player's side, at y = 216 at the right for the foe's, which is its
+mirror image. A plate with the Pokémon's icon standing out over its top; a dark ribbon drawn out from behind it that ends
+in three slashes; the name on a tag over the ribbon's edge and the ability large on it. The plate comes first (120 ms),
+then the ribbon (170), the words (150) and one gleam along it. When it comes, how long it stays and its sound are the
 game's.
 
 The keys of a rotation stand on its two buttons, 240 by 32 at the footer's right end.
@@ -482,6 +485,16 @@ dimmed 45–55 %. A destructive question starts on the safe answer.
 Selection colour 80 ms, button press 60, menu opening 140, closing 110, modal opening 120, screen change 180. A
 menu moves 12 at most; selection moves nothing. Timed by the clock, not by frames. Reduced Motion is honoured.
 Motion never holds input back longer than it must.
+
+In the scene, a panel comes up over 160 ms from 12 px away, on the side it belongs to; the rows of a list follow each
+other by 18 ms, eight at most, and only when the list comes up, never as it scrolls. A bar, a switch or a counter goes
+to its new value over 240. What has just changed is lit for 360, falling away. Nothing overshoots, bounces or loops,
+but for the caret, the read-on key and the title. All of it goes through `ui_motion.h`, which moves what was drawn and
+never the hit shapes.
+
+Sounds are the game's own, by meaning (`PcUi_Sound`): move, choose, back, open, close, page, refuse. A key that does
+nothing is silent, except a choice that is refused. Where the game answers the same key with a sound of its own, that
+one is heard and the port's is not.
 
 ## 18. Implementation
 

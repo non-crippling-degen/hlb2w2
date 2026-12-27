@@ -21,6 +21,7 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_space.h"
 #include "app/box2_obj.h"
 #include "app/box_search.h"
@@ -880,8 +881,12 @@ static void BottomRow(Font *font, const Box2NativeState *state) {
             lines += *c == 0xfffe;
         const float height = SDL_max(lines * 30.0f + 12, (float)ROW_HEIGHT + 2);
         const PcUiRect box = { PARTY_LEFT, ROW_BOTTOM - height, BODY_LEFT + BODY_WIDTH - PARTY_LEFT, height };
+        static u8 said;
+        const float in = PcUi_Shown(&said, 0, 0, PC_UI_MOTION_PANEL);
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_CutPanel(box.x, box.y, box.width, box.height, 6, PC_UI_PANEL, 1, PcUi_Category()->accent, 2, -0.52f);
         PcUi_RoleParagraph(font, state->message, box.x + 18, box.y + 10, box.x + box.width - 18, box.y + box.height, PC_UI_WHITE, PC_UI_TEXT_BODY);
+        PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
         return;
     }
     if (!state->buttons)
@@ -1007,36 +1012,42 @@ bool PcBoxUi_DrawSearch(void) {
     PcUi_BeginControls(&owner, OWNER_SEARCH);
     const bool list = search.listMode != 0;
     const float rowHeight = 48, stride = 56;
+    static u8 options, choices; // what comes up row by row: the six things to ask for, and the list of one
     for (u32 i = 0; i < 6; i++) {
+        const float in = PcUi_Shown(&options, i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUiRect row = { frame.left.x, frame.left.y + i * stride, frame.left.width, rowHeight };
         bool selected = search.menuPos == i;
         PcUi_SkinControl(PC_MENU_ROW, row, selected, list ? (PcUiAction){ PC_UI_ACTION_NONE, 0 } : TapAction(188, 12 + 24 * i));
         u32 ink = selected ? PC_UI_INK : PC_UI_WHITE;
         PcUi_BoxText(font, search.text[1 + i][0], (PcUiRect){ row.x + PC_UI_SPACE_LG, row.y, 200, row.height }, 0,
                      selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_LABEL);
-        if (i < 5) {
+        if (i < 5)
             PcUi_BoxText(font, search.text[7 + i][0], (PcUiRect){ row.x + 240, row.y, row.width - 256, row.height }, 0, ink,
                          PC_UI_TEXT_BODY);
-            continue;
-        }
-        for (u32 mark = 0; mark < 6; mark++) {
+        for (u32 mark = 0; i == 5 && mark < 6; mark++) {
             bool on = (search.search.marks >> mark) & 1;
             PcUi_BoxLabel(font, marks[mark], (PcUiRect){ row.x + 240 + mark * 44.0f, row.y, 40, row.height }, 0,
                           on ? (selected ? PC_UI_INK : PcUi_Category()->pale) : PC_UI_DISABLED, PC_UI_TEXT_BODY);
         }
+        PcUi_MotionEnd(motion, (in - 1) * PC_UI_MOTION_TRAVEL, 0, in);
     }
     static const struct {
         const char *label;
         u8 x;
     } buttons[] = { { "RESET", 48 }, { "ON", 128 }, { "OFF", 208 } };
     const float buttonsTop = frame.left.y + 6 * stride + PC_UI_SPACE_MD, buttonWidth = (frame.left.width - 2 * PC_UI_SPACE_MD) / 3;
+    // The three under them come up last, together
+    const float under = PcUi_Shown(&options, 6, 6 * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
     for (u32 i = 0; i < 3; i++) {
         PcUiRect button = { frame.left.x + i * (buttonWidth + PC_UI_SPACE_MD), buttonsTop, buttonWidth, 44 };
         bool lit = i == 1 ? search.search.active : i == 2 ? !search.search.active : false;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_CenteredButtonLabel(font, buttons[i].label, button, search.menuPos == 6 + i && !list, !list,
                                  list ? (PcUiAction){ PC_UI_ACTION_NONE, 0 } : TapAction(buttons[i].x, 154));
         if (lit)
             PcUi_Fill(button.x + 12, button.y + button.height - 6, button.width - 24, 3, -0.45f, PcUi_Category()->pale, 1);
+        PcUi_MotionEnd(motion, (under - 1) * PC_UI_MOTION_TRAVEL, 0, under);
     }
     PcUiFrame_SubPanel(frame.right);
     const float left = frame.right.x + PC_UI_SPACE_LG, right = frame.right.x + frame.right.width - PC_UI_SPACE_LG;
@@ -1055,6 +1066,9 @@ bool PcBoxUi_DrawSearch(void) {
                 break;
             PcUiRect row = { left, y + shown * 46.0f, right - left, 42 };
             bool selected = (int)shown == search.cursor;
+            // By the row's place in the list's window, so that none comes up again as the list scrolls
+            const float in = PcUi_Shown(&choices, search.listMode << 8 | shown, shown * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+            const PcUiMotion motion = PcUi_MotionBegin();
             PcUi_SkinControl(PC_MENU_ROW, row, selected, TapAction(148, 12 + 24 * shown));
             // A row that cannot be chosen is still read under the cursor: muted there, on the lit row, and disabled off it
             u32 ink = gray ? (selected ? PC_UI_MUTED : PC_UI_DISABLED) : selected ? PC_UI_INK : PC_UI_WHITE;
@@ -1069,6 +1083,7 @@ bool PcBoxUi_DrawSearch(void) {
             // What is asked for now carries the category's mark at its left
             if (current && search.listMode - 1 != 5)
                 PcUi_Fill(row.x + 16, row.y + 15, 12, 12, -0.45f, selected ? PC_UI_INK : PcUi_Category()->pale, 1);
+            PcUi_MotionEnd(motion, (1 - in) * PC_UI_MOTION_TRAVEL, 0, in);
         }
         y += 7 * 46.0f + PC_UI_SPACE_SM;
     }
@@ -1116,12 +1131,30 @@ bool PcBoxUi_Draw(void) {
         if (!state.message)
             Fixed(font, &state);
         Icons(&state);
+        // What the game asks comes up from the right; the Pokémon's own moves are part of its page, below
+        static u8 asked;
+        const float in = lower == LOWER_DETAILS ? 1 : PcUi_Shown(&asked, lower, 0, PC_UI_MOTION_PANEL);
+        const PcUiMotion motion = PcUi_MotionBegin();
         DrawLower(font, &state, lower);
+        PcUi_MotionEnd(motion, (1 - in) * PC_UI_MOTION_TRAVEL, 0, in);
     }
+    // Another Pokémon's page fades in where the last one's was. One that changes while a page is still coming in does
+    // not start it over, so that a held key never keeps the side dark.
+    static u32 looked, turns;
+    static float fading;
+    const u32 who = has ? shown.info.pid : 0;
+    if (who != looked) {
+        looked = who;
+        if (fading <= 0)
+            turns++;
+    }
+    fading = PcUi_Changed(&turns, 0, turns, PC_UI_MOTION_PANEL);
+    const PcUiMotion page = PcUi_MotionBegin();
     if (has)
         Details(font, &shown, lower == LOWER_DETAILS);
     else
         PcUi_RoleCenteredLabel(font, "No Pokémon selected", SIDE_LEFT, 220, SIDE_LEFT + SIDE_WIDTH, 260, PC_UI_MUTED, PC_UI_TEXT_BODY);
+    PcUi_MotionEnd(page, 0, 0, 1 - fading);
     // The game reads these keys itself, so the hints name the ones the player bound; Back and Close are the game's own
     // two buttons, and take a click
     const float center = PcUiFrame_FooterCenter();

@@ -718,6 +718,13 @@ int main(void) {
         CHECK(grassy->objectCount == objects + 1 && grassy->vertexCount > before + 25 * 6);
         const PcBwObject *added = &grassy->objects[objects];
         CHECK(added->firstVertex == before && added->vertexCount == grassy->vertexCount - before && (added->flags & PC_BW_OBJECT_ADDED));
+        // Each square's tuft is told apart: one run after another, its root on the ground of the bed
+        CHECK(grassy->tuftCount == 25 && grassy->tufts[0].first == before);
+        for (u32 i = 0; i < grassy->tuftCount; i++) {
+            const PcBwTuft *tuft = &grassy->tufts[i];
+            CHECK(tuft->count && tuft->root[1] == 0 && (PcBwGrid_Tile(&grassy->grid, tuft->root[0], tuft->root[2]) & PC_BW_TILE_ENCOUNTER));
+            CHECK(!i || tuft->first == grassy->tufts[i - 1].first + grassy->tufts[i - 1].count);
+        }
         bool holed = false;
         for (u32 i = before; i < grassy->vertexCount; i++) {
             const PcGxVertex *v = &grassy->vertices[i];
@@ -1009,6 +1016,11 @@ int main(void) {
         PcBwPlants_Stand(map, &here);
         const PcBwObject *plants = &map->objects[map->objectCount - 1];
         CHECK(map->objectCount == before + 1 && map->objects[1].vertexCount == 0 && map->objects[2].vertexCount == 6 && map->objects[3].vertexCount == 6);
+        // Each plant is told apart, as a tuft is, and between them they are all that was made
+        u32 told = 0;
+        for (u32 i = 0; i < map->tuftCount; i++)
+            told += map->tufts[i].count;
+        CHECK(map->tuftCount == 4 && told == map->objects[before].vertexCount);
         bool stands[4] = { false };
         for (u32 v = plants->firstVertex; v < plants->firstVertex + plants->vertexCount; v++) {
             const float *at = map->vertices[v].clip;

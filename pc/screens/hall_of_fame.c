@@ -16,6 +16,7 @@
 #include "screens.h"
 #include "ui_assets.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 
 enum {
     GAP = PC_UI_SPACE_SM,
@@ -69,6 +70,18 @@ static const HallOfFamePCWork *Sync(u32 *view) {
     }
     lastView = *view;
     return work;
+}
+
+// What moves, by piece
+enum { MOTION_STAGE = 0x100, MOTION_SPOT_X = 0x200, MOTION_SPOT_Y = 0x300, MOTION_NAME = 0x400, MOTION_ABOUT = 0x500, MOTION_MOVE = 0x600 };
+
+// How far in a piece is that comes up after those before it
+static float Shown(unsigned part, unsigned order) {
+    return PcUi_Shown(&input, part, order * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+}
+static void Rise(PcUiMotion from, unsigned part, unsigned order) {
+    const float shown = Shown(part, order);
+    PcUi_MotionEnd(from, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
 }
 
 static void Ellipse(float x, float y, float radiusX, float radiusY, float depth, u32 color, float alpha) {
@@ -157,10 +170,15 @@ static void DrawHall(const HallOfFamePCWork *work, u32 view, PcUiRect area) {
         PcDexMedia_SetPokemon(i, pokemon->species, pokemon->form, pokemon->sex, PML_UtilPIDIsRare(pokemon->trainerId, pokemon->personality),
                               pokemon->personality, false, false);
         if (!Chosen(view) && (int)i == row)
-            Ellipse(x, y - 4, 70, 20, -0.3795f, PC_UI_HALL_SPOT, 1);
+            // The light under the one in hand goes over to the next
+            Ellipse(PcUi_Glide(&input, MOTION_SPOT_X + page, x, PC_UI_MOTION_PANEL),
+                    PcUi_Glide(&input, MOTION_SPOT_Y + page, y, PC_UI_MOTION_PANEL) - 4, 70, 20, -0.3795f, PC_UI_HALL_SPOT, 1);
         // The one that comes to the front in the light is half as large again
         const float front = SDL_clamp((SDL_sinf(angle) - 0.5f) * 2, 0.0f, 1.0f);
-        PcDexMedia_DrawOnStage(i, x, y, 2 + dark * front, -0.44f - 0.022f * at, 1 - dark * work->fadeNow[i] / 16);
+        // A team comes out of the dark one after another
+        const float shown = Shown(MOTION_STAGE + i + (page << 16), i);
+        PcDexMedia_DrawOnStage(i, x, y + (1 - shown) * PC_UI_MOTION_TRAVEL, 2 + dark * front, -0.44f - 0.022f * at,
+                               (1 - dark * work->fadeNow[i] / 16) * shown);
         const bool ready = view == HALL_OF_FAME_PC_NATIVE_TEAM || (view == HALL_OF_FAME_PC_NATIVE_POKE && (int)i != work->pokePos);
         if (ready)
             PcUi_Control((PcUiShape){ .rect = { x - REACH_X, y - REACH_Y, 2 * REACH_X, REACH_Y } }, (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
@@ -206,10 +224,13 @@ static void DrawTeam(const HallOfFamePCWork *work, u32 view, PcUiRect area) {
         const HallOfFamePokemon *pokemon = &team->pokemon[i];
         const PcUiRect rect = PcUi_GridRect(first, GAP, 0, (unsigned)i);
         const bool present = i < team->count, chosen = present && i == row;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_SkinControl(PC_MENU_ROW, rect, chosen,
                          (PcUiAction){ present && view == HALL_OF_FAME_PC_NATIVE_TEAM ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
-        if (!present)
+        if (!present) {
+            Rise(motion, MOTION_NAME + i + (page << 16), i);
             continue;
+        }
         const float middle = rect.y + rect.height / 2, x = rect.x + 92, right = rect.x + rect.width - PC_UI_SPACE_LG;
         const float name = PcUi_RoleLineTop(work->font, PC_UI_TEXT_CARD_TITLE, PcUi_Style(PC_UI_TEXT_CARD_TITLE)->scale, middle - 14);
         char level[16];
@@ -219,6 +240,7 @@ static void DrawTeam(const HallOfFamePCWork *work, u32 view, PcUiRect area) {
         Species(work->font, pokemon, x, middle + 16, right - 100, chosen ? PC_UI_WHITE : PC_UI_MUTED, PC_UI_TEXT_LABEL);
         const float scale = PcUi_Style(PC_UI_TEXT_VALUE)->scale, top = PcUi_RoleLineTop(work->font, PC_UI_TEXT_VALUE, scale, middle);
         PcUi_RightLabel(work->font, level, right - 96, top, right, top + 16 * scale + 1, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        Rise(motion, MOTION_NAME + i + (page << 16), i);
     }
 }
 
@@ -229,6 +251,9 @@ static void DrawPokemon(const HallOfFamePCWork *work, PcUiRect area) {
     const float left = area.x + PC_UI_SPACE_XL, right = area.x + area.width - PC_UI_SPACE_XL, value = left + 132;
     const float scale = PcUi_Style(PC_UI_TEXT_VALUE)->scale, small = PcUi_Style(PC_UI_TEXT_LABEL)->scale;
     PcUiFrame_SubPanel(about);
+    // Another Pokémon's record comes up anew
+    const unsigned which = (unsigned)(page * HALL_OF_FAME_TEAM_SIZE + work->pokePos) << 16;
+    PcUiMotion motion = PcUi_MotionBegin();
     PcUi_LineText(work->font, GFL_StrBufGetStringPtr(pokemon->nickname), left,
                   PcUi_RoleLineTop(work->font, PC_UI_TEXT_HERO_VALUE, PcUi_Style(PC_UI_TEXT_HERO_VALUE)->scale, about.y + 42), right, PC_UI_WHITE,
                   PC_UI_TEXT_HERO_VALUE);
@@ -249,18 +274,22 @@ static void DrawPokemon(const HallOfFamePCWork *work, PcUiRect area) {
         if (i)
             PcUi_Fill(left, middle - 24, right - left, 1, -0.42f, PC_UI_DIVIDER, 1);
     }
+    Rise(motion, MOTION_ABOUT + which, 0);
     PcUiFrame_SubPanel(moves);
     PcUi_LineLabel(work->font, "MOVES", left, moves.y + PC_UI_SPACE_MD, right, PcUi_Category()->second, PC_UI_TEXT_BODY);
     for (u32 i = 0; i < SDL_arraysize(pokemon->moves); i++) {
         const float middle = moves.y + 74 + i * 54;
+        motion = PcUi_MotionBegin();
         PcUi_Fill(left, middle - 27, right - left, 1, -0.42f, PC_UI_DIVIDER, 1);
         const float top = PcUi_RoleLineTop(work->font, PC_UI_TEXT_VALUE, scale, middle);
         if (!pokemon->moves[i]) {
             PcUi_LineLabel(work->font, "—", value, top, right, PC_UI_MUTED, PC_UI_TEXT_VALUE);
+            Rise(motion, MOTION_MOVE + i + which, i);
             continue;
         }
         PcUi_TypeBadge(PML_MoveGetType(pokemon->moves[i]), i, 6, left, middle - 17, 112, 34);
         PcMenu_Name(work->font, moveNames, pokemon->moves[i], value, top, right, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        Rise(motion, MOTION_MOVE + i + which, i);
     }
 }
 
@@ -332,8 +361,13 @@ static Uint16 Filter(Uint16 keys) {
     } else {
         keys &= (Uint16)~way;
         held = pressed & way ? 0 : held + 1;
-        if (way && count && view == HALL_OF_FAME_PC_NATIVE_TEAM && PcUi_RepeatDue(held))
+        if (way && count && view == HALL_OF_FAME_PC_NATIVE_TEAM && PcUi_RepeatDue(held)) {
+            const int before = row;
             row = (row + (way & PAD_KEY_DOWN ? 1 : count - 1)) % count;
+            // This cursor is the port's own, so the game says nothing of it
+            if (row != before)
+                PcUi_Sound(PC_UI_SOUND_MOVE);
+        }
         // The game's own A takes the one at the front
         if (pressed & PAD_BUTTON_A && view == HALL_OF_FAME_PC_NATIVE_TEAM && row != work->pokePos && count) {
             keys &= (Uint16)~PAD_BUTTON_A;

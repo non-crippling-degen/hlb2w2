@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include "ui_theme.h"
+#include "constants/types.h"
 
 // Roles are shared across screens; fitting to a component's bounds never increases these nominal sizes.
 // Calibrated to the game's own font as read at run time, whose capitals are 10 of its pixels high (the layout view
@@ -64,4 +65,15 @@ void PcUi_SetCategory(PcUiCategory category) {
 }
 const PcUiCategoryColors *PcUi_Category(void) {
     return PcUi_CategoryColors(currentCategory);
+}
+
+u32 PcUi_TypeColor(u32 type) {
+    static const u32 colors[] = {
+        [TYPE_NORMAL] = 0xa8a38c, [TYPE_FIGHTING] = 0xc8503c, [TYPE_FLYING] = 0x8aa4ec,   [TYPE_POISON] = 0xa85cb4,
+        [TYPE_GROUND] = 0xd0aa5a, [TYPE_ROCK] = 0xb09c58,     [TYPE_BUG] = 0xa0b830,      [TYPE_GHOST] = 0x7466ac,
+        [TYPE_STEEL] = 0xa4a8c0,  [TYPE_FIRE] = 0xee6c34,     [TYPE_WATER] = 0x4a90e8,    [TYPE_GRASS] = 0x68b84c,
+        [TYPE_ELECTRIC] = 0xf2c030, [TYPE_PSYCHIC] = 0xf0628c, [TYPE_ICE] = 0x7cd0dc,     [TYPE_DRAGON] = 0x6c58e4,
+        [TYPE_DARK] = 0x6c5a4c,
+    };
+    return type < sizeof(colors) / sizeof(colors[0]) ? colors[type] : colors[TYPE_NORMAL];
 }

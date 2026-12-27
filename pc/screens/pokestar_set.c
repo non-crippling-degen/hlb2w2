@@ -2,6 +2,8 @@
 #include "../boot.h"
 #include "../gx_backend.h"
 #include "../ui_frame.h"
+#include "../ui_motion.h"
+#include "../ui_theme.h"
 #include "gfl/key.h"
 
 // While a movie is filmed the battle has two pages of its own on the console's lower screen: the lines to choose from
@@ -50,6 +52,7 @@ bool PcPokestar_DrawSetPage(Font *font) {
         return false;
     PcUiSpace_Anchor(PC_UI_ANCHOR_FRAME);
     const u32 first = PcGx.vertex_count;
+    const PcUiMotion motion = PcUi_MotionBegin();
     // The lines stand on the set by themselves, without the wheel the console has behind them, which is on its first and
     // last layers
     PcGx_DrawBackgroundRegion(1, (PcViewport){ 0, 0, 256, 192 }, (SDL_FRect){ 0, 0, 256, 192 }, page == CHOICE ? 6 : 31);
@@ -64,6 +67,9 @@ bool PcPokestar_DrawSetPage(Font *font) {
         vertex->clip[2] = -0.6f + vertex->clip[2] * 0.01f;
         vertex->polygon |= PC_GX_POLYGON_UI;
     }
+    // The page comes up over the set
+    const float in = PcUi_Shown(&page, page, 0, PC_UI_MOTION_PANEL);
+    PcUi_MotionEnd(motion, 0, (1 - in) * PC_UI_MOTION_TRAVEL, in);
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_LEFT);
     const float next = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", PC_UI_FOOTER_HINT_LEFT, PC_UI_FOOTER_HINT_CENTER);
     if (page == SCENARIO)

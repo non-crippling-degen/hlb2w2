@@ -16,6 +16,7 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 
 static MsgData *itemNames, *abilityNames, *natureNames, *moveNames;
@@ -190,11 +191,21 @@ void PcPartyView_Choice(Font *font, const char *label, const u16 *text, u32 row,
                        PC_UI_TEXT_BODY);
 }
 
+// The HP a bar shows: on its way to the Pokémon's own after it is healed. Another Pokémon's is there at once.
+static u32 BarHp(const void *key, PartyPkm *pkm, u32 hp) {
+    return (u32)(PcUi_Glide(key, PokeParty_GetParam(pkm, PKM_PARAM_PID, NULL), hp, PC_UI_MOTION_VALUE) + 0.5f);
+}
+
 // The six rows of the left column: 81 high with gutters of 8. Icon, name and level, the HP bar, HP and state.
 static void DrawRoster(const PcPartyView *view, PcUiRect column) {
     Font *font = view->font;
     enum { ROW = 81, STEP = ROW + PC_UI_SPACE_SM };
+    static char cards[PARTY_SIZE];
     for (u32 slot = 0; slot < PARTY_SIZE; slot++) {
+        // The rows come up in order with the list
+        const float shown = PcUi_Shown(&cards[slot], 0, slot * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        const float away = (shown - 1) * PC_UI_MOTION_TRAVEL;
+        const PcUiMotion motion = PcUi_MotionBegin();
         const PcUiRect row = { column.x, column.y + 2 + slot * STEP, column.width, ROW };
         const float x = row.x, y = row.y, right = row.x + row.width - PC_UI_SPACE_LG;
         const float nameLeft = x + 96, barWidth = 300;
@@ -206,6 +217,7 @@ static void DrawRoster(const PcPartyView *view, PcUiRect column) {
             SDL_snprintf(number, sizeof(number), "%02u", slot + 1);
             PcUi_BoxLabel(font, number, (PcUiRect){ x + 16, y, 64, ROW }, 0, PC_UI_DISABLED, PC_UI_TEXT_BODY);
             PcUi_RoleLabel(font, "Empty", nameLeft, y + 27, right, y + 56, PC_UI_DISABLED, PC_UI_TEXT_LABEL);
+            PcUi_MotionEnd(motion, away, 0, shown);
             continue;
         }
         // The one picked up to be moved keeps a mark at its right end
@@ -213,6 +225,11 @@ static void DrawRoster(const PcPartyView *view, PcUiRect column) {
             PcUi_Fill(row.x + row.width - 8, row.y + 8, 4, row.height - 16, -0.42f, PC_UI_WARNING, 1);
         const PcPartyMember *member = &view->members[slot];
         PartyPkm *pkm = member->pkm;
+        // A card that now holds another Pokémon, as after a swap, is lit
+        const float lit = PcUi_Changed(&cards[slot], 0, PokeParty_GetParam(pkm, PKM_PARAM_PID, NULL), PC_UI_MOTION_FLASH);
+        if (lit > 0)
+            PcUi_CutPanel(row.x, row.y, row.width, row.height, 6, PC_UI_PURE_WHITE, 0.22f * lit, PC_UI_PURE_WHITE, 0,
+                          -0.421f);
         u16 name[32];
         DrawIcon(pkm, slot, x + 16, y + 8, slot == view->selected);
         bool egg = PokeParty_GetParam(pkm, PKM_PARAM_IS_EGG, NULL);
@@ -233,12 +250,13 @@ static void DrawRoster(const PcPartyView *view, PcUiRect column) {
             u32 hp = member->hp;
             u32 maxHp = member->maxHp;
             // The bar: 7 high in a border of 2
-            PcUi_HpBar(nameLeft + 2, y + 45, barWidth, 7, hp, maxHp, 2);
+            PcUi_HpBar(nameLeft + 2, y + 45, barWidth, 7, BarHp(&cards[slot], pkm, hp), maxHp, 2);
             SDL_snprintf(number, sizeof(number), "%u / %u HP", hp, maxHp);
             PcUi_RoleLabel(font, number, nameLeft, y + 57, x + 300, y + 79, PC_UI_WHITE, PC_UI_TEXT_CAPTION);
         }
         const char *status = member->inBattle && member->hp ? "In battle" : Status(member);
         PcUi_RightLabel(font, status, x + 420, y + 44, right, y + 68, PC_UI_WARNING, PC_UI_TEXT_CAPTION);
+        PcUi_MotionEnd(motion, away, 0, shown);
     }
 }
 
@@ -361,7 +379,8 @@ void PcPartyView_DrawDetails(const PcPartyView *view) {
             PcUi_TypeBadge(type2, 1, 6, PC_PARTY_INFO_X + 140, PC_PARTY_INFO_Y + 129, 132, 40);
         u32 hp = member->hp;
         u32 maximum = member->maxHp;
-        PcUi_HpBar(PC_PARTY_INFO_X + 2, PC_PARTY_INFO_Y + 188, 268, 9, hp, maximum, 2);
+        static char detailBar;
+        PcUi_HpBar(PC_PARTY_INFO_X + 2, PC_PARTY_INFO_Y + 188, 268, 9, BarHp(&detailBar, pkm, hp), maximum, 2);
         SDL_snprintf(text, sizeof(text), "%u / %u HP", hp, maximum);
         PcUi_RoleLabel(font, text, PC_PARTY_INFO_X, PC_PARTY_INFO_Y + 209, PC_PARTY_INFO_X + 180, PC_PARTY_INFO_Y + 237, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_STAT_VALUE);
         const char *status = Status(member);

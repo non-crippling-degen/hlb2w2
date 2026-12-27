@@ -4,6 +4,7 @@
 #include "pml/item.h"
 #include "ui_assets.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 
 static void ItemName(const PcBagView *view, u32 item, float x, float y, float right, u32 color, PcUiTextRole role) {
@@ -37,7 +38,14 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     const float inset = compact ? PC_UI_SPACE_MD : 0;
     if (compact)
         PcUiFrame_SubPanel(left);
+    // The rows come up in order with the list, again for another pocket, never as it scrolls. The compact list has
+    // pages too, which its heading names.
+    static char rowsKey, detailKey;
+    const u32 page = compact && view->heading ? SDL_crc32(0, view->heading, SDL_strlen(view->heading)) : 0;
     for (u32 i = 0; i < view->rowCount; i++) {
+        const float shown = PcUi_Shown(&rowsKey, page * 64 + view->selectedPocket * 8 + i, i * PC_UI_MOTION_STAGGER,
+                                       PC_UI_MOTION_PANEL);
+        const PcUiMotion motion = PcUi_MotionBegin();
         const PcBagViewRow *row = &view->rows[i];
         PcUiRect rect = { left.x + inset, left.y + inset + i * (rowHeight + PC_UI_SPACE_SM), left.width - 2 * inset, rowHeight };
         PcUi_SkinControl(PC_MENU_ROW, rect, row->selected,
@@ -52,12 +60,12 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
             GFL_MsgDataLoadRawStr(view->itemNames, row->item, text, SDL_arraysize(text));
             PcUi_RoleText(font, text, rect.x + PC_UI_SPACE_LG + 48 + PC_UI_SPACE_MD, nameTop, rect.x + rect.width - 110,
                           nameTop + 16 * nameScale + 1, color, PC_UI_TEXT_VALUE);
-        } else
-            continue;
-        char quantity[32];
-        SDL_snprintf(quantity, sizeof(quantity), "×%u", row->count);
-        PcUi_RightLabel(font, quantity, rect.x + rect.width - 104, nameTop, rect.x + rect.width - PC_UI_SPACE_LG,
-                        nameTop + 16 * nameScale + 1, row->selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_VALUE);
+            char quantity[32];
+            SDL_snprintf(quantity, sizeof(quantity), "×%u", row->count);
+            PcUi_RightLabel(font, quantity, rect.x + rect.width - 104, nameTop, rect.x + rect.width - PC_UI_SPACE_LG,
+                            nameTop + 16 * nameScale + 1, row->selected ? PC_UI_INK : PC_UI_MUTED, PC_UI_TEXT_VALUE);
+        }
+        PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0, shown);
     }
     const float inner = detail.x + PC_UI_SPACE_LG, innerRight = detail.x + detail.width - PC_UI_SPACE_LG;
     if (!view->selectedItem) {
@@ -65,6 +73,9 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
         PcUi_LineLabel(font, "NO ITEMS", inner, detail.y + PC_UI_SPACE_LG, innerRight, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
         return;
     }
+    // Another item's details fade over
+    const float faded = PcUi_Shown(&detailKey, view->selectedItem, 0, PC_UI_MOTION_MODAL);
+    const PcUiMotion details = PcUi_MotionBegin();
     PcUi_ItemIcon(view->selectedItem, 6, inner, detail.y + PC_UI_SPACE_LG, 88);
     ItemName(view, view->selectedItem, inner + 88 + PC_UI_SPACE_MD, detail.y + PC_UI_SPACE_LG + 10, innerRight, PC_UI_INK,
              PC_UI_TEXT_CARD_TITLE);
@@ -92,4 +103,5 @@ void PcBagView_Draw(const PcBagView *view, PcBagViewCache *cache) {
     }
     PcUi_RoleParagraph(font, cache->description, inner, detail.y + PC_UI_SPACE_LG + 88 + PC_UI_SPACE_MD, innerRight,
                        detail.y + detail.height - PC_UI_SPACE_MD, PC_UI_INK, PC_UI_TEXT_BODY);
+    PcUi_MotionEnd(details, 0, 0, faded);
 }

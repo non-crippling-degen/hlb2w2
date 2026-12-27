@@ -6,6 +6,7 @@
 #include "settings.h"
 #include "ui_components.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 
 enum {
     CATEGORY_GAME,
@@ -66,6 +67,7 @@ static bool GameRow(unsigned row) {
            (ui.category == CATEGORY_ACCESSIBILITY && row == 0);
 }
 static void Close(void) {
+    PcUi_Sound(PC_UI_SOUND_CLOSE);
     if (host.open) {
         host.open = false;
         ui.initialized = false;
@@ -264,12 +266,14 @@ static void Value(unsigned row, char *value, size_t size) {
     }
     SDL_strlcpy(value, text, size);
 }
-static void Change(int delta) {
+// The sound is what the act is heard as if it changes the value
+static void Change(int delta, PcUiSound sound) {
     unsigned row = ui.row;
     Uint8 *value = NULL;
     unsigned count = 2;
     if (host.open && GameRow(row)) {
         SDL_strlcpy(ui.message, "This is one of the game's own options: load a game to change it.", sizeof(ui.message));
+        PcUi_Sound(PC_UI_SOUND_REFUSE);
         return;
     }
     switch (ui.category) {
@@ -320,9 +324,14 @@ static void Change(int delta) {
         if (ui.controllerBindings) {
             ui.binding = row + ui.page * 6;
             ui.column = 0;
-        } else if (row == 1)
+        } else if (row == 1) {
+            // With no other device there is nothing to go on to
+            PcSettings was;
+            SDL_memcpy(&was, &ui.draft, sizeof(was));
             PcSettings_CycleController(&ui.draft, delta);
-        else {
+            if (!SDL_memcmp(&was, &ui.draft, sizeof(was)))
+                sound = PC_UI_SOUND_REFUSE;
+        } else {
             value = row == 0 ? &ui.draft.controller : row == 2 ? &ui.draft.leftStick : &ui.draft.deadzone;
             count = row == 3 ? 6 : 2;
         }
@@ -356,12 +365,14 @@ static void Change(int delta) {
     }
     if (value)
         *value = (*value + count + delta) % count;
+    PcUi_Sound(sound);
     ui.message[0] = 0;
     ui.confirmClose = false;
 }
 static void Apply(ConfigPanelNativeState *state) {
     if (!ui.video) {
         SDL_strlcpy(ui.message, "Use Enter or click Apply.", sizeof(ui.message));
+        PcUi_Sound(PC_UI_SOUND_REFUSE);
         return;
     }
     if (state->config) {
@@ -379,6 +390,7 @@ static void Apply(ConfigPanelNativeState *state) {
         SDL_strlcpy(ui.message, SDL_GetError(), sizeof(ui.message));
         if (displayChanged)
             PcSettings_ApplyVideo(ui.video, PcSettings_Get());
+        PcUi_Sound(PC_UI_SOUND_REFUSE);
         return;
     }
     if (state->config) {
@@ -393,6 +405,7 @@ static void Apply(ConfigPanelNativeState *state) {
     ui.savedSound = ui.sound;
     ui.confirmClose = false;
     SDL_strlcpy(ui.message, "Settings saved.", sizeof(ui.message));
+    PcUi_Sound(PC_UI_SOUND_CHOOSE);
 }
 static Uint16 *Binding(unsigned slot) {
     return slot < PC_SETTINGS_KEYS ? &ui.draft.keys[slot] : &ui.draft.alternate[slot - PC_SETTINGS_KEYS];
@@ -407,6 +420,7 @@ static const char *BindingName(unsigned slot) {
     return *Binding(slot) ? SDL_GetScancodeName(*Binding(slot)) : "Unbound";
 }
 static void FinishBinding(bool swap) {
+    PcUi_Sound(swap ? PC_UI_SOUND_CHOOSE : PC_UI_SOUND_BACK);
     if (swap && ui.category == CATEGORY_CONTROLLER) {
         PcSettings_BindButton(&ui.draft, ui.binding, ui.candidate);
         ui.confirmClose = false;
@@ -415,6 +429,7 @@ static void FinishBinding(bool swap) {
             if (ui.conflict < PC_SETTINGS_KEYS && !*Binding(ui.binding)) {
                 SDL_strlcpy(ui.message, "A primary binding cannot be cleared. Choose another key.", sizeof(ui.message));
                 ui.conflict = -1;
+                PcUi_Sound(PC_UI_SOUND_REFUSE);
                 return;
             }
             *Binding(ui.conflict) = *Binding(ui.binding);
@@ -443,7 +458,10 @@ static void Action(PcUiAction action, ConfigPanelNativeState *state) {
         ui.row = action.value % PC_SETTINGS_KEYS - ui.page * 6;
         ui.sidebar = false;
         ui.binding = action.value;
+        PcUi_Sound(PC_UI_SOUND_CHOOSE);
     } else if (action.kind == PC_UI_ACTION_TAB) {
+        if (ui.category != (unsigned)action.value)
+            PcUi_Sound(PC_UI_SOUND_PAGE);
         ui.category = action.value;
         ui.row = 0;
         ui.sidebar = false;
@@ -451,11 +469,13 @@ static void Action(PcUiAction action, ConfigPanelNativeState *state) {
     } else if (action.kind == PC_UI_ACTION_ROW) {
         ui.row = action.value;
         ui.sidebar = false;
-        Change(1);
+        Change(1, PC_UI_SOUND_CHOOSE);
     } else if (action.kind == PC_UI_ACTION_CUSTOM) {
         if (action.value == 0)
             Apply(state);
         if (action.value == 1) {
+            if (Dirty())
+                PcUi_Sound(PC_UI_SOUND_CHOOSE);
             ui.draft = *PcSettings_Get();
             SDL_memcpy(ui.game, ui.savedGame, sizeof(ui.game));
             ui.sound = ui.savedSound;
@@ -463,6 +483,7 @@ static void Action(PcUiAction action, ConfigPanelNativeState *state) {
             ui.confirmClose = false;
         }
         if (action.value == 2) {
+            PcUi_Sound(PC_UI_SOUND_CHOOSE);
             PcSettings game = ui.draft;
             PcSettings_Defaults(&ui.draft);
             ui.draft.gameValid = game.gameValid;
@@ -482,14 +503,19 @@ static void Action(PcUiAction action, ConfigPanelNativeState *state) {
             ui.confirmClose = false;
         }
         if (action.value == 4 || action.value == 5) {
+            if (ui.mousePage != (action.value == 5))
+                PcUi_Sound(PC_UI_SOUND_PAGE);
             ui.mousePage = action.value == 5;
             ui.row = 0;
         }
         if (action.value == 8 || action.value == 9) {
+            if (ui.controllerBindings != (action.value == 9))
+                PcUi_Sound(PC_UI_SOUND_PAGE);
             ui.controllerBindings = action.value == 9;
             ui.row = ui.page = ui.column = 0;
         }
         if (action.value == 3) {
+            PcUi_Sound(PC_UI_SOUND_PAGE);
             ui.page ^= 1;
             ui.row = 0;
         }
@@ -524,6 +550,7 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
         if (Dirty() && !ui.confirmClose) {
             ui.confirmClose = true;
             SDL_strlcpy(ui.message, "Unsaved changes. Press Back again to discard, or Apply.", sizeof(ui.message));
+            PcUi_Sound(PC_UI_SOUND_OPEN);
         } else
             Close();
     }
@@ -531,12 +558,15 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
         ui.category = (ui.category + CATEGORY_COUNT + ((pressed & PAD_BUTTON_L) ? -1 : 1)) % CATEGORY_COUNT;
         ui.row = 0;
         ui.sidebar = false;
+        PcUi_Sound(PC_UI_SOUND_PAGE);
     }
     if (ui.category == CATEGORY_CONTROLLER && (pressed & PAD_BUTTON_X)) {
+        PcUi_Sound(PC_UI_SOUND_PAGE);
         ui.controllerBindings = !ui.controllerBindings;
         ui.row = ui.page = ui.column = 0;
     }
     if (ui.category == CATEGORY_CONTROLLER && ui.controllerBindings && (pressed & PAD_BUTTON_SELECT)) {
+        PcUi_Sound(PC_UI_SOUND_PAGE);
         ui.page ^= 1;
         ui.row = 0;
     }
@@ -544,6 +574,7 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
     // One ring: the kinds, the pages' tabs where there are any, the rows, and the footer's buttons as one row
     if (moves & (PAD_KEY_UP | PAD_KEY_DOWN)) {
         const bool up = moves & PAD_KEY_UP;
+        PcUi_Sound(PC_UI_SOUND_MOVE);
         if (ui.sidebar && ui.pageTabs) {
             ui.pageTabs = false;
             ui.sidebar = up;
@@ -576,26 +607,32 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
             } else if (fresh) {
                 ui.category = (ui.category + CATEGORY_COUNT + step) % CATEGORY_COUNT;
                 ui.row = 0;
+                PcUi_Sound(PC_UI_SOUND_PAGE);
             }
-        } else if (ui.row >= footer)
+        } else if (ui.row >= footer) {
             ui.row = footer + (ui.row - footer + 3 + step) % 3;
-        else if (ui.row < count) {
-            if (ui.category == CATEGORY_KEYBOARD && !ui.mousePage)
+            PcUi_Sound(PC_UI_SOUND_MOVE);
+        } else if (ui.row < count) {
+            if (ui.category == CATEGORY_KEYBOARD && !ui.mousePage) {
                 ui.column ^= 1;
+                PcUi_Sound(PC_UI_SOUND_MOVE);
+            }
             // A controller binding has no value to step through, and only A may start waiting for a button
             else if (!Bindings() && (fresh || Slider(ui.row)))
-                Change(step);
+                Change(step, PC_UI_SOUND_MOVE);
         }
     }
     if (pressed & PAD_BUTTON_A) {
-        if (ui.sidebar)
+        if (ui.sidebar) {
             ui.sidebar = false;
-        else if (ui.row < count)
-            Change(1);
-        else if (ui.row < footer)
+            PcUi_Sound(PC_UI_SOUND_CHOOSE);
+        } else if (ui.row < count)
+            Change(1, PC_UI_SOUND_CHOOSE);
+        else if (ui.row < footer) {
             // The cursor stays on the button, to turn back with
             ui.page ^= 1;
-        else
+            PcUi_Sound(PC_UI_SOUND_PAGE);
+        } else
             Action((PcUiAction){ PC_UI_ACTION_CUSTOM, (int)(ui.row - footer) }, &state);
     }
     return 0;
@@ -622,6 +659,8 @@ bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         ui.input.pendingKeys = 0;
         if (ui.conflict < 0)
             FinishBinding(true);
+        else
+            PcUi_Sound(PC_UI_SOUND_OPEN);
         return true;
     }
     if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
@@ -646,6 +685,7 @@ bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
                                       : NULL;
             if (refusal) {
                 SDL_strlcpy(ui.message, refusal, sizeof(ui.message));
+                PcUi_Sound(PC_UI_SOUND_REFUSE);
                 return true;
             }
             if (key > SDL_SCANCODE_UNKNOWN && key < SDL_SCANCODE_COUNT) {
@@ -658,11 +698,15 @@ bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
                     }
                 if (ui.conflict < 0)
                     FinishBinding(true);
+                else
+                    PcUi_Sound(PC_UI_SOUND_OPEN);
             }
             return true;
         }
         if (event->key.scancode == SDL_SCANCODE_DELETE && ui.category == CATEGORY_KEYBOARD && !ui.mousePage &&
             ui.row < 6 && ui.column) {
+            if (ui.draft.alternate[ui.row + ui.page * 6])
+                PcUi_Sound(PC_UI_SOUND_BACK);
             ui.draft.alternate[ui.row + ui.page * 6] = 0;
             ui.confirmClose = false;
             return true;
@@ -670,16 +714,26 @@ bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         if (event->key.scancode == SDL_SCANCODE_TAB) {
             ui.sidebar = !ui.sidebar;
             ui.pageTabs = false;
+            PcUi_Sound(PC_UI_SOUND_MOVE);
             return true;
         }
         if (event->key.scancode == SDL_SCANCODE_PAGEDOWN || event->key.scancode == SDL_SCANCODE_PAGEUP) {
-            if (ui.category == CATEGORY_KEYBOARD || (ui.category == CATEGORY_CONTROLLER && ui.controllerBindings))
+            if (ui.category == CATEGORY_KEYBOARD || (ui.category == CATEGORY_CONTROLLER && ui.controllerBindings)) {
                 ui.page ^= 1;
+                PcUi_Sound(PC_UI_SOUND_PAGE);
+            }
             return true;
         }
     }
     return PcUiInput_Event(&ui.input, video, event);
 }
+// A value is lit for a moment when it changes
+static void ValueLight(unsigned part, const char *value, PcUiRect rect) {
+    const float light = PcUi_Changed(&ui.draft, part, SDL_crc32(0, value, SDL_strlen(value)), PC_UI_MOTION_FLASH);
+    if (light > 0)
+        PcUi_Fill(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4, -0.425f, PcUi_Category()->pale, light * 0.4f);
+}
+
 static void Help(Font *font) {
     const char *lines[5] = { "", "", "", "", "" };
     if (ui.category == CATEGORY_GRAPHICS) {
@@ -796,15 +850,15 @@ bool PcSettingsUi_Draw(void) {
         PcUi_Tab(font, categories[i], tab, i == ui.category, (PcUiAction){ PC_UI_ACTION_TAB, i });
         // While the keys move among the kinds, the one in view is underlined
         if (i == ui.category && ui.sidebar && !ui.pageTabs)
-            PcUi_Fill(tab.x + 8, tab.y + TAB_HEIGHT + 2, tab.width - 16, 2, -0.42f, PcUi_Category()->pale, 1);
+            PcUi_Fill(PcUi_Glide(&ui.sidebar, 0, tab.x, PC_UI_MOTION_PANEL) + 8, tab.y + TAB_HEIGHT + 2, tab.width - 16, 2, -0.42f, PcUi_Category()->pale, 1);
     }
     const float columnsTop = frame.content.y + TAB_HEIGHT + PC_UI_SPACE_MD;
     const PcUiRect leftPanel = { frame.left.x, columnsTop, frame.left.width, frame.content.y + frame.content.height - columnsTop };
     const PcUiRect rightPanel = { frame.right.x, columnsTop, frame.right.width, leftPanel.height };
     PcUiFrame_SubPanel(leftPanel);
     PcUiFrame_SubPanel(rightPanel);
-    PcUiFrame_Page(ui.category | ui.page << 4 | (unsigned)ui.mousePage << 5,
-                   (PcUiRect){ frame.content.x, columnsTop, frame.content.width, leftPanel.height });
+    const unsigned page = ui.category | ui.page << 4 | (unsigned)ui.mousePage << 5 | (unsigned)ui.controllerBindings << 6;
+    PcUiFrame_Page(page, (PcUiRect){ frame.content.x, columnsTop, frame.content.width, leftPanel.height });
     // The settings' block was laid out from x = 312 and y = 160; it starts 16 inside the left panel
     const float mainX = leftPanel.x + (leftPanel.width - 510) / 2 - 312, mainY = leftPanel.y + PC_UI_SPACE_SM - 160;
     // What stands beside it was laid out from x = 876; it is centred in the right panel
@@ -838,9 +892,14 @@ bool PcSettingsUi_Draw(void) {
     }
     if (ui.sidebar && ui.pageTabs) {
         const bool second = controller ? ui.controllerBindings : ui.mousePage;
-        PcUi_Fill(second ? 582 : 320, 200, 232, 2, -0.42f, PcUi_Category()->pale, 1);
+        PcUi_Fill(PcUi_Glide(&ui.pageTabs, ui.category, second ? 582 : 320, PC_UI_MOTION_PANEL), 200, 232, 2, -0.42f,
+                  PcUi_Category()->pale, 1);
     }
     for (unsigned i = 0; i < RowCount(); i++) {
+        // The rows come from the left one after another; a part is a page's row
+        const unsigned part = page << 8 | i;
+        const float shown = PcUi_Shown(&ui.row, part, SDL_min(i, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        const PcUiMotion motion = PcUi_MotionBegin();
         if (bindings) {
             PcUiRect rect = { 312, 245 + i * 51, 510, 46 };
             PcUi_Plate(PC_MENU_LIGHT_ROW, rect.x, rect.y, rect.width, rect.height, !ui.sidebar && ui.row == i);
@@ -849,10 +908,13 @@ bool PcSettingsUi_Draw(void) {
                 unsigned slot = i + ui.page * 6 + column * PC_SETTINGS_KEYS;
                 const char *label =
                     ui.binding == (int)slot ? (controller ? "Press button..." : "Press key...") : BindingName(slot);
-                PcUi_CenteredButtonLabel(
-                    font, label, (PcUiRect){ 542 + column * 140, rect.y + 5, controller ? 272 : 132, 36 },
-                    !ui.sidebar && ui.row == i && (controller || ui.column == column), true, (PcUiAction){ PC_UI_ACTION_MARK, slot });
+                const PcUiRect button = { 542 + column * 140, rect.y + 5, controller ? 272 : 132, 36 };
+                PcUi_CenteredButtonLabel(font, label, button,
+                                         !ui.sidebar && ui.row == i && (controller || ui.column == column), true,
+                                         (PcUiAction){ PC_UI_ACTION_MARK, slot });
+                ValueLight(part | column << 16, BindingName(slot), button);
             }
+            PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0, shown);
             continue;
         }
         bool graphics = ui.category == CATEGORY_GRAPHICS;
@@ -874,8 +936,10 @@ bool PcSettingsUi_Draw(void) {
         PcUi_Plate(PC_MENU_BUTTON, plate.x, plate.y, plate.width, plate.height, 0);
         char value[64];
         Value(i, value, sizeof(value));
+        ValueLight(part, value, plate);
         PcUi_BoxLabel(font, unavailable ? "In game" : value, plate, PC_UI_SPACE_SM, unavailable ? PC_UI_DISABLED : PC_UI_WHITE,
                       PC_UI_TEXT_LABEL);
+        PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0, shown);
     }
     if (bindings)
         PcUi_CenteredButtonLabel(font, ui.page ? "Previous bindings" : "More bindings", (PcUiRect){ 550, 576, 272, 40 },
@@ -923,6 +987,8 @@ bool PcSettingsUi_Draw(void) {
                                                 : "APPLY CHANGES";
     PcUi_LineLabel(font, heading, 890, 405, 1235, PC_UI_CYAN, PC_UI_TEXT_BUTTON);
     if (ui.conflict >= 0) {
+        const float shown = PcUi_Shown(&ui.conflict, 0, 0, PC_UI_MOTION_PANEL);
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_LineLabel(font, controller ? "BUTTON ALREADY ASSIGNED" : "KEY ALREADY ASSIGNED", 890, 465, 1235, PC_UI_INK,
                        PC_UI_TEXT_BUTTON);
         PcUi_LineLabel(font, keyLabels[ui.conflict % PC_SETTINGS_KEYS], 890, 500, 1235, PC_UI_INK, PC_UI_TEXT_LABEL);
@@ -930,6 +996,7 @@ bool PcSettingsUi_Draw(void) {
                                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 6 });
         PcUi_CenteredButtonLabel(font, "Cancel", (PcUiRect){ 1065, 545, 170, 42 }, false, true,
                                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 7 });
+        PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0, shown);
     } else {
         Help(font);
         if (ui.binding >= 0)

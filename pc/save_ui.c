@@ -29,6 +29,7 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
+#include "ui_motion.h"
 #include "ui_widgets.h"
 
 static GameSystem *owner;
@@ -171,6 +172,14 @@ bool PcSaveUi_Draw(void) {
     Sidebar(game, frame.right);
     Summary(game, saved, summary);
     PcUiFrame_SubPanel(action);
+    // The card is lit as the save is done
+    const float light = PcUi_Changed(&hasDex, 0, saved, PC_UI_MOTION_FLASH);
+    if (saved && light > 0)
+        PcUi_Fill(action.x + 2, action.y + 2, action.width - 4, action.height - 4, -0.38f, PcUi_Category()->accent,
+                  light * 0.35f);
+    // What each step says and offers comes up on the card; the first comes up with the screen itself
+    const float shown = state.phase == REPORT_NATIVE_OPENING ? 1 : PcUi_Shown(&owner, state.phase, 0, PC_UI_MOTION_PANEL);
+    const PcUiMotion motion = PcUi_MotionBegin();
     const float left = action.x + PC_UI_SPACE_LG, right = action.x + action.width - PC_UI_SPACE_LG;
     const char *heading = state.phase == REPORT_NATIVE_OPENING   ? "GETTING READY"
                           : state.phase == REPORT_NATIVE_CONFIRM ? "READY TO SAVE"
@@ -187,12 +196,14 @@ bool PcSaveUi_Draw(void) {
         PcUi_LineLabel(font, "Please wait until saving is complete.", left, action.y + 62, right, PC_UI_DEFAULT_COLOR,
                        PC_UI_TEXT_BODY);
         // Ten marks of the writing's progress, the same size and gap, lit as it goes
-        u32 progress = Report_GetNativeProgress();
+        const float progress = PcUi_Glide(&lastSaved, 0, (float)Report_GetNativeProgress(), PC_UI_MOTION_VALUE);
         const float markWidth = SDL_floorf((right - left - 9 * PC_UI_SPACE_SM) / 10);
-        for (u32 i = 0; i < 10; i++)
+        for (u32 i = 0; i < 10; i++) {
+            const float done = SDL_clamp(progress - i, 0.0f, 1.0f);
             PcUi_CutPanel(left + i * (markWidth + PC_UI_SPACE_SM), buttonTop + 10, markWidth, 16, 4,
-                          i < progress ? PcUi_Category()->accent : PC_UI_PANEL, 1, i < progress ? PcUi_Category()->pale : PC_UI_DIVIDER,
-                          1, -0.40f);
+                          PcUi_Mix(PC_UI_PANEL, PcUi_Category()->accent, done), 1,
+                          PcUi_Mix(PC_UI_DIVIDER, PcUi_Category()->pale, done), 1, -0.40f);
+        }
     } else {
         if (state.phase == REPORT_NATIVE_BLOCKED) {
             PcUi_LineLabel(font, "A saved adventure already exists.", left, action.y + 62, right, PC_UI_DEFAULT_COLOR,
@@ -215,6 +226,7 @@ bool PcSaveUi_Draw(void) {
                                      true, true, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
         }
     }
+    PcUi_MotionEnd(motion, 0, (1 - shown) * PC_UI_MOTION_TRAVEL, shown);
     PcUiFrame_Footer(font, writing ? "Saving in progress" : "Arrows: Choose   {A}: Confirm   {B}: Back", "Select", false,
                      !writing);
     return true;
@@ -239,6 +251,7 @@ Uint16 PcSaveUi_FilterKeys(Uint16 keys) {
         keys |= PAD_BUTTON_A;
     }
     pendingChoice = -1;
+    const Uint16 fresh = keys & ~repeat.previous;
     const Uint16 moves = PcUiRepeat_Read(&repeat, keys) & (PAD_KEY_LEFT | PAD_KEY_RIGHT);
     GCTX_HIDSetUsingTouch(FALSE);
     if (state.phase == REPORT_NATIVE_WRITING || state.phase == REPORT_NATIVE_OPENING)
@@ -246,6 +259,9 @@ Uint16 PcSaveUi_FilterKeys(Uint16 keys) {
     if (state.phase == REPORT_NATIVE_SAVED || state.phase == REPORT_NATIVE_ERROR ||
         state.phase == REPORT_NATIVE_BLOCKED) {
         pendingContinue |= (keys & (PAD_BUTTON_A | PAD_BUTTON_B)) != 0;
+        // The game answers these two in silence
+        if (fresh & (PAD_BUTTON_A | PAD_BUTTON_B))
+            PcUi_Sound(PC_UI_SOUND_CHOOSE);
         if (state.ready && pendingContinue) {
             pendingContinue = false;
             return PAD_BUTTON_A;

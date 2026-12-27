@@ -10,6 +10,7 @@
 #include "../ui_components.h"
 #include "../ui_frame.h"
 #include "../ui_input.h"
+#include "../ui_motion.h"
 #include "../ui_theme.h"
 #include "../ui_widgets.h"
 #include "app/delete_save.h"
@@ -125,8 +126,11 @@ static void DrawDelete(Font *font, const DeleteSaveNativeState *state) {
     static const char *const lost[] = { "The adventure, with its story, badges and medals", "Every Pokémon in the party and in the PC Boxes",
                                         "Every item, all the money and the Pokédex", "Records, mail, pictures and whatever else was saved" };
     for (u32 i = 0; i < SDL_arraysize(lost); i++) {
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUi_Fill(x, left.y + 222 + i * 44, 8, 8, -0.40f, PC_UI_WARNING, 1);
         PcUi_LineLabel(font, lost[i], x + 24, left.y + 212 + i * 44, end, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+        const float in = PcUi_Shown(&warned, i, i * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+        PcUi_MotionEnd(motion, (in - 1) * PC_UI_MOTION_TRAVEL, 0, in);
     }
     // The host's own net (pc/sdk/card.c), which the game knows nothing of
     PcUi_LineLabel(font, "A copy is kept first. SAVE DATA in the main menu can put it back.", x, left.y + left.height - 80, end, PC_UI_MUTED,
@@ -135,6 +139,9 @@ static void DrawDelete(Font *font, const DeleteSaveNativeState *state) {
                    left.y + left.height - 48, end, PC_UI_MUTED, PC_UI_TEXT_LABEL);
 
     const float rx = right.x + PC_UI_SPACE_LG, rend = right.x + right.width - PC_UI_SPACE_LG;
+    // The next question fades in over the last one
+    const PcUiMotion question = PcUi_MotionBegin();
+    const float alpha = 1 - PcUi_Changed(&answer, 0, warned + 2 * state->deleting, PC_UI_MOTION_PANEL);
     PcUi_LineLabel(font, state->deleting ? "DELETING" : warned ? "ARE YOU SURE?" : "DELETE THIS SAVE?", rx, right.y + 16, rend, PC_UI_WARNING,
                    PC_UI_TEXT_SECTION);
     static const char *const words[3][3] = {
@@ -144,13 +151,16 @@ static void DrawDelete(Font *font, const DeleteSaveNativeState *state) {
     };
     for (u32 i = 0; i < 3; i++)
         PcUi_LineLabel(font, words[state->deleting ? 2 : warned][i], rx, right.y + 64 + i * 32, rend, PC_UI_WHITE, PC_UI_TEXT_BODY);
-    if (state->deleting)
+    if (state->deleting) {
+        PcUi_MotionEnd(question, 0, 0, alpha);
         return;
+    }
     const bool enabled = state->asking && !sending;
     PcUi_CenteredButtonLabel(font, warned ? "YES, DELETE IT ALL" : "YES", (PcUiRect){ rx, right.y + right.height - 116, rend - rx, 44 },
                              answer == ANSWER_YES, enabled, (PcUiAction){ PC_UI_ACTION_CUSTOM, ANSWER_YES });
     PcUi_CenteredButtonLabel(font, "NO, KEEP IT", (PcUiRect){ rx, right.y + right.height - 60, rend - rx, 44 }, answer == ANSWER_NO, enabled,
                              (PcUiAction){ PC_UI_ACTION_CUSTOM, ANSWER_NO });
+    PcUi_MotionEnd(question, 0, 0, alpha);
 }
 
 static bool Draw(void) {
@@ -176,6 +186,9 @@ static Uint16 FilterKeys(Uint16 keys) {
     PcUiAction action;
     Sync();
     keys = PcUiInput_Read(&input, keys, &pressed, &action);
+    // The notice is the port's own, and the game leaves it without a sound
+    if (Notice() >= 0 && pressed & (PAD_BUTTON_A | PAD_BUTTON_B))
+        PcUi_Sound(PC_UI_SOUND_BACK);
     if (Notice() >= 0 || !DeleteSave_GetNativeState(&state))
         return keys;
     // The warning is all on the panel: the game's own page of it is turned

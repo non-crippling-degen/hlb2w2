@@ -30,6 +30,8 @@ static void DrawMail(MailSysWork *wk) {
                                           "Arrows: Choose a line   {A}: Edit   {START}: Finish");
     // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
     // the columns' edges are taken from the frame.
+    // The right column turns from what to write to what the game asks, and back
+    PcUiFrame_Page(wk->phase > MAIL_PHASE_WRITE, frame.right);
     PcUiFrame_SubPanel(frame.left);
     PcUiFrame_SubPanel(frame.right);
     const float lx = frame.left.x + PC_UI_SPACE_LG, lw = frame.left.width - 2 * PC_UI_SPACE_LG, lr = lx + lw;

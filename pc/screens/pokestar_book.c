@@ -1,5 +1,6 @@
 #include "pokestar.h"
 #include "../menu_apps.h"
+#include "../ui_motion.h"
 #include "../ui_assets.h"
 #include "app/pkwd_book.h"
 #include "constants/arc.h"
@@ -38,6 +39,12 @@ static void Sync(const PkwdBookNativeState *state) {
     PcUiInput_Sync(&input, state->owner, state->details ? 2 : state->menu != NULL);
 }
 
+// A row of a list that comes up, after the rows above it
+static void RowIn(PcUiMotion from, u32 row) {
+    const float in = PcUi_Shown(&start, row, SDL_min(row % 16, 8u) * PC_UI_MOTION_STAGGER, PC_UI_MOTION_PANEL);
+    PcUi_MotionEnd(from, (in - 1) * PC_UI_MOTION_TRAVEL, 0, in);
+}
+
 // What the script is about and what it asks for
 static void DrawScript(Font *font, u32 movie, PcUiRect rest) {
     rest.y = PcFilm_Section(font, PokewoodLines_Text_Plot, PcFilm_Text(PcFilm_Bank(), PokewoodLines_Text_HeroBattlesMaskedMan + movie, NULL), rest, 2);
@@ -53,23 +60,28 @@ static void DrawScripts(const PkwdBookNativeState *state, PcUiMenuFrame frame, u
         BOOL isNew;
         const u32 each = PkwdBook_GetNativeMovie(index, &isNew);
         const PcUiRect rect = PcFilm_Row(frame.left, row, ROWS);
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcFilm_Frame(rect, PcFilm_Color(each), index == (u32)state->selected, (PcUiAction){ state->menu ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, index });
         if (isNew)
             PcFilm_Mark(PC_FILM_NEW, rect.x + 9, rect.y + rect.height / 2 - 16, 2);
         PcUi_BoxText(font, PcFilm_Title(each), (PcUiRect){ rect.x + PC_FILM_ROW_HEAD, rect.y, rect.width - PC_FILM_ROW_HEAD, rect.height }, 16, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+        RowIn(motion, row);
     }
     PcUiFrame_SubPanel(frame.right);
     PcUiRect rest = PcUi_InsetRect(frame.right, PC_UI_SPACE_LG);
     const PcUiRect poster = { rest.x + 8, rest.y, 464, 290 };
+    // Another script fades in over the last one's place
+    const PcUiMotion details = PcUi_MotionBegin();
+    const float alpha = 1 - PcUi_Changed(&input, 0, movie, PC_UI_MOTION_PANEL);
     PcFilm_Poster(font, poster, movie, NULL);
     rest.height -= poster.height + 18;
     rest.y += poster.height + 18;
     if (state->menu) {
         loadPokewoodLineToStrbuf(PcFilm_Words(), 0, movie);
         PcFilm_Question(font, PcFilm_Text(PcFilm_Bank(), PokewoodLines_Text_FilmScript, PcFilm_Words()), state->menu, rest);
-        return;
-    }
-    DrawScript(font, movie, rest);
+    } else
+        DrawScript(font, movie, rest);
+    PcUi_MotionEnd(details, 0, 0, alpha);
 }
 
 static void DrawPeople(const PkwdBookNativeState *state, PcUiRect rest, u32 movie) {
@@ -130,16 +142,20 @@ static void DrawCast(const PkwdBookNativeState *state, PcUiMenuFrame frame, u32 
         strip.height = last.y + last.height + 10 - strip.y;
         script.y += strip.height + PC_UI_SPACE_MD;
         script.height -= strip.height + PC_UI_SPACE_MD;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcUiFrame_SubPanel(script);
         DrawScript(font, movie, PcUi_InsetRect(script, PC_UI_SPACE_LG));
+        RowIn(motion, 16 + count + 1);
     }
     PcFilm_Strip(strip, 0, ROWS, 0);
     for (u32 row = 0; row <= count; row++) {
         const PcUiRect rect = PcFilm_Row(frame.left, row, ROWS);
         const float text = rect.x + PC_FILM_ROW_HEAD + 20, right = rect.x + rect.width - 16, y = rect.y + rect.height / 2 - 18;
+        const PcUiMotion motion = PcUi_MotionBegin();
         PcFilm_Frame(rect, color, row == (u32)state->castPage, (PcUiAction){ PC_UI_ACTION_ROW, row });
         if (!row) {
             PcUi_LineText(font, PcFilm_Text(PcFilm_Bank(), PokewoodLines_Text_Cast, NULL), text, y, right, PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE);
+            RowIn(motion, 16);
             continue;
         }
         PartyPkm *pkm = PokeParty_GetPkm(state->cast, row - 1);
@@ -150,9 +166,9 @@ static void DrawCast(const PkwdBookNativeState *state, PcUiMenuFrame frame, u32 
             PcUi_BattleGender(sex, right - 118, y + 4, 26);
         WordSetNumber(PcFilm_Words(), 0, PokeParty_GetParam(pkm, PKM_PARAM_LEVEL, NULL), 3, 0, TRUE);
         PcUi_LineText(font, PcFilm_Text(PcFilm_Bank(), PokewoodLines_Text_Lv, PcFilm_Words()), right - 86, y + 3, right, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+        RowIn(motion, 16 + row);
     }
     PcUiFrame_SubPanel(frame.right);
-    PcUiFrame_Page(state->castPage, frame.right);
     const PcUiRect rest = PcUi_InsetRect(frame.right, PC_UI_SPACE_LG);
     if (state->castPage)
         DrawPokemon(state, rest, PokeParty_GetPkm(state->cast, state->castPage - 1));
@@ -183,6 +199,8 @@ static bool Draw(void) {
                                                               : "Up/Down: Script   Left/Right: Page   {A}: Choose   {B}: Back");
     BOOL isNew;
     const u32 movie = PkwdBook_GetNativeMovie(state.selected, &isNew);
+    // The scripts are one page of the right side and each of the cast's another
+    PcUiFrame_Page(state.details ? 1 + state.castPage : 0, frame.right);
     if (state.details)
         DrawCast(&state, frame, movie);
     else

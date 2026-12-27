@@ -226,6 +226,7 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
     const PcBwGrid *grid = &snapshot->grid;
 #define CHANCE(purpose, from, to) ((from) + PcBwShape_Chance(x, z, purpose) * ((to) - (from)))
     Tuft tuft = { grid, *sheet, { x + CHANCE(0, -2.6f, 2.6f), ground, z + CHANCE(1, -2.6f, 2.6f) } };
+    const u32 first = snapshot->vertexCount;
     // How big it is, which way the whole of it leans, and how bright it is
     const float size = low * CHANCE(2, 0.78f, 1.16f), turn = CHANCE(3, 0, 2 * SDL_PI_F), toward = CHANCE(4, 0, 2 * SDL_PI_F);
     const float slant = CHANCE(5, 0, 16) * degree, bright = CHANCE(6, 0.90f, 1.08f);
@@ -273,6 +274,7 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
         }
     }
 #undef CHANCE
+    PcBwSnapshot_AddTuft(snapshot, first, tuft.root);
 }
 
 // The part of a sheet's triangle that lies over squares without a tuft, square by square, a tenth as high as it was

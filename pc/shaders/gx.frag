@@ -37,8 +37,9 @@ layout(set=3, binding=0) uniform CaptureState {
     // A battle's map: 1 for its triangles, 2 for the sky behind them
     uint worldMode;
     uint shadowCount;
-    // The second drawing of cut-outs: 1 while only what their edges cover in part is drawn
-    uint edgePass;
+    // 1 while only what the edges of cut-outs cover in part is drawn, 2 while only what is solid of a picture with
+    // shades of alpha is
+    uint drawnPart;
     vec4 skyColor;
     // How soft the shadows' edges are (0 to 1) and how dark they are
     vec4 shadowStyle;
@@ -257,7 +258,7 @@ vec4 sceneTexel(vec2 across, vec2 down, out float cover) {
         if (alpha[next] == 0.0 || nearest != own) share = 0.0;
         own = nearest;
     }
-    if (edgePass != 0u && cover >= 1.0) return vec4(0);
+    if (drawnPart == 1u && cover >= 1.0) return vec4(0);
     vec3 colour = valueColour(values[own]);
     if (share > 0.0) colour = mix(colour, valueColour(values[next]), share);
     return vec4(colour, 1);
@@ -554,7 +555,7 @@ void main() {
     // The DS cull bits enable the back and front faces independently.
     if ((poly & (gl_FrontFacing ? 128u : 64u)) == 0u) discard;
     // With MSAA too, only the outer pixels of an outline are blended: what lies within it is in the depth buffer
-    if (edgePass != 0u && (format < 5u && (param & 536870912u) == 0u || facing)) discard;
+    if (drawnPart == 1u && (format < 5u && (param & 536870912u) == 0u || facing)) discard;
 #endif
     uint mode = (poly >> 4u) & 3u;
     vec4 tex;
@@ -573,14 +574,14 @@ void main() {
         tex = sceneTexel(across, down, cover);
     }
 #ifndef SOLID
-    if (edgePass != 0u) {
+    if (drawnPart == 1u) {
         if (cover >= 1.0) discard;
     } else if (cover < 1.0 && vertexColor.a > 0.999 && format != 1u && format != 6u) discard;
     tex.a *= cover;
 #endif
     outColor = mode == 1u ? vec4(mix(vertexColor.rgb, tex.rgb, tex.a), vertexColor.a) : tex * vertexColor;
 #ifndef SOLID
-    if (outColor.a <= 0) discard;
+    if (outColor.a <= 0 || (drawnPart == 2u && outColor.a < 0.99)) discard;
 #endif
     if (worldMode == 1u) {
         for (uint i = 0u; i < shadowCount; i++) {

@@ -1,5 +1,7 @@
 #include "../dialogue_window.h"
+#include "../ui_draw.h"
 #include "../ui_frame.h"
+#include "../ui_motion.h"
 #include "check.h"
 #include "system/gf_font.h"
 #include "system/printsys.h"
@@ -61,6 +63,24 @@ float PcUiFrame_ReadOnKey(Font *font, u16 button, float right, float centerY, bo
 }
 void PcUi_Control(PcUiShape shape, PcUiAction action) {
     (void)shape, (void)action;
+}
+float PcUi_Lit(PcUiRect rect) {
+    (void)rect;
+    return 1;
+}
+u32 PcUi_Mix(u32 from, u32 to, float amount) {
+    (void)from, (void)amount;
+    return to;
+}
+float PcUi_Shown(const void *key, unsigned part, unsigned delay, unsigned milliseconds) {
+    (void)key, (void)part, (void)delay, (void)milliseconds;
+    return 1;
+}
+PcUiMotion PcUi_MotionBegin(void) {
+    return (PcUiMotion){ 0 };
+}
+void PcUi_MotionEnd(PcUiMotion from, float x, float y, float alpha) {
+    (void)from, (void)x, (void)y, (void)alpha;
 }
 bool PcUi_Blink(unsigned period) {
     (void)period;

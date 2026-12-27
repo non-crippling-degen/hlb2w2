@@ -270,6 +270,10 @@ Out of doors `PcBattleWorld_Compose` gives the frame a sky of the hour and the
 weather and the height of the horizon, which takes the colour of the field's fog where it has one; it is kept in the
 upper third of the picture where the camera would lose it. Rooms and caves keep the field's clear colour.
 
+While a ball is thrown `clearing.c` makes room for it: the whole tufts and plants round the spot where it lies, and in a
+wedge that narrows from there to each of the throw's cameras, are left out of a second list of draws. The vertices stay,
+so nothing is uploaded again. It then says whether every camera sees over the spot past all that is left.
+
 ## Clouds and the sea
 
 The sky pass of `shaders/gx.frag` draws clouds in fair weather: two rows of heaps of round puffs with flat feet, in
