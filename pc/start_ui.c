@@ -2,11 +2,13 @@
 #include "app/start_menu.h"
 #include "app/title.h"
 #include "constants/arc.h"
+#include "constants/sound.h"
 #include "gfl/arc_util.h"
 #include "gfl/heap.h"
 #include "gfl/key.h"
 #include "gfl/msg.h"
 #include "gfl/proc.h"
+#include "gfl/sound.h"
 #include "gx_backend.h"
 #include "menu_skin.h"
 #include "nitro/host_card.h"
@@ -68,12 +70,9 @@ static struct {
     Uint16 nameKeys, namePad;
 } saves;
 static SDL_Window *window;
-// The entry of the list that was left for the saved game's card, which the way back returns to: one of the port's
-// own, or the game's
-static struct {
-    int host;
-    u32 cursor;
-} leftAt = { .host = -1, .cursor = 1 };
+// The entry of the list that was left for the saved game's card, which the way back returns to. The list's entries are
+// counted as the game counts its own, from the card, with the port's after them.
+static u32 leftAt = 1;
 
 static bool ReducedMotion(void) {
     return PcUi_ReducedMotion();
@@ -381,7 +380,9 @@ static void NameKeys(PcUiAction action) {
         SDL_StopTextInput(window);
 }
 
-static void SavesKeys(Uint16 pressed, PcUiAction action) {
+static void SavesKeys(Uint16 keys, Uint16 pressed, PcUiAction action) {
+    static PcUiRepeat repeat;
+    const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
     unsigned profiles, copies[PC_CARD_BACKUPS];
     unsigned rows = SaveRows(&profiles, copies);
     if (saves.naming) {
@@ -429,9 +430,9 @@ static void SavesKeys(Uint16 pressed, PcUiAction action) {
         right = !right;
     }
     const unsigned first = right ? profiles : 0, count = right ? rows - profiles : profiles;
-    if (pressed & PAD_KEY_DOWN)
+    if (steps & PAD_KEY_DOWN)
         saves.row = first + (saves.row - first + 1) % count;
-    if (pressed & PAD_KEY_UP)
+    if (steps & PAD_KEY_UP)
         saves.row = first + (saves.row - first + count - 1) % count;
     const unsigned played = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
     if (saves.copying) {
@@ -593,9 +594,18 @@ bool PcStartUi_ExitRequested(void) {
     return requested;
 }
 
+// The cursor goes to an entry at once, with one sound. The game's own follows a step at a time, unseen and unheard, and
+// stays where it is while the cursor is on one of the port's.
+static void MoveTo(const StartMenuNativeState *menu, u32 entry) {
+    walk.target = -1;
+    GFL_SndSEPlay(SEQ_SE_SELECT1);
+    hostFocus = entry < menu->count ? -1 : (int)(entry - menu->count);
+    if (hostFocus < 0 && entry != menu->cursor)
+        walk = (PcUiWalk){ .target = (int)entry, .stay = true };
+}
+
 Uint16 PcStartUi_FilterKeys(Uint16 keys) {
-    // A direction that moved the port's cursor, which the game would take for a new press while it is still held
-    static Uint16 taken;
+    static unsigned held;
     StartMenuNativeState menu;
     keys = PcTitleUi_FilterKeys(keys);
     if (!StartMenu_GetNativeState(&menu)) {
@@ -608,8 +618,8 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
             SDL_StopTextInput(window);
         saves.open = false;
         saves.naming = 0;
-        leftAt.host = -1;
-        leftAt.cursor = 1;
+        leftAt = 1;
+        held = 0;
         return keys;
     }
     if (PcSettingsUi_HostOpen()) {
@@ -621,7 +631,7 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
     PcUiInput_Sync(&input, &menuOpened, saves.open ? OWNER_SAVES : OWNER_MENU);
     keys = PcUiInput_Read(&input, keys, &pressed, &action);
     if (saves.open) {
-        SavesKeys(pressed, action);
+        SavesKeys(keys, pressed, action);
         return 0;
     }
     if (Covered(&menu)) {
@@ -653,54 +663,32 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
         walk.target = -1;
         hostFocus = action.value;
         pressed |= PAD_BUTTON_A;
-    } else if (action.kind == PC_UI_ACTION_KEY)
+    } else if (action.kind == PC_UI_ACTION_KEY) {
         keys |= (Uint16)action.value;
+        pressed |= (Uint16)action.value;
+    }
     const Uint16 directions = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
-    taken &= keys & ~pressed;
-    if (walk.target >= 0)
+    const Uint16 vertical = keys & (PAD_KEY_UP | PAD_KEY_DOWN);
+    held = vertical && !(pressed & vertical) ? held + 1 : 0;
+    if (held && PcUi_RepeatHeld(held))
+        pressed |= vertical;
+    if (walk.target >= 0 && !walk.stay)
         return PcUiWalk_Keys(&walk, menu.cursor, keys, PAD_KEY_UP, PAD_KEY_DOWN);
-    // The saved game's card stands beside the list: left goes to it from any entry, and right back to that entry
-    if (HasContinue(&menu)) {
-        const bool onCard = hostFocus < 0 && menu.cursor == 0;
-        if (!onCard && (pressed & PAD_KEY_LEFT)) {
-            leftAt.host = hostFocus;
-            leftAt.cursor = menu.cursor;
-            hostFocus = -1;
-            walk = (PcUiWalk){ .target = menu.cursor ? 0 : -1, .stay = true };
-            taken = keys & directions;
-            return 0;
-        }
-        if (onCard && (pressed & PAD_KEY_RIGHT)) {
-            hostFocus = leftAt.host >= 0 ? leftAt.host : menu.count > 1 ? -1 : 0;
-            if (hostFocus < 0)
-                walk = (PcUiWalk){ .target = (int)SDL_clamp(leftAt.cursor, 1u, menu.count - 1), .stay = true };
-            taken = keys & directions;
-            return 0;
-        }
-    }
-    // The cursor passes from the game's last entry to the port's own and back; the game never sees those steps
-    if (hostFocus < 0) {
-        if ((pressed & PAD_KEY_DOWN) && menu.cursor + 1 == menu.count) {
-            hostFocus = 0;
-            return keys & ~PAD_KEY_DOWN;
-        }
-        if ((pressed & PAD_KEY_UP) && menu.cursor == 0) {
-            hostFocus = HOST_ITEMS - 1;
-            return keys & ~PAD_KEY_UP;
-        }
-        return keys & ~taken;
-    }
-    taken = keys & directions;
-    bool wrapped = false;
-    if (pressed & PAD_KEY_DOWN) {
-        wrapped = hostFocus + 1 == HOST_ITEMS;
-        hostFocus = wrapped ? -1 : hostFocus + 1;
-    } else if (pressed & PAD_KEY_UP) {
-        // Back to the game's last entry, wherever the way here began
-        if (--hostFocus < 0 && menu.count && menu.cursor + 1 != menu.count)
-            walk = (PcUiWalk){ .target = (int)menu.count - 1, .stay = true };
-    }
-    else if (pressed & PAD_BUTTON_A) {
+    // Two columns: the saved game's card, and the list, which goes round by itself. Left and right change between them.
+    // The game sees none of it but where its own cursor is to go.
+    const u32 first = HasContinue(&menu) ? 1 : 0, entries = menu.count + HOST_ITEMS;
+    const u32 entry = hostFocus >= 0 ? menu.count + (u32)hostFocus : walk.target >= 0 ? (u32)walk.target : menu.cursor;
+    if (first && (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))) {
+        if (entry)
+            leftAt = entry;
+        MoveTo(&menu, entry ? 0 : leftAt);
+    } else if (entry >= first && (pressed & PAD_KEY_DOWN))
+        MoveTo(&menu, entry + 1 < entries ? entry + 1 : first);
+    else if (entry >= first && (pressed & PAD_KEY_UP))
+        MoveTo(&menu, entry > first ? entry - 1 : entries - 1);
+    else if (hostFocus < 0 && walk.target >= 0 && (pressed & PAD_BUTTON_A))
+        walk.stay = false;
+    else if (hostFocus >= 0 && (pressed & PAD_BUTTON_A)) {
         if (hostFocus == HOST_SAVES) {
             saves.open = true;
             // The pad is read another way here (PcStartUi_SavesOpen): a button still held is no new one
@@ -709,21 +697,20 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
             saves.row = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
             saves.asking = saves.copying = saves.replacing = saves.naming = 0;
             saves.note[0] = 0;
-        } else if (hostFocus == HOST_SETTINGS)
+        } else if (hostFocus == HOST_SETTINGS) {
+            // The button that closes Settings is no press here while it is still held
+            input.carried = PC_UI_KEYS_CARRIED;
             PcSettingsUi_OpenHost(menu.font);
-        else if (PcSettings_Get()->quitConfirm) {
+        } else if (PcSettings_Get()->quitConfirm) {
             confirmExit = true;
             exitAnswer = 1;
         }
         else
             exitRequested = true;
     }
-    if (wrapped && menu.cursor != 0 && menu.count) {
-        // Past the port's last entry the cursor comes round to the game's first
-        walk = (PcUiWalk){ .target = 0, .stay = true };
-        hostFocus = -1;
-    }
-    return 0;
+    if (hostFocus >= 0)
+        return 0;
+    return PcUiWalk_Keys(&walk, menu.cursor, keys & ~directions, PAD_KEY_UP, PAD_KEY_DOWN);
 }
 
 // The mark beside the selected control: a pointer cut in steps, as the panels' corners are
@@ -951,16 +938,18 @@ bool PcStartUi_Draw(void) {
 
     bool covered = Covered(&menu);
     bool card = HasContinue(&menu);
+    // Where the cursor is going, and not where the game's has got to on its way there
+    const u32 cursor = walk.target >= 0 && !covered ? (u32)walk.target : menu.cursor;
     // A notice or the question before leaving stands alone: the menu's text would show through its panel
     bool alone = menu.notice || confirmExit;
     if (!alone)
-        Card(&menu, card && hostFocus < 0 && menu.cursor == 0 && !covered);
+        Card(&menu, card && hostFocus < 0 && cursor == 0 && !covered);
     // The column fits whatever the game offers: N commands share its 400 with gaps of 8
     u32 entries = menu.count - (card ? 1 : 0) + HOST_ITEMS, at = 0;
     for (u32 i = card ? 1 : 0; i < menu.count && !alone; i++, at++) {
         u16 name[64];
         GFL_MsgDataLoadRawStr(menu.msgData, menu.names[i], name, SDL_arraysize(name));
-        Command(font, name, NULL, CommandRect(at, entries), hostFocus < 0 && i == menu.cursor && !covered,
+        Command(font, name, NULL, CommandRect(at, entries), hostFocus < 0 && i == cursor && !covered,
                 (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
     }
     for (int i = 0; i < HOST_ITEMS && !alone; i++, at++)

@@ -30,6 +30,7 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_frame.h"
+#include "ui_input.h"
 #include "ui_widgets.h"
 #include <SDL3/SDL.h>
 
@@ -103,9 +104,9 @@ static PcDexTab activeTab;
 static char search[48];
 static bool searching;
 static SDL_Window *textWindow;
-static u16 previousKeys, pendingKeys;
+static u16 previousKeys, pendingKeys, previousPad;
+static PcUiRepeat repeat;
 static bool backRequested;
-static u32 heldFrames;
 static u32 season, areaPage;
 static u16 areaZones[85];
 static u8 areaKinds[85];
@@ -214,10 +215,18 @@ static void BuildBrowseList(const PokedexNativeListState *state) {
     FilterResults(state);
 }
 
-static void OpenFilters(void) {
+// The Pokédex row cannot be changed until the National Dex is had, and the cursor passes it by
+static void MoveFilterRow(PokeDexSave *pokedex, int step) {
+    filterRow = (filterRow + 7 + step) % 7;
+    if (!filterRow && !PokeDex_IsNationalObtained(pokedex))
+        filterRow = step < 0 ? 6 : 1;
+}
+
+static void OpenFilters(PokeDexSave *pokedex) {
     EndSearch();
     draftCriteria = criteria;
     filterRow = 0;
+    MoveFilterRow(pokedex, 0);
     filtersOpen = true;
 }
 
@@ -252,8 +261,9 @@ static bool CurrentState(PokedexNativeListState *state) {
         search[0] = 0;
         activeTab = PC_DEX_ENTRY;
         selected = resultCount = 0;
-        pendingKeys = heldFrames = 0;
-        previousKeys = PC_UI_KEYS_CARRIED;
+        pendingKeys = 0;
+        previousKeys = previousPad = PC_UI_KEYS_CARRIED;
+        repeat = (PcUiRepeat){ .previous = PC_UI_KEYS_CARRIED };
         season = areaPage = 0;
         PokedexCommon_InitCriteria(state->pokedex, &criteria);
         filtersOpen = false;
@@ -266,12 +276,9 @@ static bool CurrentState(PokedexNativeListState *state) {
 
 static void ChangeSelection(int direction) {
     StopCry();
-    if (resultCount) {
-        if (direction < 0 && selected)
-            selected--;
-        if (direction > 0 && selected + 1 < resultCount)
-            selected++;
-    }
+    // Round its ends, from the last to the first and back
+    if (resultCount)
+        selected = (selected + resultCount + direction) % resultCount;
 }
 
 static void ChangeDetail(int direction) {
@@ -301,29 +308,35 @@ Uint16 PcDexUi_FilterKeys(Uint16 keys) {
         backRequested = false;
     }
     u16 pressed = keys & ~previousKeys;
-    heldFrames = keys && keys == previousKeys ? heldFrames + 1 : 0;
     previousKeys = keys;
+    // One direction at a time, so that two held together are one move: up or down first, so that a stick held a
+    // little to one side still moves the list
+    Uint16 direction = PcUiRepeat_Read(&repeat, keys);
+    if (direction & (PAD_KEY_UP | PAD_KEY_DOWN))
+        direction &= PAD_KEY_UP | PAD_KEY_DOWN;
+    direction &= (Uint16)-direction;
+    const Uint16 pad = PcSettings_MenuGamepad(), padPressed = pad & ~previousPad;
+    previousPad = pad;
     if (filtersOpen) {
         if (pressed & PAD_BUTTON_B)
             filtersOpen = false;
         else if (pressed & PAD_BUTTON_A)
             ApplyFilters(&state);
-        else if (pressed || PcUi_RepeatHeld(heldFrames)) {
-            if (keys & PAD_KEY_UP)
-                filterRow = (filterRow + 6) % 7;
-            if (keys & PAD_KEY_DOWN)
-                filterRow = (filterRow + 1) % 7;
-            if (keys & PAD_KEY_LEFT)
-                ChangeFilter(&state, -1);
-            if (keys & PAD_KEY_RIGHT)
-                ChangeFilter(&state, 1);
-        }
+        else if (direction & (PAD_KEY_UP | PAD_KEY_DOWN))
+            MoveFilterRow(state.pokedex, direction & PAD_KEY_UP ? -1 : 1);
+        else if (direction)
+            ChangeFilter(&state, direction & PAD_KEY_LEFT ? -1 : 1);
         return 0;
     }
-    if (searching)
+    if (searching) {
+        // A pad cannot type: its A or B ends the search, as Enter and Escape do. Only the pad's own buttons: a letter
+        // bound to either one is typed.
+        if (padPressed & (PAD_BUTTON_A | PAD_BUTTON_B))
+            EndSearch();
         return 0;
+    }
     if (pressed & PAD_BUTTON_X) {
-        OpenFilters();
+        OpenFilters(state.pokedex);
         return 0;
     }
     if (pressed & PAD_BUTTON_START) {
@@ -360,24 +373,11 @@ Uint16 PcDexUi_FilterKeys(Uint16 keys) {
             return PAD_BUTTON_B;
         }
     }
-    if (pressed || PcUi_RepeatHeld(heldFrames)) {
-        if (keys & PAD_KEY_UP)
-            ChangeSelection(-1);
-        if (keys & PAD_KEY_DOWN)
-            ChangeSelection(1);
-        if (keys & PAD_KEY_LEFT) {
-            if (activeTab == PC_DEX_ENTRY)
-                ChangeSelection(-1);
-            else
-                ChangeDetail(-1);
-        }
-        if (keys & PAD_KEY_RIGHT) {
-            if (activeTab == PC_DEX_ENTRY)
-                ChangeSelection(1);
-            else
-                ChangeDetail(1);
-        }
-    }
+    // Nothing stands beside the list: left and right only change what the Area and Forms tabs show
+    if (direction & (PAD_KEY_UP | PAD_KEY_DOWN))
+        ChangeSelection(direction & PAD_KEY_UP ? -1 : 1);
+    else if (direction && activeTab != PC_DEX_ENTRY)
+        ChangeDetail(direction & PAD_KEY_LEFT ? -1 : 1);
     return 0;
 }
 
@@ -403,6 +403,7 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             else if (key == SDL_SCANCODE_R && PcUi_KeyFree(key) && !event->key.repeat) {
                 PokedexCommon_InitCriteria(state.pokedex, &draftCriteria);
                 filterRow = 0;
+                MoveFilterRow(state.pokedex, 0);
             }
             return true;
         }
@@ -464,7 +465,7 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         u16 key = PcUi_EventKey(event);
         if (key) {
             if (filtersOpen)
-                filterRow = (filterRow + (key == PAD_KEY_UP ? 6 : 1)) % 7;
+                MoveFilterRow(state.pokedex, key == PAD_KEY_UP ? -1 : 1);
             else
                 ChangeSelection(key == PAD_KEY_UP ? -1 : 1);
         }
@@ -513,8 +514,10 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             }
             break;
         case PC_UI_ACTION_MARK:
-            filterRow = action.value / 2;
-            ChangeFilter(&state, action.value % 2 ? 1 : -1);
+            if (action.value / 2 || PokeDex_IsNationalObtained(state.pokedex)) {
+                filterRow = action.value / 2;
+                ChangeFilter(&state, action.value % 2 ? 1 : -1);
+            }
             break;
         case PC_UI_ACTION_CUSTOM:
             switch (action.value) {
@@ -523,7 +526,7 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
                 SDL_StartTextInput(video->window);
                 break;
             case DEX_FILTERS:
-                OpenFilters();
+                OpenFilters(state.pokedex);
                 break;
             case DEX_LANGUAGE:
                 ChangeLanguage(&state);
@@ -556,6 +559,7 @@ bool PcDexUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
             case DEX_RESET_FILTERS:
                 PokedexCommon_InitCriteria(state.pokedex, &draftCriteria);
                 filterRow = 0;
+                MoveFilterRow(state.pokedex, 0);
                 break;
             }
             break;

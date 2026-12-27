@@ -146,16 +146,21 @@ drawings are the map's own, read at each battle from the battle's copy of the te
 | Builder | For | What it makes |
 |---|---|---|
 | `tree` | rows of trees, each a pair of flat pictures and a few leaf discs | a tree for every repeat of the picture (`trees.c`): a plain body on a trunk with roots, and over it a skirt of leaves for each tier, pointed or round. The leaves are the picture's own rows with their lower edge cut out in steps of a texel, painted into a free part of the battle's copy of the texture memory, and go round the tree as often as keeps its texels square. A `tiers` row says in which rows of the picture each tier ends. While a place is looked for a tree is the plain body alone; once the battle has its place each one that stays gets its leaves. Past 20 squares from the encounter it is one flat picture turned to the battle |
-| `thick` | fences and railings drawn on one plane | the drawing with its two faces and a side along every edge of it, cut into lengths of about four squares; a rail's mitred top is cut with the length it lies on |
+| `fence` | fences and railings drawn on one plane | a fence for the drawing (`PcBwShape_Fence`), in lengths of about four squares, cut between two repeats of it. The rows that are drawn from end to end are rails, each a beam as deep as the row's amount; the columns that are drawn from the ground up to a rail are posts or pickets, with a pointed or slanted top where the drawing narrows. A post whose own colours cross the rail stands out before it, any other is set back under it. What is drawn between them is a thin sheet with its edges, or, for a mesh with many holes, two flat ones. A picture of one post becomes a square post and moves up to its rail; two that share an edge round a corner are the sides of one post and stay pictures, brought out to the rails' sides. Sides and tops show the picture beside them, so texels stay square. Lengths meet at corners, and rail tops, post ends and shadows go with the length they lie on. A picture that shows no fence gets its two faces and a side along every edge; past 20 squares a fence stays a picture |
 | `boulder` | rocks that are one leaning picture | a dome with the rock's picture round it, without the rim at the picture's foot (its amount, in texels) that is shadow or water; `surf` puts the surf of that rim round the foot as a line |
 | `close` | a trash can modelled without its back | its own wall once more, turned half about |
 | `stand` | benches, lamps, stones and stumps built into the ground's mesh | nothing: it is let down to the ground, with all that is within its bounds |
-| `stretch` | palms' trunks | nothing: only the foot comes down |
+| `stretch` | palms' trunks, gate posts and pit props | nothing: only the foot comes down |
 
 The field draws much of the map 1 to 6 map units over the ground; its high camera hides it and a battle's does not. So
 `PcBwRebuild_Ground` also lets down, without a row for each: level pictures (shadows, flowers, paths, snow) to a tenth
 of their height, in the order they lay; the lower edges of the ground's steps and platforms; and buildings, those that
 touch as one. A level picture that has walls of its own stays, and so does all over water.
+What stands in a block's mesh up to 5 map units over the ground comes down as well (`LowerPieces`): haystacks, carts,
+crates, planters, furniture, rocks. Pieces in one another's place, a cart and its wheels, go together by the least that any hangs,
+and their shadow stays, 0.15 over the ground if it was level with their foot. They all stay if one of them is as low as the rest and has no ground close under it, as stairs that go down through the floor. A piece stays where something may hold it up or that cannot be told: over water, on another
+piece, on a counter's base, where the player walks on it, beside a wall of the ground, higher than 96 map units, only
+light or dust, or a single picture higher than it is wide (drips, windows, scrolls). `stand` lets such a thing down all the same.
 Faces whose textures were not loaded yet when the battle began are left out (`capture.c`).
 
 A tree or a length of fence is an object of its own, so what is in a camera's way goes alone.
@@ -209,7 +214,7 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 
 - `pc-battle-world` (CTest): open ground, a wall, a trainer's limit, nowhere to stand, passages too short for each scale in turn, levels,
   a hand-fixed place,
-  whole-object visibility, objects in a chunk's mesh; a trainer's battle that has to turn about, a place eight squares
+  whole-object visibility, objects in a chunk's mesh, fences by their pictures, what is let down to the ground and what stays; a trainer's battle that has to turn about, a place eight squares
   off, a ledge behind the trainer with ground under it and without, a bank before the send-out's view, the log's reason; every rule, wild and against a trainer, on open ground; a
   wall, water or another level under a Pokémon that is not its side's first; a camera under the ground at the
   opening's start; a room with nothing drawn round it; ground between the command camera and a Pokémon.
@@ -280,8 +285,9 @@ drawn surface's height before the search.
 
 ## Not done
 
-- What has no row in `repairs.tsv` is as the field has it: palms' crowns, dry bushes and lavender are still crossed
-  pictures. On land the map ends at the loaded chunks with haze and sky beyond.
+- What has no row in `repairs.tsv` keeps the field's shape: dry bushes and lavender are still crossed or leaning
+  pictures (twigs and stems a texel wide, which a body would only make coarse), and palms' crowns bent sheets of leaves. Railings that go down
+  stairs are sheared pictures, which `ReadCard` does not take, and stay flat. On land the map ends at the loaded chunks with haze and sky beyond.
 - The foe's side is levelled by leaning the map, not by moving the game's slot tables.
 - Field actors are not in the map.
 - A capture of the screen (`CaptureScreen`, `gx_video.c`) would leave the map out. This is as intended while nothing

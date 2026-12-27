@@ -69,16 +69,14 @@ bool PcSpeakerPoint_Tail(float line, int way, float from, float to, PcSpeakerBox
     if (!*side)
         *side = speakerX < (from + to) / 2 ? -1 : 1;
     const float room = (way < 0 ? line - speaker.bottom : speaker.top - line) - PC_SPEAKER_TAIL_CLEAR;
-    float length = Clamp(room / 2, PC_SPEAKER_TAIL_MIN, PC_SPEAKER_TAIL_MAX);
-    // A speaker whose head is at the window, the rest of them clear of it: as long as it may be, and beside them below
+    float length = Clamp(room, PC_SPEAKER_TAIL_MIN, PC_SPEAKER_TAIL_MAX);
+    // A speaker whose head is at the window, the rest of them clear of it: short, and beside them below
     const bool close = room < PC_SPEAKER_TAIL_MIN;
     if (close) {
         const float shown = way < 0 ? line - speaker.top : speaker.bottom - line;
         if (shown < PC_SPEAKER_TAIL_MIN + PC_SPEAKER_TAIL_CLEAR)
             return false;
-        length = Clamp(shown / 2, PC_SPEAKER_TAIL_MIN, PC_SPEAKER_TAIL_MAX / 2);
-    } else if (length > room) {
-        length = room;
+        length = Clamp(shown / 2, PC_SPEAKER_TAIL_MIN, 36);
     }
     const float half = Clamp(length * 0.6f, PC_SPEAKER_TAIL_NARROW, PC_SPEAKER_TAIL_WIDE) / 2;
     int blocker = -1;

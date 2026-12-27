@@ -21,6 +21,8 @@ static inline int PcBwTexels_Height(u32 texture) {
 }
 // How opaque a texel is, 0 to 255. Outside the picture it repeats, turns over or ends as the word says.
 u32 PcBwTexels_Alpha(const PcBwSnapshot *snapshot, u32 texture, int x, int y);
+// Which colour of its palette a texel has, for a picture that has one
+u32 PcBwTexels_Colour(const PcBwSnapshot *snapshot, u32 texture, int x, int y);
 // Room for so many bytes in the battle's own copy of the texture memory, where no picture of the map lies,
 // at an address or after it
 bool PcBwTexels_Room(const PcBwSnapshot *snapshot, u32 from, u32 bytes, u32 *address);
@@ -71,6 +73,22 @@ bool PcBwShape_Flat(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwC
 // The card's drawing with a thickness: both faces, and a side along every edge of what is drawn
 bool PcBwShape_Thick(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card, float thickness);
 
+// A length of fence made from its picture: a beam for each rail, a post or picket for each upright, and what is between them
+typedef struct {
+    // How deep its rails are, in map units
+    float depth;
+    // What becomes of each end where another length meets it: how far it goes on, in halves of a part's depth. Below 0 the
+    // other length has the corner
+    float ends[2];
+    // How high the parts end that something may lie on: set by PcBwShape_Fence
+    float tops[8];
+    u32 topCount;
+} PcBwFence;
+// Whether a picture is of one post and nothing else
+bool PcBwShape_IsPost(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card);
+// False, with nothing made, where the picture shows neither rails nor a post
+bool PcBwShape_Fence(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card, PcBwFence *fence);
+
 // trees.c. A crown's tiers, by rows of the picture: where the crown begins, and where each tier ends. A pointed tree's
 // tiers stand out, a round one's hang, and its last is the crown's underside.
 enum { PC_BW_TIERS = 6 };
@@ -103,7 +121,7 @@ bool PcBwShape_Tree(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwT
 enum { PC_BW_RULE_NAMES = 4 };
 typedef enum {
     PC_BW_BUILD_TREE,
-    PC_BW_BUILD_THICK,
+    PC_BW_BUILD_FENCE,
     PC_BW_BUILD_BOULDER,
     PC_BW_BUILD_CLOSE,
     // From here on nothing is made: these are done once everything is (PcBwRebuild_Ground)

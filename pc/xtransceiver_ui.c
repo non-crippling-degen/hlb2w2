@@ -25,7 +25,7 @@ enum { ROWS_Y = 174, FEW_ROWS_Y = 330, ROW_WIDTH = 312, ROW_HEIGHT = 52, ROW_STE
 enum { PHASE_ROWS, PHASE_PARTY, PHASE_TALK };
 static Uint16 pendingKeys;
 static int pendingRow = -1;
-static Uint16 previousKeys;
+static PcUiRepeat repeat = { .previous = PC_UI_KEYS_CARRIED };
 // PHASE_*, as the screen was last drawn
 static unsigned phase;
 static float rowsX, rowsY;
@@ -53,7 +53,7 @@ Uint16 PcXtransceiverUi_FilterKeys(Uint16 keys) {
     if (!PcXtransceiverUi_IsActive()) {
         pendingKeys = 0;
         pendingRow = -1;
-        previousKeys = keys;
+        repeat = (PcUiRepeat){ .previous = PC_UI_KEYS_CARRIED };
         roomFrom = 0;
         roomWanted = false;
         spokenAt = 0;
@@ -112,22 +112,24 @@ Uint16 PcXtransceiverUi_FilterKeys(Uint16 keys) {
             SDL_Log("Test aid: picker press %c with the cursor on row %d", press, testCursor);
         }
     }
+    // Every list here takes a held direction at the port's own pace: the game is given a press each time one is due,
+    // never the direction held
+    const Uint16 directions = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
+    const Uint16 moved = PcUiRepeat_Read(&repeat, keys | pendingKeys);
+    keys = (keys & (Uint16)~directions) | moved;
+    pendingKeys &= (Uint16)~directions;
     // The party's rows stand in one column, where the game's own panels stood in two: Up and Down go to the row
     // above and below (round the ends), and the game is not given the arrows, which would move by its grid
     PokeParty *party;
     int partyCursor;
     if (!Talking() && LocalTvtPokeSelect_GetNativeState(&party, &partyCursor)) {
-        Uint16 pressed = (Uint16)((keys | pendingKeys) & ~previousKeys);
         int count = PokeParty_GetPkmCount(party);
-        if (count > 0 && (pressed & PAD_KEY_UP))
+        if (count > 0 && (moved & PAD_KEY_UP))
             LocalTvtPokeSelect_SetNativeCursor((partyCursor + count - 1) % count);
-        else if (count > 0 && (pressed & PAD_KEY_DOWN))
+        else if (count > 0 && (moved & PAD_KEY_DOWN))
             LocalTvtPokeSelect_SetNativeCursor((partyCursor + 1) % count);
-        previousKeys = keys;
-        keys &= (Uint16)~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
-        pendingKeys &= (Uint16)~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
-    } else
-        previousKeys = keys;
+        keys &= (Uint16)~directions;
+    }
     // Native rows always show their cursor. The live picker handles its own touch mode.
     GCTX_HIDSetUsingTouch(FALSE);
     keys |= pendingKeys;

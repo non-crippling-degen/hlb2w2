@@ -19,6 +19,8 @@ static int owner;
 // Arrows clicked in the footer, read once with the pad, and the name being entered: presses queued for one name are
 // never fed to the next
 static Uint16 clickedPad;
+// The pad of the tick before: all of it held while no name is entered, so that what is still down then is not a press
+static Uint16 previousPad = PC_UI_KEYS_CARRIED;
 static const void *session;
 // The keys as they were last drawn, row by row from the keyboards' tabs down to OK, and the one the cursor is on. The
 // port lays the characters out in rows of its own, so it keeps the cursor too: the game's stays where it was.
@@ -30,6 +32,10 @@ typedef struct {
 static NamingKey keys[112];
 static unsigned keyCount, cursor;
 static u32 shownKeyboard = ~0u;
+// Where a move up or down left the cursor, and the place across the screen it is following: rows differ in their widths,
+// and a run of moves goes back to its own column after a wide key
+static unsigned landed = ~0u;
+static float column;
 
 static void AddKey(PcUiRect rect, int press, unsigned row) {
     if (keyCount < SDL_arraysize(keys))
@@ -62,12 +68,14 @@ static void MoveCursor(Uint16 direction) {
             cursor = cursor == first ? last : cursor - 1;
         else
             cursor = cursor == last ? first : cursor + 1;
+        landed = ~0u;
         return;
     }
-    float x = keys[cursor].rect.x + keys[cursor].rect.width / 2;
-    int next = NearestInRow((row + (direction & PAD_KEY_UP ? rows - 1 : 1)) % rows, x);
+    if (cursor != landed)
+        column = keys[cursor].rect.x + keys[cursor].rect.width / 2;
+    int next = NearestInRow((row + (direction & PAD_KEY_UP ? rows - 1 : 1)) % rows, column);
     if (next >= 0)
-        cursor = (unsigned)next;
+        cursor = landed = (unsigned)next;
 }
 static void CursorTo(int press) {
     for (unsigned i = 0; i < keyCount; i++)
@@ -144,7 +152,6 @@ bool PcNamingUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
 // The pad as the game's keyboard is to read it. The arrows and the button that types move and press the port's own
 // cursor, so the game sees neither; what erases, changes the keyboard and jumps to OK it still reads itself.
 Uint16 PcNamingUi_Pad(void) {
-    static Uint16 previous;
     static unsigned held;
     const bool *down = SDL_GetKeyboardState(NULL);
     Uint16 pad = PcSettings_MenuGamepad() | clickedPad;
@@ -158,15 +165,18 @@ Uint16 PcNamingUi_Pad(void) {
     if (down[SDL_SCANCODE_RIGHT])
         pad |= PAD_KEY_RIGHT;
     const Uint16 arrows = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
-    Uint16 pressed = pad & ~previous;
+    Uint16 pressed = pad & ~previousPad;
     // A held arrow goes on after a moment, as the game's cursor did
-    held = (pad & arrows) && (pad & arrows) == (previous & arrows) ? held + 1 : 0;
+    held = (pad & arrows) && (pad & arrows) == (previousPad & arrows) ? held + 1 : 0;
     if (PcUi_RepeatHeld(held))
         pressed |= pad & arrows;
-    previous = pad;
+    previousPad = pad;
+    // One move, also with two arrows down
     for (Uint16 direction = PAD_KEY_RIGHT; direction <= PAD_KEY_DOWN; direction <<= 1)
-        if (pressed & direction)
+        if (pressed & direction) {
             MoveCursor(direction);
+            break;
+        }
     if ((pressed & PAD_BUTTON_A) && cursor < keyCount)
         Press(keys[cursor].press);
     if (pressed & PAD_BUTTON_START)
@@ -218,6 +228,7 @@ bool PcNamingUi_Draw(void) {
         typing = NULL;
         pressCount = 0;
         clickedPad = 0;
+        previousPad = PC_UI_KEYS_CARRIED;
         session = NULL;
         keyCount = 0;
         shownKeyboard = ~0u;
@@ -353,8 +364,10 @@ bool PcNamingUi_Draw(void) {
     if (keyCount)
         row++;
     unsigned firstCharacter = keyCount;
-    if (fresh || old >= oldCount)
+    if (fresh || old >= oldCount) {
         cursor = firstCharacter;
+        landed = ~0u;
+    }
     if (count) {
         // Keys of 88 by 68 with gaps of 8 from (116, 224). A page with more rows than four keeps the grid's height
         // and makes its keys lower; one with more characters to a row than eleven makes them narrower. Whole

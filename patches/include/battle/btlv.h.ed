@@ -1,0 +1,11 @@
+99a
+// The ability pop-up of a side, 0 the player's, as the PC port draws it; FALSE while it is away
+typedef struct {
+    BattleMon *mon;
+    u16 ability;
+    u8 slide; // Frames until it has come in, of 8
+} BtlvNativeAbility;
+BOOL BtlvScu_GetNativeAbility(u32 side, BtlvNativeAbility *out);
+.
+w
+q

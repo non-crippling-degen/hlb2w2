@@ -14,10 +14,12 @@
 #include "constants/arc.h"
 #include "constants/battle.h"
 #include "constants/pokemon.h"
+#include "constants/sound.h"
 #include "constants/text_banks.h"
 #include "gfl/key.h"
 #include "gfl/msg.h"
 #include "gfl/proc.h"
+#include "gfl/sound.h"
 #include "gx_backend.h"
 #include "nnsys/g3d.h"
 #include "pml/move.h"
@@ -30,7 +32,7 @@
 #include "ui_widgets.h"
 
 static BtlvCore *owner;
-static MsgData *moveNames;
+static MsgData *moveNames, *abilityNames;
 static Uint16 pendingKeys, previousKeys;
 // The command panel's choices after the four moves. Shift belongs to a triple battle's side Pokémon; the two rotations
 // to a rotation battle.
@@ -45,7 +47,14 @@ enum {
 };
 static int cursor, pendingChoice = -1;
 static u32 targetCursor;
-static u32 previousScreen, heldFrames;
+static u32 previousScreen;
+static int targetColumn;
+// Ticks until a B at a yes or no that the game has not answered is given to it again
+static int cancelAgain;
+static PcUiRepeat repeat = { .previous = PC_UI_KEYS_CARRIED };
+// The target panels' rows and columns as drawn, by the game's panel number: for two a side and for three
+static const u8 targetCells[2][6][2] = { { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 0, 0 } },
+                                         { { 1, 0 }, { 0, 2 }, { 1, 1 }, { 0, 1 }, { 1, 2 }, { 0, 0 } } };
 
 static bool Current(BtlvNativeState *state) {
     return GCTX_ProcMgrCurrentFunctions() == &BATTLE_PROC_FUNCTIONS && BtlvCore_GetNativeState(state);
@@ -131,30 +140,72 @@ static PcUiRect ChoiceRect(const BtlvNativeState *state, const BtlvInputNativeSt
     return (PcUiRect){ choice == CHOICE_ROTATE_LEFT ? 780 : 1028, 687, 240, 32 };
 }
 
-// The nearest choice in the direction pressed, or the same one if there is none.
-static int Neighbour(const BtlvNativeState *state, const BtlvInputNativeState *input, int from, u16 direction) {
-    PcUiRect a = ChoiceRect(state, input, from);
-    float best = 0;
-    int found = from;
-    for (int choice = 0; choice < CHOICE_COUNT; choice++) {
-        if (choice == from || !ChoiceExists(state, input, choice))
-            continue;
-        PcUiRect b = ChoiceRect(state, input, choice);
-        float dx = b.x + b.width / 2 - a.x - a.width / 2, dy = b.y + b.height / 2 - a.y - a.height / 2;
-        float along = direction == PAD_KEY_RIGHT  ? dx
-                      : direction == PAD_KEY_LEFT ? -dx
-                      : direction == PAD_KEY_DOWN ? dy
-                                                  : -dy;
-        float across = SDL_fabsf(direction & (PAD_KEY_LEFT | PAD_KEY_RIGHT) ? dy : dx);
-        if (along < 8)
-            continue;
-        float score = along + 3 * across;
-        if (found == from || score < best) {
-            best = score;
-            found = choice;
+// Where a screen's entries are drawn, in up to three rows and columns: -1 is an empty place, and an entry as wide as
+// several places stands in each
+typedef int Places[3][3];
+
+// Whether a column holds no more than one entry from row top down
+static bool Alone(Places places, int column, int top) {
+    int only = -1;
+    for (int row = top; row < 3; row++) {
+        const int at = places[row][column];
+        if (at >= 0 && only >= 0 && at != only)
+            return false;
+        if (at >= 0)
+            only = at;
+    }
+    return true;
+}
+
+// Takes the place (row, column) where the directions lead. Up and down go round their column, left and right round the
+// columns; rows above top span them all. An entry alone in its column, or one left from such, is also reached across
+// rows, as up and down do not lead to it.
+static void Move(Places places, int columns, int top, Uint16 directions, int *row, int *column) {
+    const int from = places[*row][*column];
+    if (directions & (PAD_KEY_UP | PAD_KEY_DOWN)) {
+        for (int i = 1; i < 3; i++) {
+            const int to = (*row + (directions & PAD_KEY_DOWN ? i : 3 - i)) % 3;
+            if (places[to][*column] >= 0 && places[to][*column] != from) {
+                *row = to;
+                return;
+            }
+        }
+        return;
+    }
+    if (*row < top)
+        return;
+    for (int i = 1; i < columns; i++) {
+        const int side = (*column + (directions & PAD_KEY_RIGHT ? i : columns - i)) % columns;
+        const bool across = Alone(places, *column, top) || Alone(places, side, top);
+        for (int j = -1; j < 3; j++) {
+            const int to = j < 0 ? *row : j;
+            if (to >= top && (j < 0 || across) && places[to][side] >= 0 && places[to][side] != from) {
+                *row = to;
+                *column = side;
+                return;
+            }
         }
     }
-    return found;
+}
+
+// The moves or commands, two by two, and under them Shift and the rotations, each below the column it stands under
+static void MoveCommand(const BtlvNativeState *state, const BtlvInputNativeState *input, Uint16 directions) {
+    Places places;
+    SDL_memset(places, -1, sizeof(places));
+    int row = 0, column = 0;
+    for (int choice = 0; choice < CHOICE_COUNT; choice++) {
+        if (!ChoiceExists(state, input, choice))
+            continue;
+        const int y = choice < CHOICE_BAG ? choice >> 1 : 2;
+        const int x = choice < CHOICE_BAG ? choice & 1 : choice != CHOICE_ROTATE_LEFT;
+        places[y][x] = choice;
+        if (choice == cursor) {
+            row = y;
+            column = x;
+        }
+    }
+    Move(places, 2, 0, directions, &row, &column);
+    cursor = places[row][column];
 }
 
 static void Reset(const BtlvNativeState *state) {
@@ -166,7 +217,7 @@ static void Reset(const BtlvNativeState *state) {
     pendingKeys = 0;
     previousKeys = PC_UI_KEYS_CARRIED;
     previousScreen = 0;
-    heldFrames = PC_UI_HELD_CARRIED;
+    repeat = (PcUiRepeat){ .previous = PC_UI_KEYS_CARRIED };
 }
 
 // Presses a button of the command screens. The rotation screen reads its buttons only from the touch panel, so there
@@ -208,6 +259,36 @@ static bool StopCovers(const BtlvInputNativeState *input, u32 stop, int panel) {
     return false;
 }
 
+// The target screen as drawn: Back across the top, the panels under it. A stop that takes several panels stands in
+// each of their places.
+static void MoveTarget(const BtlvInputNativeState *input, Uint16 directions) {
+    const bool triple = input->rule == BTL_STYLE_TRIPLE;
+    const int columns = triple ? 3 : 2, back = (int)input->stopCount - 1;
+    Places places;
+    SDL_memset(places, -1, sizeof(places));
+    for (int column = 0; column < columns; column++)
+        places[0][column] = back;
+    for (int i = 0; i < columns * 2; i++)
+        for (int stop = 0; stop < back; stop++)
+            if (input->enabled[i] && StopEnabled(input, stop) && StopCovers(input, stop, i))
+                places[1 + targetCells[triple][i][0]][targetCells[triple][i][1]] = stop;
+    // The cursor's place: in the column it was last in, or the first that its stop stands in
+    int row = 0, column = targetColumn;
+    if ((int)targetCursor != back)
+        for (int i = 0; i < columns * 2; i++) {
+            const int x = (targetColumn + i / 2) % columns, y = 1 + i % 2;
+            if (places[y][x] == (int)targetCursor) {
+                row = y;
+                column = x;
+                break;
+            }
+        }
+    Move(places, columns, 1, directions, &row, &column);
+    targetColumn = column;
+    if (places[row][column] >= 0)
+        targetCursor = (u32)places[row][column];
+}
+
 Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     // Test aid: POKEBW2_TEST_LEVEL_UP_HOLD=MS keeps each stage of the level-up panel up for that long, whatever is
     // pressed, for a scripted run to photograph it.
@@ -215,15 +296,18 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     if (hold && SDL_GetTicks() - staged < SDL_strtoull(hold, NULL, 10))
         keys &= ~(PAD_BUTTON_A | PAD_BUTTON_B);
     keys = PcBattleMenu_FilterKeys(keys);
-    if (PcBattleMenu_IsActive())
+    if (PcBattleMenu_IsActive()) {
+        // What is held on leaving the Bag or the party is not a press here
+        previousKeys = repeat.previous = PC_UI_KEYS_CARRIED;
         return keys;
+    }
     BtlvNativeState state;
     BtlvInputNativeState input;
     if (!Current(&state)) {
         owner = NULL;
         pendingChoice = -1;
         pendingKeys = 0;
-        previousKeys = PC_UI_KEYS_CARRIED;
+        previousKeys = repeat.previous = PC_UI_KEYS_CARRIED;
         return keys;
     }
     Reset(&state);
@@ -234,28 +318,26 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     if (PcPokestar_SetPageInput() || !BtlvInput_GetNativeState(state.input, &input))
         return keys;
     u16 pressed = keys & ~previousKeys;
-    u16 directions = keys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
-    if (directions != (previousKeys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT)))
-        heldFrames = 0;
+    const Uint16 moved = PcUiRepeat_Read(&repeat, keys);
     previousKeys = keys;
     if (input.screen != previousScreen) {
         pendingChoice = -1;
         cursor = 0;
+        cancelAgain = 0;
     }
     if (input.screen != previousScreen)
-        targetCursor = 0;
+        targetCursor = targetColumn = 0;
     previousScreen = input.screen;
     if (input.screen == 3) {
         if (input.stopCount) {
             targetCursor %= input.stopCount;
-            int step = pressed & (PAD_KEY_RIGHT | PAD_KEY_DOWN) ? 1 : pressed & (PAD_KEY_LEFT | PAD_KEY_UP) ? -1 : 0;
-            for (u32 i = 0; step && i < input.stopCount; i++) {
-                targetCursor = (targetCursor + input.stopCount + step) % input.stopCount;
-                if (StopEnabled(&input, targetCursor))
-                    break;
-            }
             for (u32 i = 0; !StopEnabled(&input, targetCursor) && i < input.stopCount; i++)
                 targetCursor = (targetCursor + 1) % input.stopCount;
+            const u32 before = targetCursor;
+            if (moved)
+                MoveTarget(&input, moved);
+            if (targetCursor != before)
+                GFL_SndSEPlay(SEQ_SE_SELECT1);
             if (pressed & PAD_BUTTON_A)
                 BtlvInput_PressNativeButton(state.input, 3, input.stops[targetCursor].a);
             else if (pressed & PAD_BUTTON_B)
@@ -266,13 +348,11 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
     if (Commands(input.screen)) {
         if (!ChoiceExists(&state, &input, cursor))
             cursor = 0;
-        if (directions && PcUi_RepeatDue(heldFrames)) {
-            u16 direction = directions & PAD_KEY_RIGHT  ? PAD_KEY_RIGHT
-                            : directions & PAD_KEY_LEFT ? PAD_KEY_LEFT
-                            : directions & PAD_KEY_DOWN ? PAD_KEY_DOWN
-                                                        : PAD_KEY_UP;
-            cursor = Neighbour(&state, &input, cursor, direction);
-        }
+        const int before = cursor;
+        if (moved)
+            MoveCommand(&state, &input, moved);
+        if (cursor != before)
+            GFL_SndSEPlay(SEQ_SE_SELECT1);
         if ((pressed & PAD_BUTTON_A) && pendingChoice < 0 && input.ready)
             pendingChoice = cursor;
         for (int side = 0; side < 2; side++) {
@@ -287,9 +367,26 @@ Uint16 PcBattleUi_FilterKeys(Uint16 keys) {
                 Press(&state, &input, 4);
         }
         Submit(&state, &input);
-        heldFrames++;
         return keys & ~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT | PAD_BUTTON_A | PAD_BUTTON_B |
                         PAD_BUTTON_L | PAD_BUTTON_R);
+    }
+    // Yes or no, one above the other. The game's own cursor neither goes round nor moves on the first press after a
+    // click, so the port keeps it here, and the game is only told the answer. B stays the game's, which knows whether
+    // the question can be backed out of.
+    if (input.screen == 4) {
+        if (moved & (PAD_KEY_UP | PAD_KEY_DOWN)) {
+            cursor = !cursor;
+            GFL_SndSEPlay(SEQ_SE_SELECT1);
+        }
+        if (pressed & PAD_BUTTON_A)
+            BtlvInput_PressNativeButton(state.input, 4, cursor);
+        // A native press leaves the game's cursor hidden, and its first B then only shows it. A question still up on
+        // the next tick gets B again, let go for that tick so that it is a press; one with no way back ignores both.
+        if (cancelAgain && input.ready)
+            keys = --cancelAgain ? keys & ~PAD_BUTTON_B : keys | PAD_BUTTON_B;
+        else
+            cancelAgain = pressed & PAD_BUTTON_B ? 2 : 0;
+        return keys & ~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT | PAD_BUTTON_A);
     }
     return keys;
 }
@@ -608,15 +705,12 @@ static void DrawGauges(const BtlvNativeState *state, float panelTop, bool triple
 static void DrawTargets(const BtlvNativeState *state, const BtlvInputNativeState *input) {
     bool triple = input->rule == BTL_STYLE_TRIPLE;
     u32 columns = triple ? 3 : 2;
-    // Each panel's row and column, by the game's panel number
-    static const u8 cells[2][6][2] = { { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 0, 0 } },
-                                       { { 1, 0 }, { 0, 2 }, { 1, 1 }, { 0, 1 }, { 1, 2 }, { 0, 0 } } };
     float left = 1274 - columns * 178.0f;
     // Its rows are higher than the move grid's, so it starts higher and ends where that one does
     const float top = gridTop - TARGETS_RISE;
     for (u32 i = 0; i < columns * 2; i++) {
         const BtlvInputTargetEntry *target = &input->targets[i];
-        PcUiRect rect = { left + cells[triple][i][1] * 178, top + cells[triple][i][0] * 64, 172, 60 };
+        PcUiRect rect = { left + targetCells[triple][i][1] * 178, top + targetCells[triple][i][0] * 64, 172, 60 };
         bool aimed = StopCovers(input, targetCursor, (int)i) && input->enabled[i];
         PcUi_SkinControl(PC_BATTLE_MOVE, rect, aimed ? 1 : input->enabled[i] ? 0 : 2,
                          (PcUiAction){ input->enabled[i] ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)i });
@@ -742,40 +836,43 @@ static bool PartyBalls(const BtlvNativeState *state, u32 side, PartyBall balls[6
     return count != 0;
 }
 
-enum { PARTY_BALL = 20, PARTY_BALL_STEP = 26, PARTY_ROW_HEIGHT = 28, PARTY_ROW_WIDTH = 5 * PARTY_BALL_STEP + PARTY_BALL + 24 };
+enum { PARTY_BALL = 24, PARTY_BALL_STEP = 30, PARTY_ROW_HEIGHT = 36, PARTY_ROW_WIDTH = 5 * PARTY_BALL_STEP + PARTY_BALL + 28 };
 
-// A ball of the port's own drawing, ten pixels a side of two: whole, with an amber upper half for a status, grey and
+// A ball of the port's own drawing, twelve pixels a side of two: whole, with an amber upper half for a status, grey and
 // crossed for one that fainted, a small dot where the party has nobody
 static void DrawBall(float x, float y, PartyBall ball) {
-    static const char *const picture[] = { "...####...", ".##tttt##.", ".#tlttttt#", "#tlttttttt", "#tttt##ttt",
-                                           "####w  w##", "#www#  #ww", "#wwww##www", ".#wwwwwws#", "..##wwss#." };
+    static const char *const picture[] = { "....####....", "..##tttt##..", ".#tllttttd#.", "#tlltttttdd#",
+                                           "#tlt####tdd#", "#####ww#####", "#www#ww#wws#", "#www####wws#",
+                                           "#wwwwwwwwss#", ".#wwwwwwss#.", "..##wsss##..", "....####...." };
     if (ball == PARTY_NONE) {
-        PcUi_Fill(x + 8, y + 8, 4, 4, -0.47f, PC_UI_DISABLED, 1);
+        PcUi_Fill(x + 10, y + 10, 4, 4, -0.47f, PC_UI_DISABLED, 1);
         return;
     }
     const u32 top = ball == PARTY_FAINTED ? PC_UI_DISABLED : ball == PARTY_STATUS ? PC_UI_WARNING : PC_UI_FIGHT;
     const u32 foot = ball == PARTY_FAINTED ? PC_UI_MUTED : PC_UI_PURE_WHITE;
-    for (u32 row = 0; row < 10; row++)
-        for (u32 at = 0, end; at < 10; at = end) {
+    for (u32 row = 0; row < PARTY_BALL / 2; row++)
+        for (u32 at = 0, end; at < PARTY_BALL / 2; at = end) {
             const char pixel = picture[row][at];
-            for (end = at + 1; end < 10 && picture[row][end] == pixel;)
+            for (end = at + 1; end < PARTY_BALL / 2 && picture[row][end] == pixel;)
                 end++;
             if (pixel == '.')
                 continue;
             const u32 color = pixel == '#'   ? PC_UI_BORDER
                               : pixel == 't' ? top
                               : pixel == 'l' ? PcUi_Mix(top, PC_UI_PURE_WHITE, 0.6f)
+                              : pixel == 'd' ? PcUi_Mix(top, PC_UI_BORDER, 0.35f)
                               : pixel == 's' ? PcUi_Mix(foot, PC_UI_BORDER, 0.3f)
                                              : foot;
             PcUi_Fill(x + at * 2, y + row * 2, (end - at) * 2, 2, -0.47f, color, 1);
         }
-    for (u32 i = 0; ball == PARTY_FAINTED && i < 8; i++) {
+    for (u32 i = 0; ball == PARTY_FAINTED && i < 10; i++) {
         PcUi_Fill(x + 2 + i * 2, y + 2 + i * 2, 4, 2, -0.48f, PC_UI_DANGER, 1);
-        PcUi_Fill(x + 14 - i * 2, y + 2 + i * 2, 4, 2, -0.48f, PC_UI_DANGER, 1);
+        PcUi_Fill(x + 18 - i * 2, y + 2 + i * 2, 4, 2, -0.48f, PC_UI_DANGER, 1);
     }
 }
 
-// The row of balls of a trainer's party: under the foe's panels, over whatever stands highest at the player's side. A
+// The row of balls of a trainer's party: under the foe's panels, and over the right end of the message box for the player,
+// clear of the commands and of the Pokémon (top is what it stands on: a triple battle's panels are over the box). A
 // side's shows while its trainer or any panel does, so it goes with the panels when a move takes the screen.
 static void DrawParties(const BtlvNativeState *state, u32 rule, float top) {
     if (!BtlvEffect_GetWork())
@@ -794,15 +891,37 @@ static void DrawParties(const BtlvNativeState *state, u32 rule, float top) {
         PartyBall balls[6];
         if ((!panels && !trainers[side]) || !PartyBalls(state, side, balls))
             continue;
-        PcUiAnchor before = PcUiSpace_Anchor(side ? PC_UI_ANCHOR_TOP_LEFT : PC_UI_ANCHOR_BOTTOM_RIGHT);
-        const float x = side ? 12 : 1268 - PARTY_ROW_WIDTH;
+        PcUiAnchor before = PcUiSpace_Anchor(side ? PC_UI_ANCHOR_TOP_LEFT : PC_UI_ANCHOR_BOTTOM_LEFT);
+        const float x = side ? 12 : messageBox.x + messageBox.width - PARTY_ROW_WIDTH;
         // The foe's row keeps its place while its panels are not up yet, or away for a turn's play
         const u32 over = foes ? foes : rule == BTL_STYLE_SINGLE ? 1 : rule == BTL_STYLE_DOUBLE ? 2 : 3;
         const float y = !side ? top - PC_UI_SPACE_XS - PARTY_ROW_HEIGHT : over < 2 ? 72 : 12 + over * 64.0f;
-        PcUi_CutPanel(x, y, PARTY_ROW_WIDTH, PARTY_ROW_HEIGHT, 6, PC_UI_PANEL, 0.93f, PC_UI_PANEL_LINE, 2, -0.40f);
+        // The panel of a move's details
+        PcMenuSkin_Add(PC_BATTLE_ACTION, x, y, PARTY_ROW_WIDTH, PARTY_ROW_HEIGHT, PC_MENU_SKIN_FRAME);
         for (u32 i = 0; i < 6; i++)
             // The first of the party stands at the outer end of either row's own side
-            DrawBall(x + 12 + (side ? i : 5 - i) * PARTY_BALL_STEP, y + (PARTY_ROW_HEIGHT - PARTY_BALL) / 2, balls[i]);
+            DrawBall(x + 14 + (side ? i : 5 - i) * PARTY_BALL_STEP, y + (PARTY_ROW_HEIGHT - PARTY_BALL) / 2, balls[i]);
+        PcUiSpace_Anchor(before);
+    }
+}
+
+// The ability that has just acted, with whose it is: in from the left over the message box for the player's side, from the
+// right under the foe's Pokémon for the other. bottom is what the player's stands on
+static void DrawAbilities(const BtlvNativeState *state, float bottom) {
+    enum { WIDTH = 300, HEIGHT = 60, FOE_TOP = 216 };
+    for (u32 side = 0; side < 2; side++) {
+        BtlvNativeAbility popup;
+        if (!BtlvScu_GetNativeAbility(side, &popup) || !popup.mon)
+            continue;
+        const PcUiAnchor before = PcUiSpace_Anchor(side ? PC_UI_ANCHOR_TOP_RIGHT : PC_UI_ANCHOR_BOTTOM_LEFT);
+        const float out = PcSettings_Get()->reducedMotion ? 0 : popup.slide / 8.0f * (WIDTH + 24);
+        const float x = side ? 1268 - WIDTH + out : 12 - out, y = side ? FOE_TOP : bottom - PC_UI_SPACE_XS - HEIGHT;
+        u16 text[64];
+        PcMenuSkin_Add(PC_BATTLE_ACTION, x, y, WIDTH, HEIGHT, PC_MENU_SKIN_FRAME);
+        PokeParty_GetParam(BattleMon_GetViewSrcData(popup.mon), PKM_PARAM_NICKNAME_RAW, text);
+        PcUi_RoleText(state->font, text, x + 16, y + 6, x + WIDTH - 16, y + 28, PC_UI_CYAN, PC_UI_TEXT_LABEL);
+        GFL_MsgDataLoadRawStr(abilityNames, popup.ability, text, SDL_arraysize(text));
+        PcUi_RoleText(state->font, text, x + 16, y + 24, x + WIDTH - 16, y + HEIGHT - 4, PC_UI_WHITE, PC_UI_TEXT_VALUE);
         PcUiSpace_Anchor(before);
     }
 }
@@ -828,6 +947,8 @@ static bool Draw(void) {
     PcGx.battle_ui = true;
     if (!moveNames)
         moveNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_MOVE_NAMES, HEAPID_SYSTEM);
+    if (!abilityNames)
+        abilityNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_ABILITY_NAMES, HEAPID_SYSTEM);
     BtlvInput_GetNativeState(state.input, &input);
     PcUi_BeginControls(state.core, input.screen);
     bool choosing = Commands(input.screen), targeting = input.screen == 3;
@@ -858,10 +979,10 @@ static bool Draw(void) {
     Message(&state, input.screen == 4);
     if (PcPokestar_DrawSetPage(state.font))
         return true;
+    DrawAbilities(&state, triple ? playerGaugeTop : boxTop - 3);
     PcUiSpace_Anchor(PC_UI_ANCHOR_BOTTOM_RIGHT);
-    // The highest thing at the player's side: the commands, a move's details or the targets' way back over them, or a panel
     if (studio == BTL_STUDIO_MODE_NONE && input.screen != 4 && !state.statsMode)
-        DrawParties(&state, input.rule, choosing ? gridTop - (input.screen == 1 ? 0 : 38) : targeting ? gridTop - TARGETS_RISE - 38 : playerGaugeTop);
+        DrawParties(&state, input.rule, triple ? playerGaugeTop : boxTop - 3);
     if (choosing) {
         DrawGrid(&state, &input);
         return true;
@@ -874,10 +995,10 @@ static bool Draw(void) {
     if (!choosing) {
         if (input.screen == 4) {
             for (u32 i = 0; i < 2; i++) {
-                PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), input.cursor == i ? 1 : 4,
+                PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), cursor == (int)i ? 1 : 4,
                                  (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
                 PcUi_BoxText(state.font, input.choices[i], PcUi_AnswerRect(i), 22,
-                             input.cursor == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+                             cursor == (int)i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
             }
             Footer(state.font, "Confirm", true);
             return true;

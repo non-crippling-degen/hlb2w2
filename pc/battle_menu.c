@@ -45,6 +45,8 @@ static u32 shownPocket;
 static bool wantsLast, leaving, fromEnd, pulse, silenced;
 static BOOL playSound;
 static Uint16 swallowed;
+// The directions already held when the question about an item came up, which do not answer to it until let go
+static Uint16 heldOver;
 static BBagNativePhase bagPhase;
 // How long a question or a message has to have been up before a click answers it (a quarter of a second)
 enum { BAG_SETTLE = 15, BAG_POCKET_SLOTS = SDL_arraysize(((BBagWork *)NULL)->items[0]) };
@@ -107,7 +109,7 @@ static void Reset(BBagWork *bag, BPlistWork *party) {
     heldFrames = shownParty = 0;
     leftRow = -1;
     wantsLast = leaving = fromEnd = pulse = silenced = false;
-    swallowed = 0;
+    swallowed = heldOver = 0;
     bagPhase = BBAG_NATIVE_WAIT;
     if (bag) {
         // It opens on the pocket of the last item used, or on the first that holds anything; the catching lesson goes
@@ -146,6 +148,30 @@ static u32 PartyButtons(BPlistNativePhase phase) {
     }
 }
 
+// Whether the cursor may stand on a place of the party's screens: on what is drawn and there, so not on an empty place
+// or move, nor on the game's Back where the port draws no cursor for it (B goes back)
+static bool PartyStop(BPlistWork *party, BPlistNativePhase phase, u32 pos) {
+    switch (phase) {
+    case BPLIST_NATIVE_PARTY:
+    case BPLIST_NATIVE_POSITION:
+        return pos < 6 && BPlistMain_CheckPos(party, pos);
+    case BPLIST_NATIVE_MOVE_INFO:
+    case BPLIST_NATIVE_PP:
+    case BPLIST_NATIVE_FORGET:
+        // The move to be learned is the fifth of the moves to forget
+        if (pos >= 4)
+            return phase == BPLIST_NATIVE_FORGET && pos == 4;
+        break;
+    case BPLIST_NATIVE_MOVES:
+        if (pos >= 4)
+            return true;
+        break;
+    default:
+        return true;
+    }
+    return party->pokemon[BPlistMain_GetPartySlot(party, party->param->partyIndex)].moves[pos].move;
+}
+
 static void BagSound(const BBagWork *bag, u32 sound) {
     if (bag->param->playSound)
         GFL_SndSEPlay(sound);
@@ -179,7 +205,8 @@ static Uint16 BagKeys(BBagWork *bag, Uint16 keys, Uint16 pressed, Uint16 directi
     if (phase == BBAG_NATIVE_USE) {
         wantsLast = false;
         // A direction still held from the list does not step here
-        if (pressed & (PAD_KEY_UP | PAD_KEY_DOWN)) {
+        heldOver = arrived ? directions : heldOver & directions;
+        if (direction && (directions & ~heldOver & (PAD_KEY_UP | PAD_KEY_DOWN))) {
             BBagMain_SetNativeCursor(bag, !CursorMove_GetPos(bag->cursorMove));
             BagSound(bag, SEQ_SE_SELECT1);
         }
@@ -203,7 +230,7 @@ static Uint16 BagKeys(BBagWork *bag, Uint16 keys, Uint16 pressed, Uint16 directi
         }
     }
     // Another pocket, also while the last one asked for is still on its way
-    const int turn = pressed & PAD_BUTTON_L ? -1 : pressed & PAD_BUTTON_R ? 1 : directions & (PAD_KEY_LEFT | PAD_KEY_RIGHT) ? direction : 0;
+    const int turn = pressed & (PAD_BUTTON_L | PAD_KEY_LEFT) ? -1 : pressed & (PAD_BUTTON_R | PAD_KEY_RIGHT) ? 1 : 0;
     if (turn && BagTakes(bag, PC_UI_ACTION_TAB)) {
         pendingPocket = ((pendingPocket >= 0 ? pendingPocket : bag->pocket) + turn + 4) % 4;
         BagSound(bag, SEQ_SE_SELECT1);
@@ -326,13 +353,15 @@ Uint16 PcBattleMenu_FilterKeys(Uint16 keys) {
                 pendingChoice = 2;
             step = false;
         }
-        if (step && count) {
-            int pos = CursorMove_GetPos(party->cursorMove);
+        // Each of these screens is one column, so Left and Right do nothing
+        if (step && count && (directions & (PAD_KEY_UP | PAD_KEY_DOWN))) {
+            const u32 from = CursorMove_GetPos(party->cursorMove), by = directions & PAD_KEY_UP ? count - 1 : 1;
+            u32 pos = from;
             do {
-                pos = (pos + count + direction) % count;
-            } while ((phase == BPLIST_NATIVE_PARTY || phase == BPLIST_NATIVE_POSITION) && pos < 6 &&
-                     !BPlistMain_CheckPos(party, pos));
-            BPlistMain_SetNativeCursor(party, pos);
+                pos = (pos + by) % count;
+            } while (pos != from && !PartyStop(party, phase, pos));
+            if (pos != from && BPlistMain_SetNativeCursor(party, pos) && party->param->unk40)
+                GFL_SndSEPlay(SEQ_SE_SELECT1);
         }
         if (pendingChoice >= 0) {
             if (BPlistMain_SetNativeCursor(party, pendingChoice))
@@ -603,7 +632,8 @@ static void DrawParty(BPlistWork *work) {
             if (phase == BPLIST_NATIVE_MOVES || phase == BPLIST_NATIVE_MOVE_INFO || phase == BPLIST_NATIVE_PP ||
                 phase == BPLIST_NATIVE_FORGET)
                 PcUi_Control((PcUiShape){ .rect = { PC_PARTY_INFO_X, y, PC_PARTY_INFO_R - PC_PARTY_INFO_X, 200 / rows } }, (PcUiAction){ PC_UI_ACTION_MENU, i });
-            PcUi_LineLabel(font, cursor == i ? ">" : "", PC_PARTY_INFO_X, y + 3, PC_PARTY_INFO_X + 20, PC_UI_LINK, PC_UI_TEXT_BODY);
+            // While the move to forget is asked about, the cursor is on the answers and the mark stays on the move
+            PcUi_LineLabel(font, (phase == BPLIST_NATIVE_CONFIRM ? work->param->slot : cursor) == i ? ">" : "", PC_PARTY_INFO_X, y + 3, PC_PARTY_INFO_X + 20, PC_UI_LINK, PC_UI_TEXT_BODY);
             if (move) {
                 Name(moveNames, move, PC_PARTY_INFO_X + 22, y, PC_PARTY_INFO_R - 100, PC_UI_INK, PC_UI_TEXT_LABEL);
                 PcUi_TypeBadge(PML_MoveGetType(move), i, 6, PC_PARTY_INFO_R - 94, y + 2, 94, 24);
@@ -629,7 +659,7 @@ static void DrawParty(BPlistWork *work) {
     }
     PcUiFrame_Footer(font,
                      phase == BPLIST_NATIVE_SUMMARY ? "Left/Right: Pokémon   {A}: Moves   {B}: Back"
-                     : work->param->unk1F == 3      ? "Arrows: Target   V: Front / Back"
+                     : work->param->unk1F == 3      ? "Up/Down: Target   V: Front / Back"
                                                     : "Tab: Page   V: Front / Back",
                      "Select", true, true);
 }

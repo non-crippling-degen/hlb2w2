@@ -231,11 +231,15 @@ on one baseline, level right-aligned; HP bar 8 high with a 2 border, EXP bar 4.
 Move selection replaces the command grid in place, same outer size and gutters: name left, type bottom left, PP
 bottom right, selection in the type's colour, details 8 above the grid, long names measured.
 
-Party counts (trainer battles only, by the game's own rules): a row of six balls for each side, 174 by 28, balls 20 wide
-26 apart: whole, amber above for a status, grey and crossed for one that fainted, a dot for an empty place; two
-trainers on a side have three places each. The foe's stands under their HP panels at x = 12 and starts at its left end;
-the player's ends at x = 1268, starts at its right end, and stands 4 over the highest of their panels, commands, move
-details or targets. A row shows while its trainer or any HP panel does.
+Party counts (trainer battles only, by the game's own rules): a row of six balls for each side in the panel of a move's
+details, 202 by 36, balls 24 wide 30 apart: whole, amber above for a status, grey and crossed for one that fainted, a dot
+for an empty place; two trainers on a side have three places each. The foe's stands under their HP panels at x = 12 and
+starts at its left end; the player's starts at its right end and stands 4 over the right end of the message box, or over
+the HP panels that a triple battle has there. A row shows while its trainer or any HP panel does.
+
+Ability pop-ups: when the game shows one, the Pokémon's name over its ability in a panel 300 by 60, in from the left and
+4 over the message box for the player's side, from the right at y = 216 for the foe's. Its time, sound and slide are the
+game's.
 
 The keys of a rotation stand on its two buttons, 240 by 32 at the footer's right end.
 
@@ -398,8 +402,8 @@ an earlier one, the reference decided.
   in the window, counted as two lines at least so that a first line stays where it is while a second is printed.
 - Colours in a message: letter and shadow pairs (red, blue, green) for the pale window; light letters over the dark
   shadow on the dark panel.
-- Speaker tail (short again at the owner's word after Alpha 3, in place of T024's long one): it points towards the
-  speaker and does not reach them. Half as long as the way to them, 20 to 72; its base six tenths of that, 24 to 40
+- Speaker tail (the owner's word of 2026-12-26, between T024's long one and the half-length one after it): it reaches
+  a speaker who is near and only points towards one who is farther. As long as the way to them, 20 to 128; its base six tenths of that, 24 to 40
   wide, at least 40 in from the window's ends; its point at most 0.8 across to 1 along. It ends 8 before anybody who
   stands in it, the speaker too, and so crosses nobody. With no room for 20 it stands beside whoever is in the way, no
   farther than 96 from the speaker, and with none there either there is no tail. Base and point keep clear of the

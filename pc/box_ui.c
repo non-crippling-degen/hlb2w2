@@ -446,12 +446,14 @@ static bool CursorOn(const Box2NativeState *state, u32 place) {
 // The keys as the game is to have them. Its party frame stands over the tray, and is reached by its button; the
 // port's party stands beside the tray, so left from the tray's first column and right from the party go across.
 static Uint16 KeysAcross(const Box2NativeState *state, Uint16 keys) {
-    static Uint16 before;
+    static Uint16 before, turned;
     const Uint16 pressed = keys & ~before;
     before = keys;
-    if (state->pickState == BOX2_PICK_KEY || state->menuX < MENU_AWAY || state->message || !state->buttons)
-        return keys;
-    if (!PartyUp(state) && (state->buttons & BOX2_NATIVE_BUTTON_PARTY) && (keys & PAD_KEY_LEFT)) {
+    // A direction that was turned round below is spent until it is let go
+    turned &= keys;
+    keys &= ~turned;
+    const bool crossing = state->pickState != BOX2_PICK_KEY && state->menuX >= MENU_AWAY && !state->message && state->buttons;
+    if (crossing && !PartyUp(state) && (state->buttons & BOX2_NATIVE_BUTTON_PARTY) && (keys & PAD_KEY_LEFT)) {
         for (u32 place = 0; place < BOX2_TRAY_POKE_MAX; place += 6)
             if (CursorOn(state, place)) {
                 if (pressed & PAD_KEY_LEFT) {
@@ -461,7 +463,7 @@ static Uint16 KeysAcross(const Box2NativeState *state, Uint16 keys) {
                 }
                 return keys & ~PAD_KEY_LEFT;
             }
-    } else if (state->partyX == FRAME_LEFT && PartySettled(state) && (keys & PAD_KEY_RIGHT)) {
+    } else if (crossing && state->partyX == FRAME_LEFT && PartySettled(state) && (keys & PAD_KEY_RIGHT)) {
         for (u32 place = BOX2_PARTY_POS + 1; place < BOX2_BOXLIST_POS; place += 2)
             if (CursorOn(state, place)) {
                 if (!(pressed & PAD_KEY_RIGHT))
@@ -472,7 +474,41 @@ static Uint16 KeysAcross(const Box2NativeState *state, Uint16 keys) {
                 return PAD_BUTTON_B;
             }
     }
+    // With its frame at the left the game runs left and right through the party as one line: at a row's ends they go
+    // round the row instead. (At the right the game's own way on to the tray is what the port shows.)
+    if (state->partyX == FRAME_LEFT && PartyUp(state))
+        for (u32 slot = 0; slot < 6; slot++) {
+            const Uint16 outward = slot & 1 ? PAD_KEY_RIGHT : PAD_KEY_LEFT;
+            if ((keys & outward) && CursorOn(state, BOX2_PARTY_POS + slot)) {
+                keys &= ~outward;
+                if (pressed & outward) {
+                    turned = outward;
+                    keys |= outward ^ (PAD_KEY_LEFT | PAD_KEY_RIGHT);
+                }
+            }
+        }
     return keys;
+}
+
+// The lists of the search are the game's and stop at their ends, but its L and R jump to the first and the last row: a
+// press past one end is given to it as the jump to the other
+static Uint16 KeysRound(Uint16 keys) {
+    static Uint16 before, turned;
+    BoxSearchNativeState search;
+    const Uint16 pressed = keys & ~before;
+    before = keys;
+    turned &= keys;
+    if (BoxSearch_GetNativeState(&search) && search.listMode && search.listCount > 1) {
+        const int row = search.scroll + search.cursor;
+        if ((pressed & PAD_KEY_UP) && row == 0) {
+            turned = PAD_KEY_UP;
+            keys |= PAD_BUTTON_R;
+        } else if ((pressed & PAD_KEY_DOWN) && row == (int)search.listCount - 1) {
+            turned = PAD_KEY_DOWN;
+            keys |= PAD_BUTTON_L;
+        }
+    }
+    return keys & ~turned;
 }
 
 Uint16 PcBoxUi_FilterKeys(Uint16 keys) {
@@ -486,6 +522,7 @@ Uint16 PcBoxUi_FilterKeys(Uint16 keys) {
     if (box && backClicked)
         keys |= PAD_BUTTON_B;
     backClicked = false;
+    keys = KeysRound(keys);
     if (tapTicks && (box || PcBoxUi_SearchActive())) {
         tapTicks--;
         PcBoot_Tap(tapX, tapY);
@@ -855,7 +892,8 @@ static void BottomRow(Font *font, const Box2NativeState *state) {
                                                        : BtlPokeparamBoxMainSaveInit_Text_Party;
     u16 text[48];
     const PcUiRect button = { PARTY_LEFT, ROW_TOP, PARTY_WIDTH, ROW_HEIGHT };
-    const bool lit = CursorAt(WIDE_X, 168);
+    // On the way back to the tray the game's cursor passes over this button, and is not shown there
+    const bool lit = CursorAt(WIDE_X, 168) && wanted != TRAY_CURSOR;
     GFL_MsgDataLoadRawStr(state->msgData, id, text, SDL_arraysize(text));
     PcUi_CutPanel(button.x, button.y, button.width, button.height, 6, lit ? PcUi_Category()->deep : PC_UI_PANEL_RAISED, 1,
                   lit ? PcUi_Category()->pale : PcUi_Category()->accent, 2, -0.40f);

@@ -121,6 +121,34 @@ static void Picture(PcBwSnapshot *snapshot, u8 kind, const char *name, u32 textu
     }
 }
 
+// A box as a piece of a block's mesh, over the ground
+static u32 Piece(PcBwSnapshot *snapshot, u32 texture, float x, float z, float half, float low, float high) {
+    const u32 first = snapshot->vertexCount;
+    Box(snapshot, x - half, z - half, x + half, z + half, high - low);
+    PcBwObject *object = &snapshot->objects[snapshot->objectCount - 1];
+    object->firstVertex = first;
+    object->model = PC_BW_PIECE;
+    object->min[1] = low;
+    object->max[1] = high;
+    for (u32 v = first; v < snapshot->vertexCount; v++) {
+        snapshot->vertices[v].clip[1] += low;
+        snapshot->vertices[v].texture = texture;
+        snapshot->vertices[v].color[3] = 1;
+    }
+    return snapshot->objectCount - 1;
+}
+
+// Whether a texel is as long as it is high, and as large, on every face
+static bool Square(const PcBwSnapshot *snapshot, u32 first, u32 count, float size) {
+    for (u32 v = first; v < first + count; v++) {
+        const PcGxVertex *a = &snapshot->vertices[v], *b = &snapshot->vertices[v % 3 == 2 ? v - 2 : v + 1];
+        const float length = hypotf(hypotf(a->clip[0] - b->clip[0], a->clip[1] - b->clip[1]), a->clip[2] - b->clip[2]);
+        if (fabsf(length - size * hypotf(a->uv[0] - b->uv[0], a->uv[1] - b->uv[1])) > 0.02f)
+            return false;
+    }
+    return true;
+}
+
 static void Tiles(PcBwSnapshot *snapshot, int x0, int z0, int x1, int z1, u8 tile, float height) {
     for (int z = z0; z <= z1; z++)
         for (int x = x0; x <= x1; x++) {
@@ -815,7 +843,7 @@ int main(void) {
         Picture(map, PC_BW_BUILDING, "other", 0, (float[3]){ x + 200, 12, z }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, -2, 0 }, 8, 6);
         Picture(map, PC_BW_TERRAIN, "inside", bits | 48, (float[3]){ x - 60, 2, z + 120 }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, 0, 2 }, 8, 8);
         Picture(map, PC_BW_BUILDING, "inside", bits | 48, (float[3]){ x - 60, 18, z + 120 }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, -2, 0 }, 8, 8);
-        const PcBwRule given[] = { { true, "tree", PC_BW_BUILD_TREE, 0, { "leaves" }, { pointed, 2, 0, { 2, 4 } } }, { true, "fence", PC_BW_BUILD_THICK, 1.5f, { "" }, { 0 } } };
+        const PcBwRule given[] = { { true, "tree", PC_BW_BUILD_TREE, 0, { "leaves" }, { pointed, 2, 0, { 2, 4 } } }, { true, "fence", PC_BW_BUILD_FENCE, 1.5f, { "" }, { 0 } } };
         const u32 shadow = 6 + 3 * 6;
         PcBwRebuild_Ground(map, given, SDL_arraysize(given));
         CHECK(map->vertices[shadow].clip[1] > 0 && map->vertices[shadow].clip[1] < 0.5f);
@@ -856,12 +884,97 @@ int main(void) {
                 }
                 if (!SDL_strcmp(object->name, "fence")) {
                     fences++;
-                    CHECK(object->min[1] == 0 && fabsf(object->max[1] - 16) < 0.01f && fabsf(object->max[2] - object->min[2] - 1.5f) < 0.01f);
-                    CHECK(object->min[0] >= x - 60.01f && object->max[0] <= x - 60 + 32.01f && object->vertexCount > 12);
+                    // Its feet in the ground, and its rail the deepest of it: four posts and a rail, six sides each
+                    CHECK(object->min[1] < 0 && object->min[1] > -0.5f && object->max[1] > 15.5f && object->max[1] <= 16);
+                    CHECK(fabsf(object->max[2] - object->min[2] - 1.5f) < 0.01f && object->vertexCount == 5 * 6 * 6);
+                    CHECK(object->min[0] >= x - 60.01f && object->max[0] <= x - 60 + 32.01f);
+                    CHECK(Closed(map, object->firstVertex, object->vertexCount) && Square(map, object->firstVertex, object->vertexCount, 2));
                 }
             }
             CHECK(trees == 3 && fences == 1);
         }
+        PcBwSnapshot_Free(map);
+    }
+    // Fences by their pictures: a pointed picket before its rail, a mesh, one post, and a picture that shows no fence
+    {
+        static const u32 bits = 4u << 26 | 1u << 29 | 1u << 16;
+        static const char *const pictures[4][8] = {
+            { "...22...", "..2222..", "..2222..", "11222211", "11222211", "..2222..", "..2222..", "..2222.." },
+            { "11111111", "1.1.1.11", "11.1.1.1", "1.1.1.11", "11.1.1.1", "1.1.1.11", "11111111", "1......1" },
+            { "11......", "11......", "11......", "11......", "11......", "11......", "11......", "11......" },
+            { "........", "..1.....", "........", ".1...1..", "......1.", "...1....", ".....1..", "........" },
+        };
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        map->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        for (int i = 0; i < 256; i++)
+            map->textures[i] = (u8)(pictures[i / 64][i / 8 % 8][i % 8] == '.' ? 0 : pictures[i / 64][i / 8 % 8][i % 8] - '0');
+        for (int i = 0; i < 4; i++) {
+            const PcGxVertex paint = { .color = { 1, 1, 1, 1 }, .texture = bits | (u32)i * 8 };
+            const float width = i == 2 ? 2 : 16;
+            const PcBwCard card = { { 100, 16, 100 }, { 2, 0, 0 }, { 0, -2, 0 }, { 0, 0 }, { width, 8 } };
+            PcBwFence fence = { .depth = 2 };
+            const u32 first = map->vertexCount;
+            CHECK(PcBwShape_IsPost(map, &paint, &card) == (i == 2));
+            CHECK(PcBwShape_Fence(map, &paint, &card, &fence) == (i < 3));
+            const u32 count = map->vertexCount - first;
+            float min[3] = { 1e30f, 1e30f, 1e30f }, max[3] = { -1e30f, -1e30f, -1e30f };
+            for (u32 v = first; v < map->vertexCount; v++)
+                for (int axis = 0; axis < 3; axis++) {
+                    min[axis] = fminf(min[axis], map->vertices[v].clip[axis]);
+                    max[axis] = fmaxf(max[axis], map->vertices[v].clip[axis]);
+                }
+            CHECK(i < 3 || count == 0);
+            CHECK(i == 3 || (Closed(map, first, count) && Square(map, first, count, 2) && fence.topCount));
+            CHECK(i == 3 || (min[1] < 0 && min[1] > -0.5f && max[1] > 15.5f && max[1] <= 16 && min[0] >= 100 && max[0] <= 100 + 2 * width));
+            // The picket stands out from the rail; a post is as deep as it is wide
+            CHECK(i == 3 || fabsf(max[2] - min[2] - 4) < 0.01f || i == 1);
+        }
+        // What shows no fence still has the thickness of its drawing
+        Picture(map, PC_BW_TERRAIN, "blots", bits | 24, (float[3]){ map->encounter.player[0], 16, map->encounter.player[2] }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, -2, 0 }, 16, 8);
+        const PcBwRule given = { true, "blots", PC_BW_BUILD_FENCE, 2, { "" }, { 0 } };
+        PcBwRebuild_Run(map, &given, 1);
+        const PcBwObject *blots = &map->objects[map->objectCount - 1];
+        CHECK(!SDL_strcmp(blots->name, "blots") && blots->vertexCount > 12 && fabsf(blots->max[2] - blots->min[2] - 2) < 0.01f);
+        PcBwSnapshot_Free(map);
+    }
+    // What stands in a block's mesh a little over the ground comes down to it, unless something may hold it up
+    {
+        static const u32 whole = 4u << 26, cut = whole | 1u << 29;
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        for (int i = 0; i < 6; i++)
+            map->vertices[i].color[3] = 1;
+        const u32 haystack = Piece(map, cut, 100, 100, 12, 3.9f, 20);
+        // A cart and its wheel, which are pictures of their own and hang by different amounts
+        const u32 cart = Piece(map, whole | 8, 200, 100, 12, 2.5f, 20), wheel = Piece(map, whole | 16, 206, 100, 7, 2.9f, 14);
+        const u32 table = Piece(map, whole | 8, 300, 100, 12, 0, 3), vase = Piece(map, whole | 16, 300, 100, 5, 3, 16);
+        const u32 lamp = Piece(map, whole | 8, 100, 200, 5, 3, 16);
+        const u32 over = Piece(map, whole | 8, 200, 200, 5, 3, 16);
+        Tiles(map, 200 / 16, 200 / 16, 200 / 16, 200 / 16, PC_BW_WATER, 0);
+        // The lamp is on a wall
+        Picture(map, PC_BW_TERRAIN, "wall", whole | 24, (float[3]){ 60, 40, 194.5f }, (float[3]){ 10, 0, 0 }, (float[3]){ 0, -5, 0 }, 8, 8);
+        // A drip
+        Picture(map, PC_BW_BUILDING, "drip", cut | 32, (float[3]){ 300, 62, 200 }, (float[3]){ 0.25f, 0, 0 }, (float[3]){ 0, -7.5f, 0 }, 8, 8);
+        const u32 drip = map->objectCount - 1;
+        map->objects[drip].model = PC_BW_PIECE;
+        // A tomb beside stairs that go down through the floor, and one with a shadow level with its foot
+        const u32 stairs = Piece(map, whole | 8, 200, 300, 12, -10, 10), beside = Piece(map, whole | 16, 206, 300, 7, 3, 16);
+        const u32 tomb = Piece(map, whole | 8, 100, 300, 12, 3, 16), shadow = map->vertexCount;
+        PcGxVertex level[3] = { { .clip = { 85, 3, 285, 1 } }, { .clip = { 115, 3, 285, 1 } }, { .clip = { 100, 3, 315, 1 } } };
+        for (int i = 0; i < 3; i++) {
+            level[i].texture = whole;
+            level[i].color[3] = 1;
+        }
+        PcBwSnapshot_AddVertices(map, level, 3);
+        map->objects[tomb].vertexCount += 3;
+        PcBwRebuild_Ground(map, NULL, 0);
+        CHECK(map->objects[stairs].min[1] == -10 && map->objects[beside].min[1] == 3);
+        CHECK(fabsf(map->objects[tomb].min[1]) < 0.01f && fabsf(map->vertices[shadow].clip[1] - 0.15f) < 0.01f);
+        const float *low[] = { map->objects[haystack].min, map->objects[cart].min, map->objects[wheel].min };
+        CHECK(fabsf(low[0][1]) < 0.01f && fabsf(low[1][1]) < 0.01f && fabsf(low[2][1] - 0.4f) < 0.01f);
+        CHECK(map->objects[table].min[1] == 0 && map->objects[vase].min[1] == 3 && map->objects[lamp].min[1] == 3);
+        CHECK(map->objects[over].min[1] == 3 && map->objects[drip].min[1] == 2);
         PcBwSnapshot_Free(map);
     }
     // A dome and a post by themselves

@@ -1,8 +1,10 @@
 #include "app/pms_input.h"
 #include "app/pms_select.h"
 #include "app/pmsi_initial_data.h"
+#include "constants/sound.h"
 #include "gfl/heap.h"
 #include "gfl/key.h"
+#include "gfl/sound.h"
 #include "gfl/str.h"
 #include "gfl/ui.h"
 #include "menu_apps.h"
@@ -12,7 +14,11 @@
 
 static Font *font;
 static PcUiInput input;
-static u32 wordStart;
+static PcUiRepeat repeat;
+// searchRow is the row of letters the cursor left for the buttons
+static u32 wordStart, searchRow;
+// The letters to a row, and the first of the three buttons beside them as the game numbers it
+enum { LETTER_COLUMNS = 7, SEARCH_BUTTONS = 0xfc };
 static void DrawPhrase(PMSInputNativeState *state) {
     font = state->font;
     bool trainer = PMSSelect_IsNativeRunning();
@@ -64,7 +70,7 @@ static void DrawPhrase(PMSInputNativeState *state) {
         }
     } else if (state->phase == PMS_NATIVE_CATEGORIES) {
         u32 count = state->categoryMode ? PMSIInitial_GetCount() : 12;
-        u32 columns = state->categoryMode ? 7 : 3;
+        u32 columns = state->categoryMode ? LETTER_COLUMNS : 3;
         float width = SDL_floorf((lw - (columns - 1) * 8) / columns);
         for (u32 i = 0; i < count; i++) {
             float x = lx + (i % columns) * (width + 8), y = 322 + (i / columns) * 55;
@@ -81,9 +87,9 @@ static void DrawPhrase(PMSInputNativeState *state) {
             PcUi_LineText(font, GFL_StrBufGetStringPtr(label), rx, 237, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
             const char *buttons[] = { "Search", "Erase letter", "Back" };
             for (u32 i = 0; i < 3; i++) {
-                bool selected = state->category == 0xfc + i;
+                bool selected = state->category == SEARCH_BUTTONS + i;
                 PcUi_ButtonLabel(font, buttons[i], (PcUiRect){ rx, 420 + i * 48, rw, 36 }, selected,
-                                 (PcUiAction){ PC_UI_ACTION_ROW, 0xfc + i });
+                                 (PcUiAction){ PC_UI_ACTION_ROW, SEARCH_BUTTONS + i });
             }
         } else {
             PcUi_LineLabel(font, PcUi_Hint("{SELECT}: Search by letter"), rx, 237, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
@@ -121,7 +127,8 @@ static void Sync(const PMSInputNativeState *state) {
 }
 void PcMenuPhrase_Reset(void) {
     input = (PcUiInput){ 0 };
-    wordStart = 0;
+    repeat = (PcUiRepeat){ 0 };
+    wordStart = searchRow = 0;
 }
 bool PcMenuPhrase_Draw(void) {
     PMSInputNativeState state;
@@ -139,6 +146,45 @@ bool PcMenuPhrase_HandleEvent(PcVideo *video, const SDL_Event *event) {
     Sync(&state);
     return PcUiInput_Event(&input, video, event);
 }
+static void MoveTo(u32 from, u32 to) {
+    if (to != from && PMSInput_SelectNative(to))
+        GFL_SndSEPlay(SEQ_SE_SELECT1);
+}
+// Search by letter, as drawn: seven letters to a row (the game's own moves are for the console's ten) and Search,
+// Erase and Back in a column at their right, each level with a row
+static void MoveSearch(const PMSInputNativeState *state, Uint16 steps) {
+    const u32 count = PMSIInitial_GetCount(), at = state->category;
+    const bool across = !(steps & (PAD_KEY_UP | PAD_KEY_DOWN));
+    u32 to;
+    if (at >= SEARCH_BUTTONS) {
+        const u32 button = at - SEARCH_BUTTONS;
+        if (across) {
+            const u32 first = (button || searchRow ? button + 1 : 0) * LETTER_COLUMNS;
+            to = steps & PAD_KEY_LEFT ? first + SDL_min((u32)LETTER_COLUMNS, count - first) - 1 : first;
+        } else
+            to = SEARCH_BUTTONS + PcUi_GridMove(button, 3, 1, steps);
+    } else {
+        const u32 column = at % LETTER_COLUMNS, row = at / LETTER_COLUMNS;
+        const u32 last = SDL_min((u32)LETTER_COLUMNS, count - row * LETTER_COLUMNS) - 1;
+        if (across && column == (steps & PAD_KEY_LEFT ? 0 : last)) {
+            searchRow = row;
+            to = SEARCH_BUTTONS + (row ? row - 1 : 0);
+        } else
+            to = PcUi_GridMove(at, count, LETTER_COLUMNS, steps);
+    }
+    MoveTo(at, to);
+}
+// One word at the left, Use and Cancel in a column at its right. The game has one run of all three for up and down, so
+// each press is given to it as the key that goes where it should.
+static Uint16 WordKeys(const PMSInputNativeState *state, Uint16 steps) {
+    const bool across = steps & (PAD_KEY_LEFT | PAD_KEY_RIGHT);
+    if (!steps)
+        return 0;
+    if (!state->buttonFocused)
+        return across ? PAD_KEY_DOWN : 0;
+    // From Use, down is Cancel and up is the word; from Cancel, up is Use and down is the word
+    return (state->button == 0) != across ? PAD_KEY_DOWN : PAD_KEY_UP;
+}
 Uint16 PcMenuPhrase_FilterKeys(Uint16 keys) {
     PMSInputNativeState state;
     if (!PMSInput_GetNativeState(&state))
@@ -147,6 +193,24 @@ Uint16 PcMenuPhrase_FilterKeys(Uint16 keys) {
     Uint16 pressed;
     PcUiAction action;
     keys = PcUiInput_Read(&input, keys, &pressed, &action);
+    const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
+    if (state.phase == PMS_NATIVE_WORDS) {
+        // Two words to a row; the game stops at the list's ends
+        keys &= ~PAD_PLUS_KEY_MASK;
+        if (steps && state.ready)
+            MoveTo(state.cursor, PcUi_GridMove(state.cursor < state.count ? state.cursor : 0, state.count, 2, steps));
+    } else if (state.phase == PMS_NATIVE_CATEGORIES && state.categoryMode) {
+        keys &= ~PAD_PLUS_KEY_MASK;
+        if (steps && state.ready)
+            MoveSearch(&state, steps);
+    } else if (state.phase == PMS_NATIVE_EDIT && state.mode == PMSI_MODE_WORD)
+        keys = (keys & ~PAD_PLUS_KEY_MASK) | WordKeys(&state, steps);
+    else if (state.phase == PMS_NATIVE_EDIT && state.mode == PMSI_MODE_SENTENCE)
+        // Left and right change the sentence, and are left as they are
+        keys = (keys & ~(PAD_KEY_UP | PAD_KEY_DOWN)) | (steps & (PAD_KEY_UP | PAD_KEY_DOWN));
+    else
+        // The game repeats by its own timing: it is given each of the port's steps as a press instead
+        keys = (keys & ~PAD_PLUS_KEY_MASK) | steps;
     if (action.kind == PC_UI_ACTION_ROW && PMSInput_SelectNative(action.value))
         keys |= PAD_BUTTON_A;
     if (action.kind == PC_UI_ACTION_CUSTOM)

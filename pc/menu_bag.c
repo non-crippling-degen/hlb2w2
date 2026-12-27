@@ -9,6 +9,7 @@
 #include "menu_apps.h"
 #include "ui_widgets.h"
 static PcUiInput input;
+static PcUiRepeat repeat;
 static MsgData *itemNames;
 static PcBagViewCache cache;
 static u32 listStart, actionStart;
@@ -22,6 +23,7 @@ void PcMenuBag_Reset(void) {
     itemNames = NULL;
     cache = (PcBagViewCache){ 0 };
     input = (PcUiInput){ 0 };
+    repeat = (PcUiRepeat){ 0 };
     listStart = actionStart = 0;
 }
 bool PcMenuBag_Draw(void) {
@@ -111,10 +113,22 @@ Uint16 PcMenuBag_FilterKeys(Uint16 keys) {
     Uint16 pressed;
     PcUiAction action;
     keys = PcUiInput_Read(&input, keys, &pressed, &action);
-    if (keys & PAD_BUTTON_L)
-        keys = (keys & ~PAD_BUTTON_L) | PAD_KEY_LEFT;
-    if (keys & PAD_BUTTON_R)
-        keys = (keys & ~PAD_BUTTON_R) | PAD_KEY_RIGHT;
+    const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
+    const u32 phase = ItemMenu_GetNativePhase(work);
+    // The game's lists repeat by its own timing: it is given each of the port's steps as a press instead
+    if (phase == ITEMMENU_NATIVE_MENU)
+        keys = (keys & ~PAD_PLUS_KEY_MASK) | steps;
+    // The pockets are tabs, which a press turns and a held key does not
+    Uint16 turns = keys;
+    if (phase == ITEMMENU_NATIVE_LIST) {
+        keys = (keys & ~PAD_PLUS_KEY_MASK) | (steps & (PAD_KEY_UP | PAD_KEY_DOWN)) | (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT));
+        turns = pressed;
+    }
+    keys &= ~(PAD_BUTTON_L | PAD_BUTTON_R);
+    if (turns & PAD_BUTTON_L)
+        keys |= PAD_KEY_LEFT;
+    if (turns & PAD_BUTTON_R)
+        keys |= PAD_KEY_RIGHT;
     if (action.kind == PC_UI_ACTION_TAB)
         ItemMenu_SetNativePocket(work, action.value);
     if (action.kind == PC_UI_ACTION_ROW && ItemMenu_SetNativeIndex(work, action.value))

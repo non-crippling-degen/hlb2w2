@@ -26,6 +26,8 @@
 #include "field/player_state.h"
 #include "field/zone.h"
 #include "gfl/msg.h"
+#include "gfl/sound.h"
+#include "constants/sound.h"
 #include "system/wipe.h"
 #include "field/scrcmd_shop.h"
 #include "field/subscreen.h"
@@ -65,6 +67,18 @@ static bool choiceShown;
 static bool sceneChoice;
 // Its rows: the one the cursor is on, how many show and how far apart, for clicks on the others
 static int choiceCursor, choiceCount;
+// The first row the game's list shows, how many it has in all, and the first row of those drawn
+static int choiceTop, choiceTotal, choiceDrawnTop;
+// Every row's words and whether it is a label, as far as they have been read: kept for drawing ahead of the game's list
+enum { LIST_ROWS = 128 };
+static const u16 *listWords[LIST_ROWS];
+static bool listLabels[LIST_ROWS];
+// The cursor of a list or of a pair of answers that is up, on its way to where the player sent it
+static PcUiWalk listWalk = { .target = -1 };
+static PcUiRepeat listRepeat = { .previous = PC_UI_KEYS_CARRIED };
+// A or B that a walk has kept from the game: given back while still held it would be a new press to the game, which
+// could confirm or cancel by itself. So it stays out until it is let go, whatever is up by then.
+static Uint16 listSpent;
 // Words are up that a click reads on, and the mouse's button is held on them, which hurries them as the held key does
 static bool speechShown, speechHeld;
 // Where the speech window's top is while one shows (the frame's bottom otherwise): the choices stand over it
@@ -133,51 +147,42 @@ bool PcOverlayUi_IsActive(void) {
     return overlay == LAYER_FIELD_MENU || overlay == LAYER_STARTER;
 }
 
-// Keep native slot IDs for activation, but walk the visible rows in display order.
+// The commands are drawn as one column in slot order, so up and down go round them and left and right have nowhere to
+// go. The game is sent no direction: its own cursor moves in two columns that are not on the screen.
 static Uint16 FieldKeys(Uint16 keys, bool active) {
-    static int previousStep;
-    static unsigned held;
-    const Uint16 arrows = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
-    int step = keys & (PAD_KEY_DOWN | PAD_KEY_RIGHT) ? 1 : keys & (PAD_KEY_UP | PAD_KEY_LEFT) ? -1 : 0;
-    FieldMenuNativeState open;
-    if (active && FieldMenu_GetNativeState(&open) && open.cursor >= 6) {
-        // Never leave the cursor on the corner button, which is not drawn
+    static PcUiRepeat repeat = { .previous = PC_UI_KEYS_CARRIED };
+    if (!active) {
+        repeat.previous = PC_UI_KEYS_CARRIED;
+        return keys;
+    }
+    const Uint16 moves = PcUiRepeat_Read(&repeat, keys) & (PAD_KEY_UP | PAD_KEY_DOWN);
+    FieldMenuNativeState menu;
+    if (FieldMenu_GetNativeState(&menu)) {
+        u32 slots[6];
+        int count = 0, at = 0;
         for (u32 slot = 0; slot < 6; slot++) {
-            if (open.items[slot] != FIELD_MENU_ITEM_NONE) {
-                FieldMenu_SetNativeCursor(slot);
-                break;
-            }
+            if (menu.items[slot] == FIELD_MENU_ITEM_NONE)
+                continue;
+            if (slot == menu.cursor)
+                at = count;
+            slots[count++] = slot;
+        }
+        // Never leave the cursor on the corner button, which is not drawn: B closes the menu
+        if (menu.cursor >= 6 && count) {
+            FieldMenu_SetNativeCursor(slots[0]);
+        } else if (moves && pendingRow < 0 && count > 1) {
+            FieldMenu_SetNativeCursor(slots[PcUi_GridMove(at, count, 1, moves)]);
+            GFL_SndSEPlay(SEQ_SE_SELECT1);
         }
     }
-    if (!active || !step || pendingRow >= 0) {
-        previousStep = 0;
-        return active ? keys & ~arrows : keys;
-    }
-    if (step != previousStep)
-        held = 0;
-    previousStep = step;
-    if (PcUi_RepeatDue(held)) {
-        FieldMenuNativeState menu;
-        if (FieldMenu_GetNativeState(&menu) && menu.cursor < 7) {
-            // The seventh slot is the lower screen's own corner button, which has no place here: B closes the menu
-            int slot = (int)menu.cursor % 6;
-            for (int tries = 0; tries < 6; tries++) {
-                slot = (slot + step + 6) % 6;
-                if (menu.items[slot] != FIELD_MENU_ITEM_NONE)
-                    break;
-            }
-            FieldMenu_SetNativeCursor((u32)slot);
-        }
-    }
-    held++;
-    return keys & ~arrows;
+    return keys & ~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
 }
 
-// The choice screen updates twice for each reading of the keys, so its answers would step twice for one press.
+// The starter's yes and no. The choice screen updates twice for each reading of the keys, so its answers would step
+// twice for one press.
 static Uint16 StarterKeys(Uint16 keys) {
-    static Uint16 previous;
-    Uint16 pressed = keys & ~previous;
-    previous = keys;
+    static PcUiRepeat repeat = { .previous = PC_UI_KEYS_CARRIED };
+    const Uint16 moves = PcUiRepeat_Read(&repeat, keys);
     const u16 *text;
     Font *font;
     AppTaskMenu *yesNo = NULL;
@@ -185,26 +190,77 @@ static Uint16 StarterKeys(Uint16 keys) {
     if (!Psel_GetNativeState(&text, &font, &yesNo) || !yesNo || !AppTaskMenu_GetNativeState(yesNo, &answers) ||
         !answers.count)
         return keys;
-    int step = pressed & PAD_KEY_DOWN ? 1 : pressed & PAD_KEY_UP ? -1 : 0;
-    if (step && answers.ready)
+    int step = moves & PAD_KEY_DOWN ? 1 : moves & PAD_KEY_UP ? -1 : 0;
+    if (step && answers.ready && answers.count > 1) {
         AppTaskMenu_SetCursorPos(yesNo, (answers.cursor + answers.count + step) % answers.count);
+        GFL_SndSEPlay(SEQ_SE_SELECT1);
+    }
     return keys & ~(PAD_KEY_UP | PAD_KEY_DOWN);
+}
+
+static void LeaveList(void) {
+    listWalk.target = -1;
+    listRepeat.previous = PC_UI_KEYS_CARRIED;
+}
+
+// A list or a pair of answers whose cursor the game keeps (cursor, or -1 while it shows none) and does not take round
+// its ends. So the port takes up and down: one move and one sound a press, and the game's cursor follows unheard. click
+// is a row to walk to and confirm, or -1; label marks the rows the cursor skips, or is NULL.
+static Uint16 ListKeys(Uint16 keys, int cursor, int count, const bool *label, int click) {
+    const Uint16 fresh = keys & ~listRepeat.previous;
+    const Uint16 moves = PcUiRepeat_Read(&listRepeat, keys) & (PAD_KEY_UP | PAD_KEY_DOWN);
+    // With no cursor up, the first key is the game's: it only brings the cursor up
+    if (cursor < 0 && listWalk.target < 0 && click < 0)
+        return keys;
+    if (click >= 0)
+        listWalk = (PcUiWalk){ .target = click };
+    // Going back waits for nothing
+    if (fresh & PAD_BUTTON_B)
+        listWalk.target = -1;
+    // A walk begun on the tick of a B would swallow it
+    if (moves && !(fresh & PAD_BUTTON_B)) {
+        const int at = listWalk.target >= 0 ? listWalk.target : cursor;
+        int to = at;
+        do
+            to = PcUi_GridMove(to, count, 1, moves);
+        while (to != at && label && to < LIST_ROWS && label[to]);
+        if (to != at) {
+            if (listWalk.target < 0)
+                listWalk = (PcUiWalk){ 0 };
+            listWalk.target = to;
+            listWalk.stay = true;
+            GFL_SndSEPlay(SEQ_SE_SELECT1);
+        }
+    }
+    // Confirm pressed while the game's cursor is still on its way is for the row drawn as chosen
+    if (listWalk.target >= 0 && (fresh & PAD_BUTTON_A))
+        listWalk.stay = false;
+    if (listWalk.target >= 0)
+        listSpent |= keys & (PAD_BUTTON_A | PAD_BUTTON_B);
+    keys = PcUiWalk_Keys(&listWalk, cursor, keys & ~listSpent, PAD_KEY_UP, PAD_KEY_DOWN);
+    return listWalk.target >= 0 ? keys : keys & ~(PAD_KEY_UP | PAD_KEY_DOWN);
+}
+
+// Where the game's list will show from once its cursor has got to target: it scrolls as the cursor passes its middle
+static int ListTop(int top, int cursor, int target, int shown, int count) {
+    const int below = shown > 1 ? (shown + 1) / 2 : 0, above = shown > 1 ? shown - (shown + 1) / 2 - 1 : 0;
+    if (target > cursor)
+        return SDL_max(top, SDL_min(target - below, count - shown));
+    if (target < cursor)
+        return SDL_min(top, SDL_max(target - above, 0));
+    return top;
 }
 
 // A click on a row of the shop's list, or on one of its answers, walks the game's own cursor there and confirms.
 static Uint16 ShopKeys(Uint16 keys) {
-    static PcUiWalk walk = { .target = -1 };
-    // Nothing to walk to while an amount is chosen or a message is up
-    if (shop.choosing || (shop.message && !shop.asking))
-        pendingRow = -1;
-    if (pendingRow >= 0 && walk.target != pendingRow)
-        walk = (PcUiWalk){ .target = pendingRow };
-    if (pendingRow < 0)
-        walk.target = -1;
-    keys = PcUiWalk_Keys(&walk, shop.asking ? shop.answer : shop.top + shop.row, keys, PAD_KEY_UP, PAD_KEY_DOWN);
-    if (walk.target < 0)
-        pendingRow = -1;
-    return keys;
+    const int click = pendingRow;
+    pendingRow = -1;
+    // Nothing to walk while an amount is chosen (the arrows are the amount's) or a message is up
+    if (shop.choosing || (shop.message && !shop.asking)) {
+        LeaveList();
+        return keys;
+    }
+    return ListKeys(keys, shop.asking ? shop.answer : shop.top + shop.row, shop.asking ? 2 : shop.count, NULL, click);
 }
 
 void PcOverlayUi_ToggleBar(void) {
@@ -226,6 +282,7 @@ void PcOverlayUi_AskLeave(void) {
     leaving = true;
     // Nothing clicked or pressed before the question was asked is an answer to it
     pendingRow = -1;
+    listWalk.target = -1;
     pendingKeys = 0;
     leaveCursor = LEAVE_STAY;
     leavePrevious = 0xffff;
@@ -253,6 +310,8 @@ Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
             leaveCursor = (leaveCursor + LEAVE_ANSWERS - 1) % LEAVE_ANSWERS;
         if (pressed & PAD_KEY_RIGHT)
             leaveCursor = (leaveCursor + 1) % LEAVE_ANSWERS;
+        if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))
+            GFL_SndSEPlay(SEQ_SE_SELECT1);
         if (pressed & PAD_BUTTON_B)
             AnswerLeave(LEAVE_STAY);
         else if (pressed & PAD_BUTTON_A)
@@ -262,12 +321,16 @@ Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
         pendingRow = -1;
         return 0;
     }
+    listSpent &= keys;
+    keys &= ~listSpent;
     Overlay overlay = Current();
     if (overlay == LAYER_FIELD_MENU) {
         keys |= pendingKeys;
         pendingKeys = 0;
     }
     keys = FieldKeys(keys, overlay == LAYER_FIELD_MENU);
+    if (overlay != LAYER_SHOP && overlay != LAYER_CHOICE)
+        LeaveList();
     if (overlay == LAYER_STARTER)
         keys = StarterKeys(keys);
     // A click that is held reads on while its message is there, and not the next one it finds
@@ -295,15 +358,10 @@ Uint16 PcOverlayUi_FilterKeys(Uint16 keys) {
             return keys;
         }
         // A clicked row: the list's own cursor is walked to it and confirmed, as in the shop
-        static PcUiWalk walk = { .target = -1 };
-        if (pendingRow >= 0 && walk.target != pendingRow)
-            walk = (PcUiWalk){ .target = pendingRow };
-        if (pendingRow < 0)
-            walk.target = -1;
-        keys = PcUiWalk_Keys(&walk, choiceCursor, keys, PAD_KEY_UP, PAD_KEY_DOWN);
-        if (walk.target < 0)
-            pendingRow = -1;
-        return keys;
+        const int click = pendingRow < 0 ? -1 : choiceDrawnTop + pendingRow;
+        pendingRow = -1;
+        return ListKeys(keys, choiceCursor < 0 ? -1 : choiceTop + choiceCursor, choiceTotal, sceneChoice ? NULL : listLabels,
+                        click);
     }
     if (pendingRow >= 0) {
         const u16 *text;
@@ -472,10 +530,16 @@ static void DrawShop(void) {
     SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.balance);
     PcUi_RightLabel(font, text, 180, 108, 326, 148, PC_UI_WHITE, PC_UI_TEXT_VALUE);
 
-    // The game's list keeps seven rows on screen
-    u32 cursor = shop.top + shop.row;
-    for (u32 i = 0; i < 7 && shop.top + i < shop.count; i++) {
-        u32 entry = shop.top + i;
+    // The game's list keeps seven rows on screen. While its cursor is on the way, it is drawn as it will stand.
+    u32 cursor = shop.top + shop.row, top = shop.top, answer = shop.answer;
+    if (listWalk.target >= 0 && shop.asking) {
+        answer = (u32)listWalk.target;
+    } else if (listWalk.target >= 0) {
+        top = (u32)ListTop(shop.top, (int)cursor, listWalk.target, SDL_min(shop.count, 7), shop.count);
+        cursor = (u32)listWalk.target;
+    }
+    for (u32 i = 0; i < 7 && top + i < shop.count; i++) {
+        u32 entry = top + i;
         bool selected = entry == cursor, cancel = entry == (u32)shop.count - 1;
         PcUiRect rect = { 796, 40 + i * 64.0f, 460, 60 };
         // A row takes clicks only while the list is being browsed
@@ -494,11 +558,11 @@ static void DrawShop(void) {
     }
     // More above and below: each mark and its click are one rectangle
     const PcUiRect more[2] = { { 796, 10, 460, 30 }, { 796, 484, 460, 30 } };
-    if (shop.top) {
+    if (top) {
         PcUi_BoxLabel(font, "▲", more[0], 0, PC_UI_CYAN, PC_UI_TEXT_LABEL);
         PcUi_Control((PcUiShape){ .rect = more[0] }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_UP });
     }
-    if (shop.top + 7 < shop.count) {
+    if (top + 7 < shop.count) {
         PcUi_BoxLabel(font, "▼", more[1], 0, PC_UI_CYAN, PC_UI_TEXT_LABEL);
         PcUi_Control((PcUiShape){ .rect = more[1] }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
     }
@@ -536,10 +600,10 @@ static void DrawShop(void) {
     } else if (shop.asking) {
         static const char *const answers[] = { "Yes", "No" };
         for (u32 i = 0; i < 2; i++) {
-            PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), shop.answer == i ? 1 : 4,
+            PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), answer == i ? 1 : 4,
                              (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
             PcUi_BoxLabel(font, answers[i], PcUi_AnswerRect(i), 22,
-                          shop.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+                          answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
     }
     PcUi_Origin(0, 0);
@@ -1005,20 +1069,34 @@ static void HideSpeech(const Speech *speech, u32 count) {
 
 // The answers the game asks for, for the dialogue's own list; false when none are
 static bool Choices(PcDialogueChoices *choices) {
-    if (sceneChoice)
-        return PcSceneSpeech_Choices(choices);
+    if (sceneChoice) {
+        choiceDrawnTop = 0;
+        const bool shown = PcSceneSpeech_Choices(choices);
+        if (shown && listWalk.target >= 0)
+            choices->cursor = listWalk.target;
+        return shown;
+    }
     if (!choiceShown)
         return false;
     *choices = (PcDialogueChoices){ .count = SDL_min(choiceCount, PC_DIALOGUE_CHOICES), .cursor = choiceCursor, .dark = speechDark };
-    for (int i = 0; i < choices->count; i++) {
+    // The game gives the rows from its window's first on; those above are as they were last read
+    for (int i = 0; choiceTop + i < SDL_min(choiceTotal, LIST_ROWS); i++) {
         BOOL isLabel = FALSE;
-        choices->labels[i] = BmpMenuList_GetNativeOption(i, &isLabel, &choices->font);
-        choices->isLabel[i] = isLabel != 0;
+        listWords[choiceTop + i] = BmpMenuList_GetNativeOption(i, &isLabel, &choices->font);
+        listLabels[choiceTop + i] = isLabel != 0;
     }
-    int gameTop = 0, gameTotal = choices->count;
-    BmpMenuList_GetNativeScroll(&gameTop, &gameTotal);
-    choices->moreAbove = gameTop > 0;
-    choices->moreBelow = gameTop + choices->count < gameTotal;
+    int top = choiceTop;
+    if (listWalk.target >= 0) {
+        top = ListTop(choiceTop, choiceTop + choiceCursor, listWalk.target, choiceCount, choiceTotal);
+        choices->cursor = listWalk.target - top;
+    }
+    choiceDrawnTop = top;
+    for (int i = 0; i < choices->count && top + i < LIST_ROWS; i++) {
+        choices->labels[i] = listWords[top + i];
+        choices->isLabel[i] = listLabels[top + i];
+    }
+    choices->moreAbove = top > 0;
+    choices->moreBelow = top + choices->count < choiceTotal;
     return choices->font && choices->count;
 }
 
@@ -1105,6 +1183,15 @@ bool PcOverlayUi_Draw(void) {
         choiceCount = scene.count;
     }
     choiceShown = sceneChoice || (listUp && BmpMenuList_GetNativeRows(&choiceCursor, &choiceCount, &stride));
+    choiceTop = 0;
+    choiceTotal = choiceCount;
+    if (!sceneChoice)
+        BmpMenuList_GetNativeScroll(&choiceTop, &choiceTotal);
+    // Another list's rows are not this one's
+    if (!choiceShown) {
+        SDL_zeroa(listWords);
+        SDL_zeroa(listLabels);
+    }
     Overlay overlay = Current();
     bool speech = (overlay == LAYER_NONE || overlay == LAYER_BAR || overlay == LAYER_CHOICE) && SpeechShown();
     speechShown = speech;

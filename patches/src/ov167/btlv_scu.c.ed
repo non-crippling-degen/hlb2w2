@@ -1,0 +1,37 @@
+3017a
+}
+
+BOOL BtlvScu_GetNativeAbility(u32 side, BtlvNativeAbility *out) {
+    const BtlvScuAbilityWin *win;
+
+    if (sNativeScu == NULL) {
+        return FALSE;
+    }
+    win = &sNativeScu->abilityWins[side];
+    // On its way in from 2, once timer is set. Hiding leaves seq where the show ended: 3 with its 17 columns drawn, or past it
+    if (!win->shown && win->seq != 2 && (win->seq != 3 || win->count >= 17)) {
+        return FALSE;
+    }
+    out->mon = GetPokeParam(sNativeScu->pokeCon, win->monId);
+    out->ability = win->ability;
+    out->slide = win->shown ? 0 : win->timer;
+    return TRUE;
+.
+2551a
+#ifdef POKEBW2_PC
+    sNativeScu = NULL;
+#endif
+.
+2534a
+#ifdef POKEBW2_PC
+    sNativeScu = scu;
+#endif
+.
+2531a
+#ifdef POKEBW2_PC
+static BtlvScu *sNativeScu;
+#endif
+
+.
+w
+q

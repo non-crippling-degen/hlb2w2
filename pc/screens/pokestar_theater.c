@@ -1,7 +1,9 @@
 #include "pokestar.h"
 #include "../menu_apps.h"
 #include "app/pkwd_selectscreen.h"
+#include "constants/sound.h"
 #include "gfl/key.h"
+#include "gfl/sound.h"
 #include "gfl/ui.h"
 #include "save/player_info.h"
 #include "text/system/pokewood_lines.h"
@@ -85,7 +87,7 @@ static bool Draw(void) {
     Sync(&state);
     Font *font = state.font;
     PcUi_BeginControls(input.owner, input.phase);
-    const int selected = Selected(&state);
+    const int selected = target >= 0 && !pick ? target : Selected(&state);
     PkwdSelectScreenNativeMovie movies[ROWS];
     bool showing[ROWS];
     u32 count = 0;
@@ -158,17 +160,26 @@ static Uint16 Filter(Uint16 keys) {
         phase = 0;
     }
     if (target < 0) {
-        // The game turns the page with Left and Right and keeps the row: past a page's end the list goes on here
-        const int next = pressed & PAD_KEY_DOWN && state.cursor == PAGE - 1 ? selected + 1 : pressed & PAD_KEY_UP && state.cursor == 0 ? selected - 1 : -1;
+        // The game turns the page with Left and Right and keeps the row: past a page's end the list goes on here, and past
+        // its own end it goes round
+        const int step = pressed & PAD_KEY_DOWN ? 1 : pressed & PAD_KEY_UP ? -1 : 0;
+        int next = (selected + step + ROWS) % ROWS;
         keys &= ~(PAD_KEY_LEFT | PAD_KEY_RIGHT);
-        if (!Showing(next))
+        if (!step || selected < 0)
             return keys;
+        while (!Showing(next) && next != selected)
+            next = (next + step + ROWS) % ROWS;
+        // A step inside the page is the game's
+        if (next == selected || (next == selected + step && next / PAGE == selected / PAGE))
+            return keys;
+        GFL_SndSEPlay(SEQ_SE_SELECT1);
         target = next;
         pick = false;
         phase = 0;
     }
     // Two ticks down and two up for each step, as PcUiWalk_Keys does, for no longer than the longest way takes
     const unsigned beat = phase++;
+    PcUiWalk_Mute();
     if (beat > 120 || (selected == target && !pick)) {
         target = -1;
         return 0;

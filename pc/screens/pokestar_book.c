@@ -221,8 +221,10 @@ static Uint16 Filter(Uint16 keys) {
         return 0;
     if (state.details)
         keys = PcUiWalk_Keys(&walk, state.castPage, keys, PAD_KEY_LEFT, PAD_KEY_RIGHT);
-    else if (!state.menu)
+    else if (!state.menu) {
+        keys = PcFilm_KeysRound(keys, state.ready ? pressed : 0, state.selected, state.count);
         keys = PcUiWalk_Keys(&walk, state.selected, keys, PAD_KEY_UP, PAD_KEY_DOWN);
+    }
     if (keys)
         GCTX_HIDSetUsingTouch(FALSE);
     return keys;

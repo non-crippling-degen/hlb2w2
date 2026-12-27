@@ -28,6 +28,13 @@ static u32 Value(const PcBwSnapshot *snapshot, u32 texture, int x, int y) {
     return (snapshot->textures[((texture & 0xffff) * 8 + at / 8) % PC_GX_TEX_BYTES] >> (at & 7)) & ((1u << SDL_min(bits, 8u)) - 1);
 }
 
+u32 PcBwTexels_Colour(const PcBwSnapshot *snapshot, u32 texture, int x, int y) {
+    const u32 format = (texture >> 26) & 7;
+    const u32 value = Value(snapshot, texture, Coordinate(x, PcBwTexels_Width(texture), texture & 1u << 16, texture & 1u << 18),
+                            Coordinate(y, PcBwTexels_Height(texture), texture & 1u << 17, texture & 1u << 19));
+    return format == 1 ? value & 31 : format == 6 ? value & 7 : value;
+}
+
 u32 PcBwTexels_Alpha(const PcBwSnapshot *snapshot, u32 texture, int x, int y) {
     u32 format = (texture >> 26) & 7, base = (texture & 0xffff) * 8;
     if (!format)

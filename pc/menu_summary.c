@@ -1,10 +1,12 @@
 #include "app/p_status.h"
 #include "constants/arc.h"
 #include "constants/pokemon.h"
+#include "constants/sound.h"
 #include "constants/text_banks.h"
 #include "dex_media.h"
 #include "gfl/heap.h"
 #include "gfl/key.h"
+#include "gfl/sound.h"
 #include "menu_apps.h"
 #include "pml/personal.h"
 #include "pml/poke_party.h"
@@ -16,6 +18,9 @@
 
 static Font *font;
 static PcUiInput input;
+static PcUiRepeat repeat;
+// Keys the port has used, kept from the game until they are let go
+static Uint16 swallowed;
 static MsgData *itemNames, *moveNames, *abilityNames, *abilityDescriptions, *moveDescriptions;
 static u32 ribbonCursor;
 // The left column's two panels and the right column, under the tabs (set each frame by DrawSummary). The page's
@@ -277,6 +282,8 @@ void PcMenuSummary_Reset(void) {
         *banks[i] = NULL;
     }
     input = (PcUiInput){ 0 };
+    repeat = (PcUiRepeat){ 0 };
+    swallowed = 0;
     ribbonCursor = 0;
     ribbonFocus = backView = false;
 }
@@ -314,6 +321,12 @@ Uint16 PcMenuSummary_FilterKeys(Uint16 keys) {
     Uint16 pressed;
     PcUiAction action;
     keys = PcUiInput_Read(&input, keys, &pressed, &action);
+    swallowed &= keys;
+    keys &= ~swallowed;
+    // The game repeats by its own timing and moves through moves only on a press: it is given each of the port's steps
+    // as a press. The pages are tabs, which a held key does not turn.
+    const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
+    keys = (keys & ~PAD_PLUS_KEY_MASK) | (steps & (PAD_KEY_UP | PAD_KEY_DOWN)) | (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT));
     int tab = action.kind == PC_UI_ACTION_TAB ? action.value : -1;
     if (pressed & PAD_BUTTON_L)
         tab = state.page ? state.page - 1 : 2;
@@ -335,19 +348,23 @@ Uint16 PcMenuSummary_FilterKeys(Uint16 keys) {
         state.param->mode != PSTATUS_MODE_LOCK_MARKINGS && !Param(state.pkm, PKM_PARAM_IS_EGG))
         PokeParty_SetParam(state.pkm, PKM_PARAM_MARKINGS, Param(state.pkm, PKM_PARAM_MARKINGS) ^ (1u << action.value));
     if (state.page == PSTATUS_PAGE_RIBBON) {
-        if (pressed & PAD_BUTTON_A)
+        u16 name[100], desc[256];
+        u32 icon, palette;
+        u32 count = PStatus_GetNativeRibbon(0, name, 100, desc, 256, &icon, &palette);
+        // With no Ribbons there is no list to go into, and turning the page leaves it
+        if (count && (pressed & PAD_BUTTON_A))
             ribbonFocus = true;
+        if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))
+            ribbonFocus = false;
         if (ribbonFocus) {
-            u16 name[100], desc[256];
-            u32 icon, palette;
-            u32 count = PStatus_GetNativeRibbon(0, name, 100, desc, 256, &icon, &palette);
-            if (count && (pressed & PAD_KEY_DOWN))
-                ribbonCursor = (ribbonCursor + 1) % count;
-            if (count && (pressed & PAD_KEY_UP))
-                ribbonCursor = (ribbonCursor + count - 1) % count;
+            if (count > 1 && (steps & (PAD_KEY_UP | PAD_KEY_DOWN))) {
+                ribbonCursor = PcUi_GridMove(ribbonCursor, count, 1, steps);
+                GFL_SndSEPlay(SEQ_SE_SELECT1);
+            }
             keys &= ~(PAD_KEY_UP | PAD_KEY_DOWN);
             if (pressed & PAD_BUTTON_B) {
                 ribbonFocus = false;
+                swallowed |= PAD_BUTTON_B;
                 keys &= ~PAD_BUTTON_B;
             }
         }

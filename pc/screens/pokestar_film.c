@@ -271,3 +271,17 @@ Uint16 PcFilm_Answer(AppTaskMenu *menu, PcUiAction action) {
     AppTaskMenu_SetCursorPos(menu, action.value);
     return PAD_BUTTON_A;
 }
+
+Uint16 PcFilm_KeysRound(Uint16 keys, Uint16 pressed, int selected, int count) {
+    // The direction that went round, which the list is not to see until it is let go
+    static Uint16 turned;
+    turned &= keys;
+    if (count > 1 && (pressed & PAD_KEY_UP) && selected == 0) {
+        turned = PAD_KEY_UP;
+        keys |= PAD_BUTTON_R;
+    } else if (count > 1 && (pressed & PAD_KEY_DOWN) && selected == count - 1) {
+        turned = PAD_KEY_DOWN;
+        keys |= PAD_BUTTON_L;
+    }
+    return keys & ~turned;
+}

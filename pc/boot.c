@@ -122,6 +122,7 @@
 #include "timing.h"
 #include "ui_components.h"
 #include "ui_draw.h"
+#include "ui_input.h"
 #include "xtransceiver_ui.h"
 #include <SDL3/SDL.h>
 
@@ -307,6 +308,7 @@ TCBManager *GFL_VBlankGetTCBMgr(void) {
     return vblank;
 }
 static u16 MapNativeUiKeys(u16 keys) {
+    PcUiWalk_BeginTick();
     keys |= pendingBackKeys;
     pendingBackKeys = 0;
     // The question before leaving takes every key, whatever screen is under it: none of that screen's own readers

@@ -283,6 +283,10 @@ static void TestWildBattle(void) {
     const char *move = SDL_getenv("POKEBW2_TEST_MOVE");
     if (move)
         PokeParty_SetMove(PokeParty_GetPkm(party, 0), (u16)SDL_atoi(move), 0);
+    // POKEBW2_TEST_ABILITY=N gives it ability N
+    const char *ability = SDL_getenv("POKEBW2_TEST_ABILITY");
+    if (ability)
+        PokeParty_SetParam(PokeParty_GetPkm(party, 0), PKM_PARAM_ABILITY, (u32)SDL_atoi(ability));
     if (styleValue) {
         u32 style = SDL_strtoul(styleValue, NULL, 10), trainer = 1;
         u32 needed = style == BTL_STYLE_SINGLE ? 1 : style == BTL_STYLE_DOUBLE ? 2 : 3;
@@ -293,7 +297,10 @@ static void TestWildBattle(void) {
     } else {
         // POKEBW2_TEST_WILD_LEVEL=N sets the wild Pokémon's level, to lose to it.
         const char *level = SDL_getenv("POKEBW2_TEST_WILD_LEVEL");
-        GSYS_SetNowEvent(g_GameSystem, EventWildBattleCall_CreateStatic(Field_GetEncountSystem(field), SPECIES_PATRAT,
+        // POKEBW2_TEST_WILD_SPECIES=N makes it another Pokémon
+        const char *species = SDL_getenv("POKEBW2_TEST_WILD_SPECIES");
+        GSYS_SetNowEvent(g_GameSystem, EventWildBattleCall_CreateStatic(Field_GetEncountSystem(field),
+                                                                        species ? (u16)SDL_atoi(species) : SPECIES_PATRAT,
                                                                         level ? (u8)SDL_atoi(level) : 3, 0, 0));
     }
     done = true;

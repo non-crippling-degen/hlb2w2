@@ -35,6 +35,7 @@ include/app/unova_link.h
 include/app/wbt_list.h
 include/app/wifi_note.h
 include/app/win_record.h
+include/battle/btlv.h
 include/battle/btlv_effect.h
 include/battle/btlv_field.h
 include/battle/btlv_input.h
@@ -82,6 +83,7 @@ src/ov145/medalbox.c
 src/ov162/delete_save.c
 src/ov162/startmenu.c
 src/ov167/btl_string.c
+src/ov167/btlv_scu.c
 src/ov168/btlv_effect.c
 src/ov168/btlv_effvm.c
 src/ov168/btlv_field.c

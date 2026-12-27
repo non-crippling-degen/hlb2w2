@@ -1,10 +1,12 @@
 // The Move Reminder (src/ov258), and what the move tutors' counter (DrawShop in overlay_ui.c) shows of a move
 #include "constants/arc.h"
 #include "constants/pokemon.h"
+#include "constants/sound.h"
 #include "constants/text_banks.h"
 #include "dex_media.h"
 #include "gfl/heap.h"
 #include "gfl/key.h"
+#include "gfl/sound.h"
 #include "gfl/str.h"
 #include "gfl/ui.h"
 #include "menu_apps.h"
@@ -343,6 +345,8 @@ static bool Draw(void) {
         texts = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_EVOLUTION_DEMO_BTL_MAIN, HEAPID_USER);
         LoadPrompt(&state);
     }
+    if (walk.stay && walk.target >= 0)
+        state.index = (u32)walk.target;
     PcUi_BeginControls(input.owner, input.phase);
     char counter[24];
     SDL_snprintf(counter, sizeof(counter), "%u / %u", SDL_min(state.index + 1, state.count), state.count);
@@ -393,6 +397,12 @@ static Uint16 Filter(Uint16 keys) {
             keys |= PAD_BUTTON_A;
         else if (action.kind == PC_UI_ACTION_ROW)
             walk = (PcUiWalk){ .target = action.value };
+        else if (walk.target < 0 && state.count > 1 &&
+                 pressed & (state.index == 0 ? PAD_KEY_UP : state.index + 1 == state.count ? PAD_KEY_DOWN : 0)) {
+            // The list goes round
+            GFL_SndSEPlay(SEQ_SE_SELECT1);
+            walk = (PcUiWalk){ .target = state.index ? 0 : (int)state.count - 1, .stay = true };
+        }
         if (walk.target == (int)state.index)
             walk.target = -1;
         keys = PcUiWalk_Keys(&walk, (int)state.index, keys, PAD_KEY_UP, PAD_KEY_DOWN);

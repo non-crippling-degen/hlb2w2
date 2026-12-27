@@ -193,7 +193,42 @@ Uint16 PcUiInput_Read(PcUiInput *input, Uint16 keys, Uint16 *pressed, PcUiAction
     return keys;
 }
 
-Uint16 PcUiWalk_Keys(PcUiWalk *walk, int cursor, Uint16 keys, Uint16 back, Uint16 forward) {
+Uint16 PcUiRepeat_Read(PcUiRepeat *repeat, Uint16 keys) {
+    const Uint16 all = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
+    const Uint16 directions = keys & all, pressed = directions & ~repeat->previous;
+    repeat->held = directions && !pressed && directions == (repeat->previous & all) ? repeat->held + 1 : 0;
+    repeat->previous = keys;
+    return pressed ? pressed : PcUi_RepeatHeld(repeat->held) ? directions : 0;
+}
+
+int PcUi_GridMove(int cursor, int count, int columns, Uint16 directions) {
+    if (count <= 0)
+        return cursor;
+    const int column = cursor % columns, row = cursor / columns;
+    const int rows = (count - column + columns - 1) / columns, width = SDL_min(columns, count - row * columns);
+    if (directions & PAD_KEY_DOWN)
+        return (row + 1) % rows * columns + column;
+    if (directions & PAD_KEY_UP)
+        return (row + rows - 1) % rows * columns + column;
+    if (directions & PAD_KEY_RIGHT)
+        return row * columns + (column + 1) % width;
+    if (directions & PAD_KEY_LEFT)
+        return row * columns + (column + width - 1) % width;
+    return cursor;
+}
+
+static bool walkUnderWay;
+void PcUiWalk_BeginTick(void) {
+    walkUnderWay = false;
+}
+bool PcUiWalk_UnderWay(void) {
+    return walkUnderWay;
+}
+void PcUiWalk_Mute(void) {
+    walkUnderWay = true;
+}
+
+static Uint16 WalkKeys(PcUiWalk *walk, int cursor, Uint16 keys, Uint16 back, Uint16 forward) {
     if (walk->target < 0) {
         walk->phase = walk->waited = 0;
         return keys;
@@ -217,4 +252,10 @@ Uint16 PcUiWalk_Keys(PcUiWalk *walk, int cursor, Uint16 keys, Uint16 back, Uint1
     walk->waited = cursor == walk->from ? walk->waited + 1 : 0;
     walk->from = cursor;
     return walk->phase++ % 4 < 2 ? keys | (cursor < walk->target ? forward : back) : keys;
+}
+
+Uint16 PcUiWalk_Keys(PcUiWalk *walk, int cursor, Uint16 keys, Uint16 back, Uint16 forward) {
+    keys = WalkKeys(walk, cursor, keys, back, forward);
+    walkUnderWay |= walk->target >= 0;
+    return keys;
 }

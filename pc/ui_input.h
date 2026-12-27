@@ -41,6 +41,22 @@ static inline bool PcUi_RepeatHeld(unsigned held) {
 static inline bool PcUi_RepeatDue(unsigned held) {
     return held == 0 || PcUi_RepeatHeld(held);
 }
+// The directions that act this tick: pressed ones at once, held ones by the timing above. A screen keeps one PcUiRepeat
+// and gives it the keys of every tick; { .previous = PC_UI_KEYS_CARRIED } when it opens leaves out what is still held.
+typedef struct {
+    Uint16 previous;
+    unsigned held;
+} PcUiRepeat;
+Uint16 PcUiRepeat_Read(PcUiRepeat *repeat, Uint16 keys);
+// Where a direction takes the cursor among entries drawn in reading order, columns to a row; a list is one column. Up and
+// down go round their own column, left and right round their own row, and neither ever stops on an empty place.
+int PcUi_GridMove(int cursor, int count, int columns, Uint16 directions);
+// While a walk is under way its steps are not the player's and are not to be heard (pc/audio.c). BeginTick comes before
+// the screens read the tick's keys.
+void PcUiWalk_BeginTick(void);
+bool PcUiWalk_UnderWay(void);
+// For a screen that walks the cursor its own way
+void PcUiWalk_Mute(void);
 Uint16 PcUi_EventKey(const SDL_Event *event);
 // A key of a menu: the host's own keys, then the player's bindings, then the menu shortcuts for keys bound to
 // nothing (pc/ui_input.c says which). PcUi_MenuKeyLabel names the key that gives a button by the same rule, for hints.

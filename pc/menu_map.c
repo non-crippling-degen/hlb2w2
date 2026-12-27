@@ -1,6 +1,8 @@
 #include "app/townmap.h"
+#include "constants/sound.h"
 #include "dex_media.h"
 #include "gfl/key.h"
+#include "gfl/sound.h"
 #include "gx_backend.h"
 #include "menu_apps.h"
 #include "ui_frame.h"
@@ -8,6 +10,7 @@
 
 static Font *font;
 static PcUiInput input;
+static PcUiRepeat repeat;
 static u32 mapPlaces[85], mapCount, mapCursor, mapStart;
 // Where each of them is on the map, in the game's pixels
 static SDL_FPoint mapPoints[85];
@@ -108,6 +111,7 @@ static void Sync(const TownMapNativeState *state) {
 }
 void PcMenuMap_Reset(void) {
     input = (PcUiInput){ 0 };
+    repeat = (PcUiRepeat){ 0 };
     mapCount = mapCursor = mapStart = 0;
 }
 bool PcMenuMap_Draw(void) {
@@ -135,14 +139,19 @@ Uint16 PcMenuMap_FilterKeys(Uint16 keys) {
     PcUiAction action;
     keys = PcUiInput_Read(&input, keys, &pressed, &action);
     RefreshMapPlaces(&state);
+    const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
     int row = action.kind == PC_UI_ACTION_ROW ? action.value : -1;
     if (mapCount && state.ready) {
-        if (pressed & (PAD_KEY_DOWN | PAD_KEY_RIGHT))
+        if (steps & (PAD_KEY_DOWN | PAD_KEY_RIGHT))
             row = (mapCursor + 1) % mapCount;
-        if (pressed & (PAD_KEY_UP | PAD_KEY_LEFT))
+        if (steps & (PAD_KEY_UP | PAD_KEY_LEFT))
             row = (mapCursor + mapCount - 1) % mapCount;
-        if (row >= 0 && (u32)row < mapCount)
-            TownMap_SetNativePlace(mapPlaces[row]);
+        // The list marks a row the game may not have selected (in Fly, standing where one cannot fly to): the first
+        // press takes that row
+        if (steps && mapPlaces[mapCursor] != state.selected)
+            row = mapCursor;
+        if (row >= 0 && (u32)row < mapCount && TownMap_SetNativePlace(mapPlaces[row]) && mapPlaces[row] != state.selected)
+            GFL_SndSEPlay(SEQ_SE_SELECT1);
     }
     return keys & ~(PAD_PLUS_KEY_MASK | PAD_BUTTON_SELECT);
 }

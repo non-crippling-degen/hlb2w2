@@ -1,6 +1,8 @@
+#include "constants/sound.h"
 #include "field/mailsys.h"
 #include "gfl/heap.h"
 #include "gfl/key.h"
+#include "gfl/sound.h"
 #include "gfl/str.h"
 #include "mail_paper.h"
 #include "menu_apps.h"
@@ -11,7 +13,9 @@
 
 static Font *font;
 static PcUiInput input;
-static u32 actionStart;
+static PcUiRepeat repeat;
+// leftAt is the row the cursor left the phrases from
+static u32 actionStart, leftAt;
 static void DrawMail(MailSysWork *wk) {
     font = wk->font;
     if (wk->initialPhase == MAIL_PHASE_VIEW) {
@@ -23,7 +27,7 @@ static void DrawMail(MailSysWork *wk) {
         return;
     }
     PcUiMenuFrame frame = PcUiFrame_Panel(font, "MAIL", "WRITE", NULL, PC_UI_CATEGORY_MAIL,
-                                          "Up/Down: Choose a line   {A}: Edit   {START}: Finish");
+                                          "Arrows: Choose a line   {A}: Edit   {START}: Finish");
     // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
     // the columns' edges are taken from the frame.
     PcUiFrame_SubPanel(frame.left);
@@ -82,7 +86,8 @@ static void Sync(MailSysWork *work) {
 }
 void PcMenuMail_Reset(void) {
     input = (PcUiInput){ 0 };
-    actionStart = 0;
+    repeat = (PcUiRepeat){ 0 };
+    actionStart = leftAt = 0;
     PcMailPaper_Free();
 }
 bool PcMenuMail_Draw(void) {
@@ -103,6 +108,21 @@ bool PcMenuMail_HandleEvent(PcVideo *video, const SDL_Event *event) {
     Sync(work);
     return PcUiInput_Event(&input, video, event);
 }
+// The three phrases and the word are one column and the two commands another, the word level with Cancel; the game
+// runs all six as one list
+static void MoveCursor(const MailSysWork *work, Uint16 steps) {
+    const u32 at = work->cursor;
+    u32 to;
+    if (steps & (PAD_KEY_UP | PAD_KEY_DOWN))
+        to = at < 4 ? PcUi_GridMove(at, 4, 1, steps) : 4 + PcUi_GridMove(at - 4, 2, 1, steps);
+    else if (at < 4) {
+        leftAt = at;
+        to = at == 3 ? 5 : 4;
+    } else
+        to = at == 5 ? 3 : leftAt < 3 ? leftAt : 2;
+    if (MailSys_SetNativeCursor(to))
+        GFL_SndSEPlay(SEQ_SE_DECIDE1);
+}
 Uint16 PcMenuMail_FilterKeys(Uint16 keys) {
     MailSysWork *work = MailSys_GetNativeWork();
     if (!work)
@@ -111,6 +131,16 @@ Uint16 PcMenuMail_FilterKeys(Uint16 keys) {
     Uint16 pressed;
     PcUiAction action;
     keys = PcUiInput_Read(&input, keys, &pressed, &action);
+    const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
+    // Any key closes a Mail that is being read
+    if (work->initialPhase != MAIL_PHASE_VIEW) {
+        keys &= ~PAD_PLUS_KEY_MASK;
+        if (work->phase != MAIL_PHASE_WRITE)
+            // The game's menu repeats by its own timing: it is given each of the port's steps as a press instead
+            keys |= steps;
+        else if (steps)
+            MoveCursor(work, steps);
+    }
     if (action.kind == PC_UI_ACTION_ROW && MailSys_SetNativeCursor(action.value))
         keys |= PAD_BUTTON_A;
     if (action.kind == PC_UI_ACTION_MENU) {

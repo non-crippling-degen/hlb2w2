@@ -43,6 +43,7 @@ static u8 undoSign[TRCARD_SIGN_PIXELS];
 static bool canUndo;
 static u32 page, recordCursor, recordStart, badgeCursor, profileCursor;
 static Uint16 pendingKeys, previousKeys;
+static PcUiRepeat repeat;
 static s32 pendingPage = -1, pendingRow = -1, pendingMenu = -1;
 static u16 className[128], personality[128], greeting[256];
 static u32 classId = ~0u, personalityId = ~0u;
@@ -526,6 +527,7 @@ Uint16 PcTrainerUi_FilterKeys(Uint16 keys) {
     if (!PcTrainerUi_IsActive()) {
         pendingKeys = 0;
         previousKeys = PC_UI_KEYS_CARRIED;
+        repeat = (PcUiRepeat){ .previous = PC_UI_KEYS_CARRIED };
         pendingPage = pendingRow = pendingMenu = -1;
         owner = NULL;
         return keys;
@@ -534,6 +536,7 @@ Uint16 PcTrainerUi_FilterKeys(Uint16 keys) {
     pendingKeys = 0;
     Uint16 pressed = keys & ~previousKeys;
     previousKeys = keys;
+    const Uint16 moves = PcUiRepeat_Read(&repeat, keys);
     TrainerCardWork *wk = TrainerCard_GetNativeWork();
     if (!wk) {
         PMSSelectNativeState state;
@@ -563,29 +566,23 @@ Uint16 PcTrainerUi_FilterKeys(Uint16 keys) {
         TrainerCard_NativeSign(0, 0, FALSE, FALSE);
     }
     pendingPage = -1;
-    if (page == PAGE_PROFILE) {
-        if (pressed & (PAD_KEY_DOWN | PAD_KEY_RIGHT))
-            profileCursor = (profileCursor + 1) % 3;
-        if (pressed & (PAD_KEY_UP | PAD_KEY_LEFT))
-            profileCursor = (profileCursor + 2) % 3;
+    // A card that cannot be edited draws none of the three
+    if (page == PAGE_PROFILE && wk->data->canEdit) {
+        // EDIT (0) stands on the right, over NATURE (2), with CLASS (1) to NATURE's left
+        if (profileCursor && (moves & (PAD_KEY_LEFT | PAD_KEY_RIGHT)))
+            profileCursor ^= 3;
+        else if (profileCursor != 1 && (moves & (PAD_KEY_UP | PAD_KEY_DOWN)))
+            profileCursor ^= 2;
         if (pressed & PAD_BUTTON_A)
             ProfileAction();
     } else if (page == PAGE_RECORDS) {
         u8 rows[TRCARD_ROW_MAX];
         u32 count = RecordRows(wk, rows);
-        if ((pressed & PAD_KEY_DOWN) && recordCursor + 1 < count)
-            recordCursor++;
-        if ((pressed & PAD_KEY_UP) && recordCursor)
-            recordCursor--;
+        recordCursor = PcUi_GridMove(recordCursor, count, 1, moves);
         if (pendingRow >= 0 && (u32)pendingRow < count)
             recordCursor = pendingRow;
     } else if (page == PAGE_BADGES) {
-        if (pressed & PAD_KEY_RIGHT)
-            badgeCursor = (badgeCursor + 1) % 8;
-        if (pressed & PAD_KEY_LEFT)
-            badgeCursor = (badgeCursor + 7) % 8;
-        if (pressed & (PAD_KEY_DOWN | PAD_KEY_UP))
-            badgeCursor = (badgeCursor + 4) % 8;
+        badgeCursor = PcUi_GridMove(badgeCursor, 8, 4, moves);
         if (pendingRow >= 0 && pendingRow < 8)
             badgeCursor = pendingRow;
     }

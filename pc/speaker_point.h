@@ -26,8 +26,8 @@ typedef struct {
 typedef struct {
     float baseX, width, tipX, length;
 } PcSpeakerTail;
-// The tail of a dialogue window: from its edge at line, up (way -1) or down (way 1) towards the speaker. It goes half of
-// the way to them, never more than PC_SPEAKER_TAIL_MAX, and is wide in proportion. Its base keeps between from and to, which
+// The tail of a dialogue window: from its edge at line, up (way -1) or down (way 1) towards the speaker. It goes all
+// the way to who is near and PC_SPEAKER_TAIL_MAX towards who is farther, and is wide in proportion. Its base keeps between from and to, which
 // leave out the window's corners and whatever panel stands at that edge, and is as near to the speaker as that allows; its
 // point turns to them by PC_SPEAKER_LEAN across to 1 up at most. It ends PC_SPEAKER_TAIL_CLEAR before anybody who stands
 // in it, the speaker too; when that leaves less than PC_SPEAKER_TAIL_MIN it stands beside them, no farther than
@@ -35,7 +35,7 @@ typedef struct {
 // tail then.
 // side is the side of the speaker the base stands on, -1 or 1: 0 chooses it and is written back; given again, it is
 // kept, so that the base does not jump as a speaker crosses the middle.
-enum { PC_SPEAKER_TAIL_MIN = 20, PC_SPEAKER_TAIL_MAX = 72, PC_SPEAKER_TAIL_NARROW = 24, PC_SPEAKER_TAIL_WIDE = 40, PC_SPEAKER_TAIL_CLEAR = 8, PC_SPEAKER_TAIL_ASIDE = 96 };
+enum { PC_SPEAKER_TAIL_MIN = 20, PC_SPEAKER_TAIL_MAX = 128, PC_SPEAKER_TAIL_NARROW = 24, PC_SPEAKER_TAIL_WIDE = 40, PC_SPEAKER_TAIL_CLEAR = 8, PC_SPEAKER_TAIL_ASIDE = 96 };
 #define PC_SPEAKER_LEAN 0.8f
 bool PcSpeakerPoint_Tail(float line, int way, float from, float to, PcSpeakerBox speaker, const PcSpeakerBox *others, int count,
                          int *side, PcSpeakerTail *tail);

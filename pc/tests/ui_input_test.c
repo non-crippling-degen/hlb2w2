@@ -228,5 +228,35 @@ int main(void) {
         confirmed += (PcUiWalk_Keys(&walk, 0, 0, PAD_KEY_UP, PAD_KEY_DOWN) & PAD_BUTTON_A) != 0;
     CHECK(walk.target < 0 && confirmed == 0);
     CHECK(PcUiWalk_Keys(&walk, 0, PAD_BUTTON_B, PAD_KEY_UP, PAD_KEY_DOWN) == PAD_BUTTON_B);
+    // The steps of a walk are not heard; a new tick starts with none
+    PcUiWalk_BeginTick();
+    CHECK(!PcUiWalk_UnderWay());
+    walk = (PcUiWalk){ .target = 1 };
+    PcUiWalk_Keys(&walk, 0, 0, PAD_KEY_UP, PAD_KEY_DOWN);
+    CHECK(PcUiWalk_UnderWay());
+    PcUiWalk_BeginTick();
+    CHECK(!PcUiWalk_UnderWay());
+
+    // A direction acts at once, then after the delay; what was held when the screen opened is no press
+    PcUiRepeat repeat = { 0 };
+    CHECK(PcUiRepeat_Read(&repeat, PAD_KEY_DOWN) == PAD_KEY_DOWN);
+    unsigned steps = 0;
+    for (unsigned tick = 1; tick <= PC_UI_REPEAT_DELAY + PC_UI_REPEAT_STEP; tick++)
+        steps += PcUiRepeat_Read(&repeat, PAD_KEY_DOWN) == PAD_KEY_DOWN;
+    CHECK(steps == 2);
+    CHECK(PcUiRepeat_Read(&repeat, PAD_KEY_DOWN | PAD_KEY_LEFT) == PAD_KEY_LEFT);
+    CHECK(PcUiRepeat_Read(&repeat, PAD_BUTTON_A) == 0);
+    repeat = (PcUiRepeat){ .previous = PC_UI_KEYS_CARRIED };
+    CHECK(PcUiRepeat_Read(&repeat, PAD_KEY_UP) == 0);
+    CHECK(PcUiRepeat_Read(&repeat, 0) == 0 && PcUiRepeat_Read(&repeat, PAD_KEY_UP) == PAD_KEY_UP);
+
+    // A list goes round, and left and right do nothing in it
+    CHECK(PcUi_GridMove(4, 5, 1, PAD_KEY_DOWN) == 0 && PcUi_GridMove(0, 5, 1, PAD_KEY_UP) == 4);
+    CHECK(PcUi_GridMove(2, 5, 1, PAD_KEY_LEFT) == 2 && PcUi_GridMove(2, 5, 1, PAD_KEY_RIGHT) == 2);
+    // Five entries in two columns: 0 1 / 2 3 / 4
+    CHECK(PcUi_GridMove(3, 5, 2, PAD_KEY_DOWN) == 1 && PcUi_GridMove(1, 5, 2, PAD_KEY_UP) == 3);
+    CHECK(PcUi_GridMove(4, 5, 2, PAD_KEY_DOWN) == 0 && PcUi_GridMove(0, 5, 2, PAD_KEY_UP) == 4);
+    CHECK(PcUi_GridMove(1, 5, 2, PAD_KEY_RIGHT) == 0 && PcUi_GridMove(2, 5, 2, PAD_KEY_LEFT) == 3);
+    CHECK(PcUi_GridMove(4, 5, 2, PAD_KEY_RIGHT) == 4 && PcUi_GridMove(0, 0, 2, PAD_KEY_DOWN) == 0);
     return 0;
 }

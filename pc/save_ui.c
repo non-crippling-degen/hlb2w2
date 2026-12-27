@@ -2,6 +2,7 @@
 #include "save_ui.h"
 #include "constants/arc.h"
 #include "constants/pokemon.h"
+#include "constants/sound.h"
 #include "constants/text_banks.h"
 #include "field/event_save.h"
 #include "field/player_state.h"
@@ -10,6 +11,7 @@
 #include "gfl/heap.h"
 #include "gfl/key.h"
 #include "gfl/rtc_cache.h"
+#include "gfl/sound.h"
 #include "gfl/str.h"
 #include "gfl/ui.h"
 #include "gx_backend.h"
@@ -219,12 +221,14 @@ bool PcSaveUi_Draw(void) {
 }
 
 Uint16 PcSaveUi_FilterKeys(Uint16 keys) {
+    static PcUiRepeat repeat = { .previous = PC_UI_KEYS_CARRIED };
     ReportNativeState state;
     if (!Report_GetNativeState(&state)) {
         pendingKeys = 0;
         pendingChoice = -1;
         pendingContinue = false;
         owner = NULL;
+        repeat.previous = PC_UI_KEYS_CARRIED;
         return keys;
     }
     keys |= pendingKeys;
@@ -235,10 +239,7 @@ Uint16 PcSaveUi_FilterKeys(Uint16 keys) {
         keys |= PAD_BUTTON_A;
     }
     pendingChoice = -1;
-    if (keys & PAD_KEY_LEFT)
-        keys |= PAD_KEY_UP;
-    if (keys & PAD_KEY_RIGHT)
-        keys |= PAD_KEY_DOWN;
+    const Uint16 moves = PcUiRepeat_Read(&repeat, keys) & (PAD_KEY_LEFT | PAD_KEY_RIGHT);
     GCTX_HIDSetUsingTouch(FALSE);
     if (state.phase == REPORT_NATIVE_WRITING || state.phase == REPORT_NATIVE_OPENING)
         return 0;
@@ -251,20 +252,21 @@ Uint16 PcSaveUi_FilterKeys(Uint16 keys) {
         }
         return 0;
     }
-    return keys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_BUTTON_A | PAD_BUTTON_B);
+    // SAVE GAME and CANCEL are drawn side by side: left and right go round them, and up and down have nowhere to go. The
+    // game is sent no direction, as its own two buttons stand one over the other.
+    if (state.phase == REPORT_NATIVE_CONFIRM && moves && AppTaskMenu_GetNativeState(state.menu, &menu) && menu.ready) {
+        AppTaskMenu_SetCursorPos(state.menu, PcUi_GridMove(menu.cursor, menu.count, menu.count, moves));
+        GFL_SndSEPlay(SEQ_SE_SELECT1);
+    }
+    return keys & (PAD_BUTTON_A | PAD_BUTTON_B);
 }
 
 bool PcSaveUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     if (!PcSaveUi_IsActive())
         return false;
     if (event->type == SDL_EVENT_KEY_DOWN) {
-        // The menu's keys by the one resolver; left and right walk the list as up and down do
-        Uint16 key = PcUi_MenuEventKey(event);
-        if (key & PAD_KEY_LEFT)
-            key |= PAD_KEY_UP;
-        if (key & PAD_KEY_RIGHT)
-            key |= PAD_KEY_DOWN;
-        pendingKeys |= key & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_KEY_UP | PAD_KEY_DOWN);
+        // The menu's keys by the one resolver
+        pendingKeys |= PcUi_MenuEventKey(event) & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_KEY_LEFT | PAD_KEY_RIGHT);
         return true;
     }
     if (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN || event->button.button != SDL_BUTTON_LEFT)

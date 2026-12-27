@@ -31,7 +31,7 @@ static const struct {
     Repair *run;
 } rules[] = { { "double", BothSides }, { "hide", Hide }, { "single", Keep } };
 // By the number of its builder (shapes.h)
-static const char *const builders[] = { "tree", "thick", "boulder", "close", "stand", "stretch" };
+static const char *const builders[] = { "tree", "fence", "boulder", "close", "stand", "stretch" };
 
 enum { BY_HAND_MAX = 128 };
 static struct {

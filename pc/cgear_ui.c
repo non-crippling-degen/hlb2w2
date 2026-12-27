@@ -254,6 +254,7 @@ bool PcCGear_HandleEvent(PcVideo *video, const SDL_Event *event) {
 
 Uint16 PcCGear_FilterKeys(Uint16 keys) {
     static Uint16 previous;
+    static PcUiRepeat repeat;
     const Uint16 fresh = keys & ~previous;
     previous = keys;
     if (!PcCGear_IsOpen()) {
@@ -268,7 +269,7 @@ Uint16 PcCGear_FilterKeys(Uint16 keys) {
     PcUiInput_Sync(&input, &gear, gear.page);
     Uint16 pressed;
     PcUiAction action;
-    PcUiInput_Read(&input, keys, &pressed, &action);
+    const Uint16 moves = PcUiRepeat_Read(&repeat, PcUiInput_Read(&input, keys, &pressed, &action));
     if (gear.answer >= 0) {
         // The answer to the switch's question is followed by a message to read, which starts afresh
         if (TurnedOn() && gear.answer != READ_ON) {
@@ -283,18 +284,17 @@ Uint16 PcCGear_FilterKeys(Uint16 keys) {
         return 0;
     }
     const int count = Buttons();
-    int step = 0;
-    if (gear.page == PAGE_MISSION) {
-        // Two rows of two
-        if (pressed & (PAD_KEY_UP | PAD_KEY_DOWN))
-            step = gear.cursor < 2 ? 2 : -2;
-        else if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))
-            step = gear.cursor % 2 ? -1 : 1;
-    } else {
-        step = pressed & (PAD_KEY_LEFT | PAD_KEY_UP) ? count - 1 : pressed & (PAD_KEY_RIGHT | PAD_KEY_DOWN) ? 1 : 0;
-    }
-    if (step && count > 1) {
-        gear.cursor = (gear.cursor + step) % count;
+    // The cursor is not left on a button that has gone dead under it
+    if (!Enabled(gear.cursor))
+        gear.cursor = 0;
+    // The mission's page has two rows of two, the others one row. A button that cannot be used is passed over.
+    const int columns = gear.page == PAGE_MISSION ? 2 : count;
+    int to = gear.cursor;
+    do
+        to = PcUi_GridMove(to, count, columns, moves);
+    while (to != gear.cursor && !Enabled(to));
+    if (to != gear.cursor) {
+        gear.cursor = to;
         GFL_SndSEPlay(SEQ_SE_SELECT1);
     }
     if (action.kind == PC_UI_ACTION_CUSTOM) {

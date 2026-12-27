@@ -1,7 +1,9 @@
 #include "link_ui.h"
 #include "app/unova_link.h"
+#include "constants/sound.h"
 #include "gfl/key.h"
 #include "gfl/proc.h"
+#include "gfl/sound.h"
 #include "gx_backend.h"
 #include "system/bmp_menulist.h"
 #include "ui_components.h"
@@ -21,6 +23,9 @@ static int owner;
 static int pendingRow = -1, pendingAnswer = -1;
 static Uint16 pendingKeys;
 static int answerCursor, answerCount;
+// The game's cursor on its way to the row the player sent it to, in the question's answers or else in the list
+static PcUiWalk walk = { .target = -1 };
+static bool walkAsked;
 
 bool PcLinkUi_IsActive(void) {
     return GCTX_ProcMgrCurrentFunctions() == &UNOVA_LINK_PROC_FUNCTIONS;
@@ -61,13 +66,14 @@ bool PcLinkUi_Draw(void) {
     PcUiFrame_SubPanel(frame.left);
     PcUiFrame_SubPanel(frame.right);
     // The list: rows of 48 with gutters of 8
+    const int chosen = walk.target >= 0 && !walkAsked ? walk.target : state.listCursor;
     for (u32 i = 0; i < state.count; i++) {
         const KeySystemNativeWin *win = &state.wins[i];
         if (win->row == 0xff)
             continue;
         const PcUiRect row = { frame.left.x + PC_UI_SPACE_LG, frame.left.y + PC_UI_SPACE_LG + win->row * 56.0f,
                                frame.left.width - 2 * PC_UI_SPACE_LG, 48 };
-        PcUi_SkinControl(PC_MENU_ROW, row, win->row == state.listCursor, (PcUiAction){ PC_UI_ACTION_ROW, win->row });
+        PcUi_SkinControl(PC_MENU_ROW, row, win->row == chosen, (PcUiAction){ PC_UI_ACTION_ROW, win->row });
         PcUi_RoleText(font, win->text, row.x + 24, row.y + 11, row.x + row.width - 16, row.y + row.height, PC_UI_WHITE, PC_UI_TEXT_BODY);
     }
     // What else the game has up, from the top of its screen down
@@ -112,7 +118,7 @@ bool PcLinkUi_Draw(void) {
             Font *listFont;
             const u16 *text = BmpMenuList_GetNativeOption(i, &label, &listFont);
             const PcUiRect button = { left, frame.right.y + frame.right.height - PC_UI_SPACE_LG - (answerCount - i) * 44.0f + 8, right - left, 36 };
-            PcUi_SkinControl(PC_MENU_BUTTON, button, i == answerCursor, (PcUiAction){ PC_UI_ACTION_MENU, i });
+            PcUi_SkinControl(PC_MENU_BUTTON, button, i == (walk.target >= 0 && walkAsked ? walk.target : answerCursor), (PcUiAction){ PC_UI_ACTION_MENU, i });
             if (text)
                 PcUi_BoxText(font, text, button, PC_UI_SPACE_MD, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
         }
@@ -145,31 +151,69 @@ bool PcLinkUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     return false;
 }
 
+// The list and a question's answers are each one column: the port takes up and down, one move and one sound a press, and
+// the game's own cursor follows unheard, which also keeps the game's words about the row in step
 Uint16 PcLinkUi_FilterKeys(Uint16 keys) {
-    static PcUiWalk walk = { .target = -1 };
+    static PcUiRepeat repeat = { .previous = PC_UI_KEYS_CARRIED };
+    // A or B that a walk has kept from the game: given back while still held it would be a new press to the game,
+    // which could confirm or cancel by itself. So it stays out until it is let go.
+    static Uint16 spent;
+    spent &= keys;
+    keys &= ~spent;
     if (!PcLinkUi_IsActive()) {
         pendingRow = pendingAnswer = -1;
         pendingKeys = 0;
         walk.target = -1;
+        repeat.previous = PC_UI_KEYS_CARRIED;
         return keys;
     }
     keys |= pendingKeys;
     pendingKeys = 0;
+    const Uint16 fresh = keys & ~repeat.previous;
+    const Uint16 moves = PcUiRepeat_Read(&repeat, keys) & (PAD_KEY_UP | PAD_KEY_DOWN);
     if (pendingRow >= 0) {
         KeySystem_SetNativeListCursor(pendingRow);
         keys |= PAD_BUTTON_A;
         pendingRow = -1;
-    }
-    // A clicked answer: the list's own cursor is walked to it and confirmed
-    if (pendingAnswer >= 0 && walk.target != pendingAnswer)
-        walk = (PcUiWalk){ .target = pendingAnswer };
-    if (pendingAnswer < 0)
         walk.target = -1;
-    if (answerCount) {
-        keys = PcUiWalk_Keys(&walk, answerCursor, keys, PAD_KEY_UP, PAD_KEY_DOWN);
+    }
+    KeySystemNativeState state;
+    const bool known = KeySystem_GetNativeState(&state);
+    const bool asked = answerCount != 0;
+    const int count = asked ? answerCount : known ? state.listCount : 0;
+    const int cursor = asked ? answerCursor : known ? state.listCursor : 0;
+    if (walkAsked != asked)
+        walk.target = -1;
+    walkAsked = asked;
+    // A clicked answer: the list's own cursor is walked to it and confirmed
+    if (pendingAnswer >= 0 && asked)
+        walk = (PcUiWalk){ .target = pendingAnswer };
+    pendingAnswer = -1;
+    if (!count) {
+        walk.target = -1;
+        return keys;
+    }
+    // Going back waits for nothing
+    if (fresh & PAD_BUTTON_B)
+        walk.target = -1;
+    // A walk begun on the tick of a B would swallow it
+    if (moves && count > 1 && !(fresh & PAD_BUTTON_B)) {
+        const int to = PcUi_GridMove(walk.target >= 0 ? walk.target : cursor, count, 1, moves);
         if (walk.target < 0)
-            pendingAnswer = -1;
-    } else
-        pendingAnswer = -1;
-    return keys;
+            walk = (PcUiWalk){ 0 };
+        walk.target = to;
+        walk.stay = true;
+        GFL_SndSEPlay(SEQ_SE_SELECT1);
+    }
+    // Confirm pressed while the game's cursor is still on its way is for the row drawn as chosen
+    if (walk.target >= 0 && (fresh & PAD_BUTTON_A))
+        walk.stay = false;
+    Uint16 back = PAD_KEY_UP, forward = PAD_KEY_DOWN;
+    // The list goes round by itself, so it is sent the short way; the question's does not
+    if (!asked && walk.target >= 0)
+        back = forward = (walk.target - cursor + count) % count * 2 <= count ? PAD_KEY_DOWN : PAD_KEY_UP;
+    if (walk.target >= 0)
+        spent |= keys & (PAD_BUTTON_A | PAD_BUTTON_B);
+    keys = PcUiWalk_Keys(&walk, cursor, keys & ~spent, back, forward);
+    return walk.target >= 0 ? keys : keys & ~(PAD_KEY_UP | PAD_KEY_DOWN);
 }

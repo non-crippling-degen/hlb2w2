@@ -121,6 +121,7 @@ static Uint16 Filter(Uint16 keys) {
     // The game drops a key while it still writes the page of the last one, so a click's walk waits for it
     if (walk.target >= 0 && !state.ready)
         return 0;
+    keys = PcFilm_KeysRound(keys, state.ready ? pressed : 0, state.selected, state.count);
     keys = PcUiWalk_Keys(&walk, state.selected, keys, PAD_KEY_UP, PAD_KEY_DOWN);
     if (keys)
         GCTX_HIDSetUsingTouch(FALSE);

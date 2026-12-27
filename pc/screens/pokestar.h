@@ -43,4 +43,7 @@ float PcFilm_Section(Font *font, u32 heading, const u16 *text, PcUiRect rect, u3
 // The question of a menu of the game's and its answers, standing in rect, and the click on one of them
 void PcFilm_Question(Font *font, const u16 *question, AppTaskMenu *menu, PcUiRect rect);
 Uint16 PcFilm_Answer(AppTaskMenu *menu, PcUiAction action);
+// The keys for one of the game's framed lists, which stop at their ends: a press past an end becomes L or R, which take
+// the list to its other end
+Uint16 PcFilm_KeysRound(Uint16 keys, Uint16 pressed, int selected, int count);
 #endif

@@ -13,8 +13,9 @@
 #include "ui_widgets.h"
 
 static PokeListWork *owner;
-static Uint16 pendingKeys, previousDirections, previousTabKeys;
-static u32 heldFrames, menuStart;
+static Uint16 pendingKeys, previousTabKeys;
+static PcUiRepeat repeat = { .previous = PC_UI_KEYS_CARRIED };
+static u32 menuStart;
 static s32 pendingSlot = -1, pendingMenu = -1;
 static u32 shownSlot;
 static bool backView;
@@ -33,9 +34,9 @@ bool PcPartyUi_IsActive(void) {
 Uint16 PcPartyUi_FilterKeys(Uint16 keys) {
     PokeListWork *wk = CurrentWork();
     if (!wk) {
-        pendingKeys = previousDirections = 0;
+        pendingKeys = 0;
         pendingSlot = pendingMenu = -1;
-        heldFrames = 0;
+        repeat = (PcUiRepeat){ .previous = PC_UI_KEYS_CARRIED };
         previousTabKeys = 0;
         pendingTab = -1;
         cycleTab = false;
@@ -75,21 +76,16 @@ Uint16 PcPartyUi_FilterKeys(Uint16 keys) {
         activeTab = PC_PARTY_PARTY;
     if (wk->touch && (phase == POKELIST_NATIVE_BROWSE || phase == POKELIST_NATIVE_TARGET))
         PokeList_SetNativeCursor(wk, wk->cursorPos);
-    Uint16 directions = keys & (PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
-    if (directions != previousDirections)
-        heldFrames = 0;
-    if (directions && PcUi_RepeatDue(heldFrames) &&
-        (phase == POKELIST_NATIVE_BROWSE || phase == POKELIST_NATIVE_TARGET)) {
+    const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
+    keys &= ~PAD_PLUS_KEY_MASK;
+    if (phase == POKELIST_NATIVE_BROWSE || phase == POKELIST_NATIVE_TARGET) {
+        // The members are drawn as one column: the game's left and right are not used
         u32 count = PokeParty_GetPkmCount(wk->param->party);
-        if (count) {
-            int direction = directions & (PAD_KEY_UP | PAD_KEY_LEFT) ? -1 : 1;
-            PokeList_SetNativeCursor(wk, ((int)wk->cursorPos + count + direction) % count);
-        }
-    }
-    previousDirections = directions;
-    heldFrames++;
-    if (phase == POKELIST_NATIVE_BROWSE || phase == POKELIST_NATIVE_TARGET)
-        keys &= ~(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT);
+        if (count > 1 && (steps & (PAD_KEY_UP | PAD_KEY_DOWN)))
+            PokeList_SetNativeCursor(wk, (wk->cursorPos + count + (steps & PAD_KEY_UP ? -1 : 1)) % count);
+    } else
+        // The game's menu repeats by its own timing: it is given each of the port's steps as a press instead
+        keys |= steps;
     return keys;
 }
 

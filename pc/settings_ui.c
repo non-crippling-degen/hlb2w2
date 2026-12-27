@@ -40,7 +40,9 @@ static struct {
     int conflict;
     Uint16 candidate;
     int binding;
-    bool sidebar, initialized, confirmClose;
+    // The cursor is on a strip of tabs: the kinds, or with pageTabs the two pages under Keys & Mouse and Controller
+    bool sidebar, pageTabs, initialized, confirmClose;
+    PcUiRepeat repeat;
     PcVideo *video;
     char message[256];
 } ui;
@@ -138,6 +140,23 @@ static unsigned RowCount(void) {
     if (ui.category == CATEGORY_CONTROLLER && ui.controllerBindings)
         return 6;
     return ui.category == CATEGORY_KEYBOARD && ui.mousePage ? 1 : counts[ui.category];
+}
+static bool Bindings(void) {
+    return (ui.category == CATEGORY_KEYBOARD && !ui.mousePage) ||
+           (ui.category == CATEGORY_CONTROLLER && ui.controllerBindings);
+}
+static bool HasPages(void) {
+    return ui.category == CATEGORY_KEYBOARD || ui.category == CATEGORY_CONTROLLER;
+}
+// Where the cursor's numbers for the footer's buttons start: after the rows and the button that turns the bindings
+static unsigned Footer(void) {
+    return RowCount() + Bindings();
+}
+// The values along a scale, which a held direction may run through
+static bool Slider(unsigned row) {
+    return (ui.category == CATEGORY_GAME && row == 4) || (ui.category == CATEGORY_GRAPHICS && row == 8) ||
+           (ui.category == CATEGORY_AUDIO && row < 4) ||
+           (ui.category == CATEGORY_CONTROLLER && !ui.controllerBindings && row == 3);
 }
 static const char *Label(unsigned row) {
     switch (ui.category) {
@@ -406,6 +425,7 @@ static void FinishBinding(bool swap) {
     ui.binding = ui.conflict = -1;
     ui.input.previousKeys = 0xffff;
     ui.input.pendingKeys = 0;
+    ui.repeat.previous = PC_UI_KEYS_CARRIED;
 }
 static void Action(PcUiAction action, ConfigPanelNativeState *state) {
     if (ui.conflict >= 0) {
@@ -481,7 +501,7 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
         return keys;
     Uint16 pressed;
     PcUiAction action;
-    PcUiInput_Read(&ui.input, keys, &pressed, &action);
+    const Uint16 moves = PcUiRepeat_Read(&ui.repeat, PcUiInput_Read(&ui.input, keys, &pressed, &action));
     if (ui.conflict >= 0) {
         if (pressed & PAD_BUTTON_A)
             FinishBinding(true);
@@ -492,7 +512,11 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
         return 0;
     }
     if (ui.binding >= 0) {
-        Action(action, &state);
+        // A key is awaited from the keyboard, so a pad's Back is free to give it up
+        if (ui.category == CATEGORY_KEYBOARD && (pressed & PAD_BUTTON_B))
+            FinishBinding(false);
+        else
+            Action(action, &state);
         return 0;
     }
     Action(action, &state);
@@ -516,32 +540,63 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
         ui.page ^= 1;
         ui.row = 0;
     }
-    unsigned count = RowCount();
-    if (pressed & (PAD_KEY_UP | PAD_KEY_DOWN)) {
-        int step = (pressed & PAD_KEY_UP) ? -1 : 1;
-        // The kinds are a row of tabs over the settings: up and down leave it for the settings
-        if (ui.sidebar) {
-            ui.sidebar = false;
-            ui.row = step > 0 ? 0 : count + 2;
-        } else
-            ui.row = (ui.row + count + 3 + step) % (count + 3);
-    }
-    if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT)) {
-        if (ui.sidebar) {
-            ui.category = (ui.category + CATEGORY_COUNT + ((pressed & PAD_KEY_LEFT) ? -1 : 1)) % CATEGORY_COUNT;
+    const unsigned count = RowCount(), footer = Footer();
+    // One ring: the kinds, the pages' tabs where there are any, the rows, and the footer's buttons as one row
+    if (moves & (PAD_KEY_UP | PAD_KEY_DOWN)) {
+        const bool up = moves & PAD_KEY_UP;
+        if (ui.sidebar && ui.pageTabs) {
+            ui.pageTabs = false;
+            ui.sidebar = up;
             ui.row = 0;
-        } else if (ui.category == CATEGORY_KEYBOARD && !ui.mousePage && ui.row < count)
-            ui.column = (pressed & PAD_KEY_RIGHT) ? 1 : 0;
-        else if (ui.row < count)
-            Change((pressed & PAD_KEY_LEFT) ? -1 : 1);
+        } else if (ui.sidebar) {
+            if (!up && HasPages())
+                ui.pageTabs = true;
+            else {
+                ui.sidebar = false;
+                ui.row = up ? footer : 0;
+            }
+        } else if (up ? ui.row == 0 : ui.row >= footer) {
+            ui.sidebar = true;
+            ui.pageTabs = up && HasPages();
+            ui.row = 0;
+        } else if (up)
+            ui.row = SDL_min(ui.row, footer) - 1;
+        else
+            ui.row++;
+    }
+    if (moves & (PAD_KEY_LEFT | PAD_KEY_RIGHT)) {
+        const int step = (moves & PAD_KEY_LEFT) ? -1 : 1;
+        const bool fresh = pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT);
+        if (ui.sidebar) {
+            // Tabs do not repeat
+            if (fresh && ui.pageTabs) {
+                const int other = ui.category == CATEGORY_KEYBOARD ? (ui.mousePage ? 4 : 5)
+                                                                   : (ui.controllerBindings ? 8 : 9);
+                Action((PcUiAction){ PC_UI_ACTION_CUSTOM, other }, &state);
+            } else if (fresh) {
+                ui.category = (ui.category + CATEGORY_COUNT + step) % CATEGORY_COUNT;
+                ui.row = 0;
+            }
+        } else if (ui.row >= footer)
+            ui.row = footer + (ui.row - footer + 3 + step) % 3;
+        else if (ui.row < count) {
+            if (ui.category == CATEGORY_KEYBOARD && !ui.mousePage)
+                ui.column ^= 1;
+            // A controller binding has no value to step through, and only A may start waiting for a button
+            else if (!Bindings() && (fresh || Slider(ui.row)))
+                Change(step);
+        }
     }
     if (pressed & PAD_BUTTON_A) {
         if (ui.sidebar)
             ui.sidebar = false;
         else if (ui.row < count)
             Change(1);
+        else if (ui.row < footer)
+            // The cursor stays on the button, to turn back with
+            ui.page ^= 1;
         else
-            Action((PcUiAction){ PC_UI_ACTION_CUSTOM, (int)(ui.row - count) }, &state);
+            Action((PcUiAction){ PC_UI_ACTION_CUSTOM, (int)(ui.row - footer) }, &state);
     }
     return 0;
 }
@@ -614,6 +669,7 @@ bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         }
         if (event->key.scancode == SDL_SCANCODE_TAB) {
             ui.sidebar = !ui.sidebar;
+            ui.pageTabs = false;
             return true;
         }
         if (event->key.scancode == SDL_SCANCODE_PAGEDOWN || event->key.scancode == SDL_SCANCODE_PAGEUP) {
@@ -739,7 +795,7 @@ bool PcSettingsUi_Draw(void) {
         const PcUiRect tab = PcUi_TabRect(frame.content, CATEGORY_COUNT, i);
         PcUi_Tab(font, categories[i], tab, i == ui.category, (PcUiAction){ PC_UI_ACTION_TAB, i });
         // While the keys move among the kinds, the one in view is underlined
-        if (i == ui.category && ui.sidebar)
+        if (i == ui.category && ui.sidebar && !ui.pageTabs)
             PcUi_Fill(tab.x + 8, tab.y + TAB_HEIGHT + 2, tab.width - 16, 2, -0.42f, PcUi_Category()->pale, 1);
     }
     const float columnsTop = frame.content.y + TAB_HEIGHT + PC_UI_SPACE_MD;
@@ -758,7 +814,7 @@ bool PcSettingsUi_Draw(void) {
         PcUi_LineLabel(font, ui.category == CATEGORY_GRAPHICS ? "DISPLAY" : "PREFERENCES", 325, 176, 800, PC_UI_WHITE,
                        PC_UI_TEXT_BUTTON);
     bool controller = ui.category == CATEGORY_CONTROLLER;
-    bool bindings = (ui.category == CATEGORY_KEYBOARD && !ui.mousePage) || (controller && ui.controllerBindings);
+    bool bindings = Bindings();
     if (controller) {
         PcUi_CenteredButtonLabel(font, "Device", (PcUiRect){ 312, 160, 248, 38 }, !ui.controllerBindings, true,
                                  (PcUiAction){ PC_UI_ACTION_CUSTOM, 8 });
@@ -780,6 +836,10 @@ bool PcSettingsUi_Draw(void) {
             PcUi_LineCenteredLabel(font, "Alternate", 682, 210, 805, PC_UI_INK, PC_UI_TEXT_LABEL);
         }
     }
+    if (ui.sidebar && ui.pageTabs) {
+        const bool second = controller ? ui.controllerBindings : ui.mousePage;
+        PcUi_Fill(second ? 582 : 320, 200, 232, 2, -0.42f, PcUi_Category()->pale, 1);
+    }
     for (unsigned i = 0; i < RowCount(); i++) {
         if (bindings) {
             PcUiRect rect = { 312, 245 + i * 51, 510, 46 };
@@ -791,7 +851,7 @@ bool PcSettingsUi_Draw(void) {
                     ui.binding == (int)slot ? (controller ? "Press button..." : "Press key...") : BindingName(slot);
                 PcUi_CenteredButtonLabel(
                     font, label, (PcUiRect){ 542 + column * 140, rect.y + 5, controller ? 272 : 132, 36 },
-                    !ui.sidebar && ui.row == i && ui.column == column, true, (PcUiAction){ PC_UI_ACTION_MARK, slot });
+                    !ui.sidebar && ui.row == i && (controller || ui.column == column), true, (PcUiAction){ PC_UI_ACTION_MARK, slot });
             }
             continue;
         }
@@ -819,7 +879,7 @@ bool PcSettingsUi_Draw(void) {
     }
     if (bindings)
         PcUi_CenteredButtonLabel(font, ui.page ? "Previous bindings" : "More bindings", (PcUiRect){ 550, 576, 272, 40 },
-                                 false, true, (PcUiAction){ PC_UI_ACTION_CUSTOM, 3 });
+                                 !ui.sidebar && ui.row == RowCount(), true, (PcUiAction){ PC_UI_ACTION_CUSTOM, 3 });
     PcUi_Origin(sideX, sideY);
     if (bindings) {
         unsigned slot = SDL_min(ui.row, 5) + ui.page * 6 + ui.column * PC_SETTINGS_KEYS;
@@ -857,7 +917,10 @@ bool PcSettingsUi_Draw(void) {
                            : controller      ? "LIVE INPUT"
                                              : "PERSONALIZE YOUR GAME",
                            890, 319, 1235, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
-    const char *heading = ui.conflict >= 0 ? "CONFLICT PREVIEW" : ui.row < RowCount() ? Label(ui.row) : "APPLY CHANGES";
+    const char *heading = ui.conflict >= 0   ? "CONFLICT PREVIEW"
+                          : ui.row < RowCount() ? Label(ui.row)
+                          : ui.row < Footer()   ? "MORE BINDINGS"
+                                                : "APPLY CHANGES";
     PcUi_LineLabel(font, heading, 890, 405, 1235, PC_UI_CYAN, PC_UI_TEXT_BUTTON);
     if (ui.conflict >= 0) {
         PcUi_LineLabel(font, controller ? "BUTTON ALREADY ASSIGNED" : "KEY ALREADY ASSIGNED", 890, 465, 1235, PC_UI_INK,
@@ -881,7 +944,7 @@ bool PcSettingsUi_Draw(void) {
     float buttonLeft = (PC_UI_WIDTH - (buttonWidths[0] + buttonWidths[1] + buttonWidths[2] + 2 * PC_UI_SPACE_SM)) / 2;
     for (unsigned i = 0; i < 3; i++) {
         PcUi_CenteredButtonLabel(font, buttons[i], (PcUiRect){ buttonLeft, 650, buttonWidths[i], 36 },
-                                 !ui.sidebar && ui.row == RowCount() + i, true, (PcUiAction){ PC_UI_ACTION_CUSTOM, i });
+                                 !ui.sidebar && ui.row == Footer() + i, true, (PcUiAction){ PC_UI_ACTION_CUSTOM, i });
         buttonLeft += buttonWidths[i] + PC_UI_SPACE_SM;
     }
     // The footer's groups stand at the left, one after another (the settings take these keys themselves, whatever

@@ -12,6 +12,7 @@
 #include "nitro/os.h"
 #include "sequence.h"
 #include "settings.h"
+#include "ui_input.h"
 #include <SDL3/SDL.h>
 #include <limits.h>
 #include <math.h>
@@ -513,6 +514,8 @@ void GFL_SndBGMStop(u32 bgm) {
     PcBgm_PlaySecond(bgm);
 }
 void GFL_SndSEPlay(u32 se) {
+    if (se == SEQ_SE_SELECT1 && PcUiWalk_UnderWay())
+        return;
     StartSequence(se, -1);
 }
 void GFL_SEPlayKeepVol(u32 se, s32 player) {

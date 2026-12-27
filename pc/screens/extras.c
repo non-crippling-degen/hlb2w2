@@ -13,7 +13,9 @@
 #include "../ui_theme.h"
 #include "../ui_widgets.h"
 #include "app/delete_save.h"
+#include "constants/sound.h"
 #include "gfl/key.h"
+#include "gfl/sound.h"
 #include "save/player_info.h"
 #include "save/playtime.h"
 #include "save/save_control.h"
@@ -185,10 +187,10 @@ static Uint16 FilterKeys(Uint16 keys) {
         sending++;
         return sending == 2 ? PAD_KEY_UP : sending == 6 ? PAD_BUTTON_A : 0;
     }
-    if (pressed & PAD_KEY_UP)
-        answer = ANSWER_YES;
-    if (pressed & PAD_KEY_DOWN)
-        answer = ANSWER_NO;
+    if (pressed & (PAD_KEY_UP | PAD_KEY_DOWN)) {
+        answer = answer == ANSWER_YES ? ANSWER_NO : ANSWER_YES;
+        GFL_SndSEPlay(SEQ_SE_SELECT1);
+    }
     if (action.kind == PC_UI_ACTION_CUSTOM) {
         answer = action.value;
         pressed = PAD_BUTTON_A;

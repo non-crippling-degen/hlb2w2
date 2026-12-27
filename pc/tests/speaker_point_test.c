@@ -63,7 +63,7 @@ int main(void) {
     side = 0;
     const PcSpeakerBox near = { 470, 380, 530, 440 };
     PcSpeakerPoint_Tail(528, -1, 152, 1128, near, NULL, 0, &side, &tail);
-    Near("half of the way to a near one", tail.length, 40, 1e-4f);
+    Near("all the way to a near one", tail.length, 528 - 440 - PC_SPEAKER_TAIL_CLEAR, 1e-4f);
     const PcSpeakerBox touching = { 470, 420, 530, 510 };
     side = 0;
     if (!PcSpeakerPoint_Tail(528, -1, 152, 1128, touching, NULL, 0, &side, &tail) || tail.length < PC_SPEAKER_TAIL_MIN || tail.baseX - tail.width / 2 < 530) {
@@ -86,7 +86,7 @@ int main(void) {
     const PcSpeakerBox below = { 770, 300, 830, 400 };
     if (!PcSpeakerPoint_Tail(192, 1, 152, 1128, below, NULL, 0, &side, &tail))
         failures++;
-    Near("down from a window at the top", tail.length, 50, 1e-4f);
+    Near("down from a window at the top", tail.length, 300 - 192 - PC_SPEAKER_TAIL_CLEAR, 1e-4f);
     Whole("the right side chosen", side, 1);
     // Somebody between the window and the speaker: it ends before them; somebody beside it changes nothing
     const PcSpeakerBox crowd2[2] = { { 480, 380, 540, 480 }, { 700, 380, 760, 520 } };
