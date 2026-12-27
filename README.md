@@ -83,8 +83,9 @@ You need CMake, Ninja, Python 3.11+, SDL3 3.2+, FreeType, librsvg and glslc, plu
 - **A title screen and main menu made for one wide screen.** The title's own scene fills the window, and any key,
   button or click starts. The menu shows the saved game as a card with its party beside the game's own entries, all
   of them clickable, with Save Data, Settings and Exit Game added.
-- **Three saves, and a way back.** Each save is a file of its own. Before the game writes over a save, the save as it
-  stood is kept beside it, five copies deep, and Save Data can put one back after asking.
+- **Eight saves, and a way back.** Each save is a file of its own, shown with its trainer, play time and badges, and can
+  be copied, named or deleted. Before the game writes over a save, the save as it stood is kept beside it, five copies
+  deep, and Save Data can put one back after asking. Deleting a save takes its copies too.
 - **Settings that hold before a game is loaded.** Window, keys, controller, volumes for music, effects and cries,
   what to do out of focus, reduced motion and contrast live in `host.cfg`, read before the window opens.
 - **A bar over the field** with the place, the time and the keys for the menu and the registered item. F2 hides it,

@@ -1,0 +1,14 @@
+120c
+- `finish-file`: verify both versions, mark complete, document mismatches and commit.
+.
+115c
+- `name-symbols`: naming a decompiled module: address-named functions and data, `unk` fields,
+.
+76,81c
+- **Never push.** This is a copy of the decompilation for the PC port, and `origin` is the decompilation's own
+  repository. Commits stay here: nothing is pushed to it, no pull request is opened there, and
+  nothing is claimed, commented on or closed in its issues.
+.
+56,66d
+w
+q

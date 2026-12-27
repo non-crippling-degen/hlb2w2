@@ -16,6 +16,7 @@ Open Anyway. On Windows: More info, then Run anyway.
 ## Before you play
 
 - Save often, in the game. It keeps the last five saves as copies, and Save Data in the main menu can put one back.
+  Deleting a save there deletes its copies too, for good.
 - Use this for a new game, not one you care about. Saves from a DS or an emulator do not load.
 - Trading, battles with other players and anything else online are missing. The game says so and goes on.
 

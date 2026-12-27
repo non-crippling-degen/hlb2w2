@@ -1,0 +1,8 @@
+76,78c
+  shared function `docs/code-organization.md` describes. Change the owner's file only when no other
+  session is working on it; otherwise write the copy out with a comment naming its original. List each copy the file shares (the other copies' names and addresses; a row's `group` number changes from
+.
+21,37d
+17,19d
+w
+q

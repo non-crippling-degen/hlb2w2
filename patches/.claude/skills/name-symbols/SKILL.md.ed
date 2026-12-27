@@ -1,0 +1,31 @@
+105,109c
+zone predicate functions`), crediting aletheia where its names were used. The
+commit stays local: nothing is pushed (CLAUDE.md).
+.
+97c
+## 6. Verify and commit
+.
+79c
+## 5. Numbers
+.
+66c
+## 4. Fields, locals, parameters and types
+.
+51c
+## 3. Functions and data
+.
+27c
+## 2. Names: the rules
+.
+13,18d
+11c
+## 1. Take stock
+.
+8,9c
+Every module's code is decompiled; what is left is names.
+.
+3c
+description: Name what is still unnamed in a pokebw2 module whose code is decompiled. Covers address-named functions and data (func_, data_), unk fields, locals and types, placeholder parameters (a0, param1), switches and comparisons on bare numbers, and deciding when a number should be a constant or an enum. Works file by file with naming_report.py, renames with rename_symbol.py, and commits each file. Use for naming work ("name ov036", "next names", "unk fields", "magic numbers").
+.
+w
+q

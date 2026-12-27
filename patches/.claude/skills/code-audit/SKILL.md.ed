@@ -1,0 +1,6 @@
+78,81c
+## 6. Build
+`apply_names.py --dry-run` empty, rebuild, both SHA1s. The commit stays local: nothing is pushed (CLAUDE.md).
+.
+w
+q
