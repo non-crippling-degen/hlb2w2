@@ -57,6 +57,13 @@ texture C12_isi01 stand
 texture C12_isi03 stand
 texture 54lav stand
 texture out57_kusa02 stand
+texture tomb02 stand
+# The rubble in N's Castle; the number is how far over the ground some of it is, where that is more than 7
+texture n_kabe3 stand 10
+texture in39_yuka3 stand 10
+texture h_kage stand 10
+texture n_tenjyo stand 10
+texture n_tp_back.1 stand 10
 # The same, but only its foot comes down: a palm's top stays in its crown, and a post under what it carries
 texture 54gate stretch
 texture d29wood1 stretch

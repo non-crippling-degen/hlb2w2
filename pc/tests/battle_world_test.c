@@ -977,6 +977,44 @@ int main(void) {
         CHECK(map->objects[over].min[1] == 3 && map->objects[drip].min[1] == 2);
         PcBwSnapshot_Free(map);
     }
+    // Rows of lavender become plants where their pictures stood; one that was left out, or is far off, stays as it was
+    {
+        static const u32 bits = 1u << 16 | 1u << 20 | 3u << 26 | 1u << 29;
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        map->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        // Sixteen texels by eight: flower over leaf
+        SDL_memset(map->textures, 0x11, 32);
+        SDL_memset(map->textures + 32, 0x22, 32);
+        map->palettes[3] = 31 << 2;
+        map->palettes[4] = 31 << 5 & 0xff;
+        map->palettes[5] = 31 >> 3;
+        map->textureNames[0].texture = bits & PC_BW_TEXTURE_BITS;
+        SDL_strlcpy(map->textureNames[0].name, "54lav", sizeof(map->textureNames[0].name));
+        map->textureNameCount = 1;
+        const float x = map->encounter.player[0], z = map->encounter.player[2];
+        const float rows[3][2] = { { x, z }, { x, z + 32 }, { x, z - 30 * PC_BW_TILE } };
+        for (int row = 0; row < 3; row++)
+            Picture(map, PC_BW_BUILDING, "54lav", bits, (float[3]){ rows[row][0], 18, rows[row][1] }, (float[3]){ 1, 0, 0 },
+                    (float[3]){ 0, -2.25f, 1 }, 64, 8);
+        map->objects[2].flags |= PC_BW_OBJECT_HIDDEN;
+        for (int i = 0; i < 6; i++)
+            map->vertices[map->objects[1].firstVertex + i].palette = 1u << 16;
+        const PcBwPlacement here = { .x = x, .z = z };
+        const u32 before = map->objectCount;
+        PcBwPlants_Stand(map, &here);
+        const PcBwObject *plants = &map->objects[map->objectCount - 1];
+        CHECK(map->objectCount == before + 1 && map->objects[1].vertexCount == 0 && map->objects[2].vertexCount == 6 && map->objects[3].vertexCount == 6);
+        bool stands[4] = { false };
+        for (u32 v = plants->firstVertex; v < plants->firstVertex + plants->vertexCount; v++) {
+            const float *at = map->vertices[v].clip;
+            CHECK(at[1] > -1 && at[1] < 20 && at[0] > x - 8 && at[0] < x + 72 && fabsf(at[2] - z - 4) < 16);
+            // The upper half of the picture is flower
+            stands[(int)SDL_clamp((at[0] - x) / 16, 0.0f, 3.0f)] |= at[1] > 10 && map->vertices[v].uv[1] < 4;
+        }
+        CHECK(stands[0] && stands[1] && stands[2] && stands[3]);
+        PcBwSnapshot_Free(map);
+    }
     // A dome and a post by themselves
     {
         PcBwSnapshot *map = Field();

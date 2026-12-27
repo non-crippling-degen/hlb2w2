@@ -146,10 +146,10 @@ drawings are the map's own, read at each battle from the battle's copy of the te
 | Builder | For | What it makes |
 |---|---|---|
 | `tree` | rows of trees, each a pair of flat pictures and a few leaf discs | a tree for every repeat of the picture (`trees.c`): a plain body on a trunk with roots, and over it a skirt of leaves for each tier, pointed or round. The leaves are the picture's own rows with their lower edge cut out in steps of a texel, painted into a free part of the battle's copy of the texture memory, and go round the tree as often as keeps its texels square. A `tiers` row says in which rows of the picture each tier ends. While a place is looked for a tree is the plain body alone; once the battle has its place each one that stays gets its leaves. Past 20 squares from the encounter it is one flat picture turned to the battle |
-| `fence` | fences and railings drawn on one plane | a fence for the drawing (`PcBwShape_Fence`), in lengths of about four squares, cut between two repeats of it. The rows that are drawn from end to end are rails, each a beam as deep as the row's amount; the columns that are drawn from the ground up to a rail are posts or pickets, with a pointed or slanted top where the drawing narrows. A post whose own colours cross the rail stands out before it, any other is set back under it. What is drawn between them is a thin sheet with its edges, or, for a mesh with many holes, two flat ones. A picture of one post becomes a square post and moves up to its rail; two that share an edge round a corner are the sides of one post and stay pictures, brought out to the rails' sides. Sides and tops show the picture beside them, so texels stay square. Lengths meet at corners, and rail tops, post ends and shadows go with the length they lie on. A picture that shows no fence gets its two faces and a side along every edge; past 20 squares a fence stays a picture |
+| `fence` | fences and railings drawn on one plane | a fence for the drawing (`PcBwShape_Fence`), in lengths of about four squares, cut between two repeats of it. The rows that are drawn from end to end are rails, each a beam as deep as the row's amount; the columns that are drawn from the ground up to a rail are posts or pickets, with a pointed or slanted top where the drawing narrows. A post whose own colours cross the rail stands out before it, any other is set back under it. What is drawn between them is a thin sheet with its edges, or, for a mesh with many holes, two flat ones. A picture of one post becomes a square post and moves up to its rail; two that share an edge round a corner are the sides of one post, each with the depth of a rail, and their outer faces go round the corner. Sides and tops show the picture beside them, so texels stay square. Lengths meet at corners, and rail tops, post ends and shadows go with the length they lie on. A picture that shows no fence gets its two faces and a side along every edge; past 20 squares a fence stays a picture |
 | `boulder` | rocks that are one leaning picture | a dome with the rock's picture round it, without the rim at the picture's foot (its amount, in texels) that is shadow or water; `surf` puts the surf of that rim round the foot as a line |
 | `close` | a trash can modelled without its back | its own wall once more, turned half about |
-| `stand` | benches, lamps, stones and stumps built into the ground's mesh | nothing: it is let down to the ground, with all that is within its bounds |
+| `stand` | benches, lamps, stones and stumps built into the ground's mesh | nothing: it is let down to the ground, with all that is within its bounds. With an amount over 7 it is rubble: let down from as high as that, a little into the floor, and alone |
 | `stretch` | palms' trunks, gate posts and pit props | nothing: only the foot comes down |
 
 The field draws much of the map 1 to 6 map units over the ground; its high camera hides it and a battle's does not. So
@@ -245,6 +245,10 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 
 ## Tall grass and the sky
 
+`plants.c` does the same for lavender and dry bushes (`54lav`, `out57_kusa02`): after the place is found, each repeat of a row's
+picture, and each group of pictures that cross, becomes a plant with stalks, leaves, flowers or twigs of its own, in the picture's
+colours. Past 22 squares, and where a row was left out for a camera, nothing changes.
+
 `grass.c` stands the tall grass up once the place is found: over every encounter square within reach, a tuft on a low
 closed mound of roots. Within ten squares of the battle it has 15 broad leaves, each folded along its rib and bent;
 farther off, eight that are not folded. How big a tuft is, how it is turned, how its leaves lean and how light they are
@@ -285,8 +289,7 @@ drawn surface's height before the search.
 
 ## Not done
 
-- What has no row in `repairs.tsv` keeps the field's shape: dry bushes and lavender are still crossed or leaning
-  pictures (twigs and stems a texel wide, which a body would only make coarse), and palms' crowns bent sheets of leaves. Railings that go down
+- What has no row in `repairs.tsv` keeps the field's shape: palms' crowns bent sheets of leaves. Railings that go down
   stairs are sheared pictures, which `ReadCard` does not take, and stay flat. On land the map ends at the loaded chunks with haze and sky beyond.
 - The foe's side is levelled by leaning the map, not by moving the game's slot tables.
 - Field actors are not in the map.

@@ -465,8 +465,10 @@ typedef struct {
     // Its two ends in plan
     float ends[2][3];
     bool stands, post;
-    // One side of a post that is drawn round a corner, on a picture for each side
+    // One side of a post that is drawn round a corner, on a picture for each side; inside: where that picture
+    // was, which has the post's inner side
     bool corner;
+    PcBwCard inside;
     // The piece it goes with, or -1, and how far it was moved for that
     int with;
     float slid[3];
@@ -553,6 +555,7 @@ static void Wrap(Piece *side, int end, const float away[2]) {
     const int along = fabsf(a[1]) < fabsf(d[1]) ? 0 : 1;
     const float *way = along ? d : a, more = out / SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
     side->corner = true;
+    side->inside = side->card;
     side->slid[0] = away[0] * out;
     side->slid[2] = away[1] * out;
     if (end)
@@ -686,6 +689,7 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
             if (!piece->stands || !OF((int)part))
                 continue;
             piece->card.origin[1] -= drop;
+            piece->inside.origin[1] -= drop;
             if (piece->post)
                 Lean(piece, &pieces[i]);
             for (int axis = 0; axis < 3; axis += 2)
@@ -695,6 +699,8 @@ static void Fences(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *ta
                 SDL_zeroa(piece->slid);
             if (!near || piece->corner) {
                 PcBwShape_Flat(snapshot, &piece->paint, &piece->card);
+                if (near)
+                    PcBwShape_Thick(snapshot, &piece->paint, &piece->inside, rule->amount);
                 continue;
             }
             PcGxVertex paint = piece->paint;
@@ -821,14 +827,14 @@ static bool OnLand(const PcBwGrid *grid, float x, float z) {
 }
 
 // How far a thing that stands is over the ground; -1 where that cannot be told
-static float Hang(const PcBwSnapshot *snapshot, const PcBwObject *object, float *foot) {
+static float Hang(const PcBwSnapshot *snapshot, const PcBwObject *object, float most, float *foot) {
     float at[3] = { (object->min[0] + object->max[0]) / 2, 1e30f, (object->min[2] + object->max[2]) / 2 };
     // Its shadow lies over the ground by itself
     for (u32 v = object->firstVertex; v + 2 < object->firstVertex + object->vertexCount; v += 3)
         if (!SeeThrough(snapshot, &snapshot->vertices[v]) || High(&snapshot->vertices[v]) - Low(&snapshot->vertices[v]) > 1)
             at[1] = fminf(at[1], Low(&snapshot->vertices[v]));
     *foot = at[1];
-    return at[1] < 1e29f && OnLand(&snapshot->grid, at[0], at[2]) ? Drop(snapshot, at, LIFT) : -1;
+    return at[1] < 1e29f && OnLand(&snapshot->grid, at[0], at[2]) ? Drop(snapshot, at, most) : -1;
 }
 
 // Buildings that touch are one thing, a house with its door, and go down together by the least that any of them hangs
@@ -861,7 +867,7 @@ static void LowerBuildings(PcBwSnapshot *snapshot) {
             // A bridge, or a street of houses, is where the ground expects it
             stays |= fmaxf(object->max[0] - object->min[0], object->max[2] - object->min[2]) > 16 * PC_BW_TILE;
             float foot;
-            const float hang = Hang(snapshot, object, &foot);
+            const float hang = Hang(snapshot, object, LIFT, &foot);
             if (hang >= 0) {
                 least = fminf(least, hang);
                 known = true;
@@ -872,7 +878,7 @@ static void LowerBuildings(PcBwSnapshot *snapshot) {
             if (group[i] != first || object->kind != PC_BW_BUILDING || IsMesh(object))
                 continue;
             float foot;
-            Hang(snapshot, object, &foot);
+            Hang(snapshot, object, LIFT, &foot);
             for (u32 v = object->firstVertex; v + 2 < object->firstVertex + object->vertexCount; v += 3)
                 if (High(&snapshot->vertices[v]) > foot - 0.1f)
                     for (int corner = 0; corner < 3; corner++)
@@ -919,10 +925,11 @@ static bool Within(const PcGxVertex t[3], const PcBwObject *piece, float foot) {
     return within;
 }
 
-// Whether a builder makes something of a piece, and lets it down itself; stands: whether a row says that it stands
-static bool Built(const PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleCount, const PcBwObject *object, bool *stands) {
+// Whether a builder makes something of a piece, and lets it down itself; stands: how far
+// over the ground it may be where a row says that it stands, or else 0
+static bool Built(const PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleCount, const PcBwObject *object, float *stands) {
     u32 last = 0;
-    *stands = false;
+    *stands = 0;
     for (u32 v = object->firstVertex; v < object->firstVertex + object->vertexCount; v += 3) {
         const PcGxVertex *t = &snapshot->vertices[v];
         if (v > object->firstVertex && t->texture == last)
@@ -931,7 +938,7 @@ static bool Built(const PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleC
         for (u32 rule = 0; rule < ruleCount; rule++) {
             const bool named = !SDL_strcmp(rules[rule].name, object->name);
             if (rules[rule].builder == PC_BW_BUILD_STAND)
-                *stands |= named;
+                *stands = named ? fmaxf(rules[rule].amount, LIFT) : *stands;
             else if (named || (rules[rule].texture && rules[rule].builder < PC_BW_BUILD_STAND && IsTexture(snapshot, t, rules[rule].name)))
                 return true;
         }
@@ -988,8 +995,8 @@ static float Loosely(const PcBwSnapshot *snapshot, const PcBwObject *piece, floa
 static void LowerPieces(PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleCount) {
     typedef struct {
         u32 group;
-        float foot, hang;
-        bool piece, stands, held;
+        float foot, hang, stands;
+        bool piece, held;
     } Standing;
     const u32 count = snapshot->objectCount;
     Standing *all = SDL_calloc(count, sizeof(*all));
@@ -1000,7 +1007,7 @@ static void LowerPieces(PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleC
         own->piece = object->kind == PC_BW_BUILDING && IsMesh(object) && object->vertexCount && !Built(snapshot, rules, ruleCount, object, &own->stands);
         if (!own->piece)
             continue;
-        own->hang = Hang(snapshot, object, &own->foot);
+        own->hang = Hang(snapshot, object, fmaxf(own->stands, LIFT), &own->foot);
         for (u32 before = 0; before < i; before++) {
             const PcBwObject *other = &snapshot->objects[before];
             const float x = fminf(object->max[0], other->max[0]) - fmaxf(object->min[0], other->min[0]) + 1;
@@ -1017,17 +1024,18 @@ static void LowerPieces(PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleC
         }
     }
     for (u32 first = 0; all && first < count; first++) {
-        float least = LIFT, named = LIFT, lowest = 1e30f;
-        bool known = false, stays = false, stands = false;
+        float least = LIFT, named = 1e30f, lowest = 1e30f;
+        bool known = false, stays = false, stands = false, broken = false;
         for (u32 i = 0; i < count; i++)
             if (all[i].piece && all[i].group == first && all[i].hang >= 0)
                 lowest = fminf(lowest, all[i].foot);
         for (u32 i = 0; i < count; i++) {
             if (!all[i].piece || all[i].group != first)
                 continue;
-            if (all[i].stands && all[i].hang >= 0) {
+            if (all[i].stands > 0 && all[i].hang >= 0) {
                 named = fminf(named, all[i].hang);
                 stands = true;
+                broken |= all[i].stands > LIFT;
             }
             // What is further over the ground lies on the rest; what is as low as they are stands on something else, or in the
             // ground, and does not move
@@ -1041,11 +1049,14 @@ static void LowerPieces(PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleC
             stays |= drop < 0;
             least = fminf(least, drop);
         }
-        const float drop = stands ? named : least;
+        // Rubble lies in the floor's own dirt a little, not on a corner of itself
+        const bool rubble = stands && broken;
+        const float drop = stands ? named + (rubble ? 1.5f : 0) : least;
         if (!known || (!stands && (stays || drop > LOOSE)) || drop <= 0)
             continue;
-        // What was left with the ground first, once each, while the pieces are where they were
-        for (u32 i = 0; i < count; i++) {
+        // What was left with the ground first, once each, while the pieces are where they were; what lies beside rubble is other
+        // rubble
+        for (u32 i = 0; i < count && !rubble; i++) {
             const PcBwObject *ground = &snapshot->objects[i];
             for (u32 v = ground->firstVertex; ground->kind == PC_BW_TERRAIN && v + 2 < ground->firstVertex + ground->vertexCount; v += 3) {
                 bool goes = false;
@@ -1173,7 +1184,7 @@ void PcBwRebuild_Ground(PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleC
         for (u32 rule = 0; rule < ruleCount && object->model >= PC_BW_PIECE; rule++)
             stretches |= rules[rule].builder == PC_BW_BUILD_STRETCH && !SDL_strcmp(rules[rule].name, object->name);
         float foot;
-        const float hang = stretches ? Hang(snapshot, object, &foot) : -1;
+        const float hang = stretches ? Hang(snapshot, object, LIFT, &foot) : -1;
         for (u32 v = 0; hang > 0 && v < object->vertexCount; v++) {
             float *at = snapshot->vertices[object->firstVertex + v].clip;
             at[1] -= at[1] < foot + 0.1f ? hang : 0;

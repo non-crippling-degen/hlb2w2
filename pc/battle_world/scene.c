@@ -250,6 +250,7 @@ static int SDLCALL Work(void *unused) {
         }
         PcBwRebuild_Dress(snapshot);
         PcBwGrass_Stand(snapshot, &scene.layout, &scene.place);
+        PcBwPlants_Stand(snapshot, &scene.place);
         scene.standing = PlaceMap();
     }
     scene.placeMs = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();

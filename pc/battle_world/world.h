@@ -293,6 +293,8 @@ void PcBwLight_FogRange(const PcBwLight *light, float scale, float range[2]);
 // overrides.c
 // Stands the tall grass up for the place found (grass.c)
 void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
+// And lavender and dry bushes, which until then are the field's pictures (plants.c)
+void PcBwPlants_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place);
 
 // sea.c, on the worker, before a place is looked for. PcBwSea_Level is for a battle on the water. PcBwSea_Extend
 // carries the sea on past the loaded map, as far as PC_BW_SEA_ENDS map units from the player, and tells for
