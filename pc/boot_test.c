@@ -1036,8 +1036,8 @@ static void TestScript(void) {
 // Test aids for the short scenes with a message, each once its game tick has passed, from the field and for this run
 // alone: POKEBW2_TEST_EVOLVE=TICK:FROM:INTO:LEVEL evolves the first Pokémon of the party after making it species FROM at
 // that level with the moves of it (5:6:36 has a move to learn and no place for it), POKEBW2_TEST_HATCH=TICK makes it an
-// Egg that hatches, and POKEBW2_TEST_CAUGHT=TICK[:MODE[:1]] registers it in the Pokédex as if it were caught (MODE 0 with
-// its entry, 1 a species caught before; a last 1 sends it to a Box).
+// Egg that hatches, and POKEBW2_TEST_CAUGHT=TICK[:MODE[:BOX[:SPECIES]]] registers it in the Pokédex as if it were caught (MODE 0 with
+// its entry, 1 a species caught before; BOX 1 sends it to a Box; with a species it is made one first).
 static void TestScenes(void) {
     static bool done, shown;
     static EvolutionDemoParam evolution;
@@ -1074,6 +1074,8 @@ static void TestScenes(void) {
         PokeParty_SetDefaultMoves(lead);
         evolution = (EvolutionDemoParam){ .gameData = data, .party = party, .species = (u16)second, .canCancel = TRUE };
     } else {
+        if (level)
+            PokeParty_CreateTempPkm(lead, (u16)level, 20, 0);
         caught = (PokedexRegistrationParam){ .mode = first, .pkm = lead, .nationalDex = TRUE, .boxes = GameData_GetBoxSaveAccessor(data),
                                              .gameData = data };
         if (second) {

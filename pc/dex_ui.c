@@ -1152,7 +1152,7 @@ static void DrawPokemonArtwork(u16 species) {
               128 + artworkTop, artworkWidth, artworkHeight);
 }
 
-static void DrawFootprint(u16 species, u32 form) {
+const u16 *PcDexUi_Footprint(u16 species, u32 form) {
     if (footprintSpecies != species || footprintForm != form) {
         PokedexNativeFootprintResources resources;
         NNSG2dCharacterData *chars;
@@ -1205,9 +1205,14 @@ static void DrawFootprint(u16 species, u32 form) {
         if (charFile)
             GFL_HeapFree(charFile);
     }
+    return footprintPixels;
+}
+
+static void DrawFootprint(u16 species, u32 form) {
+    const u16 *footprint = PcDexUi_Footprint(species, form);
     u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
     for (u32 y = 0; y < 16; y++)
-        SDL_memcpy(atlas + (224 + y) * PC_UI_ATLAS_WIDTH + 128, footprintPixels + y * 16, 16 * sizeof(u16));
+        SDL_memcpy(atlas + (224 + y) * PC_UI_ATLAS_WIDTH + 128, footprint + y * 16, 16 * sizeof(u16));
     PcUi_Quad(1188, 293, 48, 48, -0.45f, 1, 1, 1, PcUi_FontTexture(), 128, 224, 16, 16);
 }
 

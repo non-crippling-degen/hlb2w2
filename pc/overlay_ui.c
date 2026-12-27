@@ -1231,7 +1231,7 @@ bool PcOverlayUi_Draw(void) {
     bool speech = (overlay == LAYER_NONE || overlay == LAYER_BAR || overlay == LAYER_CHOICE) && SpeechShown();
     speechShown = speech;
     const bool windows = PcFieldWindows_Any();
-    if ((overlay == LAYER_NONE && !speech && !windows) || !PcUi_Begin())
+    if ((overlay == LAYER_NONE && !speech && !windows) || (!PcUi_Started() && !PcUi_Begin()))
         return false;
     PcGx.battle_ui = true; // drawn over the scene, which stays
     PcUi_BeginControls(&pendingRow, overlay);

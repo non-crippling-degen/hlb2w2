@@ -39,6 +39,7 @@
 #include "constants/battle.h"
 #include "battle_menu.h"
 #include "battle_ui.h"
+#include "registration_ui.h"
 #include "scene_speech.h"
 #include "constants/flags.h"
 #include "constants/items.h"
@@ -385,9 +386,9 @@ static void DrawScene(void) {
     const bool demo = GCTX_ProcMgrCurrentFunctions() == &gDemo3DProcFunctions;
     // A Pokémon that evolves and an Egg that hatches stand in a place of 3D behind a letterbox
     const bool change = GCTX_ProcMgrCurrentFunctions() == &EVOLUTION_DEMO_PROC_FUNCTIONS || GCTX_ProcMgrCurrentFunctions() == &EGG_DEMO_PROC_FUNCTIONS;
-    // The page of a Pokémon just caught, and the plain colour behind it when its nickname is asked
+    // A Pokémon just caught: the port's own picture
     const bool caught = GCTX_ProcMgrCurrentFunctions() == &POKEDEX_REGISTRATION_PROC_FUNCTIONS;
-    PcGx.picture_scale = film || demo || change || caught || PcGx.edge_extend ? PcUiSpace_PictureScale(PcUiSpace_Get()) : 1;
+    PcGx.picture_scale = film || demo || change || PcGx.edge_extend ? PcUiSpace_PictureScale(PcUiSpace_Get()) : 1;
     // The name entry is drawn whole by the port, from the game's own keyboard
     if (PcNamingUi_Draw() || PcStartUi_Draw() || PcBoxUi_DrawSearch())
         return;
@@ -530,19 +531,14 @@ static void DrawScene(void) {
             PcGx.vertices[i].clip[2] = -0.38f;
             PcUiSpace_FrameClipToScene(PcUiSpace_Get(), &PcGx.vertices[i].clip[0], &PcGx.vertices[i].clip[1]);
         }
+    } else if (caught) {
+        PcRegistration_Draw();
     } else {
         PcGx_DrawBackgroundLayers(0, scene, 256, 192, 31 & ~PcSceneSpeech_HiddenLayers());
         if (demo) // the letterbox over some of the 3D scenes
             CarrySides(1u << 1, false, false);
         if (change)
             CarrySides(1u << 2, false, false);
-        if (caught) {
-            // Behind the page a grid moves on the first layer; later the second has a plain colour
-            const bool page = PcGxMainDisplay & (1u << 10);
-            CarrySides(page ? 1u << 2 : 1u << 1, false, false);
-            if (page)
-                CarrySides(1u << 0, true, false);
-        }
         // The introduction's picture is carried to the scene's edges as it is drawn (PcGx.edge_extend); the port
         // fills the sides that a film leaves
         if (film)
@@ -567,7 +563,7 @@ static void DrawScene(void) {
     } else if (placeBanner || bars)
         CarrySides(1u << 3, placeBanner, spread);
     // The starter's hand is a sprite, which the port's pointer stands in for
-    if (!battleScene && !PcOverlayUi_ShopOpen() && GCTX_ProcMgrCurrentFunctions() != &PselProcFunctions && !PcBoxUi_IsActive()) {
+    if (!battleScene && !caught && !PcOverlayUi_ShopOpen() && GCTX_ProcMgrCurrentFunctions() != &PselProcFunctions && !PcBoxUi_IsActive()) {
         u32 first = PcGx.vertex_count;
         if (placeBanner && !seasonBanner) {
             PcGx_DrawBannerObjects(0, scene);

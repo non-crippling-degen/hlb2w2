@@ -14,6 +14,7 @@
 #include "gx_backend.h"
 #include "nitro/host_gx.h"
 #include "naming_ui.h"
+#include "registration_ui.h"
 #include "start_ui.h"
 
 // Colours of the message windows' tiles: the letters, their shadow, the paper
@@ -38,8 +39,8 @@ static const SceneWindow windows[] = {
 
 static const SceneWindow *Scene(void) {
     const GameProcFunctions *process = GCTX_ProcMgrCurrentFunctions();
-    // The name entry runs inside the hatching, on the same screen's memory
-    if (PcNamingUi_IsActive())
+    // The name entry runs inside the hatching, on the same screen's memory; a registration that is over has no window
+    if (PcNamingUi_IsActive() || PcRegistration_Leaving())
         return NULL;
     for (u32 i = 0; i < SDL_arraysize(windows); i++)
         if (windows[i].process == process)

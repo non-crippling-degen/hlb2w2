@@ -472,6 +472,15 @@ picture at four times its size, its feet 8 above the footer; its name, type and 
 the Pokédex says of it. While the game asks, its question takes that text's place and the two answers stand at the
 right, one over the other (up and down move between them). The footer's hints are left-aligned.
 
+### A Pokémon just caught
+
+A screen of its own, not the Pokédex's (`registration_ui.c`): a black half and a white one that meet on a seam of ice from
+the top right to the bottom left, drawn at 4 to a pixel, with a Poké Ball's outline behind. The Pokémon stands across the
+seam at four to eight times its size. On black: the game's line, the name at 4, the types' colours, the category, the
+badges, the footprint. On white: the number at 8, height, weight and entry. No boxes. The halves slide together, then the
+words from their own sides; the Pokémon is an outline, in the other half's colour on each, until a line runs down it
+once. A key sends the words out and the question comes in the dialogue's window; the answer parts the halves.
+
 ## 16. Modal windows
 
 Width 560 by default, 960 at most; at least 180 high; grows with its content.

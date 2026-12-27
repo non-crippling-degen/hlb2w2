@@ -1,6 +1,7 @@
 #ifndef POKEBW2_PC_UI_ASSETS_H
 #define POKEBW2_PC_UI_ASSETS_H
 
+#include <SDL3/SDL_rect.h>
 #include <stdbool.h>
 
 #include "types.h"
@@ -28,6 +29,9 @@ u32 PcUi_LevelExp(u32 species, u32 form, u32 level);
 void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, float depth);
 // The same of one Pokémon as it is, twice to four times the game's size: the most that keeps it within room each way
 void PcUi_PokemonFront(u32 species, u32 form, u32 sex, bool rare, bool egg, float center, float floor, float room, float depth);
+// The same picture for a screen that draws it itself: at the corner of the screen's own picture, of which shown is what
+// is not empty. False if there is none.
+bool PcUi_LoadPokemonFront(u32 species, u32 form, u32 sex, bool rare, SDL_Rect *shown);
 void PcUi_BattleGender(u32 sex, float x, float y, float height);
 
 void PcUi_TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float width, float height);

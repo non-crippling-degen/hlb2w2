@@ -215,8 +215,8 @@ void PcUi_RibbonIcon(u32 chars, u32 palette, u32 slot, float x, float y, float s
     ArchiveIcon(ARCID_P_STATUS, chars, 8, palette, slot, x, y, size);
 }
 
-// scale is the picture's, or with 0 the most that room allows
-static void FrontPicture(u32 species, u32 form, u32 sex, bool rare, bool egg, float center, float floor, float scale, float room, float depth) {
+// A front picture into the corner of the screen's own picture, and which part of it shows; false if none does
+static bool LoadFront(u32 species, u32 form, u32 sex, bool rare, bool egg, SDL_Rect *shown) {
     // 96 by 96, and a blank column and row after them for a quad's edge to fall on
     enum { SIDE = 96, STORED = SIDE + 1 };
     static struct {
@@ -261,15 +261,28 @@ static void FrontPicture(u32 species, u32 form, u32 sex, bool rare, bool egg, fl
             GFL_HeapFree(paletteFile);
     }
     if (picture.right <= picture.left)
-        return;
+        return false;
     u16 *atlas = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
     for (u32 row = 0; row < STORED; row++)
         SDL_memcpy(atlas + row * PC_UI_PICTURE_SIDE, picture.pixels + row * STORED, STORED * sizeof(u16));
-    const float width = (float)(picture.right - picture.left), height = (float)(picture.bottom - picture.top);
+    *shown = (SDL_Rect){ (int)picture.left, (int)picture.top, (int)(picture.right - picture.left), (int)(picture.bottom - picture.top) };
+    return true;
+}
+
+bool PcUi_LoadPokemonFront(u32 species, u32 form, u32 sex, bool rare, SDL_Rect *shown) {
+    return LoadFront(species, form, sex, rare, false, shown);
+}
+
+// scale is the picture's, or with 0 the most that room allows
+static void FrontPicture(u32 species, u32 form, u32 sex, bool rare, bool egg, float center, float floor, float scale, float room, float depth) {
+    SDL_Rect shown;
+    if (!LoadFront(species, form, sex, rare, egg, &shown))
+        return;
+    const float width = (float)shown.w, height = (float)shown.h;
     if (!scale)
         scale = SDL_clamp(SDL_floorf(room / SDL_max(width, height)), 2.0f, 4.0f);
     PcUi_Quad(center - width * scale / 2, floor - height * scale, width * scale, height * scale, depth, 1, 1, 1, PcUi_PictureTexture(),
-              (float)picture.left, (float)picture.top, width, height);
+              (float)shown.x, (float)shown.y, width, height);
 }
 
 void PcUi_PokemonPicture(u32 species, float center, float floor, float scale, float depth) {
