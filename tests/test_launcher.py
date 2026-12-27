@@ -1,4 +1,6 @@
 """Tests of launcher.py and fetch.py that need no ROM and no network: python3 tests/test_launcher.py"""
+import hashlib
+import io
 import json
 import os
 import shutil
@@ -7,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -227,6 +230,109 @@ class Fetch(unittest.TestCase):
         with mock.patch.object(fetch, "request", lambda url, wants, log: answers.pop(0)):
             with self.assertRaisesRegex(OSError, "did not send"):
                 fetch.checkout("", self.commit, lambda name: True, self.folder / "out", print)
+
+
+class Updates(unittest.TestCase):
+    """An app of alpha 6.5 and a server that has other releases."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.app = self.root / "app"
+        for name, text in self.version("6.5").items():
+            Port.write(self.app / name, text)
+        self.answers = {}
+        for target, name, value in ((launcher, "APP", self.app), (launcher, "BUNDLE", self.app),
+                                    (launcher, "SYSTEM", "linux"), (launcher, "UPDATES", self.root / "updates"),
+                                    (launcher, "INSTALL_LOG", self.root / "install-log.txt"),
+                                    (fetch, "ask", lambda url, headers: io.BytesIO(self.answers[url]))):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    @staticmethod
+    def version(name: str, carried: str = "parts", launcher_text: str = "") -> dict:
+        return {"launcher.py": launcher_text, "made/carried": carried, "pc/log.h": f'#define PC_VERSION "alpha {name}"\n'}
+
+    def release(self, tag: str, files: dict, system: str = "linux"):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            for name, text in files.items():
+                archive.writestr(name, text)
+        self.answers[tag] = data.getvalue()
+        releases = json.loads(self.answers.get(launcher.RELEASES, b"[]"))
+        releases.append({"tag_name": tag, "assets": [{
+            "name": f"hlb2w2-update-{system}.zip", "browser_download_url": tag,
+            "digest": "sha256:" + hashlib.sha256(data.getvalue()).hexdigest()}]})
+        self.answers[launcher.RELEASES] = json.dumps(releases).encode()
+
+    def get(self):
+        launcher.get_update(launcher.newer_release(), lambda line: None)
+
+    def test_the_newest_is_found_by_number(self):
+        for name in ("9", "10", "6.5", "9.5"):
+            self.release(f"alpha-{name}", self.version(name))
+        self.release("alpha-11", self.version("11"), "windows")
+        self.assertEqual(launcher.newer_release()[0], (10,))
+
+    def test_nothing_newer(self):
+        self.release("alpha-6.5", self.version("6.5"))
+        self.release("alpha-6", self.version("6"))
+        self.assertIsNone(launcher.newer_release())
+        self.assertIsNone(launcher.newest_update())
+
+    def test_an_update_is_put_in_place(self):
+        self.release("alpha-7", self.version("7"))
+        self.get()
+        self.assertEqual(launcher.newest_update(), self.root / "updates" / "7")
+        # A whole version downloaded later, as new as the update, goes before it
+        Port.write(self.app / "pc/log.h", self.version("7")["pc/log.h"])
+        self.assertIsNone(launcher.newest_update())
+
+    def test_half_an_update_is_not_used(self):
+        self.release("alpha-7", self.version("7"))
+        self.get()
+        (self.root / "updates/7/complete").unlink()
+        self.assertIsNone(launcher.newest_update())
+
+    def test_damage_is_refused(self):
+        self.release("alpha-7", self.version("7"))
+        self.answers["alpha-7"] += b"x"
+        with self.assertRaisesRegex(launcher.LauncherError, "damaged"):
+            self.get()
+        self.assertIsNone(launcher.newest_update())
+
+    def test_an_update_for_other_parts_or_with_an_old_name_is_refused(self):
+        for files in (self.version("7", carried="a newer compiler"), self.version("6.5")):
+            self.answers.clear()
+            self.release("alpha-7", files)
+            with self.assertRaisesRegex(launcher.LauncherError, "Download the whole"):
+                self.get()
+            self.assertIsNone(launcher.newest_update())
+
+    def start(self) -> int:
+        modules = {name: sys.modules[name] for name in ("launcher", "fetch")}
+        with mock.patch.object(sys, "argv", ["launcher.py"]), mock.patch.object(sys, "path", list(sys.path)):
+            try:
+                return launcher.main()
+            finally:
+                sys.modules.update(modules)
+
+    def test_the_app_goes_on_as_the_update(self):
+        self.release("alpha-7", self.version("7", launcher_text=(
+            "def use(*places):\n    global given\n    given = places\n"
+            "def main():\n    return given\n")))
+        self.get()
+        self.assertEqual(self.start(), ("linux", self.root / "updates" / "7", self.app))
+
+    def test_an_update_that_does_not_start_is_dropped(self):
+        self.release("alpha-7", self.version("7", launcher_text="1 / 0"))
+        self.get()
+        with mock.patch.object(launcher, "window") as window:
+            self.assertEqual(self.start(), 0)
+        window.assert_called_once()
+        self.assertEqual(list((self.root / "updates").iterdir()), [])
+        self.assertIn("ZeroDivisionError", launcher.INSTALL_LOG.read_text())
 
 
 class CrashNames(unittest.TestCase):

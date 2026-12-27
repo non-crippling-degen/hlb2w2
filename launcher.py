@@ -7,10 +7,17 @@ SDL, the port's pc/ and patches/, and made/, what make.py prepared. Nothing has 
 An install takes the game's data files out of the ROM, fetches the part of the decompilation the port is built from,
 lays the port over it and compiles the game, all in the player's data folder. Saves are elsewhere and are never
 touched. The ROM is only read.
+
+It looks for a newer release when it opens. An update holds what the port changes, not the Python, the compiler and the
+libraries: it goes into the data folder, and the app that was downloaded, which is never written to, goes on as the
+launcher in there.
 """
 import argparse
 import bisect
+import gc
 import hashlib
+import importlib
+import io
 import json
 import os
 import platform
@@ -22,6 +29,7 @@ import subprocess
 import sys
 import threading
 import traceback
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -31,10 +39,13 @@ import fetch
 TARGETS = {"windows": "x86_64-windows-gnu", "macos": "aarch64-macos.13.0", "linux": "x86_64-linux-gnu.2.31"}
 
 
-def use(system: str, app: Path):
-    """Which system's version this is, and where it lies. package/make.py builds for the others too."""
-    global SYSTEM, APP
-    SYSTEM, APP = system, app
+def use(system: str, app: Path, bundle: Path = None):
+    """Which system's version this is, and where it lies. package/make.py builds for the others too.
+
+    bundle is the downloaded version's app folder, with the Python, zig/ and lib/, when app is an update.
+    """
+    global SYSTEM, APP, BUNDLE
+    SYSTEM, APP, BUNDLE = system, app, bundle or app
 
 
 use({"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux"), Path(__file__).resolve().parent)
@@ -61,6 +72,8 @@ STAMP = HOME / "installed"
 # What a player sends when it goes wrong: what the last install said, and what the game logs as it runs
 INSTALL_LOG = HOME / "install-log.txt"
 GAME_LOG = HOME / "log.txt"
+UPDATES = HOME / "updates"
+RELEASES = "https://api.github.com/repos/non-crippling-degen/hlb2w2/releases?per_page=10"
 EXECUTABLE = BUILD / ("pokebw2-pc.exe" if SYSTEM == "windows" else "pokebw2-pc")
 
 GAME_CODE = "IREO"
@@ -201,7 +214,7 @@ def app_version() -> str:
     """Changes whenever what an install would build does."""
     digest = hashlib.sha256(Path(__file__).read_bytes())
     for part in ("pc", "patches", "made", "lib"):
-        for name, data in files_under(APP / part).items():
+        for name, data in files_under((BUNDLE if part == "lib" else APP) / part).items():
             digest.update(f"{part}/{name}\0{len(data)}\0".encode() + data)
     return digest.hexdigest()
 
@@ -271,7 +284,7 @@ def tool(command: list, what: str, cwd: Path = HOME) -> str:
 
 
 def compiler() -> list:
-    return [APP / "zig" / ("zig.exe" if sys.platform == "win32" else "zig"), "cc", "-target", TARGETS[SYSTEM]]
+    return [BUNDLE / "zig" / ("zig.exe" if sys.platform == "win32" else "zig"), "cc", "-target", TARGETS[SYSTEM]]
 
 
 def up_to_date(output: Path, command: str, times: dict) -> bool:
@@ -333,18 +346,18 @@ def build(log) -> str:
 
     log("Linking")
     BUILD.mkdir(exist_ok=True)
-    libraries = [Path(shutil.copy2(path, BUILD)) for path in sorted((APP / "lib").iterdir()) if path.suffix != ".a"]
+    libraries = [Path(shutil.copy2(path, BUILD)) for path in sorted((BUNDLE / "lib").iterdir()) if path.suffix != ".a"]
     shutil.copytree(APP / "made" / "assets", BUILD / "assets", dirs_exist_ok=True)
     listing = HOME / "objects.txt"
     listing.write_text("\n".join('"' + path.as_posix() + '"' for path in objects), encoding="utf-8")
-    link = {"windows": ["-Wl,--gc-sections", "-Wl,--subsystem,windows", "-ldbghelp", *(APP / "lib").glob("*.a")],
+    link = {"windows": ["-Wl,--gc-sections", "-Wl,--subsystem,windows", "-ldbghelp", *(BUNDLE / "lib").glob("*.a")],
             "macos": ["-Wl,-dead_strip", "-Wl,-rpath,@loader_path", *BUILD.glob("libSDL3*")],
             "linux": ["-Wl,--gc-sections", "-Wl,-rpath,$ORIGIN", *BUILD.glob("libSDL3*"), "-lm"]}[SYSTEM]
     # Zig builds the Windows C library before its first link, 440 files. The app brings it built, with the words of the
     # link that Zig would make; if that link does not work here, Zig makes it all.
     runtime = APP / "made" / "runtime"
     if runtime.is_dir():
-        places = {"runtime": runtime.as_posix(), "app": APP.as_posix(), "game": BUILD.as_posix()}
+        places = {"runtime": runtime.as_posix(), "app": BUNDLE.as_posix(), "game": BUILD.as_posix()}
         words = [word.format(**places) for word in json.loads((runtime / "link.json").read_text(encoding="utf-8"))]
         linking = HOME / "link.txt"
         linking.write_text("\n".join([*(f'"{word}"' for word in words[:words.index("objects")]),
@@ -356,6 +369,72 @@ def build(log) -> str:
             log(f"{error}\nLinking again, with a C library built here")
     # The names of the functions stay in, for the log of a crash to say where it was
     return tool([*compiler(), "-O3", f"@{listing}", *link, "-o", EXECUTABLE], "Linking the game")
+
+
+# ---- updates ---------------------------------------------------------------------------------------------------------
+
+def number(name: str) -> tuple:
+    """The release that a tag or the port's log.h names: "alpha-6.5" and "alpha 6.5" are (6, 5)."""
+    match = re.search(r"alpha[ -](\d+(?:\.\d+)*)", name)
+    return tuple(int(part) for part in match[1].split(".")) if match else ()
+
+
+def number_of(app: Path) -> tuple:
+    return number((app / "pc" / "log.h").read_text(encoding="utf-8"))
+
+
+def newer_release():
+    """The newest release's update for this system, as (number, address, digest), or None if this app is as new."""
+    with fetch.ask(RELEASES, headers={"User-Agent": "hlb2w2"}) as answer:
+        releases = json.load(answer)
+    found = [(number(release["tag_name"]), asset["browser_download_url"], asset["digest"]) for release in releases
+             for asset in release["assets"] if asset["name"] == f"hlb2w2-update-{SYSTEM}.zip"]
+    newest = max(found, default=None)
+    return newest if newest and newest[0] > number_of(APP) else None
+
+
+def newest_update():
+    """The folder of the newest update that is newer than this app and made for the parts that this one carries."""
+    def carried(app: Path) -> str:
+        return (app / "made" / "carried").read_text(encoding="utf-8")
+
+    found = [(number_of(stamp.parent), stamp.parent) for stamp in UPDATES.glob("*/complete")
+             if carried(stamp.parent) == carried(BUNDLE)]
+    newest = max(found, default=None)
+    return newest[1] if newest and newest[0] > number_of(APP) else None
+
+
+def get_update(update: tuple, log):
+    release, url, digest = update
+    name = ".".join(map(str, release))
+    data = bytearray()
+    try:
+        with fetch.ask(url, headers={"User-Agent": "hlb2w2"}) as answer:
+            while chunk := answer.read(1 << 20):
+                data += chunk
+                log(f"{len(data) / 1e6:.0f} MB")
+    except OSError as error:
+        raise LauncherError(f"Could not fetch alpha {name}: {error}. Check the internet connection.") from error
+    if digest != "sha256:" + hashlib.sha256(data).hexdigest():
+        raise LauncherError(f"Alpha {name} arrived damaged; try again.")
+    folder = UPDATES / name
+    shutil.rmtree(folder, ignore_errors=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(folder)
+    (folder / "complete").touch()
+    if newest_update() != folder:
+        raise LauncherError(f"Alpha {name} cannot be added to this version. Download the whole of it from "
+                            "https://github.com/non-crippling-degen/hlb2w2/releases and open that instead.")
+
+
+def hand_over(folder: Path) -> int:
+    """Goes on as the launcher of an update."""
+    sys.path.insert(0, str(folder))
+    for name in ("launcher", "fetch"):
+        sys.modules.pop(name, None)
+    newer = importlib.import_module("launcher")
+    newer.use(SYSTEM, folder, BUNDLE)
+    return newer.main()
 
 
 # ---- install and play ------------------------------------------------------------------------------------------------
@@ -482,6 +561,8 @@ def window(rom):
     bar.grid(row=4, column=0, sticky="ew", padx=(0, 8))
     action = ttk.Button(frame)
     action.grid(row=4, column=1)
+    # Shown once there is something newer
+    offer = ttk.Button(frame)
     events = queue.Queue()
 
     def say(line: str):
@@ -501,6 +582,7 @@ def window(rom):
             label, line = "Update", "This version is newer than the game it built"
         action.configure(text=label, state="normal" if chosen.get() or FILES.is_dir() else "disabled")
         choose.configure(state="normal")
+        offer.configure(state="normal")
         status.set(line)
 
     def pick():
@@ -515,9 +597,24 @@ def window(rom):
             install(path, lambda line: events.put(("step", line)), lambda line: events.put(("log", line)))
             events.put(("done", ""))
         except (LauncherError, OSError) as error:
-            events.put(("failed", str(error)))
+            events.put(("failed", f"{error}\n\nTo report this, send {INSTALL_LOG}"))
         except Exception:
-            events.put(("failed", traceback.format_exc()))
+            events.put(("failed", f"{traceback.format_exc()}\n\nTo report this, send {INSTALL_LOG}"))
+
+    def look():
+        try:
+            if update := newer_release():
+                events.put(("newer", update))
+        except (OSError, ValueError, KeyError) as error:
+            print("Could not look for a newer version:", error)
+
+    def get(update):
+        try:
+            events.put(("step", "Fetching the new version"))
+            get_update(update, lambda line: events.put(("log", line)))
+            events.put(("updated", ""))
+        except Exception as error:
+            events.put(("failed", str(error)))
 
     def poll():
         while not events.empty():
@@ -533,10 +630,18 @@ def window(rom):
             elif kind == "done":
                 chosen.set("")
                 refresh()
+            elif kind == "newer":
+                offer.configure(text=f"Get alpha {'.'.join(map(str, line[0]))}", state=str(choose["state"]),
+                                command=lambda update=line: start(get, update))
+                offer.grid(row=3, column=1, pady=(0, 4))
+            elif kind == "updated":
+                # main() goes on with the update
+                root.destroy()
+                return
             else:
                 refresh()
                 status.set("It did not work")
-                say("\n" + line + f"\n\nTo report this, send {INSTALL_LOG}")
+                say("\n" + line)
         root.after(100, poll)
 
     def watch(game):
@@ -550,18 +655,25 @@ def window(rom):
             status.set("The game crashed. Your last save is kept.")
             say(f"The game stopped with status {game.returncode}. To report this, send {GAME_LOG}")
 
+    def start(task, *arguments):
+        for button in action, choose, offer:
+            button.configure(state="disabled")
+        threading.Thread(target=task, args=arguments, daemon=True).start()
+
     def act():
         if action["text"] == "Play":
             root.withdraw()
             watch(start_game())
             return
-        action.configure(state="disabled")
-        choose.configure(state="disabled")
-        threading.Thread(target=work, args=(Path(chosen.get()) if chosen.get() else None,), daemon=True).start()
+        start(work, Path(chosen.get()) if chosen.get() else None)
 
     choose.configure(command=pick)
     action.configure(command=act)
     refresh()
+    # An update was asked for in the window before this one, so its game is built without asking again
+    if APP != BUNDLE and FILES.is_dir() and not installed():
+        act()
+    threading.Thread(target=look, daemon=True).start()
     poll()
     root.mainloop()
 
@@ -572,11 +684,22 @@ def main() -> int:
     parser.add_argument("--terminal", action="store_true", help="do not open a window")
     parser.add_argument("--no-play", action="store_true", help="with --terminal: install only")
     arguments = parser.parse_args()
+    if newer := newest_update():
+        try:
+            return hand_over(newer)
+        except Exception:
+            # This version still works
+            INSTALL_LOG.write_text(f"{newer} did not start\n{traceback.format_exc()}", encoding="utf-8")
+    for folder in UPDATES.glob("*"):
+        if folder != APP:
+            shutil.rmtree(folder, ignore_errors=True)
     rom = arguments.rom.resolve() if arguments.rom else None
     if arguments.terminal:
         return terminal(rom, not arguments.no_play)
     window(rom)
-    return 0
+    # The closed window has to go here: Tk ends the program if another thread's garbage collection drops it later
+    gc.collect()
+    return main() if newest_update() else 0
 
 
 if __name__ == "__main__":

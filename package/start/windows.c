@@ -15,7 +15,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     PROCESS_INFORMATION process;
     if (CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
         return 0;
-    MessageBoxW(NULL, L"The app folder is not beside this file. Extract the whole archive, then start it from there.",
-                L"hlb2w2", MB_ICONERROR);
+    DWORD error = GetLastError();
+    _snwprintf(command, ARRAYSIZE(command) - 1, L"%ls\\app\\python\\pythonw.exe", folder);
+    if (GetFileAttributesW(command) == INVALID_FILE_ATTRIBUTES) {
+        _snwprintf(command, ARRAYSIZE(command) - 1,
+                   L"The app folder is not beside this file, which is in:\n%ls\n\nIf you opened it from inside the zip, "
+                   L"close the zip, right-click it, choose Extract All, and start hlb2w2.exe from the extracted folder.",
+                   folder);
+    } else {
+        WCHAR reason[512] = L"";
+        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, error, 0, reason,
+                       ARRAYSIZE(reason), NULL);
+        _snwprintf(command, ARRAYSIZE(command) - 1, L"Windows did not start:\n%ls\\app\\python\\pythonw.exe\n\n"
+                   L"Error %lu: %ls", folder, error, reason);
+    }
+    MessageBoxW(NULL, command, L"hlb2w2", MB_ICONERROR);
     return 1;
 }

@@ -46,8 +46,14 @@ elsewhere.
 The versions are not signed by a registered developer, so the first start needs your consent: on a Mac, Open Anyway
 under System Settings > Privacy & Security; on Windows, More info, then Run anyway.
 
+The app asks GitHub for a newer release each time it opens, and offers it with a button. "Get alpha N" fetches what
+changed in the port, a few megabytes, and builds the game again; nothing is fetched unless you press it. Now and then a
+release needs a newer compiler or library than the app carries. It then asks you to download the whole version.
+
 To make them, run `package/make.py` on an Apple silicon Mac that has the tools listed under "Building by hand". They
-land in `build/versions`. `python3 tests/test_launcher.py` tests the app.
+land in `build/versions`. `python3 tests/test_launcher.py` tests the app. A release is tagged `alpha-N`, with the N of
+`PC_VERSION` in `pc/log.h`, and holds the three `hlb2w2-update-*.zip` beside the versions: the app finds updates by
+these names.
 
 ## Building by hand
 

@@ -21,23 +21,27 @@ def packet(line: str) -> bytes:
     return b"%04x" % (len(line) + 4) + line.encode()
 
 
-def request(url: str, wants: list, log) -> dict:
-    """The objects a server sends for these, by hash."""
-    body = (packet("command=fetch") + packet("object-format=sha1") + b"0001" + packet("no-progress") +
-            packet("ofs-delta") + packet("deepen 1") + packet("filter blob:none") +
-            b"".join(packet("want " + want) for want in wants) + packet("done") + b"0000")
+def ask(url: str, body: bytes = None, headers: dict = {}):
+    """A server's answer, over a connection whose certificate was checked."""
     context = ssl.create_default_context()
     if not context.get_ca_certs():
         for path in CERTIFICATES:
             if Path(path).is_file():
                 context.load_verify_locations(path)
                 break
+    return urllib.request.urlopen(urllib.request.Request(url, body, headers), timeout=60, context=context)
+
+
+def request(url: str, wants: list, log) -> dict:
+    """The objects a server sends for these, by hash."""
+    body = (packet("command=fetch") + packet("object-format=sha1") + b"0001" + packet("no-progress") +
+            packet("ofs-delta") + packet("deepen 1") + packet("filter blob:none") +
+            b"".join(packet("want " + want) for want in wants) + packet("done") + b"0000")
     headers = {"Git-Protocol": "version=2", "Content-Type": "application/x-git-upload-pack-request",
                "Accept": "application/x-git-upload-pack-result", "User-Agent": "git/2.0 (hlb2w2)"}
     pack = bytearray()
     told = 0
-    with urllib.request.urlopen(urllib.request.Request(url + "/git-upload-pack", body, headers), timeout=60,
-                                context=context) as answer:
+    with ask(url + "/git-upload-pack", body, headers) as answer:
         in_pack = False
         while size := answer.read(4):
             size = int(size, 16)

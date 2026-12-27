@@ -62,6 +62,7 @@ ZIG_LIBC = {
               "include/any-linux-any"],
 }
 ZIG_UNUSED = ["docs", "init", "build-web", "libcxx", "libcxxabi", "libtsan", "fuzzer.zig"]
+CARRIED = ("zig", "python", "lib")
 # What of Python the app and the decompilation's header generator never load
 PYTHON_UNUSED = ["include", "share", "libs", "Scripts", "bin/*-config", "bin/pip*", "bin/idle*", "bin/pydoc*",
                  "lib/pkgconfig", "lib/itcl*", "lib/thread*", "tcl/tix*", "tcl/*.lib", "tcl/nmake", "tcl/dde*",
@@ -301,7 +302,6 @@ def assemble(system: str, prepared: Path) -> Path:
         shutil.copy2(HERE / "start/Info.plist", folder / "Contents")
         shutil.copy2(HERE / "start/macos.sh", folder / "Contents/MacOS/hlb2w2")
         shutil.copy2(HERE / "start/hlb2w2.icns", folder / "Contents/Resources")
-        run("codesign", "-f", "-s", "-", folder, stderr=subprocess.DEVNULL)
     elif system == "windows":
         sdl = part("sdl-windows") / "SDL3-3.4.22/x86_64-w64-mingw32"
         shutil.copy2(sdl / "bin/SDL3.dll", lib)
@@ -313,6 +313,14 @@ def assemble(system: str, prepared: Path) -> Path:
         zig(system, "-Os", "-s", "-shared", "-Wl,-soname,libiconv.so.2", HERE / "shim/iconv.c", "-o",
             lib / "libiconv.so.2")
         shutil.copy2(HERE / "start/linux.sh", folder / "hlb2w2")
+    # An update fits a version that carries the same of these
+    digest = hashlib.sha256()
+    for name in CARRIED:
+        for path, data in launcher.files_under(app / name).items():
+            digest.update(f"{name}/{path}\0{len(data)}\0".encode() + data)
+    (app / "made" / "carried").write_text(digest.hexdigest())
+    if system == "macos":
+        run("codesign", "-f", "-s", "-", folder, stderr=subprocess.DEVNULL)
     return folder
 
 
@@ -328,6 +336,15 @@ def pack(system: str, folder: Path) -> Path:
     else:
         run("tar", "--uid", "0", "--gid", "0", "--options", "xz:compression-level=9", "-cJf", archive, "-C",
             folder.parent, folder.name)
+    return archive
+
+
+def pack_update(system: str, folder: Path) -> Path:
+    """What the app fetches when it updates itself: all but what it carries already."""
+    archive = WORK / "versions" / f"hlb2w2-update-{system}.zip"
+    archive.unlink(missing_ok=True)
+    app = folder / ("Contents/Resources/app" if system == "macos" else "app")
+    run("zip", "-q", "-r", "-9", archive, ".", "-x", *(f"{name}/*" for name in (*CARRIED, "licenses")), cwd=app)
     return archive
 
 
@@ -424,6 +441,7 @@ def main():
     names = unported()
     if "macos" in wanted:
         report(pack("macos", folder))
+        report(pack_update("macos", folder))
     for system in wanted:
         if system == "macos":
             continue
@@ -434,6 +452,7 @@ def main():
         else:
             build_game(system, folder)
         report(pack(system, folder))
+        report(pack_update(system, folder))
 
 
 def report(archive: Path):
