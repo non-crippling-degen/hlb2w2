@@ -25,6 +25,8 @@ Uint16 PcUiInput_Read(PcUiInput *input, Uint16 keys, Uint16 *pressed, PcUiAction
 typedef struct {
     int target, from;
     unsigned phase, waited;
+    // Only moves there, and confirms nothing
+    bool stay;
 } PcUiWalk;
 // The keys to give the game this tick: the player's, or the walk's while one is under way. cursor is where the game
 // has it now; back and forward are the keys that move it to a lower and a higher row.

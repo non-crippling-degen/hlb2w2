@@ -27,6 +27,7 @@
 #include "save/save_table.h"
 #include "save_ui.h"
 #include "settings.h"
+#include "settings_ui.h"
 #include "start_ui.h"
 #include "system/gf_font.h"
 #include "system/printsys.h"
@@ -684,6 +685,11 @@ int main(int argc, char **argv) {
                 running = false;
                 break;
             }
+            if (boot && PcSettings_LeavePressed(&event) && PcBoot_InGame() && !PcSaveUi_IsActive() &&
+                !PcSettingsUi_BindingPad()) {
+                PcOverlayUi_AskLeave();
+                continue;
+            }
             // The host's own keys, which no game button can be bound over: the field's bar, the frame rate, leaving,
             // and a screenshot
             if (boot && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !PcSettings_Key(event.key.scancode)) {
@@ -751,7 +757,7 @@ int main(int argc, char **argv) {
         // with Left Shift, unless Space is a game key.
         const bool *held = SDL_GetKeyboardState(NULL);
         const PcSettings *host = PcSettings_Get();
-        unsigned speed = boot && held[SDL_SCANCODE_SPACE] && !PcSettings_Key(SDL_SCANCODE_SPACE)
+        unsigned speed = boot && held[SDL_SCANCODE_SPACE] && !PcSettings_Key(SDL_SCANCODE_SPACE) && !PcStartUi_Naming()
                              ? host->fastForward * (held[SDL_SCANCODE_LSHIFT] ? 2u : 1u)
                              : 1;
         PcAudio_SetSpeed(speed);

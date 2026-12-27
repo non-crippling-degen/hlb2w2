@@ -54,6 +54,7 @@ enum {
     PC_BW_OBJECT_HIDDEN = 1,    // left out of the battle, whole
     PC_BW_OBJECT_BILLBOARD = 2, // a flat picture the field turned to its camera
     PC_BW_OBJECT_ADDED = 4,     // made by a repair, not drawn by the field
+    PC_BW_OBJECT_TREE = 8,      // of those, a tree with a body
 };
 typedef struct {
     float min[3], max[3];
@@ -314,8 +315,8 @@ void PcBwRepair_Run(PcBwSnapshot *snapshot);
 // rebuild.c: lets each side down to the floor that is drawn, by the least any of its Pokémon stands over it: a room's can lie a
 // little under the height the field walks at
 void PcBwRebuild_Settle(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place);
-// Once it is placed, gives each tree that stays its boughs, more of them the closer a camera comes to it
-void PcBwRebuild_Dress(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place);
+// Once it is placed, gives each tree that stays its leaves
+void PcBwRebuild_Dress(PcBwSnapshot *snapshot);
 
 // capture.c, on the game's thread, while the field is up. NULL when the field cannot be read, and why. at, if given,
 // stands in for the player's place (the audit's).

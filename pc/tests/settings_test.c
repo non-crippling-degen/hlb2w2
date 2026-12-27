@@ -65,7 +65,7 @@ static void HostFile(void) {
     remove(aside);
     // One value out of range does not lose the save that was being played
     PcSettings chosen = *PcSettings_Get();
-    chosen.profile = 2;
+    chosen.profile = 7;
     CHECK(PcSettings_Save(&chosen));
     size_t size;
     char *text = SDL_LoadFile(host, &size);
@@ -75,11 +75,11 @@ static void HostFile(void) {
     CHECK(file && SDL_WriteIO(file, text, size) == size && SDL_WriteIO(file, "music=99\n", 9) == 9 && SDL_CloseIO(file));
     SDL_free(text);
     PcSettings_OpenHostFile(host);
-    CHECK(PcSettings_Get()->profile == 2);
+    CHECK(PcSettings_Get()->profile == 7);
     // The save that is opened then keeps it: a save's record never names a save
     CHECK(PcCard_OpenBackup(save));
     PcSettings_Load();
-    CHECK(PcSettings_Get()->profile == 2);
+    CHECK(PcSettings_Get()->profile == 7);
     PcCard_CloseBackup();
     remove(aside);
     PcSettings_OpenHostFile(NULL);

@@ -441,9 +441,12 @@ static void DrawFieldMenu(void) {
     hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_A, "Open", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
     hints = PcUiFrame_ButtonHintAt(menu.font, PAD_BUTTON_B, "Close", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
     // Leaving for the title screen, or leaving altogether, is asked about first; its group follows the others
-    float leave = PcUiFrame_KeyHintAt(menu.font, "F10", "Title screen / Quit", hints, PcUiFrame_FooterCenter(), 44, 0);
-    PcUi_Control((PcUiShape){ .rect = { hints, PcUiFrame_FooterCenter() - PC_UI_KEY_HEIGHT / 2, leave - hints, PC_UI_KEY_HEIGHT } },
-                 (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
+    const char *key = PcSettings_UsingController() ? PcSettings_LeaveMark() : "F10";
+    if (key) {
+        float leave = PcUiFrame_KeyHintAt(menu.font, key, "Title screen / Quit", hints, PcUiFrame_FooterCenter(), 44, 0);
+        PcUi_Control((PcUiShape){ .rect = { hints, PcUiFrame_FooterCenter() - PC_UI_KEY_HEIGHT / 2, leave - hints, PC_UI_KEY_HEIGHT } },
+                     (PcUiAction){ PC_UI_ACTION_CUSTOM, 0 });
+    }
     PcUiSpace_Anchor(before);
 }
 

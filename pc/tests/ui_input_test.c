@@ -209,6 +209,18 @@ int main(void) {
         confirmed += (down & PAD_BUTTON_A) != 0;
     }
     CHECK(cursor == 0 && confirmed == 1);
+    // A walk that only moves confirms nothing
+    walk = (PcUiWalk){ .target = 2, .stay = true };
+    before = 0;
+    confirmed = 0;
+    for (unsigned tick = 0; tick < 60 && walk.target >= 0; tick++) {
+        Uint16 given = PcUiWalk_Keys(&walk, cursor, 0, PAD_KEY_UP, PAD_KEY_DOWN);
+        Uint16 down = given & ~before;
+        before = given;
+        cursor += (down & PAD_KEY_DOWN) != 0;
+        confirmed += (down & PAD_BUTTON_A) != 0;
+    }
+    CHECK(cursor == 2 && confirmed == 0 && walk.target < 0);
     // A cursor that will not move is given up on, without a confirmation, and the keys are the player's again
     walk = (PcUiWalk){ .target = 3 };
     confirmed = 0;

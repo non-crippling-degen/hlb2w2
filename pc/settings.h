@@ -74,6 +74,11 @@ void PcSettings_BindButton(PcSettings *settings, unsigned slot, Uint16 button);
 #define PC_PAD_TRIANGLE "\x04"
 bool PcSettings_UsingController(void);
 const char *PcSettings_ControllerMark(Uint16 padButton);
+// The pad's own button for leaving the game, as F10 is the keyboard's: a click of the right stick, or of the left one
+// where the player has put a game button on the right. Its name on a hint, or NULL when both are taken, and whether an
+// event is a press of it.
+const char *PcSettings_LeaveMark(void);
+bool PcSettings_LeavePressed(const SDL_Event *event);
 void PcSettings_InputEvent(const SDL_Event *event);
 void PcSettings_CloseInput(void);
 // The drawable's space with the player's UI scale and whole-multiple setting: see ui_space.h

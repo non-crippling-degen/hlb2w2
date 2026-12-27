@@ -369,6 +369,22 @@ int main(void) {
         PcBwSnapshot_Free(snapshot);
     }
 
+    // At the side of the send-out's view, where none of those lines goes: a tree near the lens goes, for it would fill a
+    // part of the picture. Another thing there stays, and so does a tree further off.
+    for (u32 thing = 0; thing < 3; thing++) {
+        snapshot = Field();
+        PcBwPlace_Solve(snapshot, &layout, &fixed, &place);
+        PcBwView view;
+        PcBwPlace_View(&layout, &place, 1, &view);
+        const float x = view.target[0] - view.from[0], z = view.target[2] - view.from[2], length = hypotf(x, z);
+        const float ahead = thing == 2 ? 120 : 60, across = thing == 2 ? 56 : 34;
+        const float at[2] = { view.from[0] + (x * ahead - z * across) / length, view.from[2] + (z * ahead + x * across) / length };
+        Box(snapshot, at[0] - 14, at[1] - 14, at[0] + 14, at[1] + 14, 50);
+        snapshot->objects[1].flags |= thing ? PC_BW_OBJECT_TREE : 0;
+        CHECK(PcBwVisibility_Decide(snapshot, &layout, &place) == (thing == 1));
+        PcBwSnapshot_Free(snapshot);
+    }
+
     // A chunk's mesh with a post standing in it: the post becomes an object of its own, whole, and the ground stays
     snapshot = Field();
     u32 before = snapshot->vertexCount;
@@ -639,7 +655,8 @@ int main(void) {
     puts("Battle placement, levels, trainers, fallback, whole-object visibility, chunk objects, every rule, later "
          "Pokémon, the camera's whole way, a rotation battle's own view and the judge passed");
     // Tall grass stands up inside its bed, whichever way the battle is turned: no corner past the bed's edge. Its
-    // leaves have pictures of their own, in the sheet's colours, where no picture of the map lies
+    // leaves have pictures of their own, in the sheet's colours, where no picture of the map lies: flat colours and clear
+    // pixels round them
     for (int turn = 0; turn < 16; turn++) {
         const float bed[4] = { (middle - 2) * PC_BW_TILE, (middle - 6) * PC_BW_TILE, (middle + 3) * PC_BW_TILE, (middle - 1) * PC_BW_TILE };
         PcBwSnapshot *grassy = Field();
@@ -673,19 +690,26 @@ int main(void) {
         CHECK(grassy->objectCount == objects + 1 && grassy->vertexCount > before + 25 * 6);
         const PcBwObject *added = &grassy->objects[objects];
         CHECK(added->firstVertex == before && added->vertexCount == grassy->vertexCount - before && (added->flags & PC_BW_OBJECT_ADDED));
+        bool holed = false;
         for (u32 i = before; i < grassy->vertexCount; i++) {
             const PcGxVertex *v = &grassy->vertices[i];
             CHECK(v->clip[0] >= bed[0] - 0.01f && v->clip[0] <= bed[2] + 0.01f && v->clip[2] >= bed[1] - 0.01f && v->clip[2] <= bed[3] + 0.01f);
             CHECK(v->clip[1] >= 0 && v->clip[1] < PC_BW_TILE);
             CHECK(v->uv[0] >= 0 && v->uv[0] <= 8 && v->uv[1] >= 0 && v->uv[1] <= 16);
-            // Eight by sixteen of sixteen colours: past the sheet's 32 bytes, no holes, and both of its colours
-            CHECK((v->texture >> 20 & 0x3ff) == (1u << 3 | 3u << 6) && (v->texture & 0xffff) >= 4);
+            // Eight by sixteen of sixteen colours: past the sheet's 32 bytes, its first colour clear, and both of the
+            // sheet's colours
+            CHECK((v->texture >> 20 & 0x3ff) == (1u << 3 | 3u << 6 | 1u << 9) && (v->texture & 0xffff) >= 4);
             const u8 *leaf = grassy->textures + (v->texture & 0xffff) * 8;
             bool colors[16] = { false };
             for (int pixel = 0; pixel < 128; pixel++)
                 colors[leaf[pixel / 2] >> (pixel % 2 * 4) & 15] = true;
-            CHECK(!colors[0] && colors[1] && colors[2] && !colors[3]);
+            CHECK(colors[1] && colors[2] && !colors[3]);
+            holed |= colors[0];
         }
+        // The leaves have clear pixels round them, which steps their edges
+        CHECK(holed);
+        // No tuft takes more than its heap and fifteen leaves of twelve faces
+        CHECK(grassy->vertexCount - before <= 25 * (63 + 15 * 36));
         // The sheet is gone from under the tufts, and the ground stays
         CHECK(grassy->objects[0].vertexCount == 6 && grassy->vertices[0].clip[1] == 0 && grassy->objects[1].vertexCount == 0);
         // In a room or on water nothing is stood up
@@ -767,7 +791,7 @@ int main(void) {
 
     // What the field has as pictures and shells becomes bodies. The pictures are 8 texels a side, 256 colours, clear
     // where they are 0: a tree with a crown 8 wide over a trunk 2 wide, and a fence of two posts and a rail. First with
-    // the boughs of a round tree, then with a pointed one's.
+    // the tiers of a round tree, then with a pointed one's.
     for (int pointed = 0; pointed < 2; pointed++) {
         static const u32 bits = 4u << 26 | 1u << 29 | 1u << 16;
         static const char *const pictures[2][8] = {
@@ -791,7 +815,7 @@ int main(void) {
         Picture(map, PC_BW_BUILDING, "other", 0, (float[3]){ x + 200, 12, z }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, -2, 0 }, 8, 6);
         Picture(map, PC_BW_TERRAIN, "inside", bits | 48, (float[3]){ x - 60, 2, z + 120 }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, 0, 2 }, 8, 8);
         Picture(map, PC_BW_BUILDING, "inside", bits | 48, (float[3]){ x - 60, 18, z + 120 }, (float[3]){ 2, 0, 0 }, (float[3]){ 0, -2, 0 }, 8, 8);
-        const PcBwRule given[] = { { true, "tree", PC_BW_BUILD_TREE, 0, { "leaves" }, { pointed, 2, 0, { 2, 4 }, 0.2f } }, { true, "fence", PC_BW_BUILD_THICK, 1.5f, { "" }, { 0 } } };
+        const PcBwRule given[] = { { true, "tree", PC_BW_BUILD_TREE, 0, { "leaves" }, { pointed, 2, 0, { 2, 4 } } }, { true, "fence", PC_BW_BUILD_THICK, 1.5f, { "" }, { 0 } } };
         const u32 shadow = 6 + 3 * 6;
         PcBwRebuild_Ground(map, given, SDL_arraysize(given));
         CHECK(map->vertices[shadow].clip[1] > 0 && map->vertices[shadow].clip[1] < 0.5f);
@@ -799,14 +823,12 @@ int main(void) {
         // The floor stays where its wall stands
         CHECK(map->vertices[shadow + 2 * 6].clip[1] == 2);
         PcBwRebuild_Run(map, given, SDL_arraysize(given));
-        // As they are while a place is looked for, and with their boughs once it is found.
+        // As they are while a place is looked for, and with their leaves once it is found.
         for (int placed = 0; placed < 2; placed++) {
-            PcBwLayout seen;
-            PcBwLayout_For(&seen, PC_BW_SINGLE, false);
             const u32 before = map->vertexCount;
             if (placed)
-                PcBwRebuild_Dress(map, &seen, &(PcBwPlacement){ .x = x, .z = z });
-            CHECK(!placed || map->vertexCount > before + 3 * 1000);
+                PcBwRebuild_Dress(map);
+            CHECK(!placed || map->vertexCount > before + 3 * 500);
             u32 trees = 0, fences = 0;
             for (u32 i = 0; i < map->objectCount; i++) {
                 const PcBwObject *object = &map->objects[i];
@@ -816,7 +838,16 @@ int main(void) {
                 if (!SDL_strcmp(object->name, "tree")) {
                     // Each over its own trunk, as wide and as tall as its picture or a little more, its foot in the ground
                     const float trunk = x + 16 + 32 * trees++;
-                    CHECK(Closed(map, object->firstVertex, object->vertexCount));
+                    // Under the leaves, which hang open, there is a whole body
+                    u32 body = 0;
+                    while (body < object->vertexCount && map->vertices[object->firstVertex + body].texture == bits)
+                        body++;
+                    CHECK(Closed(map, object->firstVertex, body) && object->flags & PC_BW_OBJECT_TREE && (body < object->vertexCount) == placed);
+                    // The leaves are cut out of the tree's own picture: some of each strip's last row is clear
+                    u32 clear = 0;
+                    for (int column = 0; placed && column < 8; column++)
+                        clear += !PcBwTexels_Alpha(map, map->vertices[object->firstVertex + body].texture, column, 2 * 32 - 1);
+                    CHECK(!placed || (clear && (clear < 8 || pointed)));
                     CHECK(object->min[1] <= 0 && object->min[1] >= -3 && object->max[1] > 30 && object->max[1] < 48);
                     CHECK(object->min[0] < trunk - 10 && object->min[0] > trunk - 20 && object->max[0] > trunk + 10 && object->max[0] < trunk + 20);
                     CHECK(object->min[2] < z + 60 - 10 && object->min[2] > z + 60 - 20 && object->max[2] > z + 60 + 10 && object->max[2] < z + 60 + 20);

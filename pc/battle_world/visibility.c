@@ -1,5 +1,6 @@
 // What goes from a battle's map. Nothing is cut: an object goes whole, once, for the whole battle, and only when a
 // camera that holds still, or the waiting one at the ends of its way, stands in it or cannot see a Pokémon past it.
+// A tree goes also when it fills a good part of what a camera sees.
 // The ground never goes; the placement search has already paid dearly for a place where the ground is in the way.
 #include "world.h"
 #include <SDL3/SDL.h>
@@ -7,6 +8,21 @@
 static bool Inside(const PcBwObject *object, const float at[3], float margin) {
     return at[0] > object->min[0] - margin && at[0] < object->max[0] + margin && at[1] > object->min[1] - margin &&
            at[1] < object->max[1] + margin && at[2] > object->min[2] - margin && at[2] < object->max[2] + margin;
+}
+
+// Whether a tree stands so near a camera that it takes up a good part of the picture. It is at the side, where no line to
+// a Pokémon or toward the picture's middle meets it.
+static bool Fills(const PcBwObject *tree, const PcBwView *view) {
+    // How far the picture goes to each side, a unit before the camera
+    const float side = 0.5f;
+    const float x = (tree->min[0] + tree->max[0]) / 2 - view->from[0], z = (tree->min[2] + tree->max[2]) / 2 - view->from[2];
+    const float half = (tree->max[0] - tree->min[0] + tree->max[2] - tree->min[2]) / 4;
+    const float wayX = view->target[0] - view->from[0], wayZ = view->target[2] - view->from[2];
+    const float length = SDL_max(SDL_sqrtf(wayX * wayX + wayZ * wayZ), 0.01f);
+    const float ahead = (x * wayX + z * wayZ) / length, across = SDL_fabsf(x * wayZ - z * wayX) / length;
+    // Whole, it would be nearly half as wide as the picture, and at least a tenth of the picture is covered. From further off
+    // it stays, or a row would have gaps
+    return ahead > 0 && ahead < 4.5f * half && (across - half) / ahead < side - 0.1f;
 }
 
 static u32 ClearLine(PcBwSnapshot *snapshot, PcBwIndex *index, const float from[3], const float to[3]) {
@@ -58,7 +74,7 @@ u32 PcBwVisibility_Clear(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
             continue;
         bool goes = false;
         for (u32 eye = 0; eye < eyeCount && !goes; eye++)
-            goes = Inside(object, views[eye].from, lens);
+            goes = Inside(object, views[eye].from, lens) || (object->flags & PC_BW_OBJECT_TREE && Fills(object, &views[eye]));
         // A Pokémon stands in it
         for (u32 slot = 0; slot < layout->slotCount && !goes; slot++) {
             float battle[3] = { layout->slots[slot][0],

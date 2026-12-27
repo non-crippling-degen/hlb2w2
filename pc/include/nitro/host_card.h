@@ -17,6 +17,11 @@ BOOL PcCard_ValidImage(const char *path);
 // Whether the game could load the save that params describes from the file: each of its blocks is right, by the game's
 // own checksums, in one of the save's two copies
 BOOL PcCard_LoadableImage(const char *path, const SaveDataParams *params);
+// The start of one of the save's blocks, by its id, from the copy the game would load. False for a save it could not.
+BOOL PcCard_ReadBlock(const char *path, const SaveDataParams *params, u32 id, void *data, u32 size);
+// Copies a save, which may be the open one, over another, which may not. What was there becomes that save's newest
+// kept copy first. A save the game could not load is refused.
+BOOL PcCard_CopySave(const char *from, const char *to, const SaveDataParams *params);
 // Puts a kept copy back as the save, which must not be open. The save it replaces becomes the newest copy first, so
 // nothing is lost by it. A copy the game could not load is refused.
 BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParams *params);

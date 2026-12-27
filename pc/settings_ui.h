@@ -7,6 +7,8 @@ void PcSettingsUi_Reset(void);
 // the game's are shown but held. Back closes it.
 void PcSettingsUi_OpenHost(Font *font);
 bool PcSettingsUi_HostOpen(void);
+// Whether the next button of the pad is to be bound, whatever else it does
+bool PcSettingsUi_BindingPad(void);
 bool PcSettingsUi_Draw(void);
 Uint16 PcSettingsUi_FilterKeys(Uint16 keys);
 bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event);

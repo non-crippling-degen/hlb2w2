@@ -17,6 +17,7 @@
 #include "save/save_control.h"
 #include "save/save_table.h"
 #include "save/trainer_data_savedata.h"
+#include "save/trainer_game_info.h"
 #include "settings.h"
 #include "settings_ui.h"
 #include "system/gf_font.h"
@@ -54,9 +55,25 @@ static struct {
     bool open, restart;
     unsigned row, asking, answer, restore;
     char save[1024];
-    // Why the save asked for could not be chosen, shown until the next key
-    char error[160];
+    // What the last thing asked for came to, shown until the next key
+    char note[200];
+    bool failed;
+    // The save being copied and the one it would replace, counted from 1, or 0
+    unsigned copying, replacing;
+    // The save being named, counted from 1, or 0. The keyboard types; a pad turns the last letter with up and down.
+    unsigned naming, held;
+    // Whether a key has gone down since: the one that opened the name may still be held, and repeat as a letter
+    bool typing;
+    char name[PC_SAVE_NAME_LENGTH + 1];
+    Uint16 nameKeys, namePad;
 } saves;
+static SDL_Window *window;
+// The entry of the list that was left for the saved game's card, which the way back returns to: one of the port's
+// own, or the game's
+static struct {
+    int host;
+    u32 cursor;
+} leftAt = { .host = -1, .cursor = 1 };
 
 static bool ReducedMotion(void) {
     return PcUi_ReducedMotion();
@@ -175,6 +192,28 @@ static bool Covered(const StartMenuNativeState *menu) {
     return menu->notice || menu->message || menu->asking;
 }
 
+// While a save is named every key is a letter's, but for Enter, Escape and Backspace
+static bool NamingEvent(const SDL_Event *event) {
+    size_t length = SDL_strlen(saves.name);
+    if (event->type == SDL_EVENT_TEXT_INPUT) {
+        for (const char *c = event->text.text; saves.typing && *c && length < PC_SAVE_NAME_LENGTH; c++)
+            if (*c >= ' ' && *c <= '~')
+                saves.name[length++] = *c;
+        saves.name[length] = 0;
+        return true;
+    }
+    if (event->type != SDL_EVENT_KEY_DOWN)
+        return false;
+    saves.typing = saves.typing || !event->key.repeat;
+    if (event->key.scancode == SDL_SCANCODE_BACKSPACE && length)
+        saves.name[length - 1] = 0;
+    else if (event->key.scancode == SDL_SCANCODE_RETURN && !event->key.repeat)
+        saves.nameKeys |= PAD_BUTTON_A;
+    else if (event->key.scancode == SDL_SCANCODE_ESCAPE && !event->key.repeat)
+        saves.nameKeys |= PAD_BUTTON_B;
+    return true;
+}
+
 bool PcStartUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     StartMenuNativeState menu;
     if (PcTitleUi_HandleEvent(event))
@@ -183,6 +222,9 @@ bool PcStartUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
         return false;
     if (PcSettingsUi_HostOpen())
         return PcSettingsUi_HandleEvent(video, event);
+    window = video->window;
+    if (saves.open && saves.naming && NamingEvent(event))
+        return true;
     PcUiInput_Sync(&input, &menuOpened, saves.open ? OWNER_SAVES : OWNER_MENU);
     return PcUiInput_Event(&input, video, event);
 }
@@ -213,7 +255,32 @@ static struct {
     unsigned profiles, copyCount, copies[PC_CARD_BACKUPS];
     bool exists[PC_SAVE_PROFILES], unusable[PC_SAVE_PROFILES], damaged[PC_CARD_BACKUPS];
     char dates[PC_SAVE_PROFILES][32], copyDates[PC_CARD_BACKUPS][32];
+    char names[PC_SAVE_PROFILES][PC_SAVE_NAME_LENGTH + 1], details[PC_SAVE_PROFILES][96];
 } listing;
+
+// Whose save it is and how far it has come, or nothing for one the game could not load
+static void Details(const char *path, char *text, size_t size) {
+    TrainerDataSave trainer;
+    TrainerGameInfoSave info;
+    text[0] = 0;
+    if (!PcCard_ReadBlock(path, &save_block_data, SAVE_BLOCK_TRAINER_DATA, &trainer, sizeof(trainer)) ||
+        !PcCard_ReadBlock(path, &save_block_data, SAVE_BLOCK_TRAINER_GAME_INFO, &info, sizeof(info)))
+        return;
+    // The game keeps the trainer's name before the first real save, and offers no Continue for it
+    if (trainer.isIntroSave) {
+        SDL_strlcpy(text, "Not saved yet", size);
+        return;
+    }
+    unsigned length = 0, badges = 0;
+    while (length < SDL_arraysize(trainer.playerInfo.name) && trainer.playerInfo.name[length] != 0xffff)
+        length++;
+    for (u32 i = 0; i < TRAINER_GAME_INFO_GYM_COUNT; i++)
+        badges += info.badges >> i & 1;
+    char *name = SDL_iconv_string("UTF-8", "UTF-16LE", (const char *)trainer.playerInfo.name, length * sizeof(u16));
+    SDL_snprintf(text, size, "%s   %u:%02u   %u badge%s", name ? name : "", trainer.playTime.hours, trainer.playTime.minutes,
+                 badges, badges == 1 ? "" : "s");
+    SDL_free(name);
+}
 
 static void ReadListing(void) {
     char played[1024], path[1024];
@@ -223,6 +290,9 @@ static void ReadListing(void) {
     {
         listing.exists[i] = PcSave_ProfilePath(i, path, sizeof(path)) && PcCard_ValidImage(path) &&
                             FileDate(path, listing.dates[i], sizeof(listing.dates[i]));
+        PcSave_Name(i, listing.names[i]);
+        if (listing.exists[i])
+            Details(path, listing.details[i], sizeof(listing.details[i]));
         // A file in a save's place that is not a save of this port's size cannot be opened, and is not offered
         SDL_PathInfo info;
         listing.unusable[i] = !listing.exists[i] && SDL_GetPathInfo(path, &info) &&
@@ -246,46 +316,169 @@ static unsigned SaveRows(unsigned *profiles, unsigned copies[PC_CARD_BACKUPS]) {
     return listing.profiles + listing.copyCount;
 }
 
+static void Note(bool failed, const char *text) {
+    saves.failed = failed;
+    SDL_strlcpy(saves.note, text, sizeof(saves.note));
+}
+
+static void CopyTo(unsigned target) {
+    char from[1024], to[1024], text[sizeof(saves.note)];
+    const unsigned source = saves.copying - 1;
+    bool copied = PcSave_ProfilePath(source, from, sizeof(from)) && PcSave_ProfilePath(target, to, sizeof(to)) &&
+                  PcCard_CopySave(from, to, &save_block_data);
+    if (copied) {
+        SDL_snprintf(text, sizeof(text), "Save %u was copied to save %u.", source + 1, target + 1);
+        if (!PcSave_SetName(target, listing.names[source]))
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Naming save %u: %s", target + 1, SDL_GetError());
+    } else
+        SDL_snprintf(text, sizeof(text), "Save %u could not be copied: %s", source + 1, SDL_GetError());
+    Note(!copied, text);
+    saves.copying = saves.replacing = 0;
+    ReadListing();
+}
+
+static void NameKeys(PcUiAction action) {
+    static const char letters[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-";
+    const Uint16 directions = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
+    // The pad alone: a key that the keyboard has on a game button types its letter here
+    const Uint16 pad = PcSettings_MenuGamepad();
+    Uint16 pressed = saves.nameKeys | (pad & ~saves.namePad);
+    saves.held = (pad & directions) && (pad & directions) == (saves.namePad & directions) ? saves.held + 1 : 0;
+    if (saves.held && PcUi_RepeatHeld(saves.held))
+        pressed |= pad & directions;
+    saves.namePad = pad;
+    saves.nameKeys = 0;
+    size_t length = SDL_strlen(saves.name);
+    if (pressed & (PAD_KEY_UP | PAD_KEY_DOWN)) {
+        const int count = (int)SDL_arraysize(letters) - 1;
+        const char *at = length ? SDL_strchr(letters, saves.name[length - 1]) : letters;
+        int next = ((at ? (int)(at - letters) : 0) + (pressed & PAD_KEY_UP ? 1 : count - 1)) % count;
+        saves.name[length ? length - 1 : 0] = letters[next];
+        saves.name[SDL_max(length, 1u)] = 0;
+    } else if ((pressed & PAD_KEY_RIGHT) && length < PC_SAVE_NAME_LENGTH) {
+        saves.name[length] = 'A';
+        saves.name[length + 1] = 0;
+    } else if ((pressed & PAD_KEY_LEFT) && length)
+        saves.name[length - 1] = 0;
+    bool done = (pressed & PAD_BUTTON_A) || (action.kind == PC_UI_ACTION_MENU && action.value == 1);
+    if (!done && !(pressed & PAD_BUTTON_B) && action.kind != PC_UI_ACTION_MENU)
+        return;
+    if (done) {
+        char *start = saves.name;
+        while (*start == ' ')
+            start++;
+        for (length = SDL_strlen(start); length && start[length - 1] == ' ';)
+            start[--length] = 0;
+        if (!PcSave_SetName(saves.naming - 1, start)) {
+            char text[sizeof(saves.note)];
+            SDL_snprintf(text, sizeof(text), "The name could not be kept: %s", SDL_GetError());
+            Note(true, text);
+        }
+        ReadListing();
+    }
+    saves.naming = 0;
+    if (window)
+        SDL_StopTextInput(window);
+}
+
 static void SavesKeys(Uint16 pressed, PcUiAction action) {
     unsigned profiles, copies[PC_CARD_BACKUPS];
     unsigned rows = SaveRows(&profiles, copies);
-    if (saves.asking) {
-        // Putting a copy back replaces the save, so it is asked first, and the answer starts on No
+    if (saves.naming) {
+        NameKeys(action);
+        return;
+    }
+    if (saves.asking || saves.replacing) {
+        // Either puts a file in a save's place, so it is asked first, and the answer starts on No
         if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))
             saves.answer ^= 1;
         bool yes = (action.kind == PC_UI_ACTION_MENU && action.value == 1) || ((pressed & PAD_BUTTON_A) && saves.answer);
-        if (yes && PcSave_Path(saves.save, sizeof(saves.save))) {
+        bool answered = yes || (pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) || action.kind != PC_UI_ACTION_NONE;
+        if (yes && saves.replacing)
+            CopyTo(saves.replacing - 1);
+        else if (yes && PcSave_Path(saves.save, sizeof(saves.save))) {
             saves.restore = saves.asking;
             saves.restart = true;
         } else if (yes)
-            SDL_strlcpy(saves.error, "The copy could not be put back: the save's place was not found.", sizeof(saves.error));
-        if (yes || (pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) || action.kind != PC_UI_ACTION_NONE)
-            saves.asking = 0;
+            Note(true, "The copy could not be put back: the save's place was not found.");
+        if (answered)
+            saves.asking = saves.replacing = 0;
         return;
     }
     if (action.kind == PC_UI_ACTION_ROW) {
         saves.row = (unsigned)action.value;
         pressed |= PAD_BUTTON_A;
-    }
+    } else if (action.kind == PC_UI_ACTION_KEY)
+        pressed |= (Uint16)action.value;
     if (pressed)
-        saves.error[0] = 0;
-    if ((pressed & PAD_BUTTON_B) || (action.kind == PC_UI_ACTION_KEY && action.value == PAD_BUTTON_B)) {
-        saves.open = false;
+        saves.note[0] = 0;
+    if (pressed & PAD_BUTTON_B) {
+        if (saves.copying)
+            saves.copying = 0;
+        else {
+            saves.open = false;
+            input.carried = PC_UI_KEYS_CARRIED;
+        }
         return;
     }
-    if (pressed & PAD_KEY_DOWN)
-        saves.row = (saves.row + 1) % rows;
-    if (pressed & PAD_KEY_UP)
-        saves.row = (saves.row + rows - 1) % rows;
+    // Two columns: the saves, and the kept copies of the one in use, which are no place to copy a save to
     saves.row = SDL_min(saves.row, rows - 1);
+    bool right = saves.row >= profiles;
+    if ((pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT)) && rows > profiles && !saves.copying) {
+        saves.row = right ? SDL_min(saves.row - profiles, profiles - 1) : profiles + SDL_min(saves.row, rows - profiles - 1);
+        right = !right;
+    }
+    const unsigned first = right ? profiles : 0, count = right ? rows - profiles : profiles;
+    if (pressed & PAD_KEY_DOWN)
+        saves.row = first + (saves.row - first + 1) % count;
+    if (pressed & PAD_KEY_UP)
+        saves.row = first + (saves.row - first + count - 1) % count;
+    const unsigned played = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
+    if (saves.copying) {
+        if (!(pressed & PAD_BUTTON_A))
+            return;
+        // A kept copy can be clicked while a place is chosen, and is none
+        if (right)
+            Note(true, "Choose one of the saves to copy it to.");
+        else if (saves.row == saves.copying - 1)
+            Note(true, "Choose another save to copy it to.");
+        else if (saves.row == played)
+            Note(true, "The save in use cannot be replaced. Play another one first.");
+        else if (listing.exists[saves.row] || listing.unusable[saves.row]) {
+            saves.replacing = saves.row + 1;
+            saves.answer = 0;
+        } else
+            CopyTo(saves.row);
+        return;
+    }
+    if ((pressed & PAD_BUTTON_X) && !right) {
+        if (!listing.exists[saves.row])
+            Note(true, "There is nothing in this save to copy.");
+        else if (profiles < 2)
+            Note(true, "There is no other save to copy it to.");
+        else
+            saves.copying = saves.row + 1;
+        return;
+    }
+    if ((pressed & PAD_BUTTON_Y) && !right) {
+        saves.naming = saves.row + 1;
+        SDL_strlcpy(saves.name, listing.names[saves.row], sizeof(saves.name));
+        saves.typing = false;
+        saves.nameKeys = 0;
+        saves.namePad = PC_UI_KEYS_CARRIED;
+        saves.held = 0;
+        if (window)
+            SDL_StartTextInput(window);
+        return;
+    }
     if (!(pressed & PAD_BUTTON_A))
         return;
-    if (saves.row >= profiles) {
+    if (right) {
         // A copy the game could not load is shown and not offered
         if (!listing.damaged[saves.row - profiles])
             saves.asking = copies[saves.row - profiles];
         saves.answer = 0;
-    } else if (PcSave_HasProfiles() && saves.row != PcSettings_Get()->profile && !listing.unusable[saves.row]) {
+    } else if (PcSave_HasProfiles() && saves.row != played && !listing.unusable[saves.row]) {
         // Another save: nothing of this one changes, the game starts again with that one
         PcSettings chosen = *PcSettings_Get();
         chosen.profile = (Uint8)saves.row;
@@ -293,14 +486,16 @@ static void SavesKeys(Uint16 pressed, PcUiAction action) {
             saves.restore = 0;
             saves.save[0] = 0;
             saves.restart = true;
-        } else
-            SDL_snprintf(saves.error, sizeof(saves.error), "Save %u could not be chosen: %s", saves.row + 1, SDL_GetError());
+        } else {
+            char text[sizeof(saves.note)];
+            SDL_snprintf(text, sizeof(text), "Save %u could not be chosen: %s", saves.row + 1, SDL_GetError());
+            Note(true, text);
+        }
     }
 }
 
-static void Row(Font *font, const char *label, const char *detail, float y, bool selected, bool marked,
+static void Row(Font *font, const char *label, const char *detail, PcUiRect rect, float split, bool selected, bool marked,
                 PcUiAction action) {
-    PcUiRect rect = { 190, y, 900, 46 };
     bool contrast = PcSettings_Get()->highContrast != 0;
     const float lit = selected ? PcUi_Lit(rect) : 0;
     PcUi_CutPanel(rect.x, rect.y, rect.width, rect.height, PC_UI_CUT, PcUi_Mix(PC_UI_PANEL_RAISED, PC_UI_ACCENT_DEEP, lit), 1,
@@ -308,60 +503,90 @@ static void Row(Font *font, const char *label, const char *detail, float y, bool
     PcUi_Control(PcUi_CutShape(rect, PC_UI_CUT), action);
     if (marked)
         PcUi_Fill(rect.x + 14, rect.y + 12, 6, rect.height - 24, -0.44f, PC_UI_ACCENT, 1);
-    PcUi_LineLabel(font, label, rect.x + 34, rect.y + 11, rect.x + 330, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-    PcUi_LineLabel(font, detail, rect.x + 340, rect.y + 13, rect.x + rect.width - 20, selected ? PC_UI_WHITE : PC_UI_MUTED,
+    PcUi_LineLabel(font, label, rect.x + 34, rect.y + 11, rect.x + split - 10, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    PcUi_LineLabel(font, detail, rect.x + split, rect.y + 13, rect.x + rect.width - 12, selected ? PC_UI_WHITE : PC_UI_MUTED,
                    PC_UI_TEXT_BODY);
 }
 
 static void DrawSaves(Font *font) {
+    enum { LEFT = 84, SAVES_WIDTH = 700, COPIES_LEFT = 808, COPIES_WIDTH = 388, TOP = 204, PITCH = 52, HEIGHT = 46 };
     unsigned profiles, copies[PC_CARD_BACKUPS];
     unsigned rows = SaveRows(&profiles, copies);
-    char label[48], detail[96];
+    char label[48], detail[160];
     saves.row = SDL_min(saves.row, rows - 1);
-    PcUi_CutPanel(150, 96, 980, 560, PC_UI_CUT + 4, PC_UI_PANEL, 0.97f, PC_UI_ACCENT, 3, -0.40f);
-    PcUi_RoleLabel(font, "SAVE DATA", 190, 116, 700, 160, PC_UI_WHITE, PC_UI_TEXT_SCREEN_TITLE);
-    PcUi_LineLabel(font, "SAVES", 190, 178, 600, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-    float y = 204;
-    // The question stands alone: the rows' text would show through its panel
-    for (unsigned i = 0; i < profiles && !saves.asking; i++, y += 52) {
-        bool played = !PcSave_HasProfiles() || i == PcSettings_Get()->profile;
-        SDL_snprintf(label, sizeof(label), "SAVE %u", i + 1);
-        bool exists = listing.exists[i];
-        SDL_snprintf(detail, sizeof(detail), "%s%s%s",
-                     played ? "In use" : exists ? "Saved game" : listing.unusable[i] ? "Not a save file" : "Empty",
-                     exists ? "  -  last saved " : "", exists ? listing.dates[i] : "");
-        Row(font, label, detail, y, !saves.asking && saves.row == i, played,
-            (PcUiAction){ saves.asking ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
+    // A question stands alone: the rows' text would show through its panel
+    const bool alone = saves.asking || saves.replacing || saves.naming;
+    PcUi_CutPanel(50, 90, 1180, 578, PC_UI_CUT + 4, PC_UI_PANEL, 0.97f, PC_UI_ACCENT, 3, -0.40f);
+    PcUi_RoleLabel(font, "SAVE DATA", LEFT, 112, 700, 156, PC_UI_WHITE, PC_UI_TEXT_SCREEN_TITLE);
+    PcUi_LineLabel(font, "SAVES", LEFT, 176, 600, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    PcUi_LineLabel(font, "KEPT COPIES OF THE SAVE IN USE", COPIES_LEFT, 176, COPIES_LEFT + COPIES_WIDTH, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    const unsigned played = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
+    for (unsigned i = 0; i < profiles && !alone; i++) {
+        SDL_snprintf(label, sizeof(label), listing.names[i][0] ? "%u  %s" : "SAVE %u", i + 1, listing.names[i]);
+        const char *state = listing.unusable[i] ? "Not a save file" : !listing.exists[i] ? "Empty" : listing.details[i][0] ? listing.details[i] : "Saved game";
+        if (i == played)
+            SDL_snprintf(detail, sizeof(detail), "%s   In use", listing.exists[i] ? state : "New");
+        else
+            SDL_snprintf(detail, sizeof(detail), "%s   %.10s", state, listing.dates[i]);
+        Row(font, label, detail, (PcUiRect){ LEFT, TOP + (float)i * PITCH, SAVES_WIDTH, HEIGHT }, 290, saves.row == i,
+            i == played || i + 1 == saves.copying, (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
     }
-    y += 14;
-    if (!saves.asking)
-        PcUi_LineLabel(font, "KEPT COPIES OF THE SAVE IN USE", 190, y, 900, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-    y += 26;
-    if (rows == profiles)
-        PcUi_LineLabel(font, "None yet. One is kept each time the game saves over an earlier save.", 190, y + 8, 1090,
-                       PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    for (unsigned i = 0; i < rows - profiles && !saves.asking; i++, y += 52) {
+    if (rows == profiles && !alone)
+        PcUi_LineLabel(font, "None yet", COPIES_LEFT, TOP + 8, COPIES_LEFT + COPIES_WIDTH, PC_UI_MUTED, PC_UI_TEXT_LABEL);
+    for (unsigned i = 0; i < rows - profiles && !alone; i++) {
         SDL_snprintf(label, sizeof(label), "COPY %u", copies[i]);
-        SDL_snprintf(detail, sizeof(detail), "%s %s", listing.damaged[i] ? "Damaged  -  kept" : "Kept", listing.copyDates[i]);
-        Row(font, label, detail, y, !saves.asking && saves.row == profiles + i, false,
-            (PcUiAction){ saves.asking ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)(profiles + i) });
+        SDL_snprintf(detail, sizeof(detail), "%s", listing.damaged[i] ? "Damaged" : listing.copyDates[i]);
+        Row(font, label, detail, (PcUiRect){ COPIES_LEFT, TOP + (float)i * PITCH, COPIES_WIDTH, HEIGHT }, 150,
+            saves.row == profiles + i, false, (PcUiAction){ PC_UI_ACTION_ROW, (int)(profiles + i) });
     }
-    if (saves.error[0] && !saves.asking)
-        PcUi_LineLabel(font, saves.error, 190, 620, 1090, PC_UI_WARNING, PC_UI_TEXT_LABEL);
+    if (saves.note[0] && !alone)
+        PcUi_LineLabel(font, saves.note, LEFT, 632, 1196, saves.failed ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_LABEL);
+    else if (saves.copying && !alone) {
+        SDL_snprintf(detail, sizeof(detail), "Copy save %u to which save?", saves.copying);
+        PcUi_LineLabel(font, detail, LEFT, 632, 1196, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    }
+    PcUiModalSpec spec = { .lineCount = 2,
+                           .actions = { { PC_UI_ACTION_MENU, 0 }, { PC_UI_ACTION_MENU, 1 } },
+                           .answerCount = 2,
+                           .chosen = (int)saves.answer,
+                           .width = 700,
+                           .warning = true,
+                           .depth = -0.42f };
     if (saves.asking) {
-        PcUi_Modal(font, &(PcUiModalSpec){ .title = "Put this copy back as the save?",
-                                           .lines = { "The save in use now is kept as the newest copy,", "and the game starts again at this menu." },
-                                           .lineCount = 2,
-                                           .answers = { "KEEP AS IT IS", "PUT IT BACK" },
-                                           .actions = { { PC_UI_ACTION_MENU, 0 }, { PC_UI_ACTION_MENU, 1 } },
-                                           .answerCount = 2,
-                                           .chosen = (int)saves.answer,
-                                           .width = 700,
-                                           .warning = true,
-                                           .depth = -0.42f });
+        spec.title = "Put this copy back as the save?";
+        spec.lines[0] = "The save in use now is kept as the newest copy,";
+        spec.lines[1] = "and the game starts again at this menu.";
+        spec.answers[0] = "KEEP AS IT IS";
+        spec.answers[1] = "PUT IT BACK";
+    } else if (saves.replacing) {
+        SDL_snprintf(label, sizeof(label), "Copy save %u over save %u?", saves.copying, saves.replacing);
+        spec.title = label;
+        spec.lines[0] = listing.unusable[saves.replacing - 1] ? "The file there is not a save. It is kept beside it under another name."
+                                                             : "What is in that save now is kept as its newest copy.";
+        spec.lineCount = 1;
+        spec.answers[0] = "KEEP AS IT IS";
+        spec.answers[1] = "COPY OVER IT";
+    } else if (saves.naming) {
+        SDL_snprintf(label, sizeof(label), "Name save %u", saves.naming);
+        SDL_snprintf(detail, sizeof(detail), "%s_", saves.name);
+        spec.title = label;
+        spec.lines[0] = detail;
+        spec.lines[1] = PcSettings_UsingController() ? "Up and down: letter. Right: add. Left: remove." : "Type a name. Enter keeps it.";
+        spec.answers[0] = "CANCEL";
+        spec.answers[1] = "KEEP NAME";
+        spec.chosen = 1;
+        spec.warning = false;
     }
+    if (alone)
+        PcUi_Modal(font, &spec);
 }
 
+bool PcStartUi_SavesOpen(void) {
+    return saves.open;
+}
+bool PcStartUi_Naming(void) {
+    return saves.open && saves.naming;
+}
 bool PcStartUi_ExitRequested(void) {
     bool requested = exitRequested;
     exitRequested = false;
@@ -369,6 +594,8 @@ bool PcStartUi_ExitRequested(void) {
 }
 
 Uint16 PcStartUi_FilterKeys(Uint16 keys) {
+    // A direction that moved the port's cursor, which the game would take for a new press while it is still held
+    static Uint16 taken;
     StartMenuNativeState menu;
     keys = PcTitleUi_FilterKeys(keys);
     if (!StartMenu_GetNativeState(&menu)) {
@@ -377,7 +604,12 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
         walk.target = -1;
         menuOpened = 0;
         portraitSex = -1;
+        if (saves.naming && window)
+            SDL_StopTextInput(window);
         saves.open = false;
+        saves.naming = 0;
+        leftAt.host = -1;
+        leftAt.cursor = 1;
         return keys;
     }
     if (PcSettingsUi_HostOpen()) {
@@ -418,12 +650,34 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
         hostFocus = -1;
         walk = (PcUiWalk){ .target = action.value };
     } else if (action.kind == PC_UI_ACTION_CUSTOM) {
+        walk.target = -1;
         hostFocus = action.value;
         pressed |= PAD_BUTTON_A;
     } else if (action.kind == PC_UI_ACTION_KEY)
         keys |= (Uint16)action.value;
+    const Uint16 directions = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
+    taken &= keys & ~pressed;
     if (walk.target >= 0)
         return PcUiWalk_Keys(&walk, menu.cursor, keys, PAD_KEY_UP, PAD_KEY_DOWN);
+    // The saved game's card stands beside the list: left goes to it from any entry, and right back to that entry
+    if (HasContinue(&menu)) {
+        const bool onCard = hostFocus < 0 && menu.cursor == 0;
+        if (!onCard && (pressed & PAD_KEY_LEFT)) {
+            leftAt.host = hostFocus;
+            leftAt.cursor = menu.cursor;
+            hostFocus = -1;
+            walk = (PcUiWalk){ .target = menu.cursor ? 0 : -1, .stay = true };
+            taken = keys & directions;
+            return 0;
+        }
+        if (onCard && (pressed & PAD_KEY_RIGHT)) {
+            hostFocus = leftAt.host >= 0 ? leftAt.host : menu.count > 1 ? -1 : 0;
+            if (hostFocus < 0)
+                walk = (PcUiWalk){ .target = (int)SDL_clamp(leftAt.cursor, 1u, menu.count - 1), .stay = true };
+            taken = keys & directions;
+            return 0;
+        }
+    }
     // The cursor passes from the game's last entry to the port's own and back; the game never sees those steps
     if (hostFocus < 0) {
         if ((pressed & PAD_KEY_DOWN) && menu.cursor + 1 == menu.count) {
@@ -434,20 +688,27 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
             hostFocus = HOST_ITEMS - 1;
             return keys & ~PAD_KEY_UP;
         }
-        return keys;
+        return keys & ~taken;
     }
+    taken = keys & directions;
     bool wrapped = false;
     if (pressed & PAD_KEY_DOWN) {
         wrapped = hostFocus + 1 == HOST_ITEMS;
         hostFocus = wrapped ? -1 : hostFocus + 1;
-    } else if (pressed & PAD_KEY_UP)
-        hostFocus--;
+    } else if (pressed & PAD_KEY_UP) {
+        // Back to the game's last entry, wherever the way here began
+        if (--hostFocus < 0 && menu.count && menu.cursor + 1 != menu.count)
+            walk = (PcUiWalk){ .target = (int)menu.count - 1, .stay = true };
+    }
     else if (pressed & PAD_BUTTON_A) {
         if (hostFocus == HOST_SAVES) {
             saves.open = true;
+            // The pad is read another way here (PcStartUi_SavesOpen): a button still held is no new one
+            input.carried = PC_UI_KEYS_CARRIED;
             ReadListing();
             saves.row = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
-            saves.asking = 0;
+            saves.asking = saves.copying = saves.replacing = saves.naming = 0;
+            saves.note[0] = 0;
         } else if (hostFocus == HOST_SETTINGS)
             PcSettingsUi_OpenHost(menu.font);
         else if (PcSettings_Get()->quitConfirm) {
@@ -459,7 +720,7 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
     }
     if (wrapped && menu.cursor != 0 && menu.count) {
         // Past the port's last entry the cursor comes round to the game's first
-        walk = (PcUiWalk){ .target = 0 };
+        walk = (PcUiWalk){ .target = 0, .stay = true };
         hostFocus = -1;
     }
     return 0;
@@ -663,7 +924,11 @@ bool PcStartUi_Draw(void) {
         DrawSaves(font);
         float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
         hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
-        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PcUiFrame_FooterCenter());
+        if (!saves.copying && !saves.asking && !saves.naming && saves.row < listing.profiles) {
+            hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_X, "Copy", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+            hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_Y, "Name", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+        }
+        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, saves.copying || saves.asking || saves.naming ? "Cancel" : "Back", hints, PcUiFrame_FooterCenter());
         return true;
     }
     // The version's heading, in the space above the card, which a notice takes for itself

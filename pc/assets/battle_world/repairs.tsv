@@ -1,20 +1,19 @@
 # What is mended by hand, by the name it has in the game's files. See pc/battle_world/repair.c.
 #   model NAME hide|single|double
 #   model|texture NAME BUILDER [AMOUNT [WITH...]]
-# Trees, and the pieces that go with them. Then the tiers of their crowns: how deep it is between two boughs, as a share
-# of the tier's width, the picture's row where the crown begins, and the row where each tier ends. A round tree's last
-# tier is the crown's underside.
-#   tiers NAME round|pointed DEPTH TOP ROW...
+# Trees, and the pieces that go with them. Then the tiers of their crowns: the picture's row where the crown begins,
+# and the row where each tier ends. A round tree's last tier is the crown's underside.
+#   tiers NAME round|pointed TOP ROW...
 texture ki00a2 tree 0 ki00b2 ki00d2
 texture ki02ax tree 0 ki02bx ki02dx
 texture ki03ax tree 0 ki03bx ki03dx
 texture 54ki02ax tree 0 54ki02bx 54ki02dx
 texture C12_ki01 tree 0
-tiers ki00a2 pointed 0.26 2 12 21 32 46
-tiers ki02ax pointed 0.26 2 13 22 32 46
-tiers ki03ax round 0.20 7 25 39 51
-tiers 54ki02ax round 0.20 1 20 39 53
-tiers C12_ki01 round 0.20 1 20 33 46
+tiers ki00a2 pointed 2 12 21 32 46
+tiers ki02ax pointed 2 13 22 32 46
+tiers ki03ax round 7 13 29 42 51
+tiers 54ki02ax round 1 14 27 40 53
+tiers C12_ki01 round 1 11 25 37 47
 # Fences and railings: how thick they are, in map units
 texture saku01a thick 1.6
 texture t2_saku01 thick 1.6

@@ -1,148 +1,151 @@
-// A tree made whole from its picture: tiers of boughs, each hanging over the next, on a trunk that widens at the roots.
-// The picture says how far each tier reaches; assets/battle_world/repairs.tsv says in which of its rows they end.
+// A tree made whole from its picture: a plain body, and over it skirts of leaves, each hanging over the next. The picture
+// says how wide the tree is in each of its rows; assets/battle_world/repairs.tsv says in which of them its tiers end.
 #include "shapes.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 
-enum { SIDES = 48 };
+// The leaves' picture is a stack of strips, one for each skirt: the rows of the tree's picture down to the tier's end, with
+// their lower edge cut into leaves
+enum { SIDES = 24, STRIP = 32, STRIPS = 8 };
+SDL_COMPILE_TIME_ASSERT(strips, PC_BW_TIERS <= STRIPS);
 
 typedef struct {
-    // Over the foot, and its size where a bough is at its fullest
+    // Over the foot, and its size
     float y, radius;
-    // Between two boughs: how much nearer to the trunk, as a share of the radius, and how much higher
-    float gap, rise;
-    // The picture's row, how far from the axis the picture goes, and how much light there is
+    // The row and how far from the axis it is painted from, and how much light there is
     float v, reach, light;
+    // How much nearer to the axis every other corner is, as a share: between two roots
+    float gap;
 } Ring;
 
 typedef struct {
     PcBwSnapshot *snapshot;
-    const PcGxVertex *paint;
+    PcGxVertex paint;
     const PcBwTree *tree;
-    u32 sides, boughs, tier;
-    float turn, sag;
-    // How much of the picture next to the axis is passed over, as a share: where only half a tree is drawn, its trunk
-    // goes up through the leaves there
-    float inner;
+    u32 sides, sweeps;
+    float turn;
     PcBwCorner last[SIDES + 1];
     Ring over;
-    bool begun, okay;
+    bool okay;
 } Solid;
 
-// One more ring round the axis, joined to the one before it
-static void Add(Solid *s, const Ring *shape) {
+// One more ring round the axis, joined to the one before it unless something new begins there
+static void Add(Solid *s, bool begins, const Ring *ring) {
     const PcBwTree *tree = s->tree;
-    Ring plain = *shape;
-    if (tree->detail == PC_BW_TREE_PLAIN)
-        plain.gap = plain.rise = 0;
-    const Ring *ring = &plain;
     PcBwCorner row[SIDES + 1];
-    const float slope[2] = { s->begun ? s->over.y - ring->y : 1, s->begun ? ring->radius - s->over.radius : 1 };
+    const float slope[2] = { begins ? 1 : s->over.y - ring->y, begins ? 1 : ring->radius - s->over.radius };
     for (u32 side = 0; side <= s->sides; side++) {
-        const u32 k = side % s->sides;
-        const u32 step = k * s->boughs, bough = step / s->sides;
-        // Each tier's boughs hang between those of the one over it
-        const float angle = s->turn + 2 * SDL_PI_F * k / s->sides + (ring->gap > 0 ? s->tier % 2 * SDL_PI_F / s->boughs : 0);
-        // 0 in the middle of a bough, 1 between two
-        const float along = (float)(step % s->sides) / s->sides;
-        const float across = 2 * along - 1, off = fabsf(across);
-        const float between = tree->tiers->pointed ? off : 1 - SDL_sqrtf(1 - off * off);
-        // Each bough is a little longer or shorter than the next, and hangs a little lower or higher
-        const float own = ring->gap > 0 ? (PcBwShape_Chance(tree->foot[0] + bough, tree->foot[2], 3 + s->tier) - 0.5f) * (1 - between) : 0;
-        const float radius = ring->radius * (1 - ring->gap * between + 0.16f * own);
-        // A round bough turns away from the light to either side by itself
-        const float faces = angle + (ring->gap > 0 && !tree->tiers->pointed ? across * 0.9f : 0);
-        const float normal[3] = { cosf(faces) * slope[0], slope[1], sinf(faces) * slope[0] };
-        // The picture once over each half: from its left edge to its right one, and back. Its tiers are drawn as they
-        // look from above, lower in the middle than at the sides.
-        const float wave = 1 - fabsf(remainderf(4.0f * side / s->sides, 4));
-        row[side] = (PcBwCorner){ { tree->foot[0] + cosf(angle) * radius, tree->foot[1] + ring->y + ring->rise * (between + 0.7f * own),
-                                    tree->foot[2] + sinf(angle) * radius },
-                                  { tree->axis + (s->inner > 0 ? s->inner + (1 - s->inner) * (0.5f + 0.5f * wave) : wave) * ring->reach, ring->v - s->sag * wave * wave },
-                                  PcBwShape_Light(normal) * ring->light * (1 - (ring->gap > 0 ? (tree->tiers->pointed ? 0.16f : 0.30f) * between : 0)) };
+        const float angle = s->turn + 2 * SDL_PI_F * (side % s->sides) / s->sides, radius = ring->radius * (side % 2 ? 1 - ring->gap : 1);
+        const float normal[3] = { cosf(angle) * slope[0], slope[1], sinf(angle) * slope[0] };
+        // The picture's middle there and back, so many times that its texels are as wide as they are high. Where only half a
+        // tree is drawn, its trunk goes up through the leaves next to the axis: that part is passed over.
+        const float along = fabsf(remainderf((float)(side * s->sweeps) / s->sides, 2));
+        const float across = tree->half ? 0.45f + 0.5f * along : 1.6f * along - 0.8f;
+        row[side] = (PcBwCorner){ { tree->foot[0] + cosf(angle) * radius, tree->foot[1] + ring->y, tree->foot[2] + sinf(angle) * radius },
+                                  { tree->axis + across * ring->reach, ring->v },
+                                  PcBwShape_Light(normal) * ring->light };
     }
-    for (u32 side = 0; s->begun && side < s->sides; side++) {
+    for (u32 side = 0; !begins && side < s->sides; side++) {
         const PcBwCorner face[4] = { s->last[side], s->last[side + 1], row[side + 1], row[side] };
-        s->okay = s->okay && PcBwShape_Face(s->snapshot, s->paint, face, 4);
+        s->okay = s->okay && PcBwShape_Face(s->snapshot, &s->paint, face, 4);
     }
-    if (!s->begun)
-        s->okay = PcBwShape_Face(s->snapshot, s->paint, row, s->sides);
     SDL_memcpy(s->last, row, sizeof(row));
     s->over = *ring;
-    s->begun = true;
+}
+
+// How much higher, in rows, a tier ends at the picture's sides than in its middle: it is drawn as seen from above. The
+// top of a tree and a round one's underside are not.
+static float Arc(const PcBwTiers *tiers, u32 tier) {
+    return !tier || (!tiers->pointed && tier + 1 == tiers->count) ? 0 : tiers->pointed ? 3 : 6;
+}
+
+u32 PcBwShape_Leaves(PcBwSnapshot *snapshot, u32 texture, float axis, const PcBwTiers *tiers) {
+    // How many texels are cut from each column
+    static const u8 blunt[8] = { 2, 1, 0, 0, 1, 2, 1, 0 }, spiky[8] = { 3, 2, 1, 0, 0, 1, 2, 3 };
+    const u32 bits = PcBwTexels_Bits(texture), format = (texture >> 26) & 7, width = (u32)PcBwTexels_Width(texture), wide = width * bits / 8;
+    u32 address;
+    // One of the plain palette formats, whose first colour is clear
+    if (format < 2 || format > 4 || !PcBwTexels_Room(snapshot, 0, wide * STRIP * STRIPS, &address))
+        return 0;
+    SDL_memset(snapshot->textures + address, 0, wide * STRIP * STRIPS);
+    const u8 *picture = snapshot->textures + (texture & 0xffff) * 8;
+    for (u32 tier = 0; tier < tiers->count; tier++)
+        for (u32 y = 0; y < STRIP; y++)
+            for (u32 x = 0; x < width; x++) {
+                const float side = (x + 0.5f - axis) / fmaxf(axis, width - axis);
+                const int row = (int)(tiers->lip[tier] - Arc(tiers, tier) * side * side) - STRIP + (int)y;
+                const u32 at = x * bits / 8, shift = x * bits % 8, mask = (1u << bits) - 1;
+                if (row >= (int)tiers->top && STRIP - y > (tiers->pointed ? spiky : blunt)[(x + tier * 3) % 8])
+                    snapshot->textures[address + (tier * STRIP + y) * wide + at] |= (u8)((picture[(u32)row * wide + at] >> shift & mask) << shift);
+            }
+    // 256 rows, that end where they end
+    return (texture & ~(0xffffu | 7u << 23 | 1u << 17 | 1u << 19)) | address / 8 | 5u << 23 | 1u << 29;
 }
 
 bool PcBwShape_Tree(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwTree *tree) {
     const PcBwTiers *tiers = tree->tiers;
-    const u32 last = tiers->count - 1;
-    const bool near = tree->detail == PC_BW_TREE_NEAR;
-    Solid s = { .snapshot = snapshot, .paint = paint, .tree = tree, .boughs = tiers->pointed ? 9 : 8,
-                .turn = PcBwShape_Chance(tree->foot[0], tree->foot[2], 0) * 2 * SDL_PI_F };
-    s.sides = tree->detail == PC_BW_TREE_PLAIN ? 8 : s.boughs * (near ? 2 : 1) * (tiers->pointed ? 2 : 3);
     const float *reach = tree->reach, *solid = tree->solid, wide = tree->across, tall = tree->down;
-    const float bottom = (float)tree->bottom, dark = tiers->lip[last] - 2;
-    float under = 0;
-    s.inner = tree->half ? 0.5f : 0;
+    const float bottom = (float)tree->bottom, last = tiers->lip[tiers->count - 1];
+    Solid s = { .snapshot = snapshot, .paint = *paint, .tree = tree, .sides = 8, .sweeps = 4, .okay = true,
+                .turn = PcBwShape_Chance(tree->foot[0], tree->foot[2], 0) * 2 * SDL_PI_F };
 #define HIGH(row) ((bottom - (row)) * tall)
-    for (u32 i = 0; i <= last; i++) {
-        const float from = i ? tiers->lip[i - 1] : tiers->top, to = tiers->lip[i], height = HIGH(from) - HIGH(to);
+    // What the leaves hang on is dark, and shows only between them
+    const float within = tree->leaves ? 0.72f : 1, dark = tree->leaves ? 0.7f : 1;
+    for (u32 i = 0; i < tiers->count; i++) {
+        const float from = i ? tiers->lip[i - 1] : tiers->top, to = tiers->lip[i];
         float most = 0;
         for (int row = (int)from; row <= (int)to; row++)
             most = fmaxf(most, reach[row]);
-        const float full = most * wide;
-        s.sag = tree->tiers->pointed ? 1 : i ? 4 : 1;
-        s.tier = i;
-        // A round tree's last tier is the crown's underside, as the picture has it
-        if (i == last && !tree->tiers->pointed) {
-            for (int step = 0; step < 4; step++) {
-                if (!near && step % 2)
-                    continue;
-                static const float along[4] = { 0.25f, 0.55f, 0.8f, 1 };
-                const float row = from + (to - from) * along[step];
-                Add(&s, &(Ring){ HIGH(row), reach[(int)row] * wide * 0.96f, step < 2 ? tiers->gap * 0.5f : 0, 0, row,
-                                 solid[(int)row] * 0.8f, 0.86f - 0.05f * step });
-            }
-            continue;
-        }
-        // How far down the tier, how far out, and how deep it is between the boughs, each as a share
-        static const float round[4][3] = { { 0, 0, 0 }, { 0.20f, 0.70f, 0.5f }, { 0.58f, 1.04f, 0.9f }, { 0.92f, 0.98f, 1 } };
-        static const float dome[4][3] = { { 0, 0.15f, 0 }, { 0.14f, 0.55f, 0 }, { 0.48f, 0.92f, 0.5f }, { 0.92f, 1, 1 } };
-        static const float spiky[4][3] = { { 0, 0, 0 }, { 0.40f, 0.38f, 0.4f }, { 0.75f, 0.76f, 0.8f }, { 1, 1, 1 } };
-        for (int step = i ? 1 : 0; step < 4; step++) {
-            // Further off the fullest part and the ends are enough
-            if (!near && step == (tree->tiers->pointed ? 2 : 1))
-                continue;
-            const float *p = tree->tiers->pointed ? spiky[step] : i ? round[step] : dome[step];
-            // Only what is drawn: the picture is clear beside the crown
-            const float row = from + (to - from) * p[0] + 0.5f;
-            const int line = (int)row;
-            const float drawn = fminf(solid[line], solid[(int)fmaxf(row - s.sag, tiers->top)]);
-            // A round tree ends in a dome, as wide in each row as the picture has it
-            const float radius = !i && !tree->tiers->pointed && step < 3 ? fmaxf(reach[line] * wide, full * p[1]) : under + (full - under) * p[1];
-            Add(&s, &(Ring){ HIGH(from) - height * p[0], radius + (i || step ? 0 : 0.05f * full), tiers->gap * p[2],
-                             height * p[2] * p[2] * (tree->tiers->pointed ? 0.15f : 0.26f), row,
-                             fmaxf(drawn * 0.8f - 0.5f, 0.3f), i && step == 1 ? 0.84f : 1 });
-        }
-        // A round bough curls under
-        if (!tree->tiers->pointed && near)
-            Add(&s, &(Ring){ HIGH(to) - height * 0.02f, full * 0.86f, tiers->gap, height * 0.26f, to, fmaxf(solid[(int)to - 2] * 0.72f - 0.5f, 0.3f), 0.84f });
-        // Back under the boughs, where the next tier begins
-        under = full * (tree->tiers->pointed ? 0.42f : 0.74f);
-        s.sag = 0;
-        Add(&s, &(Ring){ HIGH(to) + height * 0.22f, under, 0, 0, dark, solid[(int)dark] * 0.5f, 0.72f });
+        if (!i)
+            Add(&s, true, &(Ring){ HIGH(from), 0, from + 0.5f, 0.3f, dark, 0 });
+        // The crown's underside, and every pointed tier, are widest at one end
+        const bool under = i + 1 == tiers->count && !tiers->pointed;
+        const float middle = (from + to) / 2, out = tiers->pointed ? most * 0.6f : under || tree->leaves ? reach[(int)middle] : most;
+        Add(&s, false, &(Ring){ HIGH(middle), within * wide * out, middle, solid[(int)middle] * 0.7f, dark, 0 });
+        Add(&s, false, &(Ring){ HIGH(to), within * wide * (under ? reach[(int)to] : most), to, solid[(int)to - 1] * 0.7f, dark, 0 });
+        // Back under it, where the next one begins
+        if (tiers->pointed)
+            Add(&s, false, &(Ring){ HIGH(to) + tall, within * wide * most * 0.42f, to, solid[(int)to - 1] * 0.7f, dark * 0.75f, 0 });
     }
-    // The trunk, from inside the crown to under the ground
-    s.sag = 0;
-    s.inner = 0;
-    const float begins = tiers->lip[last] + 1;
-    // Stubs of boughs and roots stand out of it in some pictures
+    // The trunk, from the crown to under the ground. Stubs of boughs and roots stand out of it in some pictures
     float stem = reach[tree->bottom - 2];
-    for (int row = (int)begins + 1; row < tree->bottom - 1; row++)
+    for (int row = (int)last + 2; row < tree->bottom - 1; row++)
         stem = fminf(stem, fmaxf(reach[row], 1));
-    Add(&s, &(Ring){ HIGH(begins) + (tree->tiers->pointed ? tall : 0), stem * wide * 0.92f, 0, 0, begins + 1, stem * 0.75f, 0.80f });
-    Add(&s, &(Ring){ HIGH(bottom) + 3 * tall, stem * wide, 0, 0, bottom - 4, stem * 0.75f, 1 });
-    Add(&s, &(Ring){ 0, stem * wide * 1.5f, 0.32f, 0, bottom - 0.5f, stem * 0.75f, 0.95f });
-    Add(&s, &(Ring){ -2, stem * wide * 1.5f, 0.32f, 0, bottom - 0.5f, stem * 0.75f, 0.95f });
+    Add(&s, false, &(Ring){ HIGH(last + 1), stem * wide * 0.92f, last + 2, stem * 0.75f, 0.80f, 0 });
+    Add(&s, false, &(Ring){ 3 * tall, stem * wide, bottom - 4, stem * 0.75f, 1, 0 });
+    Add(&s, false, &(Ring){ 0, stem * wide * 1.5f, bottom - 0.5f, stem * 0.75f, 0.95f, 0.32f });
+    Add(&s, false, &(Ring){ -2, stem * wide * 1.5f, bottom - 0.5f, stem * 0.75f, 0.95f, 0.32f });
+    s.okay = s.okay && PcBwShape_Face(snapshot, &s.paint, s.last, s.sides);
+
+    s.paint.texture = tree->leaves;
+    s.sides = SIDES;
+    for (u32 tier = 0; tree->leaves && tier < tiers->count; tier++) {
+        const float from = tier ? tiers->lip[tier - 1] : tiers->top, to = tiers->lip[tier], length = to - from, arc = Arc(tiers, tier);
+        // Of the rows its lower half is painted with
+        float most = 0, least = STRIP;
+        for (int row = (int)fmaxf((from + to) / 2 - arc, tiers->top); row < (int)(to - arc); row++) {
+            most = fmaxf(most, reach[row]);
+            least = fminf(least, solid[row]);
+        }
+        // How many times its picture goes round, as near as the sides allow
+        const float times = 2 * SDL_PI_F * most / (least * (tree->half ? 0.5f : 1.6f));
+        s.sweeps = !tier ? tree->half ? 12 : 4 : times < 5 ? 4 : times < 8 ? 6 : 12;
+        // From inside the skirt over it, out, and down: how many rows down, and how far out, as a share of the picture's
+        // row there, or, for a pointed tree's cone, of the tier's widest
+        const struct {
+            float down, out, cone, light;
+        } parts[3] = { { tier ? -2 : 0, 0.70f, 0.40f, tiers->pointed ? 0.5f : 0.66f },
+                       { length * 0.45f, 0.97f, tier ? 0.75f : 0.5f, 0.95f },
+                       { length + 1, 1.06f, 1.08f, 1.12f } };
+        for (int part = 0; part < 3; part++) {
+            const float row = from + parts[part].down;
+            const int line = SDL_clamp((int)(row - arc * fmaxf(parts[part].down, 0) / length), (int)tiers->top, (int)(to - arc) - 1);
+            const float radius = (tiers->pointed ? most * parts[part].cone : reach[line] * parts[part].out) * wide;
+            // Short of the strip's end, or the next one would show as a line
+            Add(&s, !part, &(Ring){ HIGH(row), tier || part ? radius : 0, (tier + 1) * STRIP - length + fminf(parts[part].down, length - 0.1f),
+                                    fmaxf((tier ? least : solid[line]) - 0.5f, 0.3f), parts[part].light, 0 });
+        }
+    }
 #undef HIGH
-    return s.okay && PcBwShape_Face(snapshot, paint, s.last, s.sides);
+    return s.okay;
 }

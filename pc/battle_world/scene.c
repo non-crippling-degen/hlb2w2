@@ -248,7 +248,7 @@ static int SDLCALL Work(void *unused) {
                 PcBwValidate_Reuse(snapshot, &scene.layout, &scene.place, &scene.hidden, &verdict);
             }
         }
-        PcBwRebuild_Dress(snapshot, &scene.layout, &scene.place);
+        PcBwRebuild_Dress(snapshot);
         PcBwGrass_Stand(snapshot, &scene.layout, &scene.place);
         scene.standing = PlaceMap();
     }

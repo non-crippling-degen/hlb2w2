@@ -1,6 +1,7 @@
 #include "settings.h"
 #include "gfl/key.h"
 #include "nitro/host_card.h"
+#include "save.h"
 #include "save/config.h"
 #include <stddef.h>
 
@@ -84,7 +85,7 @@ static bool Valid(const PcSettings *s) {
     if (s->musicVolume > 10 || s->effectVolume > 10 || s->cryVolume > 10 || s->muteUnfocused > 1 ||
         s->pauseUnfocused > 1 || s->backgroundInput > 1 || s->reducedMotion > 1 || s->highContrast > 1 ||
         s->showFps > 1 || s->hud > 1 || s->quitConfirm > 1 || s->fastForward < 2 || s->fastForward > 8 ||
-        s->profile > 2 || s->battleBackground > 1 || s->shadowQuality > 3 || s->uiScale >= PC_UI_SCALES)
+        s->profile >= PC_SAVE_PROFILES || s->battleBackground > 1 || s->shadowQuality > 3 || s->uiScale >= PC_UI_SCALES)
         return false;
     if (s->fullscreen > 2 || s->resolution > 3 || s->vsync > 1 || s->frameLimit > 4 || s->volume > 10)
         return false;
@@ -319,7 +320,7 @@ void PcSettings_OpenHostFile(const char *path) {
     // being played: another save is not opened in its place. The file is set aside before one is written over it.
     if (!record || !Valid(&loaded)) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Host settings in %s are not valid; using the defaults", hostPath);
-        if (loaded.profile <= 2)
+        if (loaded.profile < PC_SAVE_PROFILES)
             current.profile = loaded.profile;
         char *aside = NULL;
         if (SDL_asprintf(&aside, "%s.invalid", hostPath) >= 0)
@@ -694,6 +695,19 @@ const char *PcSettings_ControllerMark(Uint16 padButton) {
     default:
         return NULL;
     }
+}
+static SDL_GamepadButton LeaveButton(void) {
+    return PcSettings_ButtonSlot(&current, SDL_GAMEPAD_BUTTON_RIGHT_STICK) < 0  ? SDL_GAMEPAD_BUTTON_RIGHT_STICK
+           : PcSettings_ButtonSlot(&current, SDL_GAMEPAD_BUTTON_LEFT_STICK) < 0 ? SDL_GAMEPAD_BUTTON_LEFT_STICK
+                                                                                : SDL_GAMEPAD_BUTTON_INVALID;
+}
+const char *PcSettings_LeaveMark(void) {
+    SDL_GamepadButton button = LeaveButton();
+    return button == SDL_GAMEPAD_BUTTON_RIGHT_STICK ? "R3" : button == SDL_GAMEPAD_BUTTON_LEFT_STICK ? "L3" : NULL;
+}
+bool PcSettings_LeavePressed(const SDL_Event *event) {
+    return event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && current.controller &&
+           (SDL_GamepadButton)event->gbutton.button == LeaveButton();
 }
 const char *PcSettings_ButtonName(unsigned button) {
     switch (button) {

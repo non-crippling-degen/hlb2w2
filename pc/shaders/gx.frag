@@ -170,9 +170,10 @@ vec4 texel(ivec2 at) {
 #ifdef SCENE
 // A texture on a surface seen at a slant. Its texels stay the flat squares they are, and only the pixel that a border
 // between two of them crosses is mixed from both: taken from one side, such borders ran in steps and crawled as the
-// camera moved. A cut-out's outline (a fence, leaves) runs between the texels' middles and not round their squares,
-// and cover is how much of the pixel lies inside it. Opacity that comes in grades passes evenly from one texel to the
-// next where they are of one colour (shadows, light), and only there: a drawing in several keeps its squares.
+// camera moved. A cut-out's outline (a fence, leaves) goes round the squares of its texels, so that no corner of one is
+// cut off, and cover is how much of the pixel lies over the opaque ones. Opacity that comes in grades passes evenly
+// from one texel to the next where they are of one colour (shadows, light), and only there: a drawing in several keeps
+// its squares, and so does a step from solid to nothing.
 // across and down are how far the texture moves in one pixel to the right and one down.
 vec4 sceneTexel(vec2 across, vec2 down, out float cover) {
     vec2 from = floor(texcoord - 0.5), part = texcoord - 0.5 - from;
@@ -187,6 +188,8 @@ vec4 sceneTexel(vec2 across, vec2 down, out float cover) {
     bool endY = (param & 655360u) == 131072u && (last.y & (textureSize.y - 1)) == 0;
     if (endX) over.x = 0.0;
     if (endY) over.y = 0.0;
+    // How much of the pixel lies over the right column of the four and over their lower row
+    vec2 weight = mix(over, 1.0 - over, vec2(far));
     // At a corner, the nearer of the two: one more texel is read and not three
     bvec2 beside = over.x >= over.y ? bvec2(!far.x, far.y) : bvec2(far.x, !far.y);
     float share = max(over.x, over.y);
@@ -202,6 +205,7 @@ vec4 sceneTexel(vec2 across, vec2 down, out float cover) {
     }
 #ifndef SOLID
     // In the order of the texels: the corner and the next to the right, then the two below them
+    vec4 area = vec4((1.0 - weight.x) * (1.0 - weight.y), weight.x * (1.0 - weight.y), (1.0 - weight.x) * weight.y, weight.x * weight.y);
     vec4 even = vec4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
     int left = texelColumn(corner.x), right = texelColumn(last.x), top = texelRow(corner.y), bottom = texelRow(last.y);
     uvec4 values;
@@ -229,13 +233,11 @@ vec4 sceneTexel(vec2 across, vec2 down, out float cover) {
         vec4 a = vec4(valueColour(values.x), each.x), b = vec4(valueColour(values.y), each.y);
         vec4 c = vec4(valueColour(values.z), each.z), d = vec4(valueColour(values.w), each.w);
         vec4 here = far.y ? far.x ? d : c : far.x ? b : a, other = beside.y ? beside.x ? d : c : beside.x ? b : a;
-        float drawn = mix(here.a, other.a, share), evenly = dot(alpha, even);
-        vec3 colour = drawn > 0.0 ? mix(here.rgb * here.a, other.rgb * other.a, share) / drawn :
+        float both = mix(here.a, other.a, share), drawn = dot(alpha, area), evenly = dot(alpha, even);
+        vec3 colour = both > 0.0 ? mix(here.rgb * here.a, other.rgb * other.a, share) / both :
                       (a.rgb * a.a * even.x + b.rgb * b.a * even.y + c.rgb * c.a * even.z + d.rgb * d.a * even.w) / max(dot(each, even), 1e-5);
         // From solid to nothing in one step is an outline too, and not a shade
-        vec2 slope = vec2(mix(alpha.y - alpha.x, alpha.w - alpha.z, part.y), mix(alpha.z - alpha.x, alpha.w - alpha.y, part.x));
-        float inside = (evenly - 0.5 * most) / max(length(vec2(dot(slope, across), dot(slope, down))), 1e-5);
-        evenly = mix(evenly, most * clamp(0.5 + inside, 0.0, 1.0), smoothstep(0.75, 0.95, most) * (1.0 - smoothstep(0.1, 0.3, least)));
+        evenly = mix(evenly, drawn, smoothstep(0.75, 0.95, most) * (1.0 - smoothstep(0.1, 0.3, least)));
         // Texels with nothing in them have no colour to compare
         vec3 apart = max(max(abs(a.rgb - d.rgb) * sign(a.a * d.a), abs(b.rgb - c.rgb) * sign(b.a * c.a)),
                          max(abs(a.rgb - b.rgb) * sign(a.a * b.a), abs(c.rgb - d.rgb) * sign(c.a * d.a)));
@@ -243,15 +245,13 @@ vec4 sceneTexel(vec2 across, vec2 down, out float cover) {
         return vec4(colour, mix(evenly, drawn, smoothstep(0.1, 0.25, max(apart.r, max(apart.g, apart.b)))));
     }
 #endif
-    if (endX) alpha = far.x ? min(alpha, alpha.yyww) : min(alpha, alpha.xxzz);
-    if (endY) alpha = far.y ? min(alpha, alpha.zwzw) : min(alpha, alpha.xyxy);
     if (alpha != vec4(1)) {
-        // How far, in pixels, the pixel's middle is from the outline
-        vec2 slope = vec2(mix(alpha.y - alpha.x, alpha.w - alpha.z, part.y), mix(alpha.z - alpha.x, alpha.w - alpha.y, part.x));
-        cover = clamp(1.0 + (dot(alpha, even) - 0.5) / max(length(vec2(dot(slope, across), dot(slope, down))), 1e-5), 0.0, 1.0);
-        if (cover <= 0.0) return vec4(0);
+        cover = dot(alpha, area);
+        // Less than a step of colour from all or nothing is that: a sum of shares need not come out at 1 exactly
+        if (cover < 0.004) return vec4(0);
+        if (cover > 0.996) cover = 1.0;
         // Outside the drawing's own texels the nearest of them gives the colour
-        vec4 near = alpha * (even + 0.001);
+        vec4 near = alpha * (area + 0.001);
         bvec4 best = greaterThanEqual(near, vec4(max(max(near.x, near.y), max(near.z, near.w))));
         uint nearest = best.x ? 0u : best.y ? 1u : best.z ? 2u : 3u;
         if (alpha[next] == 0.0 || nearest != own) share = 0.0;

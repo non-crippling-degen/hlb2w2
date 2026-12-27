@@ -71,18 +71,14 @@ bool PcBwShape_Flat(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwC
 // The card's drawing with a thickness: both faces, and a side along every edge of what is drawn
 bool PcBwShape_Thick(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCard *card, float thickness);
 
-// trees.c. A crown's tiers of boughs, by rows of the picture: where the crown begins, and where each tier ends. A pointed
-// tree's boughs stand out, a round one's hang, and its last tier is the crown's underside.
+// trees.c. A crown's tiers, by rows of the picture: where the crown begins, and where each tier ends. A pointed tree's
+// tiers stand out, a round one's hang, and its last is the crown's underside.
 enum { PC_BW_TIERS = 6 };
 typedef struct {
     bool pointed;
     u32 count;
     float top, lip[PC_BW_TIERS];
-    // How deep it is between two boughs, as a share of the tier's radius
-    float gap;
 } PcBwTiers;
-// A plain one has no boughs: that is what a place for the battle is looked for among
-enum { PC_BW_TREE_PLAIN, PC_BW_TREE_FAR, PC_BW_TREE_NEAR };
 typedef struct {
     float foot[3];
     // Map units to a texel, sideways and downward
@@ -95,8 +91,12 @@ typedef struct {
     const PcBwTiers *tiers;
     // Whether the picture is half a tree
     bool half;
-    int detail;
+    // The picture of its leaves. 0 leaves it plain: that is what a place for the battle is looked for among
+    u32 leaves;
 } PcBwTree;
+// Makes the picture of a tree's leaves from the tree's own, in a free part of the battle's copy of the texture memory. 0
+// where there is no room for it.
+u32 PcBwShape_Leaves(PcBwSnapshot *snapshot, u32 texture, float axis, const PcBwTiers *tiers);
 bool PcBwShape_Tree(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwTree *tree);
 
 // rebuild.c

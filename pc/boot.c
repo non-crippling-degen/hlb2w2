@@ -360,7 +360,7 @@ u16 PcPad_Read(void) {
     if (PcNamingUi_IsActive())
         return MapNativeUiKeys(PcNamingUi_Pad());
     u16 pad = PcUi_KeyboardPad(PcMenuUi_IsActive() || PcDexUi_IsActive() || PcPartyUi_IsActive() ||
-                               PcBattleUi_IsActive() || FieldMenu_IsOpenNative());
+                               PcBattleUi_IsActive() || FieldMenu_IsOpenNative() || PcStartUi_SavesOpen());
     if (FieldMenu_IsOpenNative() && SDL_GetKeyboardState(NULL)[SDL_SCANCODE_ESCAPE])
         pad |= PAD_BUTTON_B;
     return MapNativeUiKeys(pad);

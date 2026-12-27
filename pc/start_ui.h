@@ -14,6 +14,10 @@ bool PcTitleUi_Draw(void);
 bool PcStartUi_Draw(void);
 bool PcStartUi_HandleEvent(PcVideo *video, const SDL_Event *event);
 Uint16 PcStartUi_FilterKeys(Uint16 keys);
+// Whether the list of saves is open, which reads the pad as its hints name it, and whether a save is being named, when
+// every key is a letter's
+bool PcStartUi_SavesOpen(void);
+bool PcStartUi_Naming(void);
 // Whether Exit Game was chosen since this was last asked
 bool PcStartUi_ExitRequested(void);
 // Whether the game is to start again at its menu, for another save or for a kept copy of this one put back: then

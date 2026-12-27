@@ -262,6 +262,45 @@ int main(void) {
         SDL_snprintf(named, sizeof(named), "%s.lock", cut);
         SDL_RemovePath(named);
     }
+    {
+        // A save copied over another: the open one is read as it is, the other's own becomes its newest copy
+        char other[300], kept[320];
+        SDL_snprintf(other, sizeof(other), "%s.other", path);
+        u8 block[4];
+        CHECK(Save(other, 0x21) && PcCard_OpenBackup(path));
+        CHECK(!PcCard_CopySave(other, path, &save_params) && !PcCard_CopySave(path, path, &save_params));
+        CHECK(PcCard_CopySave(path, other, &save_params) && FirstByte(other) == 5);
+        CHECK(PcCard_BackupPath(other, 1, kept, sizeof(kept)) && FirstByte(kept) == 0x21);
+        // The same save copied again and again pushes nothing off the end of the kept copies
+        for (unsigned i = 0; i < PC_CARD_BACKUPS + 1; i++)
+            CHECK(PcCard_CopySave(path, other, &save_params));
+        CHECK(PcCard_BackupPath(other, 2, kept, sizeof(kept)) && FirstByte(kept) == 0x21);
+#ifndef _WIN32
+        // The open save's own lock was not let go
+        pid_t second = fork();
+        if (second == 0) {
+            PcCard_CloseBackup();
+            _exit(PcCard_OpenBackup(path) ? 1 : 0);
+        }
+        int status = -1;
+        CHECK(second > 0 && waitpid(second, &status, 0) == second && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+#endif
+        PcCard_CloseBackup();
+        // The block is the one saved last, whichever of the two copies that is in
+        CHECK(PcCard_ReadBlock(other, &save_params, 0, block, sizeof(block)) && block[0] == 5);
+        CHECK(Save(other, 0x22) && PcCard_ReadBlock(other, &save_params, 0, block, sizeof(block)) && block[0] == 0x22);
+        CHECK(Save(other, 0x23) && PcCard_ReadBlock(other, &save_params, 0, block, sizeof(block)) && block[0] == 0x23);
+        CHECK(!PcCard_ReadBlock(other, &save_params, 9, block, sizeof(block)));
+        // A save the game could not load is not copied, and the other stays
+        CHECK(!PcCard_CopySave(copies[2], other, &save_params));
+        CHECK(PcCard_ReadBlock(other, &save_params, 0, block, sizeof(block)) && block[0] == 0x23);
+        SDL_RemovePath(other);
+        for (unsigned i = 1; i <= PC_CARD_BACKUPS; i++)
+            if (PcCard_BackupPath(other, i, kept, sizeof(kept)))
+                SDL_RemovePath(kept);
+        SDL_snprintf(kept, sizeof(kept), "%s.lock", other);
+        SDL_RemovePath(kept);
+    }
     // A folder that cannot be written is not taken for a second running copy of the game
     CHECK(!PcCard_OpenBackup("no-such-folder/a.sav") && !SDL_strstr(SDL_GetError(), "running copy"));
 #ifndef _WIN32

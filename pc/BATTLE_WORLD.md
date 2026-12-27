@@ -134,7 +134,7 @@ The battle's line in the log has the scale, and a larger one is followed by why 
 
 Nothing is cut. `visibility.c` takes an object out whole, for the whole battle, when a still camera (the command
 camera, the opening's, a close-up) is in or beside it, a Pokémon stands in it, or it crosses the command camera's
-line to a Pokémon; the ends of the waiting camera's way count as still cameras for each side's lead. What is only at the side of that camera's view stays, or a fence would lose a length. A building takes with it what stands within it, such as its door. The ground never goes. `repair.c` draws every face from both sides, so a wall seen from behind
+line to a Pokémon; the ends of the waiting camera's way count as still cameras for each side's lead. A tree goes too when it stands at the side of one of these views, so near that it would fill a good part of it (`Fills`): no line to a Pokémon meets it there. What else is only at the side of that camera's view stays, or a fence would lose a length. A building takes with it what stands within it, such as its door. The ground never goes. `repair.c` draws every face from both sides, so a wall seen from behind
 shows its picture and not the sky; `assets/battle_world/repairs.tsv` can hide a building model or leave it
 one-sided.
 
@@ -145,7 +145,7 @@ drawings are the map's own, read at each battle from the battle's copy of the te
 
 | Builder | For | What it makes |
 |---|---|---|
-| `tree` | rows of trees, each a pair of flat pictures and a few leaf discs | a tree for every repeat of the picture (`trees.c`): tiers of boughs that hang over each other on a trunk with roots, pointed or round, no two alike. A `tiers` row says in which rows of the picture each tier ends. While a place is looked for a tree is a plain body; once the battle has its place each one that stays gets its boughs, finer within 8 squares of a camera. Past 20 squares from the encounter it is one flat picture turned to the battle |
+| `tree` | rows of trees, each a pair of flat pictures and a few leaf discs | a tree for every repeat of the picture (`trees.c`): a plain body on a trunk with roots, and over it a skirt of leaves for each tier, pointed or round. The leaves are the picture's own rows with their lower edge cut out in steps of a texel, painted into a free part of the battle's copy of the texture memory, and go round the tree as often as keeps its texels square. A `tiers` row says in which rows of the picture each tier ends. While a place is looked for a tree is the plain body alone; once the battle has its place each one that stays gets its leaves. Past 20 squares from the encounter it is one flat picture turned to the battle |
 | `thick` | fences and railings drawn on one plane | the drawing with its two faces and a side along every edge of it, cut into lengths of about four squares; a rail's mitred top is cut with the length it lies on |
 | `boulder` | rocks that are one leaning picture | a dome with the rock's picture round it, without the rim at the picture's foot (its amount, in texels) that is shadow or water; `surf` puts the surf of that rim round the foot as a line |
 | `close` | a trash can modelled without its back | its own wall once more, turned half about |
@@ -241,16 +241,21 @@ All under `POKEBW2_PC`, each a few lines, published as line edits like the port'
 ## Tall grass and the sky
 
 `grass.c` stands the tall grass up once the place is found: over every encounter square within reach, a tuft on a low
-closed mound of roots. Within ten squares of the battle it has 26 blades, each folded along its rib, tapered and bent;
-farther off, eleven that are not folded. How big a tuft is, how it is turned, how its blades lean and how light they are
-come from a hash of its square, so a square always has the same one. The blades' pictures are the port's own drawings
-(`drawings`, eight pixels by sixteen, in eight shades, without holes). At each battle they are painted in the sheet's
+closed mound of roots. Within ten squares of the battle it has 15 broad leaves, each folded along its rib and bent;
+farther off, eight that are not folded. How big a tuft is, how it is turned, how its leaves lean and how light they are
+come from a hash of its square, so a square always has the same one. The leaves' pictures are the port's own drawings
+(`drawings`, eight pixels by sixteen): two flat shades with a dark edge and clear pixels round them, so that the outline
+steps in pixels as the map's and the Pokémon's do. A leaf is lit evenly, so no shade fades across it. At each battle they are painted in the sheet's
 own format with the colours its picture uses, ranked from dark to light, into a free part of the battle's copy of the
 texture memory; so they are the normal grass's green, the dark grass's teal or winter's snow with nothing said about any
-of them. No blade passes the bed's edge. The field's sheet goes where a tuft stands, but for its shadow, which is laid
+of them. No leaf passes the bed's edge. The field's sheet goes where a tuft stands, but for its shadow, which is laid
 on the ground. A tuft is left out only where its top comes within 3 battle units of a camera's eye. A sheet whose format
 is not one of the plain palette ones, or a map that leaves no room for the pictures, keeps its flat sheet. The place is
 found without any of it.
+
+The tufts take the sheet's vertex colour, which is the field's light of the hour: at 22:00 it is (0.50, 0.55, 1.00)
+against (0.99, 0.99, 1.00) at noon. Grass still reads as green at night because its palette has next to no blue to keep;
+the field's own tall grass does the same (Route 19, average (45, 74, 47) at 22:00 against (91, 135, 47) at noon).
 
 Out of doors `PcBattleWorld_Compose` gives the frame a sky of the hour and the
 weather and the height of the horizon, which takes the colour of the field's fog where it has one; it is kept in the

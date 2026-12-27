@@ -117,67 +117,111 @@ static bool SaveSized(Uint64 size) {
     return size >= BACKUP_SIZE && size <= BACKUP_SIZE + 544;
 }
 
+// A save's file in memory. The open save is read through the file that is open: Windows lets no other be opened
+// beside one that is written.
+static u8 *LoadSaveFile(const char *path, size_t *size) {
+    if (!backup_file || SDL_strcmp(path, backup_path))
+        return SDL_LoadFile(path, size);
+    Sint64 length = SDL_GetIOSize(backup_file);
+    u8 *data = length > 0 ? SDL_malloc((size_t)length) : NULL;
+    if (data && (SDL_SeekIO(backup_file, 0, SDL_IO_SEEK_SET) != 0 ||
+                 SDL_ReadIO(backup_file, data, (size_t)length) != (size_t)length)) {
+        SDL_free(data);
+        data = NULL;
+    }
+    *size = data ? (size_t)length : 0;
+    return data;
+}
+
 BOOL PcCard_ValidImage(const char *path) {
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || !SaveSized(info.size))
         return FALSE;
-    SDL_IOStream *file = SDL_IOFromFile(path, "rb");
-    if (!file)
-        return FALSE;
+    size_t size;
+    u8 *image = LoadSaveFile(path, &size);
     // An erased image is no save
     BOOL holds = FALSE;
-    u8 block[4096];
-    for (unsigned i = 0; i < BACKUP_SIZE / sizeof(block) && !holds; i++) {
-        if (SDL_ReadIO(file, block, sizeof(block)) != sizeof(block))
-            break;
-        for (unsigned j = 0; j < sizeof(block) && !holds; j++)
-            holds = block[j] != 0xff;
-    }
-    SDL_CloseIO(file);
+    for (unsigned i = 0; image && size >= BACKUP_SIZE && i < BACKUP_SIZE && !holds; i++)
+        holds = image[i] != 0xff;
+    SDL_free(image);
     return holds;
 }
 
 // What the game's loader asks of a save (backup_system.c, SaveData_LoadWithBackup): a footer that is right in one of
-// the two copies, and every block that footer's checksums name, right in either copy.
-BOOL PcCard_LoadableImage(const char *path, const SaveDataParams *params) {
+// the two copies, and every block that footer's checksums name, right in either copy. The copy saved last goes first,
+// as it does there. The file's bytes are returned, to be freed, with where each block wanted is, or NULL.
+static u8 *LoadImage(const char *path, const SaveDataParams *params, u32 wantedId, u32 *wantedAt, u32 *wantedSize) {
     enum { FOOTER_SIZE = 16, BLOCK_FOOTER_SIZE = 4 };
     if (!PcCard_ValidImage(path))
-        return FALSE;
+        return NULL;
     size_t fileSize;
-    u8 *image = SDL_LoadFile(path, &fileSize);
+    u8 *image = LoadSaveFile(path, &fileSize);
     if (!image)
-        return FALSE;
+        return NULL;
     u32 crcsSize = (params->count * sizeof(u16) + 3) & ~3u, crcsAt = 0;
     for (u32 i = 0; i < params->count; i++)
         crcsAt += (((params->table[i].getSize() + 3) & ~3u) + BLOCK_FOOTER_SIZE + 0xff) & ~0xffu;
-    const u8 *copies[2] = { image + params->mainOffset, image + params->backupOffset };
+    const u32 offsets[2] = { params->mainOffset, params->backupOffset };
     MATHCRC16Table table;
     MATHi_CRC16InitTable(&table, 0x1021);
     BOOL loadable = FALSE;
-    for (int copy = 0; copy < 2 && !loadable; copy++) {
-        const u8 *crcs = copies[copy] + crcsAt, *footer = crcs + crcsSize;
-        u32 size, magic;
+    u32 best = 0;
+    for (int copy = 0; copy < 2; copy++) {
+        const u8 *crcs = image + offsets[copy] + crcsAt, *footer = crcs + crcsSize;
+        u32 count, size, magic;
         u16 crc;
+        SDL_memcpy(&count, footer, sizeof(count));
         SDL_memcpy(&size, footer + 4, sizeof(size));
         SDL_memcpy(&magic, footer + 8, sizeof(magic));
         SDL_memcpy(&crc, footer + 14, sizeof(crc));
-        loadable = size == crcsAt + crcsSize + FOOTER_SIZE && magic == params->magic &&
-                   crc == MATH_CalcCRC16CCITT(&table, crcs, crcsSize);
-        u32 at = 0;
-        for (u32 i = 0; i < params->count && loadable; i++) {
+        BOOL right = size == crcsAt + crcsSize + FOOTER_SIZE && magic == params->magic &&
+                     crc == MATH_CalcCRC16CCITT(&table, crcs, crcsSize);
+        u32 at = 0, foundAt = 0, foundSize = 0;
+        for (u32 i = 0; i < params->count && right; i++) {
             u32 blockSize = (params->table[i].getSize() + 3) & ~3u;
             u16 wanted;
             SDL_memcpy(&wanted, crcs + i * sizeof(u16), sizeof(wanted));
-            loadable = FALSE;
-            for (int from = 0; from < 2 && !loadable; from++) {
-                SDL_memcpy(&crc, copies[from] + at + blockSize + 2, sizeof(crc));
-                loadable = crc == wanted && crc == MATH_CalcCRC16CCITT(&table, copies[from] + at, blockSize);
+            right = FALSE;
+            for (int from = 0; from < 2 && !right; from++) {
+                const u8 *block = image + offsets[from] + at;
+                SDL_memcpy(&crc, block + blockSize + 2, sizeof(crc));
+                right = crc == wanted && crc == MATH_CalcCRC16CCITT(&table, block, blockSize);
+                if (right && params->table[i].gmdataID == wantedId) {
+                    foundAt = offsets[from] + at;
+                    foundSize = blockSize;
+                }
             }
             at += (blockSize + BLOCK_FOOTER_SIZE + 0xff) & ~0xffu;
         }
+        if (right && (!loadable || count > best)) {
+            loadable = TRUE;
+            best = count;
+            *wantedAt = foundAt;
+            *wantedSize = foundSize;
+        }
     }
+    if (!loadable) {
+        SDL_free(image);
+        return NULL;
+    }
+    return image;
+}
+
+BOOL PcCard_LoadableImage(const char *path, const SaveDataParams *params) {
+    u32 at, size;
+    u8 *image = LoadImage(path, params, 0, &at, &size);
     SDL_free(image);
-    return loadable;
+    return image != NULL;
+}
+
+BOOL PcCard_ReadBlock(const char *path, const SaveDataParams *params, u32 id, void *data, u32 size) {
+    u32 at, blockSize;
+    u8 *image = LoadImage(path, params, id, &at, &blockSize);
+    BOOL found = image && size <= blockSize;
+    if (found)
+        SDL_memcpy(data, image + at, size);
+    SDL_free(image);
+    return found;
 }
 
 // A copy that is about to be moved into place is on the disk first, so that losing power cannot leave an empty file
@@ -251,13 +295,24 @@ static BOOL Lock(const char *save) {
 #endif
 }
 
+static BOOL CopySaveFile(const char *from, const char *to) {
+    size_t size;
+    u8 *data = LoadSaveFile(from, &size);
+    BOOL copied = data && SDL_SaveFile(to, data, size);
+    SDL_free(data);
+    // Part of a file is of no use, and takes room on a disk that may be full
+    if (data && !copied)
+        SDL_RemovePath(to);
+    return copied;
+}
+
 // The copies move down one place, the oldest drops off, and the file given becomes the newest. It is copied beside
 // its place and moved in, so a copy is whole or absent.
 static BOOL KeepCopy(const char *save, const char *source) {
     char from[1024], to[1024];
     if (!PcCard_BackupPath(save, 1, to, sizeof(to)) || SDL_snprintf(from, sizeof(from), "%s.tmp", to) >= (int)sizeof(from))
         return FALSE;
-    if (!SDL_CopyFile(source, from))
+    if (!CopySaveFile(source, from))
         return FALSE;
     Sync(from);
     for (unsigned number = PC_CARD_BACKUPS; number > 1; number--) {
@@ -323,27 +378,74 @@ static void KeepBeforeWrite(void) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Keeping a copy of the save before writing: %s", SDL_GetError());
 }
 
-BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParams *params) {
-    char chosen[1024], staged[1024];
-    if (backup_path)
-        return SDL_SetError("The save is open");
-    if (!PcCard_BackupPath(save, number, chosen, sizeof(chosen)) || !PcCard_LoadableImage(chosen, params))
-        return SDL_SetError("That copy of the save is damaged");
-    // The chosen copy is set aside first: keeping the present save moves every copy down a place
-    if (SDL_snprintf(staged, sizeof(staged), "%s.restore", save) >= (int)sizeof(staged) ||
-        !SDL_CopyFile(chosen, staged))
+// The save as it stands becomes its newest kept copy, unless that is what the newest one holds already: the same
+// picture again would only push an older one off the end
+static BOOL KeepPresent(const char *save) {
+    char newest[1024];
+    size_t size;
+    u8 *image = LoadSaveFile(save, &size);
+    BOOL kept = image && size >= BACKUP_SIZE && PcCard_BackupPath(save, 1, newest, sizeof(newest)) && SameImage(newest, image);
+    SDL_free(image);
+    return kept || KeepCopy(save, save);
+}
+
+// Puts a file in a save's place. What was there becomes the newest kept copy first.
+static BOOL Replace(const char *save, const char *with, const SaveDataParams *params) {
+    char staged[1024];
+    // The file is set aside first: keeping the present save moves every copy down a place
+    if (SDL_snprintf(staged, sizeof(staged), "%s.restore", save) >= (int)sizeof(staged) || !CopySaveFile(with, staged))
         return FALSE;
     Sync(staged);
     SDL_PathInfo info;
-    if (SDL_GetPathInfo(save, &info) && !(PcCard_ValidImage(save) ? KeepCopy(save, save) : SetAside(save))) {
+    // What is moved in is looked at as it was written, and not only as it was read
+    if (!PcCard_LoadableImage(staged, params)) {
         SDL_RemovePath(staged);
-        return FALSE;
+        return SDL_SetError("The copy did not come out whole");
     }
-    if (!SDL_RenamePath(staged, save)) {
+    if ((SDL_GetPathInfo(save, &info) && !(PcCard_ValidImage(save) ? KeepPresent(save) : SetAside(save))) ||
+        !SDL_RenamePath(staged, save)) {
         SDL_RemovePath(staged);
         return FALSE;
     }
     return TRUE;
+}
+
+BOOL PcCard_RestoreBackup(const char *save, unsigned number, const SaveDataParams *params) {
+    char chosen[1024];
+    if (backup_path)
+        return SDL_SetError("The save is open");
+    if (!PcCard_BackupPath(save, number, chosen, sizeof(chosen)) || !PcCard_LoadableImage(chosen, params))
+        return SDL_SetError("That copy of the save is damaged");
+    return Replace(save, chosen, params);
+}
+
+BOOL PcCard_CopySave(const char *from, const char *to, const SaveDataParams *params) {
+    if (!SDL_strcmp(from, to) || (backup_path && !SDL_strcmp(to, backup_path)))
+        return SDL_SetError("The save is open");
+    if (!PcCard_LoadableImage(from, params))
+        return SDL_SetError("That save is damaged");
+    // Another running game may have either save, and be writing the one that is read. The lock of the one open here is
+    // kept meanwhile, and is not taken twice: closing the second would let go of the first.
+#ifdef _WIN32
+    HANDLE held = save_lock, source;
+    save_lock = INVALID_HANDLE_VALUE;
+#else
+    int held = save_lock, source;
+    save_lock = -1;
+#endif
+    BOOL copied = (backup_path && !SDL_strcmp(from, backup_path)) || Lock(from);
+    source = save_lock;
+#ifdef _WIN32
+    save_lock = INVALID_HANDLE_VALUE;
+#else
+    save_lock = -1;
+#endif
+    copied = copied && Lock(to) && Replace(to, from, params);
+    Unlock();
+    save_lock = source;
+    Unlock();
+    save_lock = held;
+    return copied;
 }
 
 unsigned PcCard_CopyFor(const char *save, const SaveDataParams *params) {

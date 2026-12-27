@@ -1,32 +1,33 @@
 // Tall grass. The field draws it as flat sheets of leaves a little over the ground, which its high camera takes for
 // grass; a battle's low camera sees a mat. In a battle every square of it has a tuft instead: a heap of roots with
-// blades standing out of all of it, each folded along its rib, bent by its own weight and tapered to a tip. What a
-// square's tuft is like follows from where the square is, so it is always the same one. The blades are drawn here by
-// hand and coloured from the sheet's own palette, so that they are the map's green, or its snow, in every season. This
-// comes after the place is found, and has no part in finding it.
+// broad leaves standing out of all of it, each folded along its rib and bent by its own weight. A leaf's outline and
+// its few flat colours are pixels drawn here by hand, so that it sits with the pictures round it, and the colours are
+// the sheet's own, so that it is the map's green, or its snow, in every season. What a square's tuft is like follows
+// from where the square is, so it is always the same one. This comes after the place is found, and has no part in
+// finding it.
 #include "shapes.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 
 // In map units: how far over the ground the sheet may lie, and how far from the battle grass is still stood up; past
-// the second distance a tuft has fewer blades, which are not folded
+// the second distance a tuft has fewer leaves, which are not folded
 static const float over = 12, reach = 22 * PC_BW_TILE, fine = 10 * PC_BW_TILE;
 // How near a camera's eye, in battle units, no tuft may come, and how tall one is taken to be
 static const float lens = 3, tall = 12;
 
-// The pictures, tip first: 0 is the darkest of the sheet's colours and 7 the lightest. The blades' own shape cuts them
-// out; the rib is between the fourth column and the fifth
+// The pictures, tip first: 0 is the darkest of the sheet's colours and 7 the lightest, a dot is clear. The clear pixels
+// give a leaf its stepped edge; the rib is between the fourth column and the fifth
 enum { WIDTH = 8, HEIGHT = 16, DRAWINGS = 3, ROOTS = 2 };
 static const char *const drawings[DRAWINGS][HEIGHT] = {
-    // A blade lit on one side of its rib
-    { "67775566", "67775566", "66775556", "66775556", "66765456", "56765455", "56665445", "56665445",
-      "55664445", "55654434", "45654334", "45553334", "44543323", "34443223", "33432222", "22321112" },
-    // A duller one with a pale rib
-    { "56675555", "55675545", "55674445", "45674445", "45674444", "45664434", "44664434", "44563434",
-      "44563334", "34563333", "34453323", "33453223", "33342222", "23332212", "22231111", "11221111" },
-    // The roots: short blades and the dark between them
-    { "34221343", "23321232", "12432121", "21343212", "32134321", "43212432", "32121343", "21012232",
-      "10121121", "12232101", "01121012", "11012110", "00111001", "10010110", "00100010", "00000000" },
+    // A broad leaf, lit on one side of its rib
+    { "...00...", "...60...", "..0630..", "..0630..", ".066330.", ".066330.", ".066330.", "06663330",
+      "06663330", "06663330", "06663330", ".066330.", ".056320.", "..0520..", "..0420..", "...00..." },
+    // A duller one whose tip leans to a side
+    { ".....00.", "....040.", "...0420.", "...0420.", "..04420.", "..04420.", ".044220.", ".044220.",
+      "0444220.", "0444220.", "0444220.", ".044220.", ".034210.", "..0320..", "..0310..", "...00..." },
+    // The roots: blocks of short leaves and the dark between them
+    { "55335533", "55335533", "35533553", "35533553", "33113351", "33113351", "13311331", "13311331",
+      "11031103", "11031103", "01100110", "01100110", "00100010", "00100010", "00000000", "00000000" },
 };
 
 // The pictures in the colours of one sheet; none where they could not be painted
@@ -70,11 +71,12 @@ static Kind Paint(PcBwSnapshot *snapshot, const PcGxVertex *sheet, u32 *from) {
         u8 *out = snapshot->textures + address;
         SDL_memset(out, 0, size);
         for (u32 i = 0; i < WIDTH * HEIGHT; i++) {
-            const int shade = drawings[leaf][i / WIDTH][i % WIDTH] - '0';
-            out[i * bits / 8] |= ranked[(shade * (count - 1) + 3) / 7] << (i * bits % 8);
+            const char shade = drawings[leaf][i / WIDTH][i % WIDTH];
+            if (shade != '.')
+                out[i * bits / 8] |= ranked[((shade - '0') * (count - 1) + 3) / 7] << (i * bits % 8);
         }
-        // Eight pixels by sixteen, not repeated, with nothing clear in it
-        kind.texture[leaf] = address / 8 | 1u << 23 | format << 26;
+        // Eight pixels by sixteen, not repeated, its first colour clear
+        kind.texture[leaf] = address / 8 | 1u << 23 | format << 26 | 1u << 29;
     }
     return kind;
 }
@@ -153,14 +155,14 @@ static bool Inside(const PcBwGrid *grid, const PcGxVertex *vertices, u32 count) 
     return true;
 }
 
-// One blade: from its root it leans out by lean and bends down by bend more, in radians. Folded, it has a face on each
-// side of its rib. Returns how many vertices it took
-enum { CUTS = 4, BLADE_MAX = 12 * (CUTS - 1) + 6 };
+// One leaf: from its root it leans out by lean and bends down by bend more, in radians. Folded, it has a face on each
+// side of its rib. It is as wide all along as at its widest, its picture cutting out the shape, and lit evenly, so that
+// its colours stay flat. Returns how many vertices it took
+enum { CUTS = 3, BLADE_MAX = 12 * CUTS };
 typedef struct {
     float x, z, yaw, lean, bend, length, width, light;
 } Blade;
 static u32 MakeBlade(const Tuft *tuft, const Blade *blade, bool folded, PcGxVertex *out) {
-    static const float widths[CUTS] = { 0.62f, 1, 0.80f, 0.46f };
     const float along[2] = { cosf(blade->yaw), sinf(blade->yaw) };
     const int cuts = folded ? CUTS : 2, sides = folded ? 3 : 2;
     PcGxVertex before[3], now[3];
@@ -173,22 +175,18 @@ static u32 MakeBlade(const Tuft *tuft, const Blade *blade, bool folded, PcGxVert
             far += sinf(angle) * blade->length / cuts;
             up = SDL_max(up + cosf(angle) * blade->length / cuts, 0.4f);
         }
-        const float half = cut == cuts ? 0 : blade->width / 2 * widths[cut * CUTS / cuts];
-        // Its edges stand up from its rib, and its roots are in the shade of the others
-        const float shade = blade->light * (0.50f + 0.55f * SDL_min(t * 1.4f, 1.0f));
         for (int side = 0; side < sides; side++) {
-            const float across = sides == 3 ? side - 1.0f : side * 2 - 1.0f;
+            const float across = sides == 3 ? side - 1.0f : side * 2 - 1.0f, half = blade->width / 2;
+            // Its edges stand up from its rib
             const float fold = across && sides == 3 ? half * 0.55f : 0;
             now[side] = Corner(tuft, blade->x + along[0] * (far - fold * 0.5f) - along[1] * across * half, up + fold * 0.5f,
                                blade->z + along[1] * (far - fold * 0.5f) + along[0] * across * half, WIDTH / 2 * (1 + across * 0.99f),
-                               HEIGHT * (1 - t) * 0.99f, shade);
+                               HEIGHT * (1 - t) * 0.99f, blade->light);
         }
         for (int side = 0; cut && side + 1 < sides; side++) {
             const PcGxVertex faces[6] = { before[side], before[side + 1], now[side + 1], before[side], now[side + 1], now[side] };
-            // The last of them is a tip
-            const u32 corners = cut == cuts ? 3 : 6;
-            SDL_memcpy(out + count, faces, corners * sizeof(*out));
-            count += corners;
+            SDL_memcpy(out + count, faces, sizeof(faces));
+            count += 6;
         }
         SDL_memcpy(before, now, sizeof(before));
     }
@@ -200,13 +198,15 @@ enum { HEAP_SIDES = 7, HEAP_MAX = HEAP_SIDES * 9 };
 static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, float light, PcGxVertex *out) {
     u32 count = 0;
     PcGxVertex low[2], high[2];
-    const PcGxVertex top = Corner(tuft, 0, height, 0, WIDTH / 2, 0, light * 0.85f);
+    // One light for all of it, its picture being darker toward the ground
+    const float flat = light * 0.80f;
+    const PcGxVertex top = Corner(tuft, 0, height, 0, WIDTH / 2, 0, flat);
     for (int side = 0; side <= HEAP_SIDES; side++) {
         const float angle = turn + 2 * SDL_PI_F * (side % HEAP_SIDES) / HEAP_SIDES, x = cosf(angle), z = sinf(angle);
         const float stray = radius * (0.85f + 0.3f * PcBwShape_Chance(tuft->root[0] + side % HEAP_SIDES, tuft->root[2], 90));
         const float u = side & 1 ? WIDTH * 0.99f : 0;
-        low[1] = Corner(tuft, x * stray, 0, z * stray, u, HEIGHT * 0.7f, light * 0.62f);
-        high[1] = Corner(tuft, x * stray * 0.7f, height * 0.7f, z * stray * 0.7f, u, HEIGHT * 0.3f, light * 0.75f);
+        low[1] = Corner(tuft, x * stray, 0, z * stray, u, HEIGHT * 0.7f, flat);
+        high[1] = Corner(tuft, x * stray * 0.7f, height * 0.7f, z * stray * 0.7f, u, HEIGHT * 0.3f, flat);
         if (side) {
             const PcGxVertex faces[9] = { low[0], low[1], high[1], low[0], high[1], high[0], high[0], high[1], top };
             SDL_memcpy(out + count, faces, sizeof(faces));
@@ -220,7 +220,7 @@ static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, fl
 
 // Stands a tuft up on a square
 static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *kind, float x, float z, float ground, bool near) {
-    enum { BLADES = 26, FEW = 11 };
+    enum { BLADES = 15, FEW = 8 };
     static const float degree = 0.01745329f, golden = 2.39996f;
     const PcBwGrid *grid = &snapshot->grid;
 #define CHANCE(purpose, from, to) ((from) + PcBwShape_Chance(x, z, purpose) * ((to) - (from)))
@@ -251,10 +251,10 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
                         .yaw = yaw,
                         .lean = (4 + 30 * out + (1 - grown) * 50 + CHANCE(purpose + 1, -7, 9)) * degree + slant * cosf(yaw - toward),
                         .bend = (18 + 62 * out + CHANCE(purpose + 2, -12, 16)) * degree,
-                        .length = (13.5f - 3.8f * out) * size * grown * CHANCE(purpose + 3, 0.80f, 1.14f),
-                        .width = (near ? 1.9f : 3.4f) * CHANCE(purpose + 4, 0.80f, 1.25f),
+                        .length = (11.8f - 3.0f * out) * size * grown * CHANCE(purpose + 3, 0.80f, 1.14f),
+                        .width = (near ? 4.2f : 5.2f) * CHANCE(purpose + 4, 0.85f, 1.15f),
                         // Lit from above and from the south-west, as the bodies are (shapes.c)
-                        .light = bright * CHANCE(purpose + 5, 0.90f, 1.08f) * (1.10f - 0.14f * out) *
+                        .light = bright * CHANCE(purpose + 5, 0.82f, 1.14f) * (1.10f - 0.14f * out) *
                                  (1 + 0.10f * (-0.62f * cosf(yaw) + 0.78f * sinf(yaw))) };
         tuft.paint.texture = kind->texture[i % 3 == 2];
         // One that would hang out of the bed is a smaller one, nearer to the middle

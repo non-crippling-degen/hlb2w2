@@ -6,9 +6,8 @@
 #include <SDL3/SDL.h>
 #include <math.h>
 
-// Past this many map units from every camera a tree has fewer boughs. Past the second from the encounter, trees and
-// fences stay pictures.
-static const float fine = 8 * PC_BW_TILE, reach = 20 * PC_BW_TILE;
+// Past this many map units from the encounter, trees and fences stay pictures
+static const float reach = 20 * PC_BW_TILE;
 // How far over the ground the field may draw what lies or stands on it
 enum { LIFT = 7 };
 
@@ -242,9 +241,9 @@ typedef struct PcBwStandingTree {
     bool half;
 } StandingTree;
 
-static bool Grow(PcBwSnapshot *snapshot, const StandingTree *from, const Outline *outline, int detail) {
+static bool Grow(PcBwSnapshot *snapshot, const StandingTree *from, const Outline *outline, u32 leaves) {
     const PcBwTree tree = { { from->foot[0], from->foot[1], from->foot[2] }, from->across, from->down, outline->reach, outline->solid,
-                            outline->bottom, outline->axis, &from->rule->tiers, from->half, detail };
+                            outline->bottom, outline->axis, &from->rule->tiers, from->half, leaves };
     return PcBwShape_Tree(snapshot, &from->paint, &tree);
 }
 
@@ -260,9 +259,9 @@ static void Remember(PcBwSnapshot *snapshot, const StandingTree *tree) {
     snapshot->trees[snapshot->treeCount++] = *tree;
 }
 
-void PcBwRebuild_Dress(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place) {
+void PcBwRebuild_Dress(PcBwSnapshot *snapshot) {
     Outline outline;
-    u32 read = 0, object = 0;
+    u32 read = 0, leaves = 0, object = 0;
     for (u32 i = 0; i < snapshot->treeCount; i++) {
         const StandingTree *tree = &snapshot->trees[i];
         // Both lists are in the order the trees were made in. A piece cut from a block can have a tree's number
@@ -278,15 +277,10 @@ void PcBwRebuild_Dress(PcBwSnapshot *snapshot, const PcBwLayout *layout, const P
             if (!ReadOutline(snapshot, tree->paint.texture, &outline))
                 continue;
             read = tree->paint.texture;
-        }
-        float away = reach;
-        for (u32 eye = 0; eye < layout->eyeCount; eye++) {
-            PcBwView view;
-            PcBwPlace_View(layout, place, eye, &view);
-            away = fminf(away, hypotf(tree->foot[0] - view.from[0], tree->foot[2] - view.from[2]));
+            leaves = PcBwShape_Leaves(snapshot, read, outline.axis, &tree->rule->tiers);
         }
         const u32 first = snapshot->vertexCount;
-        if (Grow(snapshot, tree, &outline, away < fine ? PC_BW_TREE_NEAR : PC_BW_TREE_FAR)) {
+        if (leaves && Grow(snapshot, tree, &outline, leaves)) {
             snapshot->objects[object].firstVertex = first;
             snapshot->objects[object].vertexCount = snapshot->vertexCount - first;
             Bound(snapshot, &snapshot->objects[object]);
@@ -363,10 +357,12 @@ static void Trees(PcBwSnapshot *snapshot, const PcBwRule *rule, const Taken *tak
             const StandingTree tree = { PC_BW_PIECE + snapshot->objectCount, *paint, rule, { spot.at[0], spot.at[1], spot.at[2] }, across * size,
                                         unit * size, period > width };
             u32 first = snapshot->vertexCount;
-            if (Grow(snapshot, &tree, &outline, PC_BW_TREE_PLAIN))
+            if (Grow(snapshot, &tree, &outline, 0))
                 Keep(snapshot, first, rule->name);
-            if (snapshot->vertexCount > first)
+            if (snapshot->vertexCount > first) {
+                snapshot->objects[snapshot->objectCount - 1].flags |= PC_BW_OBJECT_TREE;
                 Remember(snapshot, &tree);
+            }
         }
     }
     SDL_free(spots);

@@ -78,6 +78,34 @@ bool PcSave_ProfilePath(unsigned profile, char *path, size_t size) {
 bool PcSave_Path(char *path, size_t size) {
     return PcSave_ProfilePath(PcSave_HasProfiles() ? PcSettings_Get()->profile : 0, path, size);
 }
+static bool NamePath(unsigned profile, char *path, size_t size) {
+    return PcSave_ProfilePath(profile, path, size) && SDL_strlcat(path, ".name", size) < size;
+}
+void PcSave_Name(unsigned profile, char name[PC_SAVE_NAME_LENGTH + 1]) {
+    char path[1024];
+    size_t size = 0;
+    char *text = NamePath(profile, path, sizeof(path)) ? SDL_LoadFile(path, &size) : NULL;
+    unsigned length = 0;
+    for (size_t i = 0; i < size && length < PC_SAVE_NAME_LENGTH; i++)
+        if (text[i] >= ' ' && text[i] <= '~')
+            name[length++] = text[i];
+    name[length] = 0;
+    SDL_free(text);
+}
+bool PcSave_SetName(unsigned profile, const char *name) {
+    char path[1024], staged[1024];
+    if (!NamePath(profile, path, sizeof(path)) || SDL_snprintf(staged, sizeof(staged), "%s.tmp", path) >= (int)sizeof(staged))
+        return SDL_SetError("The save's path is too long");
+    if (!*name)
+        return !SDL_GetPathInfo(path, NULL) || SDL_RemovePath(path);
+    // Written beside its place and moved in, so that a full disk does not cost the old name
+    if (SDL_SaveFile(staged, name, SDL_strlen(name)) && SDL_RenamePath(staged, path))
+        return true;
+    char error[256];
+    SDL_strlcpy(error, SDL_GetError(), sizeof(error));
+    SDL_RemovePath(staged);
+    return SDL_SetError("%s", error);
+}
 bool PcSave_HostFilePath(char *path, size_t size) {
     const char *config = SDL_getenv("POKEBW2_CONFIG_FILE"), *single = SDL_getenv("POKEBW2_SAVE_FILE");
     char directory[900];

@@ -47,10 +47,10 @@ static void ReadTiers(const char *line) {
     PcBwName name;
     char shape[16];
     PcBwTiers tiers = { 0 };
-    int fields = SDL_sscanf(line, "tiers %16s %15s %f %f %f %f %f %f %f %f", name, shape, &tiers.gap, &tiers.top, &tiers.lip[0], &tiers.lip[1],
+    int fields = SDL_sscanf(line, "tiers %16s %15s %f %f %f %f %f %f %f", name, shape, &tiers.top, &tiers.lip[0], &tiers.lip[1],
                             &tiers.lip[2], &tiers.lip[3], &tiers.lip[4], &tiers.lip[5]);
     tiers.pointed = fields > 1 && !SDL_strcmp(shape, "pointed");
-    tiers.count = (u32)SDL_max(fields - 4, 0);
+    tiers.count = (u32)SDL_max(fields - 3, 0);
     for (u32 i = 0; i < rebuiltCount; i++)
         if (!SDL_strcmp(rebuilt[i].name, name))
             rebuilt[i].tiers = tiers;

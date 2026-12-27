@@ -545,6 +545,10 @@ Uint16 PcSettingsUi_FilterKeys(Uint16 keys) {
     }
     return 0;
 }
+bool PcSettingsUi_BindingPad(void) {
+    ConfigPanelNativeState state;
+    return State(&state) && ui.category == CATEGORY_CONTROLLER && ui.binding >= 0;
+}
 bool PcSettingsUi_HandleEvent(PcVideo *video, const SDL_Event *event) {
     ConfigPanelNativeState state;
     if (!State(&state))

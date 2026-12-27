@@ -212,7 +212,7 @@ Uint16 PcUiWalk_Keys(PcUiWalk *walk, int cursor, Uint16 keys, Uint16 back, Uint1
             return keys;
         }
         walk->target = -1;
-        return keys | PAD_BUTTON_A;
+        return walk->stay ? keys : keys | PAD_BUTTON_A;
     }
     walk->waited = cursor == walk->from ? walk->waited + 1 : 0;
     walk->from = cursor;
