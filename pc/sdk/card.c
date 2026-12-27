@@ -150,7 +150,7 @@ BOOL PcCard_ValidImage(const char *path) {
 // What the game's loader asks of a save (backup_system.c, SaveData_LoadWithBackup): a footer that is right in one of
 // the two copies, and every block that footer's checksums name, right in either copy. The copy saved last goes first,
 // as it does there. The file's bytes are returned, to be freed, with where each block wanted is, or NULL.
-static u8 *LoadImage(const char *path, const SaveDataParams *params, u32 wantedId, u32 *wantedAt, u32 *wantedSize) {
+static u8 *ReadSaveImage(const char *path, const SaveDataParams *params, u32 wantedId, u32 *wantedAt, u32 *wantedSize) {
     enum { FOOTER_SIZE = 16, BLOCK_FOOTER_SIZE = 4 };
     if (!PcCard_ValidImage(path))
         return NULL;
@@ -209,14 +209,14 @@ static u8 *LoadImage(const char *path, const SaveDataParams *params, u32 wantedI
 
 BOOL PcCard_LoadableImage(const char *path, const SaveDataParams *params) {
     u32 at, size;
-    u8 *image = LoadImage(path, params, 0, &at, &size);
+    u8 *image = ReadSaveImage(path, params, 0, &at, &size);
     SDL_free(image);
     return image != NULL;
 }
 
 BOOL PcCard_ReadBlock(const char *path, const SaveDataParams *params, u32 id, void *data, u32 size) {
     u32 at, blockSize;
-    u8 *image = LoadImage(path, params, id, &at, &blockSize);
+    u8 *image = ReadSaveImage(path, params, id, &at, &blockSize);
     BOOL found = image && size <= blockSize;
     if (found)
         SDL_memcpy(data, image + at, size);
