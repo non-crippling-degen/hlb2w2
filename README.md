@@ -1,9 +1,14 @@
 # hlb2w2
 
-Headless Black 2 and White 2: a two-screen handheld RPG, played on one screen, natively on a PC.
+Pokémon Black 2 as a native PC game, on one wide screen instead of two small ones.
 
-This is a native PC port of Pokémon Black 2 and White 2, in progress. The aim is a game you can play from start to
-credits on a single widescreen view.
+hlb2w2 ("headless Black 2 and White 2") is a port, not an emulator: the game's own code, compiled for your computer,
+with a host layer that puts everything the two screens showed into one window. Battles happen on the map you are
+standing on, the lower screen's menus are overlays, and there are eight saves, remappable keys, controller support and
+a speed-up key. You bring your own ROM, and the app builds the game from it on your computer.
+
+It is an alpha. Black 2 (USA, Europe) installs and plays on Apple silicon Macs; the Windows and Linux versions build
+but have not been seen running, and White 2 is untested. The aim is a game you can play from start to credits.
 
 ## What is in this repository
 
@@ -83,6 +88,8 @@ You need CMake, Ninja, Python 3.11+, SDL3 3.2+, FreeType, librsvg and glslc, plu
 - **Screens the port could not open before.** The Xtransceiver, the message after a lost battle, the Hall of Fame,
   the credits and the rest of the ending, PC boxes, egg hatching, the move tutor, the mailbox, the Pal Pad and more
   are built in.
+- **Smoother films.** The opening and the other prerendered films are enlarged by a smooth, sharpened filter
+  instead of as blocks.
 - **Speed.** Hold Space for 2x (the settings go up to 8x), Left Shift doubling it, with music at its normal tempo.
   Text speed gains "Instant".
 - **A title screen and main menu made for one wide screen.** The title's own scene fills the window, and any key,
