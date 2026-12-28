@@ -6,21 +6,22 @@
 
 enum { TEXTURE_BITS = 0x3ff0ffff, NOTES = 16, MOST_TEXELS = 64 * 32, MOST_EDGES = 512, MOST_FACES = 128, MOST_CARDS = 1024 };
 
-// Half the thickness of a fence's posts, its top rail and the rest, in the map's units. Most pictures lie on their side,
+// Half the thickness of a fence's posts, its top rail and the rest, in the map's units: the thickest of them, six tenths of it
+// and three tenths of it, so that each part is seen to be its own. Most pictures lie on their side,
 // foot to the left: card is how many texels from there stand upright. The others stand, and have 0.
 static const struct {
     const char *name;
     int card;
     float post, top, rest;
 } kinds[] = {
-    { "saku01a", 16, 1.1f, 0.7f, 0.7f },      { "54saku", 16, 1.1f, 0.7f, 0.7f },
-    { "t2_saku01", 16, 0.8f, 1, 0.7f },       { "c13_saku01", 16, 0.8f, 1, 0.7f },
-    { "out07saku", 16, 1, 1.4f, 0.7f },       { "c7_tesuri", 16, 1, 1.2f, 0.7f },
-    { "out34_saku01", 16, 1.3f, 0.8f, 0.8f }, { "54saku2", 16, 0.8f, 0.8f, 0.7f },
-    { "17saku", 17, 1.2f, 1.2f, 1.2f },       { "out09_tesuri", 22, 0.7f, 0.9f, 0.4f },
-    { "c12_tesuri02", 22, 0.7f, 0.9f, 0.4f }, { "c12_tesuri", 22, 0.7f, 0.9f, 0.3f },
-    { "c8_fence_b", 0, 0.5f, 0.7f, 0.7f },    { "c8k_fence_b", 0, 0.5f, 0.7f, 0.7f },
-    { "c01saku", 0, 0.7f, 0.7f, 0.5f },
+    { "saku01a", 16, 1.26f, 0.76f, 0.38f }, { "54saku", 16, 1.26f, 0.76f, 0.38f },
+    { "t2_saku01", 16, 0.69f, 1.15f, 0.34f }, { "c13_saku01", 16, 0.69f, 1.15f, 0.34f },
+    { "out07saku", 16, 0.97f, 1.61f, 0.48f }, { "c7_tesuri", 16, 0.83f, 1.38f, 0.41f },
+    { "out34_saku01", 16, 1.49f, 0.9f, 0.45f }, { "54saku2", 16, 0.92f, 0.55f, 0.28f },
+    { "17saku", 17, 1.38f, 0.83f, 0.41f }, { "out09_tesuri", 22, 0.62f, 1.03f, 0.31f },
+    { "c12_tesuri02", 22, 0.62f, 1.03f, 0.31f }, { "c12_tesuri", 22, 0.62f, 1.03f, 0.31f },
+    { "c8_fence_b", 0, 0.48f, 0.8f, 0.24f }, { "c8k_fence_b", 0, 0.48f, 0.8f, 0.24f },
+    { "c01saku", 0, 0.8f, 0.48f, 0.24f },
 };
 
 // Where the picture gets thicker or thinner, in one repeat of it: a line along u or v, from the thicker side's half

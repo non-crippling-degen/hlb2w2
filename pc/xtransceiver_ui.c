@@ -241,11 +241,12 @@ static void Place(PcGxVertex *vertex, float x, float y) {
     vertex->polygon |= PC_GX_POLYGON_SCENE_SPACE;
 }
 
-static void DrawLayers(PcUiRect rect, SDL_FRect source, unsigned layers) {
+static void DrawLayers(PcUiRect rect, SDL_FRect source, unsigned layers, u32 flags) {
     const u32 first = PcGx.vertex_count;
     PcGx_DrawBackgroundRegion(0, (PcViewport){ 0, 0, PC_CANVAS_WIDTH, PC_CANVAS_HEIGHT }, source, layers);
     for (u32 i = first; i < PcGx.vertex_count; i++) {
         PcGxVertex *vertex = &PcGx.vertices[i];
+        vertex->polygon |= flags;
         Place(vertex, rect.x + (vertex->clip[0] > 0 ? rect.width : 0), rect.y + (vertex->clip[1] < 0 ? rect.height : 0));
     }
 }
@@ -288,6 +289,9 @@ static void DrawSprites(const LocalTvtCharaNativeState *call, const Tile tiles[L
             continue;
         for (unsigned i = 0; i < 6; i++) {
             PcGxVertex vertex = in[i];
+            // Eyes, mouths and what moves behind a caller are part of its picture; the mark is the game's own sprite
+            if (!isMark)
+                vertex.polygon |= PC_GX_POLYGON_FOOTAGE;
             const float x = vertex.uv[0] > 0 ? to[0] : from[0], y = vertex.uv[1] > 0 ? to[1] : from[1];
             vertex.uv[0] = x - origin[0];
             vertex.uv[1] = y - origin[1];
@@ -483,7 +487,7 @@ void PcXtransceiverUi_Draw(void) {
     const PcUiRect whole = { scene[0], scene[1], scene[2] - scene[0], scene[3] - scene[1] };
     // The static, wherever no caller is, its pixels as large as a call of two has them
     const float grain = SDL_max(whole.width / 256, whole.height / 192);
-    DrawLayers(whole, (SDL_FRect){ 0, 0, whole.width / grain, whole.height / grain }, 1u << 1);
+    DrawLayers(whole, (SDL_FRect){ 0, 0, whole.width / grain, whole.height / grain }, 1u << 1, 0);
     if (call.visible) {
         Tile tiles[LOCAL_TVT_FACES];
         PcUiRect mark;
@@ -492,7 +496,9 @@ void PcXtransceiverUi_Draw(void) {
             if (!call.present[i])
                 continue;
             const PcUiRect *rect = &tiles[i].rect;
-            DrawLayers(*rect, tiles[i].source, 1u << 2 | 1u << 3);
+            // The callers' pictures are footage, the static and everything the port draws over them are not
+            DrawLayers(*rect, tiles[i].source, 1u << 2 | 1u << 3,
+                       PC_GX_POLYGON_FOOTAGE | (call.count != 2 ? PC_GX_POLYGON_FOOTAGE_HALF : 0));
             // A line between two pictures, half of it on each
             PcUi_Fill(rect->x, rect->y, LINE, rect->height, -0.12f, PC_UI_BORDER, 1);
             PcUi_Fill(rect->x + rect->width - LINE, rect->y, LINE, rect->height, -0.12f, PC_UI_BORDER, 1);

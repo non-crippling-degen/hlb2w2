@@ -167,6 +167,26 @@ static bool SlotsOnFloor(const PcBwSnapshot *snapshot, const PcBwLayout *layout,
     return true;
 }
 
+// How deep what was made is where a line across a fence along x meets it
+static float Across(const PcBwSnapshot *snapshot, u32 first, float x, float y) {
+    float near = 1e30f, far = -1e30f;
+    for (u32 v = first; v + 2 < snapshot->vertexCount; v += 3) {
+        const float *a = snapshot->vertices[v].clip, *b = snapshot->vertices[v + 1].clip,
+                    *c = snapshot->vertices[v + 2].clip;
+        const float area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if (fabsf(area) < 1e-4f)
+            continue;
+        const float s = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area;
+        const float t = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area;
+        if (s < -1e-4f || t < -1e-4f || s + t > 1.0001f)
+            continue;
+        const float z = a[2] + s * (b[2] - a[2]) + t * (c[2] - a[2]);
+        near = fminf(near, z);
+        far = fmaxf(far, z);
+    }
+    return far > near ? far - near : 0;
+}
+
 int main(void) {
     PcBwLayout layout = Single();
     PcBwPlacement place, again;
@@ -743,8 +763,8 @@ int main(void) {
         }
         // The leaves have clear pixels round them, which steps their edges
         CHECK(holed);
-        // No tuft takes more than its heap and fifteen leaves of twelve faces
-        CHECK(grassy->vertexCount - before <= 25 * (63 + 15 * 36));
+        // No tuft takes more than its heap and fifteen leaves of twelve faces, with two rings of six more round the heap
+        CHECK(grassy->vertexCount - before <= 25 * (63 + 27 * 36));
         // The sheet is gone from under the tufts, and the ground stays
         CHECK(grassy->objects[0].vertexCount == 6 && grassy->vertices[0].clip[1] == 0 && grassy->objects[1].vertexCount == 0);
         // In a room or on water nothing is stood up
@@ -1065,6 +1085,59 @@ int main(void) {
                 map->vertexCount = first;
             }
         CHECK(!SDL_memcmp(pictures, map->textures, sizeof(pictures)));
+        // Posts, the top rail and the rest each have a thickness of their own: the thickest, six tenths and three
+        // tenths of it. Where to cross each, along and up; no rest has 0. The planks' post is a picture of its own
+        {
+            static const struct {
+                const char *kind;
+                bool topmost;
+                float depth, post, top[2], rest[2];
+            } parts[] = {
+                { "pickets", false, 2, 6, { 116, 13.5f }, { 116, 4 } },
+                { "planks", false, 1.3f, 6, { 116, 13.5f }, { 116, 4 } },
+                { "logs", false, 2, 6, { 116, 13.5f }, { 116, 4 } },
+                { "balusters", true, 2, 6, { 116, 13.5f }, { 116, 11.5f } },
+                { "balustrade", true, 2, 6, { 116, 13.5f }, { 116, 11.5f } },
+                { "stubs", false, 2, 6, { 116, 15 }, { 0, 0 } },
+                { "bars", true, 2, 6, { 116, 13.5f }, { 116, 4 } },
+                { "scrolls", true, 2, 6, { 116, 13.5f }, { 116, 4 } },
+                { "ornate", false, 2, 6, { 116, 13.5f }, { 116, 4 } },
+                { "lattice", false, 2, 6, { 116, 13.5f }, { 116, 4 } },
+                { "frame", true, 2, 8, { 116, 14.5f }, { 116, 4.5f } },
+            };
+            for (u32 i = 0; i < SDL_arraysize(parts); i++) {
+                const PcBwCard whole = { { 100, 16, 100 }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 0 }, { 32, 16 } };
+                const PcBwCard one = { { 100, 16, 100 }, { 1, 0, 0 }, { 0, -1, 0 }, { 6, 0 }, { 10, 16 } };
+                const bool apart = !SDL_strcmp(parts[i].kind, "planks");
+                PcGxVertex picture = paint;
+                PcBwFence fence = { .depth = parts[i].depth };
+                const u32 first = map->vertexCount;
+                CHECK(PcBwFence_Model(map, &picture, &whole, &fence, parts[i].kind));
+                const float top = Across(map, first, parts[i].top[0], parts[i].top[1]);
+                const float rest = parts[i].rest[0] > 0 ? Across(map, first, parts[i].rest[0], parts[i].rest[1]) : 0;
+                float post = apart ? 0 : Across(map, first, 108, parts[i].post);
+                map->vertexCount = first;
+                if (apart) {
+                    picture.texture += 32;
+                    CHECK(PcBwFence_Model(map, &picture, &one, &fence, parts[i].kind));
+                    post = Across(map, first, 108, parts[i].post);
+                    map->vertexCount = first;
+                }
+                const float most = parts[i].topmost ? top : post, middle = parts[i].topmost ? post : top;
+                CHECK(most > 0 && fabsf(middle / most - 0.6f) < 0.07f);
+                CHECK(parts[i].rest[0] == 0 || fabsf(rest / most - 0.3f) < 0.05f);
+            }
+            // Lit tubes have no posts: the lower ones are half as thick as the top one for their height
+            PcGxVertex picture = paint;
+            picture.texture += 64;
+            const PcBwCard whole = { { 100, 16, 100 }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 0 }, { 32, 16 } };
+            PcBwFence fence = { .depth = 2 };
+            const u32 first = map->vertexCount;
+            CHECK(PcBwFence_Model(map, &picture, &whole, &fence, "tubes"));
+            // The top one is drawn 3 high, the lowest 2
+            CHECK(fabsf(Across(map, first, 116, 13.5f) - 3) < 0.01f && fabsf(Across(map, first, 116, 4) - 1) < 0.01f);
+            map->vertexCount = first;
+        }
         // One picture is painted once for all lengths, and a name that is no kind's leaves the fence its picture's boxes
         PcBwFencePaints paints = { 0 };
         const PcBwCard card = { { 100, 16, 100 }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 0 }, { 32, 16 } };
@@ -1116,7 +1189,7 @@ int main(void) {
         PcBwSnapshot_Free(map);
     }
     // A flight painted on a slope gets as many steps as are painted, each tread level and light and each riser upright and dark,
-    // and nothing grows on it; the landing at its head stays
+    // and nothing grows on it; the landing at its head stays, and the curb at each side of the head is level
     for (int uphill = 0; uphill < 2; uphill++) {
         // Thirty-two texels by sixteen, repeated: eight rows of tread, then eight of riser
         static const u32 bits = 1u << 16 | 1u << 17 | 2u << 20 | 1u << 23 | 3u << 26;
@@ -1135,7 +1208,20 @@ int main(void) {
         else
             Picture(map, PC_BW_TERRAIN, "stairs", bits, (float[3]){ x, 16, z }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, -0.25f, 0.25f }, 32, 64);
         Picture(map, PC_BW_TERRAIN, "landing", bits, (float[3]){ x, 16, z - 8 }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, 0, 1 }, 32, 8);
+        // The tops of two curbs, which rise from the ground behind the head: one texel of the picture each
+        const u32 curbs = map->vertexCount;
+        for (int side = 0; side < 2 && !uphill; side++) {
+            PcBwObject *curb = PcBwSnapshot_AddObject(map, PC_BW_TERRAIN, 0);
+            curb->firstVertex = map->vertexCount;
+            curb->vertexCount = 6;
+            static const int corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+            for (int c = 0; c < 6; c++)
+                PcBwSnapshot_AddVertices(map, &(PcGxVertex){ .clip = { x + (side ? 32 : -2) + corners[c][0] * 2, 16 + corners[c][1] * 2, z - 8 + corners[c][1] * 10, 1 },
+                                                             .color = { 1, 1, 1, 1 }, .texture = bits }, 1);
+        }
         PcBwStairs_Stand(map);
+        for (u32 v = curbs; v < curbs + (uphill ? 0 : 12); v++)
+            CHECK(fabsf(map->vertices[v].clip[1] - 17.3f) < 0.01f && map->vertices[v].clip[2] < z + 2.01f);
         CHECK(map->objects[1].vertexCount == 0 && map->objects[2].vertexCount == 6);
         const PcBwObject *steps = &map->objects[map->objectCount - 1];
         CHECK(steps->kind == PC_BW_TERRAIN && steps->flags & PC_BW_OBJECT_ADDED && steps->vertexCount);
@@ -1147,6 +1233,9 @@ int main(void) {
                                  (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) };
             const float row = (t[0].uv[1] + t[1].uv[1] + t[2].uv[1]) / 3;
             const bool light = ((int)floorf(row / 8) & 1) == uphill;
+            // The curbs' ends are beside the flight
+            if ((a[0] + b[0] + c[0]) / 3 < x + 0.01f || (a[0] + b[0] + c[0]) / 3 > x + 31.99f)
+                continue;
             CHECK(a[1] > -0.01f && a[1] < 16.01f && b[2] > z - 0.01f && b[2] < z + 16.01f);
             if (fabsf(n[1]) > 0.01f) {
                 CHECK(fabsf(n[0]) < 0.01f && fabsf(n[2]) < 0.01f && light);

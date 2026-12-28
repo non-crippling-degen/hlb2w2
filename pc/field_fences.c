@@ -1,5 +1,6 @@
 #include "field_fences.h"
 #include "fence_depth.h"
+#include "field_stairs.h"
 #include "texture_detail.h"
 #include <SDL3/SDL.h>
 #include <limits.h>
@@ -64,8 +65,9 @@ void PcFieldFences_NoteTexture(const char name[16], u32 texture) {
 }
 
 void PcFieldFences_Note(const NNSG3dResMdl *model) {
-    if (!model || !Enabled())
+    if (!model)
         return;
+    const bool lattices = Enabled();
     const NNSG3dResMat *materials = NNS_G3dGetMat(model);
     const NNSG3dResDict *names = (const NNSG3dResDict *)((const u8 *)materials + materials->ofsDictTexToMatList);
     for (u32 i = 0; i < names->numEntry; i++) {
@@ -74,8 +76,10 @@ void PcFieldFences_Note(const NNSG3dResMdl *model) {
             continue;
         const char *name = NNS_G3dGetResNameByIdx(names, i)->name;
         const u32 texture = NNS_G3dGetMatDataByIdx(materials, ((const u8 *)materials + users->offset)[0])->texImageParam;
-        PcFieldFences_NoteTexture(name, texture);
+        if (lattices)
+            PcFieldFences_NoteTexture(name, texture);
         PcFenceDepth_NoteTexture(name, texture);
+        PcFieldStairs_NoteTexture(name, texture);
     }
 }
 

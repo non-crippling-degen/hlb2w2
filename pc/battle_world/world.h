@@ -9,6 +9,7 @@
 //   visibility.c objects that go, whole, for the whole battle
 //   repair.c     what the field's camera never showed; rebuild.c, shapes.c and texels.c make bodies of its pictures
 //   sea.c        the sea past the map's edge, and the height of the water a battle stands on
+//   extend.c     the land past the map's loaded blocks
 //   lighting.c   the sky, the fog and the light of the hour
 //   validate.c   whether the place found can be shown at all, judged apart from the search; the next best if not
 //   layout.c     the battle view's own places and cameras for each rule
@@ -330,6 +331,12 @@ void PcBwDeadwood_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place);
 enum { PC_BW_BEARINGS = 64, PC_BW_SEA_ENDS = 2600 };
 void PcBwSea_Level(PcBwSnapshot *snapshot);
 void PcBwSea_Extend(PcBwSnapshot *snapshot, bool seaward[PC_BW_BEARINGS], float *level);
+
+// extend.c, on the worker: land past the map's loaded blocks, so that a battle does not end in haze a short way off.
+// PcBwExtend_Keep copies the blocks as the field drew them, before they are mended; PcBwExtend_Land lays the copies
+// round them once the place is found, past the sea, so that no place is chosen by them.
+void PcBwExtend_Keep(const PcBwSnapshot *snapshot);
+void PcBwExtend_Land(PcBwSnapshot *snapshot);
 
 PcBwOverride PcBwOverride_Find(const PcBwEncounter *encounter);
 void PcBwOverride_Free(void);

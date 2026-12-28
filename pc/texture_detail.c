@@ -1,6 +1,7 @@
 #include "texture_detail.h"
 #include "fence_depth.h"
 #include "field_fences.h"
+#include "field_stairs.h"
 #include "nnsys/g3d.h"
 #include <SDL3/SDL.h>
 
@@ -24,9 +25,12 @@ static void Mark(bool scenery) {
 void PcTextureDetail_DispatchDraw(NNSG3dRenderObj *object) {
     PcFieldFences_Note(object->resMdl);
     Mark(true);
-    const u32 first = PcFenceDepth_Begin();
+    const u32 fences = PcFenceDepth_Begin();
+    const u32 stairs = PcFieldStairs_Begin();
     GFL_G3DSysDispatchDraw(object);
-    PcFenceDepth_End(first);
+    // The stairs first: it takes triangles out of what the fences then look through
+    PcFieldStairs_End(stairs);
+    PcFenceDepth_End(fences);
     Mark(false);
 }
 

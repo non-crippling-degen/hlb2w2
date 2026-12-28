@@ -23,11 +23,24 @@ typedef struct {
     const char *name;
     Build build;
     Material material;
+    // How deep the thickest of its parts is, in the row's amounts (repairs.tsv), and whether that is the top rail and
+    // not the posts, as the field has it (fence_depth.c). 0 where its parts are measured off one another
+    float thick;
+    bool heavyTop;
 } Style;
 static const Style styles[] = {
-    { "pickets", PICKETS, WOOD },       { "planks", PLANKS, WOOD },   { "logs", LOGS, WOOD },       { "balusters", BALUSTERS, METAL },
-    { "balustrade", BALUSTERS, STONE }, { "stubs", STUBS, METAL },    { "bars", BARS, METAL },      { "scrolls", SCROLLS, METAL },
-    { "ornate", ORNATE, METAL },        { "lattice", LATTICE, WOOD },       { "frame", FRAME, METAL },    { "tubes", TUBES, METAL },
+    { "pickets", PICKETS, WOOD, 1.2f, false },
+    { "planks", PLANKS, WOOD, 2.65f, false },
+    { "logs", LOGS, WOOD, 0, false },
+    { "balusters", BALUSTERS, METAL, 1, true },
+    { "balustrade", BALUSTERS, STONE, 1, true },
+    { "stubs", STUBS, METAL, 1, false },
+    { "bars", BARS, METAL, 1, true },
+    { "scrolls", SCROLLS, METAL, 1, true },
+    { "ornate", ORNATE, METAL, 1.44f, false },
+    { "lattice", LATTICE, WOOD, 1.6f, false },
+    { "frame", FRAME, METAL, 1.8f, true },
+    { "tubes", TUBES, METAL, 0, false },
 };
 
 // The picture its parts are painted with: strips, each with its grain along the columns. A post's is upright on it, from its
@@ -63,6 +76,9 @@ typedef struct {
     bool plinth;
     // Map units to a texel of the paint
     float unit;
+    // How deep the posts, the top rail and everything else are: the thickest, six tenths of it and three tenths of it,
+    // so that each part is seen to be its own
+    float postDeep, railDeep, restDeep;
     Strip strips[STRIPS];
     // How far over the picture its top is drawn from above
     float above;
@@ -706,8 +722,13 @@ static float RailHigh(const Model *m, u32 rail) {
     return High(m, (float)m->rails[rail][1]);
 }
 
+// Of a rail by its place from the foot: the last is the top one
+static float Deep(const Model *m, u32 rail) {
+    return rail + 1 == m->railCount ? m->railDeep : m->restDeep;
+}
+
 static void Pickets(Model *m) {
-    const float depth = m->fence->depth, wide = m->panel.wide;
+    const float depth = m->postDeep, wide = m->panel.wide;
     const Upright *post;
     float column, shoulder = 0;
     for (u32 i = 0; NextPost(m, (m->posts[0].to - m->posts[0].from) * wide / 2, &i, &column, &post);) {
@@ -715,21 +736,26 @@ static void Pickets(Model *m) {
         shoulder = top - half * 1.15f;
         if (post->side) {
             const float left = post->side < 0 ? top : shoulder, right = post->side < 0 ? shoulder : top;
-            Board(m, column, (const float[4][2]){ { -half, -0.3f }, { half, -0.3f }, { half, right }, { -half, left } }, 4, depth * 0.45f, 0.2f);
+            Board(m, column, (const float[4][2]){ { -half, -0.3f }, { half, -0.3f }, { half, right }, { -half, left } },
+                  4, depth, 0.2f);
         } else {
-            Board(m, column, (const float[5][2]){ { -half, -0.3f }, { half, -0.3f }, { half, shoulder }, { 0, top }, { -half, shoulder } }, 5, depth * 0.45f, 0.2f);
+            Board(m, column,
+                  (const float[5][2]){
+                      { -half, -0.3f }, { half, -0.3f }, { half, shoulder }, { 0, top }, { -half, shoulder } },
+                  5, depth, 0.2f);
         }
     }
-    EndPosts(m, (Ring[]){ { -0.3f, depth * 0.6f }, { shoulder, depth * 0.6f }, { shoulder + depth * 0.45f, 0.05f } }, 3, 0, false);
+    EndPosts(m, (Ring[]){ { -0.3f, depth / 2 }, { shoulder, depth / 2 }, { shoulder + depth * 0.375f, 0.05f } }, 3, 0,
+             false);
     for (u32 i = 0; i < m->railCount; i++) {
         const float trim = (RailHigh(m, i) - RailLow(m, i)) * 0.12f;
-        Rail(m, RailLow(m, i) + trim, RailHigh(m, i) - trim, depth, 0.3f, RAIL + (int)i);
+        Rail(m, RailLow(m, i) + trim, RailHigh(m, i) - trim, Deep(m, i), 0.3f, RAIL + (int)i);
     }
 }
 
 static void Planks(Model *m) {
     for (u32 i = 0; i < m->railCount; i++)
-        Rail(m, RailLow(m, i) + 0.1f, RailHigh(m, i) - 0.1f, m->fence->depth, 0.25f, RAIL + (int)i);
+        Rail(m, RailLow(m, i) + 0.1f, RailHigh(m, i) - 0.1f, Deep(m, i), 0.25f, RAIL + (int)i);
 }
 
 static void Logs(Model *m) {
@@ -742,35 +768,38 @@ static void Logs(Model *m) {
     if (m->postCount)
         EndPosts(m, shape, SDL_arraysize(shape), 0.58f, false);
     for (u32 i = 0; i < m->railCount; i++) {
-        const float size = (RailHigh(m, i) - RailLow(m, i)) * 0.8f, middle = (RailHigh(m, i) + RailLow(m, i)) / 2;
-        Rail(m, middle - size / 2, middle + size / 2, size * 0.9f, size * 0.26f, RAIL + (int)i);
+        // Round, against the posts
+        const float size = half * 2 * (i + 1 == m->railCount ? 0.6f : 0.3f),
+                    middle = (RailHigh(m, i) + RailLow(m, i)) / 2;
+        Rail(m, middle - size / 2, middle + size / 2, size, size * 0.29f, RAIL + (int)i);
     }
 }
 
 static void Balusters(Model *m) {
     const Upright *post;
     const u32 rail = m->railCount - 1;
-    const float low = RailLow(m, rail), depth = m->fence->depth, wide = m->panel.wide;
+    const float low = RailLow(m, rail), wide = m->panel.wide;
     float column;
     for (u32 i = 0; NextPost(m, (m->posts[0].to - m->posts[0].from) * wide / 2, &i, &column, &post);) {
-        const float half = (post->to - post->from) * wide * 0.48f, deep = fminf(depth * 0.45f / half, 1);
+        // The shaft is as deep as a post
+        const float half = (post->to - post->from) * wide * 0.48f, deep = m->postDeep / (half * 1.44f);
         Stand(m, column, (Ring[]){ { -0.3f, half }, { 1.1f, half }, { 1.7f, half * 0.72f }, { low - 0.8f, half * 0.72f } }, 4, deep, 0);
     }
-    EndPosts(m, (Ring[]){ { -0.3f, depth * 0.45f }, { low, depth * 0.45f } }, 2, 0, false);
+    EndPosts(m, (Ring[]){ { -0.3f, m->postDeep / 2 }, { low, m->postDeep / 2 } }, 2, 0, false);
     // A board under the handrail, and the handrail
-    Rail(m, low - 0.9f, low + 0.4f, depth * 0.66f, 0, RAIL + (int)rail);
-    Rail(m, low, RailHigh(m, rail), depth, fminf(depth * 0.18f, 0.7f), RAIL + (int)rail);
+    Rail(m, low - 0.9f, low + 0.4f, m->restDeep, 0, RAIL + (int)rail);
+    Rail(m, low, RailHigh(m, rail), m->railDeep, fminf(m->railDeep * 0.18f, 0.7f), RAIL + (int)rail);
 }
 
 static void Stubs(Model *m) {
     const Upright *post;
-    const float top = High(m, (float)m->top) + m->above, depth = m->fence->depth;
+    const float top = High(m, (float)m->top) + m->above;
     float column;
     for (u32 i = 0; NextPost(m, (m->posts[0].to - m->posts[0].from) * m->panel.wide / 2, &i, &column, &post);) {
-        const float half = (post->to - post->from) * m->panel.wide * 0.42f, deep = depth * 0.36f / half;
+        const float half = (post->to - post->from) * m->panel.wide * 0.42f, deep = m->postDeep / (half * 2);
         Stand(m, column, (Ring[]){ { -0.3f, half * 1.25f }, { 1.6f, half }, { top - 1.6f, half } }, 3, deep, 0);
     }
-    Rail(m, top - 2.4f, top, depth, 0.7f, POST);
+    Rail(m, top - 2.4f, top, m->railDeep, 0.7f, POST);
 }
 
 // The nails that hold the planks before a post, two in each, on the side away from it
@@ -793,9 +822,10 @@ static void Nails(Model *m, float column) {
     x /= fmaxf(hypotf(rails.along[0], rails.along[2]), 1e-3f);
     if (x < p->left * p->wide || x > p->right * p->wide)
         return;
-    const float size = 0.4f, face = plain.depth / 2, way = away > 0 ? -1 : 1;
+    const float size = 0.4f, way = away > 0 ? -1 : 1;
     for (u32 i = 0; i < rails.railCount * 2; i++) {
         const float low = High(&rails, (float)rails.rails[i / 2][0]), high = High(&rails, (float)rails.rails[i / 2][1]), y = low + (high - low) * (i % 2 ? 0.7f : 0.3f);
+        const float face = (i / 2 + 1 == rails.railCount ? m->railDeep : m->restDeep) / 2;
         float rings[2][8][3];
         for (int end = 0; end < 2; end++)
             for (int corner = 0; corner < 4; corner++) {
@@ -823,7 +853,15 @@ static void EndPost(Model *m) {
         Nails(m, middle);
         return;
     }
-    Stand(m, middle, (Ring[]){ { -0.3f, half }, { top, half }, { top, half * 1.2f }, { top + 0.7f, half * 1.2f }, { top + 1.3f, half * 0.7f } }, 5, 1, 0.25f);
+    // One that carries rails stays square, so that it reaches them
+    const float deep = m->style->thick > 0 && !m->fence->yields[0] ? m->postDeep / (half * 2) : 1;
+    Stand(m, middle,
+          (Ring[]){ { -0.3f, half },
+                    { top, half },
+                    { top, half * 1.2f },
+                    { top + 0.7f, half * 1.2f },
+                    { top + 1.3f, half * 0.7f } },
+          5, deep, 0.25f);
 }
 
 // A ring of eight sides between the rails, one body all the way round. It is flat outside and has an edge inside
@@ -866,17 +904,18 @@ static bool NextPanel(const Model *m, int *index, float half, float ends[2]) {
 static void Bars(Model *m) {
     const Upright *post;
     const u32 last = m->railCount - 1;
-    const float depth = m->fence->depth, top = RailHigh(m, last) + m->above, low = fminf(RailLow(m, last), top - 2.2f), half = depth * 0.36f;
+    const float top = RailHigh(m, last) + m->above, low = fminf(RailLow(m, last), top - 2.2f), half = m->postDeep / 2;
     const Ring shape[] = { { -0.3f, half * 1.35f }, { 0.9f, half * 1.35f }, { 1.3f, half }, { low + 0.4f, half } };
     float column;
     for (u32 i = 0; NextPost(m, half, &i, &column, &post);)
         Stand(m, column, shape, SDL_arraysize(shape), 1, 0.3f);
     EndPosts(m, shape, SDL_arraysize(shape), 0.3f, true);
-    Rail(m, low, top, depth, (top - low) * 0.29f, RAIL + (int)last);
+    Rail(m, low, top, m->railDeep, (top - low) * 0.29f, RAIL + (int)last);
     m->tuck = half * 0.5f;
     for (u32 i = 0; i < last; i++) {
         const float middle = (RailLow(m, i) + RailHigh(m, i)) / 2, size = fminf(RailHigh(m, i) - RailLow(m, i), 2.6f);
-        Rail(m, middle - size / 2, middle + size / 2, depth * 0.4f, size * 0.2f, RAIL + (int)i);
+        Rail(m, middle - size / 2, middle + size / 2, m->restDeep, fminf(size * 0.2f, m->restDeep * 0.3f),
+             RAIL + (int)i);
     }
     if (m->style->build != SCROLLS || last < 2)
         return;
@@ -884,35 +923,39 @@ static void Bars(Model *m) {
     float ends[2];
     for (int panel = 0; NextPanel(m, &panel, half, ends);) {
         const float middle = (ends[0] + ends[1]) / 2, side = (ends[1] - ends[0]) / 2, floor = RailHigh(m, 1) - 0.2f, radius = (low - RailHigh(m, 1)) / 2;
+        const float thin = m->restDeep * 0.47f, curl = m->restDeep * 0.4f;
         for (int way = -1; way <= 1; way += 2) {
             const float x = middle + way * side * 0.34f;
-            Lath(m, (float[2]){ x, RailLow(m, 1) + 0.3f }, (float[2]){ x, RailHigh(m, 0) - 0.3f }, 1.1f, -0.55f, 0.55f, 0, true);
-            Lath(m, (float[2]){ middle + way * (radius * 0.8f), floor }, (float[2]){ middle + way * (side + 0.2f), low - radius * 0.5f }, 0.9f, -0.4f, 0.4f, 0, false);
+            Lath(m, (float[2]){ x, RailLow(m, 1) + 0.3f }, (float[2]){ x, RailHigh(m, 0) - 0.3f }, 1.1f, -thin, thin, 0,
+                 true);
+            Lath(m, (float[2]){ middle + way * (radius * 0.8f), floor },
+                 (float[2]){ middle + way * (side + 0.2f), low - radius * 0.5f }, 0.9f, -curl, curl, 0, false);
         }
-        Hoop(m, middle, RailHigh(m, 1) + radius, radius + 0.25f, 0.95f, 1.1f);
+        Hoop(m, middle, RailHigh(m, 1) + radius, radius + 0.25f, 0.95f, m->restDeep * 0.95f);
     }
 }
 
 static void Ornate(Model *m) {
     const Upright *post;
     const u32 last = m->railCount - 1;
-    const float depth = m->fence->depth, top = RailHigh(m, last), low = RailLow(m, last), half = depth * 0.72f;
+    const float top = RailHigh(m, last), low = RailLow(m, last), half = m->postDeep / 2;
     const Ring shape[] = { { -0.3f, half }, { top + 0.3f, half }, { top + 0.3f, half * 1.25f }, { top + 1.9f, 0 } };
     float column, ends[2];
     for (u32 i = 0; NextPost(m, half, &i, &column, &post);)
         Stand(m, column, shape, SDL_arraysize(shape), 1, 0);
     EndPosts(m, shape, SDL_arraysize(shape), 0, true);
     m->tuck = half * 0.5f;
-    Rail(m, low, top, depth, 0.6f, RAIL + (int)last);
+    Rail(m, low, top, m->railDeep, 0.6f, RAIL + (int)last);
     for (u32 i = 0; i < last; i++)
-        Rail(m, RailLow(m, i), RailHigh(m, i), depth * 0.7f, 0, RAIL + (int)i);
+        Rail(m, RailLow(m, i), RailHigh(m, i), m->restDeep, 0, RAIL + (int)i);
     for (int panel = 0; last > 0 && NextPanel(m, &panel, half, ends);) {
         const float middle = (ends[0] + ends[1]) / 2, side = (ends[1] - ends[0]) / 2, floor = RailHigh(m, last - 1), high = low - floor;
         for (int way = -1; way <= 1; way += 2)
             for (int i = 0; i < 2; i++)
-                Lath(m, (float[2]){ middle + way * (side * 0.52f * i + 0.2f), floor - 0.3f }, (float[2]){ middle + way * (side * (0.52f * i + 0.46f)), low + 0.3f }, 1.1f,
-                     -0.45f, 0.45f, 1, false);
-        Hoop(m, middle, low - high * 0.36f, high * 0.4f, 0.75f, 1);
+                Lath(m, (float[2]){ middle + way * (side * 0.52f * i + 0.2f), floor - 0.3f },
+                     (float[2]){ middle + way * (side * (0.52f * i + 0.46f)), low + 0.3f }, 1.1f, -m->restDeep * 0.47f,
+                     m->restDeep * 0.47f, 1, false);
+        Hoop(m, middle, low - high * 0.36f, high * 0.4f, 0.75f, m->restDeep * 0.95f);
     }
 }
 
@@ -920,7 +963,7 @@ static void Lattice(Model *m) {
     const PcBwPanel *p = &m->panel;
     const Upright *post;
     const u32 last = m->railCount - 1;
-    const float depth = m->fence->depth, top = RailHigh(m, last), half = depth * 0.8f;
+    const float top = RailHigh(m, last), half = m->postDeep / 2;
     const Ring shape[] = { { -0.3f, half }, { top + 0.3f, half }, { top + 0.3f, half * 1.25f }, { top + 1.8f, 0 } };
     float column;
     for (u32 i = 0; NextPost(m, half, &i, &column, &post);)
@@ -928,7 +971,7 @@ static void Lattice(Model *m) {
     EndPosts(m, shape, SDL_arraysize(shape), 0, true);
     m->tuck = half * 0.5f;
     for (u32 i = 0; i <= last; i++)
-        Rail(m, RailLow(m, i), RailHigh(m, i), depth * 0.8f, i == last ? 0.35f : 0, RAIL + (int)i);
+        Rail(m, RailLow(m, i), RailHigh(m, i), Deep(m, i), i == last ? 0.35f : 0, RAIL + (int)i);
     if (!last)
         return;
     // Laths one way before laths the other way, from rail to rail behind the posts. The holes stand over one another
@@ -944,36 +987,39 @@ static void Lattice(Model *m) {
                 ends[end][0] = x;
             }
             if (ends[1][1] - ends[0][1] > 1)
-                Lath(m, ends[0], ends[1], 1.4f, way < 0 ? -0.45f : 0, way < 0 ? 0 : 0.45f, -way, way > 0);
+                Lath(m, ends[0], ends[1], 1.4f, way < 0 ? -m->restDeep * 0.47f : 0, way < 0 ? 0 : m->restDeep * 0.47f,
+                     -way, way > 0);
         }
 }
 
 static void Frame(Model *m) {
     const Upright *post;
     const u32 last = m->railCount - 1;
-    const float depth = m->fence->depth, top = RailHigh(m, last), low = RailLow(m, last), half = depth * 0.9f;
+    const float top = RailHigh(m, last), low = RailLow(m, last), half = m->postDeep / 2;
     const Ring shape[] = { { -0.3f, half * 1.35f }, { 2.6f, half }, { top + 0.2f, half }, { top + 0.2f, half * 1.3f }, { top + 1.6f, 0 } };
     float column;
     for (u32 i = 0; NextPost(m, half, &i, &column, &post);)
         Stand(m, column, shape, SDL_arraysize(shape), 1, 0);
     EndPosts(m, shape, SDL_arraysize(shape), 0, true);
     m->tuck = half * 0.5f;
-    Rail(m, low, top - 1.4f, depth * 0.7f, 0, RAIL + (int)last);
-    Rail(m, top - 1.8f, top, depth * 1.15f, 0.4f, RAIL + (int)last);
+    Rail(m, low, top - 1.4f, m->restDeep, 0, RAIL + (int)last);
+    Rail(m, top - 1.8f, top, m->railDeep, 0.4f, RAIL + (int)last);
     if (!last)
         return;
     // A low wall with a sill
     const float sill = RailHigh(m, 0);
-    Rail(m, -0.3f, sill - 1, depth, 0, RAIL);
-    Rail(m, sill - 1.4f, sill, depth * 1.3f, 0, RAIL);
+    Rail(m, -0.3f, sill - 1, m->restDeep * 0.9f, 0, RAIL);
+    Rail(m, sill - 1.4f, sill, m->restDeep, 0, RAIL);
 }
 
 static void Tubes(Model *m) {
     // Through the posts of the frame they are in, and into the last
     m->tuck = 1;
     for (u32 i = 0; i < m->railCount; i++) {
-        const float size = RailHigh(m, i) - RailLow(m, i);
-        Rail(m, RailLow(m, i), RailHigh(m, i), size, size * 0.29f, RAIL + (int)i);
+        // They have no posts: the top one as drawn, the others half of it
+        const float size = (RailHigh(m, i) - RailLow(m, i)) * (i + 1 == m->railCount ? 1 : 0.5f),
+                    middle = (RailHigh(m, i) + RailLow(m, i)) / 2;
+        Rail(m, middle - size / 2, middle + size / 2, size, size * 0.29f, RAIL + (int)i);
     }
 }
 
@@ -985,6 +1031,10 @@ bool PcBwFence_Model(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBw
     fence->capped = false;
     if (!m.style || !Read(&m, snapshot, paint, card) || !(m.paint.texture = Sheet(&m)))
         return PcBwShape_Fence(snapshot, paint, card, fence);
+    const float thick = m.style->thick * fence->depth;
+    m.postDeep = thick * (m.style->heavyTop ? 0.6f : 1);
+    m.railDeep = thick * (m.style->heavyTop ? 1 : 0.6f);
+    m.restDeep = thick * 0.3f;
     fence->capped = true;
     fence->topCount = 0;
     fence->tops[fence->topCount++] = m.origin[1] + High(&m, (float)m.top);

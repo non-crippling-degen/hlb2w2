@@ -219,7 +219,7 @@ static void Cover(PcBwSnapshot *snapshot, const PcGxVertex t[3]) {
 
 // The curbs beside a flight go on past its head, where the field has them sink to the ground as wedges. Here their tops are
 // level there, a little over the ground, and end upright; and their feet, which hang over the ground, come down to it
-static void Level(PcBwSnapshot *snapshot, const Slope *slope, float top, float foot) {
+static void Level(PcBwSnapshot *snapshot, const Slopes *slopes, const Slope *slope, float top, float foot) {
     enum { MOST = 16 };
     static const float lip = 1.3f, highest = 4;
     // Where the wedges end on the ground, and where they are highest
@@ -242,8 +242,10 @@ static void Level(PcBwSnapshot *snapshot, const Slope *slope, float top, float f
                 if (up > 0.9995f)
                     continue;
                 bool near = false, moved = false;
-                for (int c = 0; c < 9; c++)
-                    near |= hypotf(t[c / 3].clip[0] - slope->t[c % 3].clip[0], t[c / 3].clip[2] - slope->t[c % 3].clip[2]) < 12;
+                // Beside any part of the flight: a wide one has a curb far from each of its triangles
+                for (u32 part = 0; part < slopes->count && !near; part++)
+                    for (int c = 0; c < 9 && slopes->items[part].flight == slope->flight && !near; c++)
+                        near = hypotf(t[c / 3].clip[0] - slopes->items[part].t[c % 3].clip[0], t[c / 3].clip[2] - slopes->items[part].t[c % 3].clip[2]) < 12;
                 for (int c = 0; c < 3 && near; c++) {
                     const float over = t[c].clip[1] - top;
                     if (!pass && up > 0.9f && over > -0.3f && over <= highest) {
@@ -374,7 +376,7 @@ void PcBwStairs_Stand(PcBwSnapshot *snapshot) {
         flights++;
         // By value: the list moves as it grows
         const Slope any = slopes.items[flight];
-        Level(snapshot, &any, top, foot);
+        Level(snapshot, &slopes, &any, top, foot);
         const u32 count = SDL_clamp((u32)((top - foot) * texels + 0.5f), 1u, 400u);
         for (u32 i = 0; i < slopes.count; i++) {
             const Slope *slope = &slopes.items[i];

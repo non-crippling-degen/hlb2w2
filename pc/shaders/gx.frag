@@ -326,12 +326,77 @@ vec4 wideCapturedBackground(vec2 uv) {
     uint pixel = widePixels[p.y * size.x + p.x];
     return vec4(vec3(pixel & 255u, (pixel >> 8u) & 255u, (pixel >> 16u) & 255u) / 255.0, vertexColor.a);
 }
+// One pixel of the picture a background layer shows, at p of it
+vec4 layerPixel(uint engine, uint layer, uint control, uint charBase, uint screenBase, bool affine, bool extended, ivec2 p, int width) {
+    uint display = backgrounds[engine].display;
+    bool bitmap = extended && (control & 128u) != 0u;
+    uint index, paletteBank = 0u;
+    // Bit 7 selects 256 colours on a text layer and a bitmap on an extended one, whose tiles always have 256.
+    bool extendedPalette = !affine && !bitmap && (extended || (control & 128u) != 0u) && (display & 1073741824u) != 0u;
+    if (bitmap) {
+        uint offset = uint(p.y * width + p.x);
+        if ((control & 4u) != 0u) {
+            uint value = bgHalf(engine, screenBase + offset * 2u);
+            return vec4(rgb(value), (value & 32768u) != 0u ? 1 : 0);
+        }
+        index = bgByte(engine, screenBase + offset);
+    } else if (affine) {
+        uint tile = bgByte(engine, screenBase + uint((p.y / 8) * (width / 8) + p.x / 8));
+        index = bgByte(engine, charBase + tile * 64u + uint((p.y & 7) * 8 + (p.x & 7)));
+    } else {
+        uint mapIndex = extended ? uint((p.y / 8) * (width / 8) + p.x / 8) :
+            uint(((p.y / 256) * (width / 256) + p.x / 256) * 1024 + ((p.y / 8) & 31) * 32 + ((p.x / 8) & 31));
+        uint tile = bgHalf(engine, screenBase + mapIndex * 2u);
+        ivec2 pixel = p & 7;
+        if ((tile & 1024u) != 0u) pixel.x = 7 - pixel.x;
+        if ((tile & 2048u) != 0u) pixel.y = 7 - pixel.y;
+        bool eightBit = extended || (control & 128u) != 0u;
+        uint offset = uint(pixel.y * 8 + pixel.x);
+        uint value = bgByte(engine, charBase + (tile & 1023u) * (eightBit ? 64u : 32u) + (eightBit ? offset : offset / 2u));
+        index = eightBit ? value : (value >> ((offset & 1u) * 4u)) & 15u;
+        paletteBank = eightBit ? (extendedPalette ? (tile >> 12u) * 256u : 0u) : (tile >> 12u) * 16u;
+    }
+    if (index == 0u) return vec4(0);
+    uint entry = paletteBank + index, color;
+    if (extendedPalette) {
+        uint slot = layer < 2u && (control & 8192u) != 0u ? layer + 2u : layer;
+        entry += slot * 4096u;
+        color = backgrounds[engine].extendedPalette[entry / 2u] >> ((entry & 1u) * 16u);
+    } else color = backgrounds[engine].palette[entry / 2u] >> ((entry & 1u) * 16u);
+    return vec4(rgb(color), 1);
+}
+// What the filter enlarges: a background layer, or a sprite (layer is then its descriptor)
+struct Picture {
+    bool sprite;
+    uint engine, layer, control, charBase, screenBase;
+    bool affine, extended;
+    ivec2 size;
+};
+vec4 pictureTexel(Picture of, ivec2 p) {
+    if (of.sprite) return objectPixel(of.engine, of.layer, vec2(p) + 0.5);
+    vec4 texel = layerPixel(of.engine, of.layer, of.control, of.charBase, of.screenBase, of.affine, of.extended, p, of.size.x);
+    // In a call the caller (BG2) stands before a backdrop of the same kind (BG3): the two are filtered as the one
+    // picture they make, or the filter would draw a rough edge round the caller
+    if (texel.a == 0.0 && of.layer == 2u && (attributes.z & 512u) != 0u) {
+        uint control = backgrounds[of.engine].registers[3] >> 16u, display = backgrounds[of.engine].display;
+        uint charBase = ((control >> 2u) & 15u) * 16384u, screenBase = ((control >> 8u) & 31u) * 2048u;
+        if (of.engine == 0u) {
+            charBase += ((display >> 24u) & 7u) * 65536u;
+            screenBase += ((display >> 27u) & 7u) * 65536u;
+        }
+        texel = layerPixel(of.engine, 3u, control, charBase, screenBase, false, true, p, of.size.x);
+        // Marked as not the layer's own: filmPixel draws nothing where only the backdrop is near
+        texel.a *= 0.5;
+    }
+    return texel;
+}
 // A film's frames are footage of 256 by 192, shown many times that size. Each pixel of the window is made from the
 // sixteen of the frame round it, by weights that keep edges sharp (Catmull-Rom's), and held between the four nearest
 // so that no edge gets a halo. A pixel the frame doesn't have counts for nothing. The picture is then sharpened: what it
-// has over a soft copy of itself, made from the same sixteen (a B-spline's weights), is added to it again.
+// has over a soft copy of itself, made from the same sixteen (a B-spline's weights), is added to it again. A call's
+// pictures are footage too, and are read through it the same way: pixels outside first and last are not the picture's.
 const float FILM_SHARPENING = 1.0;
-vec4 filmPixel(uint engine, uint screenBase, vec2 source, ivec2 size, bool repeat) {
+vec4 filmPixel(Picture of, vec2 source, ivec2 first, ivec2 last, bool repeat) {
     vec2 at = source - 0.5, f = fract(at);
     ivec2 origin = ivec2(floor(at));
     vec2 w[4] = vec2[4](f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f),
@@ -341,22 +406,25 @@ vec4 filmPixel(uint engine, uint screenBase, vec2 source, ivec2 size, bool repea
                            (4.0 + g * g * (3.0 * g - 6.0)) / 6.0, f * f * f / 6.0);
     vec4 sum = vec4(0), softSum = vec4(0);
     vec3 least = vec3(1), most = vec3(0);
+    float own = 0.0;
     for (int row = 0; row < 4; row++)
         for (int column = 0; column < 4; column++) {
             ivec2 p = origin + ivec2(column, row) - 1;
-            if (repeat) p &= size - 1;
-            else if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) continue;
-            uint value = bgHalf(engine, screenBase + uint(p.y * size.x + p.x) * 2u);
-            if ((value & 32768u) == 0u) continue;
-            vec3 colour = rgb(value);
+            if (repeat) p &= of.size - 1;
+            else if (any(lessThan(p, first)) || any(greaterThan(p, last))) continue;
+            vec4 texel = pictureTexel(of, p);
+            if (texel.a == 0.0) continue;
+            vec3 colour = texel.rgb;
             sum += vec4(colour, 1) * w[column].x * w[row].y;
             softSum += vec4(colour, 1) * soft[column].x * soft[row].y;
             if (row == 1 || row == 2) if (column == 1 || column == 2) {
                 least = min(least, colour);
                 most = max(most, colour);
+                own = max(own, texel.a);
             }
         }
-    if (sum.a <= 0.25) return vec4(0);
+    // Away from the caller its own layer is left open, for the backdrop's and the sprites that drift behind the caller
+    if (sum.a <= 0.25 || (!of.sprite && own < 1.0)) return vec4(0);
     vec3 sharp = sum.rgb / sum.a;
     sharp += (sharp - softSum.rgb / softSum.a) * FILM_SHARPENING;
     return vec4(clamp(sharp, least, most), 1);
@@ -398,41 +466,16 @@ vec4 backgroundPixel(uint engine, uint layer) {
         height = (size & 2u) != 0u ? 512 : 256;
     }
     p &= ivec2(width - 1, height - 1);
-    uint index, paletteBank = 0u;
-    // Bit 7 selects 256 colours on a text layer and a bitmap on an extended one, whose tiles always have 256.
-    bool extendedPalette = !affine && !bitmap && (extended || (control & 128u) != 0u) && (display & 1073741824u) != 0u;
-    if (bitmap) {
-        uint offset = uint(p.y * width + p.x);
-        if ((control & 4u) != 0u) {
-            if (filmFilter != 0u) return filmPixel(engine, screenBase, source, ivec2(width, height), (control & 8192u) != 0u);
-            uint value = bgHalf(engine, screenBase + offset * 2u);
-            return vec4(rgb(value), (value & 32768u) != 0u ? 1 : 0);
-        }
-        index = bgByte(engine, screenBase + offset);
-    } else if (affine) {
-        uint tile = bgByte(engine, screenBase + uint((p.y / 8) * (width / 8) + p.x / 8));
-        index = bgByte(engine, charBase + tile * 64u + uint((p.y & 7) * 8 + (p.x & 7)));
-    } else {
-        uint mapIndex = extended ? uint((p.y / 8) * (width / 8) + p.x / 8) :
-            uint(((p.y / 256) * (width / 256) + p.x / 256) * 1024 + ((p.y / 8) & 31) * 32 + ((p.x / 8) & 31));
-        uint tile = bgHalf(engine, screenBase + mapIndex * 2u);
-        ivec2 pixel = p & 7;
-        if ((tile & 1024u) != 0u) pixel.x = 7 - pixel.x;
-        if ((tile & 2048u) != 0u) pixel.y = 7 - pixel.y;
-        bool eightBit = extended || (control & 128u) != 0u;
-        uint offset = uint(pixel.y * 8 + pixel.x);
-        uint value = bgByte(engine, charBase + (tile & 1023u) * (eightBit ? 64u : 32u) + (eightBit ? offset : offset / 2u));
-        index = eightBit ? value : (value >> ((offset & 1u) * 4u)) & 15u;
-        paletteBank = eightBit ? (extendedPalette ? (tile >> 12u) * 256u : 0u) : (tile >> 12u) * 16u;
+    Picture picture = Picture(false, engine, layer, control, charBase, screenBase, affine, extended, ivec2(width, height));
+    // Footage is a direct-colour bitmap while a film is shown, and the layers of a quad marked as footage
+    bool repeat = (control & 8192u) != 0u;
+    if ((attributes.z & 512u) != 0u) {
+        // The callers of a call share their layers, each a cell of them: nothing is read from the next one's
+        ivec2 cell = ivec2(128, (attributes.z & 1024u) != 0u ? 96 : 192), low = ivec2(floor(source)) / cell * cell;
+        return filmPixel(picture, source, low, low + cell - 1, false);
     }
-    if (index == 0u) return vec4(0);
-    uint entry = paletteBank + index, color;
-    if (extendedPalette) {
-        uint slot = layer < 2u && (control & 8192u) != 0u ? layer + 2u : layer;
-        entry += slot * 4096u;
-        color = backgrounds[engine].extendedPalette[entry / 2u] >> ((entry & 1u) * 16u);
-    } else color = backgrounds[engine].palette[entry / 2u] >> ((entry & 1u) * 16u);
-    return vec4(rgb(color), 1);
+    if (filmFilter != 0u && bitmap && (control & 4u) != 0u) return filmPixel(picture, source, ivec2(0), picture.size - 1, repeat);
+    return layerPixel(engine, layer, control, charBase, screenBase, affine, extended, p, width);
 }
 #endif
 vec3 applyBrightness(vec3 color, uint engine, uint plane) {
@@ -526,7 +569,11 @@ void main() {
     if ((poly & 1073741824u) != 0u) {
         if (captureMode == 2u) discard;
         outColor = objectPixel(attributes.y, param, texcoord);
-        if (spriteFilter != 0u && captureMode == 0u) {
+        if ((poly & 512u) != 0u) {
+            // A sprite that is part of a call's picture (eyes, a mouth)
+            ivec2 size = ivec2((param >> 8u) & 127u, (param >> 16u) & 127u);
+            outColor = filmPixel(Picture(true, attributes.y, param, 0u, 0u, 0u, false, false, size), texcoord, ivec2(0), size - 1, false);
+        } else if (spriteFilter != 0u && captureMode == 0u) {
             vec2 origin = floor(texcoord - 0.5) + 0.5, weight = fract(texcoord - 0.5);
             vec4 a = objectPixel(attributes.y, param, origin);
             vec4 b = objectPixel(attributes.y, param, origin + vec2(1, 0));

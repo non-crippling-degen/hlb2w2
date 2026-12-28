@@ -9,6 +9,7 @@ set(allowed
     battle_world/capture.c                  # copies them, to keep a field map's textures through a battle
     fence_depth.c                           # reads a fence's picture, to find its posts and rails
     dex_media.c                             # reads a model's texels to trace its outline
+    field_stairs.c                          # reads a stair's picture, to find where a painted step begins
     boot_scene.c)                           # POKEBW2_TEST_TEXTURE_GUARD compares them before and after drawing
 file(GLOB_RECURSE sources RELATIVE ${PC_DIR} ${PC_DIR}/*.c ${PC_DIR}/*.h)
 set(offenders "")

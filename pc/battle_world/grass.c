@@ -247,7 +247,9 @@ static bool Root(const PcBwSnapshot *snapshot, float x, float z, float ground, f
 
 // Stands a tuft up on a square
 static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *kind, float x, float z, float ground, float low, bool near) {
-    enum { BLADES = 15, FEW = 8 };
+    // Two rings of RING more stand round the heap of a near tuft, short and leaning out, so that the roots do not show:
+    // the second a little further in, each of its leaves between two of the first
+    enum { BLADES = 15, FEW = 8, RING = 6, SKIRT = 2 * RING };
     static const float degree = 0.01745329f, golden = 2.39996f;
     const PcBwGrid *grid = &snapshot->grid;
 #define CHANCE(purpose, from, to) ((from) + PcBwShape_Chance(x, z, purpose) * ((to) - (from)))
@@ -269,13 +271,16 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
             break;
         }
     }
-    for (u32 i = 0; i < blades; i++) {
+    for (u32 i = 0; i < blades + (near ? SKIRT : 0); i++) {
+        const bool skirt = i >= blades;
         const u32 purpose = 10 + i * 6;
         // Out from the middle: the first stand tall in it, the last hang over its edge
-        const float out = SDL_sqrtf((i + 0.5f) / blades), angle = turn + golden * i;
+        const bool inner = i >= blades + RING;
+        const float out = inner ? 0.66f : skirt ? 0.86f : SDL_sqrtf((i + 0.5f) / blades);
+        const float angle = skirt ? turn + (i - blades + (inner ? 0 : 0.5f)) * 2 * SDL_PI_F / RING : turn + golden * i;
         const float yaw = angle + CHANCE(purpose, -35, 35) * degree;
         // Every fourth is a young one, low over the roots
-        const float grown = i % 4 == 3 ? 0.55f : 1;
+        const float grown = inner ? 0.7f : i % 4 == 3 || skirt ? 0.55f : 1;
         Blade blade = { .x = cosf(angle) * out * 5.4f * size,
                         .z = sinf(angle) * out * 5.4f * size,
                         .yaw = yaw,

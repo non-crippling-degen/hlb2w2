@@ -19,6 +19,10 @@ enum { PC_GX_POLYGON_SCENE_SPACE = 1u << 22 };
 // Bit 8 is unused by the hardware too: the polygon's texture is read from the port's own pictures (PcUiTextures),
 // never from the console's texture memory, which belongs to the game alone.
 enum { PC_GX_POLYGON_UI_TEXTURE = 1u << 8 };
+// Bits 9 and 10, unused by the hardware, on a background's or a sprite's quad: it is a picture of footage, enlarged by
+// the films' filter. A background's layers are shared by the callers of a call, a cell of 128 by 192 pixels each, or of
+// 128 by 96 with the second bit: the filter reads nothing from another cell.
+enum { PC_GX_POLYGON_FOOTAGE = 1u << 9, PC_GX_POLYGON_FOOTAGE_HALF = 1u << 10 };
 typedef struct {
     float clip[4], uv[2], color[4];
     u32 texture, palette, polygon;

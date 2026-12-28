@@ -197,6 +197,7 @@ static int SDLCALL Work(void *unused) {
     PcBwSnapshot *snapshot = scene.snapshot;
     if (snapshot->encounter.environment == PC_BW_SURF)
         PcBwSea_Level(snapshot);
+    PcBwExtend_Keep(snapshot);
     PcBwRepair_Run(snapshot);
     // Before a place is looked for: a view out to sea past the map's edge is not one of nothing
     PcBwSea_Extend(snapshot, scene.seaward, &scene.seaLevel);
@@ -260,6 +261,7 @@ static int SDLCALL Work(void *unused) {
         PcBwGrass_Stand(snapshot, &scene.layout, &scene.place);
         PcBwPlants_Stand(snapshot, &scene.place);
         PcBwDeadwood_Stand(snapshot, &scene.place);
+        PcBwExtend_Land(snapshot);
         scene.standing = PlaceMap();
     }
     scene.placeMs = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();

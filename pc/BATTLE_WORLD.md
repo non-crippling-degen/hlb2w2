@@ -298,6 +298,15 @@ The sky pass of `shaders/gx.frag` draws clouds in fair weather: two rows of heap
 pixels of the console's size, from a hash of where they are; white by day, pink-tinted in the evening, dim at night.
 They keep their bearing on the map, so they pass by as the battle's camera turns.
 
+`extend.c` carries the land past the loaded map, out of doors: every place round the captured blocks that has none is
+filled with the block beside it turned over about the line its ground ends on, with banks where two heights meet, as
+`scenery/edges.c` does for the field and with the same zones left alone. One ring, the blocks' ground and the pieces of
+their meshes, no buildings. The blocks are copied before `repair.c` (`PcBwExtend_Keep`), so the copies are the field's
+own flat trees and fences, and are laid after the place is found (`PcBwExtend_Land`): no place is chosen by them, and
+the walk grid knows nothing of them. What the sea covers is left to it, and within 12 squares of the player only low
+ground is laid, since a camera at the map's edge may stand there. A block whose ground stops well short of its own side
+leaves that strip open, as in the field. The painted far-country pictures that `edges.c` skips are not told apart here.
+
 `sea.c` carries the sea past the loaded map. The game draws its sea as one level picture twice, a clear surface over a
 solid bed; that is how it is known, so rivers and ponds, which are drawn once, end with the map. Where the map ends in
 it, both layers go on in the map's own material and phase to 2600 map units, thinning with distance, and the sky's
@@ -312,7 +321,8 @@ drawn surface's height before the search.
 ## Not done
 
 - What has no row in `repairs.tsv` keeps the field's shape: palms' crowns bent sheets of leaves. Railings that go down
-  stairs are sheared pictures, which `ReadCard` does not take, and stay flat. On land the map ends at the loaded chunks with haze and sky beyond.
+  stairs are sheared pictures, which `ReadCard` does not take, and stay flat. On land one ring of turned-over blocks lies past the loaded chunks (`extend.c`), with haze and sky beyond; the chunks
+  the map really has there, which the field has not loaded, are not read.
 - The foe's side is levelled by leaning the map, not by moving the game's slot tables.
 - Field actors are not in the map.
 - A capture of the screen (`CaptureScreen`, `gx_video.c`) would leave the map out. This is as intended while nothing
