@@ -138,12 +138,14 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
         float sky[4], shadowStyle[4], fog[4], fogRange[4], tint[4], shadows[8][4];
         Uint32 captureSize[4];
         float clouds[4];
+        Uint32 film;
     } state = { .rect = { viewport->x, viewport->y, viewport->w, viewport->h },
                 .depth = { viewport->min_depth, viewport->max_depth, scene && !renderer.rearFar ? 1 : 0, scene && PcGx.w_buffer ? 1 : 0 },
                 .captureMode = captureMode,
                 .spriteFilter = PcSettings_Get()->spriteFilter,
                 .wideCaptureActive = !captureMode && PcGx_WideCaptureActive(),
                 .part = renderer.part,
+                .film = PcGx.film,
                 .captureSize = { PcGxWideCaptureWidth, PcGxWideCaptureHeight } };
     int wipeType;
     float wipeProgress;

@@ -388,6 +388,7 @@ static void DrawScene(void) {
     const bool change = GCTX_ProcMgrCurrentFunctions() == &EVOLUTION_DEMO_PROC_FUNCTIONS || GCTX_ProcMgrCurrentFunctions() == &EGG_DEMO_PROC_FUNCTIONS;
     // A Pokémon just caught: the port's own picture
     const bool caught = GCTX_ProcMgrCurrentFunctions() == &POKEDEX_REGISTRATION_PROC_FUNCTIONS;
+    PcGx.film = film;
     PcGx.picture_scale = film || demo || change || PcGx.edge_extend ? PcUiSpace_PictureScale(PcUiSpace_Get()) : 1;
     // The name entry is drawn whole by the port, from the game's own keyboard
     if (PcNamingUi_Draw() || PcStartUi_Draw() || PcBoxUi_DrawSearch())

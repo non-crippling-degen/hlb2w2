@@ -43,6 +43,8 @@ typedef struct {
     // gradient, flat ground and the rival's band, which run off the picture's sides), and the 3D layer in front of it
     // is drawn over the scene's whole width, at the picture's size
     bool edge_extend;
+    // A film is shown: its frames are enlarged by a smooth filter. Set by each drawing of the scene.
+    bool film;
     // The game's own picture, its 2D layers and its 3D together, is drawn this many times its size about the frame's
     // middle (PcUiSpace_PictureScale); 0 counts as 1. Set by each drawing of the scene.
     float picture_scale;

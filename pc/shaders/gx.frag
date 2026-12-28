@@ -53,6 +53,8 @@ layout(set=3, binding=0) uniform CaptureState {
     uvec4 captureSize;
     // The battle sky's clouds: how far round they have gone, in heights of the scene, and how much of them shows
     vec4 clouds;
+    // 1 while a film is shown: its frames are enlarged smoothly
+    uint filmFilter;
 };
 #ifdef SCENE
 // The field's fences, drawn anew, lie past the game's own textures and palettes (pc/field_fences.c)
@@ -324,6 +326,41 @@ vec4 wideCapturedBackground(vec2 uv) {
     uint pixel = widePixels[p.y * size.x + p.x];
     return vec4(vec3(pixel & 255u, (pixel >> 8u) & 255u, (pixel >> 16u) & 255u) / 255.0, vertexColor.a);
 }
+// A film's frames are footage of 256 by 192, shown many times that size. Each pixel of the window is made from the
+// sixteen of the frame round it, by weights that keep edges sharp (Catmull-Rom's), and held between the four nearest
+// so that no edge gets a halo. A pixel the frame doesn't have counts for nothing. The picture is then sharpened: what it
+// has over a soft copy of itself, made from the same sixteen (a B-spline's weights), is added to it again.
+const float FILM_SHARPENING = 1.0;
+vec4 filmPixel(uint engine, uint screenBase, vec2 source, ivec2 size, bool repeat) {
+    vec2 at = source - 0.5, f = fract(at);
+    ivec2 origin = ivec2(floor(at));
+    vec2 w[4] = vec2[4](f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f),
+                        f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (-0.5 + 0.5 * f));
+    vec2 g = 1.0 - f;
+    vec2 soft[4] = vec2[4](g * g * g / 6.0, (4.0 + f * f * (3.0 * f - 6.0)) / 6.0,
+                           (4.0 + g * g * (3.0 * g - 6.0)) / 6.0, f * f * f / 6.0);
+    vec4 sum = vec4(0), softSum = vec4(0);
+    vec3 least = vec3(1), most = vec3(0);
+    for (int row = 0; row < 4; row++)
+        for (int column = 0; column < 4; column++) {
+            ivec2 p = origin + ivec2(column, row) - 1;
+            if (repeat) p &= size - 1;
+            else if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) continue;
+            uint value = bgHalf(engine, screenBase + uint(p.y * size.x + p.x) * 2u);
+            if ((value & 32768u) == 0u) continue;
+            vec3 colour = rgb(value);
+            sum += vec4(colour, 1) * w[column].x * w[row].y;
+            softSum += vec4(colour, 1) * soft[column].x * soft[row].y;
+            if (row == 1 || row == 2) if (column == 1 || column == 2) {
+                least = min(least, colour);
+                most = max(most, colour);
+            }
+        }
+    if (sum.a <= 0.25) return vec4(0);
+    vec3 sharp = sum.rgb / sum.a;
+    sharp += (sharp - softSum.rgb / softSum.a) * FILM_SHARPENING;
+    return vec4(clamp(sharp, least, most), 1);
+}
 vec4 backgroundPixel(uint engine, uint layer) {
     if (wideCaptureActive != 0u && engine == 0u && layer == 2u) return wideCapturedBackground(texcoord);
     if (layer == 4u) return vec4(rgb(backgrounds[engine].palette[0] & 65535u), 1);
@@ -340,6 +377,7 @@ vec4 backgroundPixel(uint engine, uint layer) {
         screenBase += ((display >> 27u) & 7u) * 65536u;
     }
     ivec2 p = ivec2(floor(texcoord));
+    vec2 source = texcoord;
     int width, height;
     if (affine || extended) {
         uint base = layer == 2u ? 8u : 12u;
@@ -348,6 +386,7 @@ vec4 backgroundPixel(uint engine, uint layer) {
         int c = int(cd << 16u) >> 16, d = int(cd) >> 16;
         int x = int(backgrounds[engine].registers[base + 2u] << 4u) >> 4;
         int y = int(backgrounds[engine].registers[base + 3u] << 4u) >> 4;
+        source = (vec2(x, y) + vec2(a, c) * texcoord.x + vec2(b, d) * texcoord.y) / 256.0;
         p = ivec2((x + a * p.x + b * p.y) >> 8, (y + c * p.x + d * p.y) >> 8);
         width = bitmap ? (size == 0u ? 128 : size == 3u ? 512 : 256) : 128 << size;
         height = bitmap ? (size == 0u ? 128 : size >= 2u ? 512 : 256) : width;
@@ -365,6 +404,7 @@ vec4 backgroundPixel(uint engine, uint layer) {
     if (bitmap) {
         uint offset = uint(p.y * width + p.x);
         if ((control & 4u) != 0u) {
+            if (filmFilter != 0u) return filmPixel(engine, screenBase, source, ivec2(width, height), (control & 8192u) != 0u);
             uint value = bgHalf(engine, screenBase + offset * 2u);
             return vec4(rgb(value), (value & 32768u) != 0u ? 1 : 0);
         }
