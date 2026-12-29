@@ -21,166 +21,317 @@ BOOL PcGxWideCaptureValid;
 u32 PcGxTextureVersion = 1, PcGxPaletteVersion = 1, PcGxWideCaptureVersion = 1, PcGxClearImageVersion = 1;
 static PcGxCaptureCallback captureCallback;
 static GXVRamClearImage clearImageBanks;
-static void Fail(const char *reason, u32 value);
 
-void PcGx_SetCaptureCallback(PcGxCaptureCallback callback) {
-    captureCallback = callback;
-}
-
-void PcGx_Capture(void) {
-    u32 control = reg_GX_DISPCAPCNT;
-    if ((control & 0x80000000u) && captureCallback)
-        captureCallback(control);
-    reg_GX_DISPCAPCNT &= ~0x80000000u;
-}
-
-u32 PcGx_GetPolygonCount(void) {
-    return PcGx.vertex_count / 3;
-}
-
-u32 PcGx_GetVertexCount(void) {
-    return PcGx.vertex_count;
-}
-
-void *G2_GetOBJCharPtr(void) {
-    return PcGx2D[0].object;
-}
-
-void *G2S_GetOBJCharPtr(void) {
-    return PcGx2D[1].object;
-}
-
-void GX_LoadOBJ(const void *src, u32 offset, u32 size) {
-    if (offset > sizeof(PcGx2D[0].object) || size > sizeof(PcGx2D[0].object) - offset) {
-        Fail("2D VRAM upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx2D[0].object + offset, src, size);
-}
-
-void GX_LoadOBJPltt(const void *src, u32 offset, u32 size) {
-    if (offset > sizeof(PcGx2D[0].object_palette) || size > sizeof(PcGx2D[0].object_palette) - offset) {
-        Fail("2D VRAM upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx2D[0].object_palette + offset, src, size);
-}
-
-void GX_LoadOBJExtPltt(const void *src, u32 offset, u32 size) {
-    if (!size)
-        return;
-    if (offset > sizeof(PcGx2D[0].object_extended_palette) ||
-        size > sizeof(PcGx2D[0].object_extended_palette) - offset) {
-        Fail("2D VRAM upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx2D[0].object_extended_palette + offset, src, size);
-}
-
-void GX_LoadOAM(const void *src, u32 offset, u32 size) {
-    if (offset > sizeof(PcGx2D[0].oam) || size > sizeof(PcGx2D[0].oam) - offset) {
-        Fail("2D VRAM upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx2D[0].oam + offset, src, size);
-}
-
-void GX_BeginLoadOBJExtPltt(void) {
-}
-
-void GX_EndLoadOBJExtPltt(void) {
-}
-
-void GXS_LoadOBJ(const void *src, u32 offset, u32 size) {
-    if (offset > sizeof(PcGx2D[1].object) || size > sizeof(PcGx2D[1].object) - offset) {
-        Fail("2D VRAM upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx2D[1].object + offset, src, size);
-}
-
-void GXS_LoadOBJPltt(const void *src, u32 offset, u32 size) {
-    if (offset > sizeof(PcGx2D[1].object_palette) || size > sizeof(PcGx2D[1].object_palette) - offset) {
-        Fail("2D VRAM upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx2D[1].object_palette + offset, src, size);
-}
-
-void GXS_LoadOBJExtPltt(const void *src, u32 offset, u32 size) {
-    if (!size)
-        return;
-    if (offset > sizeof(PcGx2D[1].object_extended_palette) ||
-        size > sizeof(PcGx2D[1].object_extended_palette) - offset) {
-        Fail("2D VRAM upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx2D[1].object_extended_palette + offset, src, size);
-}
-
-void GXS_LoadOAM(const void *src, u32 offset, u32 size) {
-    if (offset > sizeof(PcGx2D[1].oam) || size > sizeof(PcGx2D[1].oam) - offset) {
-        Fail("2D VRAM upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx2D[1].oam + offset, src, size);
-}
-
-void GXS_BeginLoadOBJExtPltt(void) {
-}
-
-void GXS_EndLoadOBJExtPltt(void) {
-}
-typedef struct {
-    float m[4][4];
-} Matrix;
-static struct {
-    Matrix projection, position, vector, texture;
-    Matrix position_stack[32], vector_stack[32], projection_stack, texture_stack;
-    u32 mode, stack, primitive, polygon, texparam, palette, diffuse_ambient, specular_emission;
-    u32 commands, pending, arguments[32], argument_count, direct_op;
-    float position_xyz[3], uv[2], base_uv[2], color[3], lights[4][3], light_colors[4][3];
-    float shininess[128];
-    PcGxVertex primitive_vertices[4];
-    unsigned primitive_count;
-} gx;
-
-static Matrix Identity(void) {
-    Matrix m = { 0 };
-    for (int i = 0; i < 4; i++)
-        m.m[i][i] = 1;
-    return m;
-}
-static Matrix Multiply(Matrix a, Matrix b) {
-    Matrix out = { 0 };
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-            for (int k = 0; k < 4; k++)
-                out.m[i][j] += a.m[i][k] * b.m[k][j];
-    return out;
-}
-static void Transform(const float in[4], Matrix m, float out[4]) {
-    for (int j = 0; j < 4; j++) {
-        out[j] = 0;
-        for (int i = 0; i < 4; i++)
-            out[j] += in[i] * m.m[i][j];
-    }
-}
-static Matrix *Current(void) {
-    return gx.mode == 0 ? &gx.projection : gx.mode == 3 ? &gx.texture : &gx.position;
-}
 static void Fail(const char *reason, u32 value) {
     if (!PcGx.failed)
         snprintf(PcGx.error, sizeof(PcGx.error), "%s: 0x%x", reason, value);
     PcGx.failed = true;
 }
-static void Color(u32 packed, float out[3]) {
+
+// ---- the matrices, the vertex being built and the command being read ----
+
+typedef struct {
+    float m[4][4];
+} Matrix;
+// The projection and texture matrices have one place each to keep a copy
+typedef struct {
+    Matrix now, saved;
+} SingleMatrix;
+// The position matrix and the one that turns normals go through the stack together
+typedef struct {
+    Matrix position, vector;
+} Modelview;
+// Unpacked when set, so that a normal costs no unpacking
+typedef struct {
+    float diffuse[3], ambient[3], specular[3], emission[3];
+    bool shine_table;
+} Material;
+typedef struct {
+    float direction[3], color[3];
+} Light;
+
+static const Matrix identity = { { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } } };
+
+static struct {
+    SingleMatrix projection, texture;
+    Modelview modelview, stack[32];
+    u32 mode, depth;
+    // The commands of a packed word not yet run, lowest byte next; the parameters read so far; and the command they
+    // belong to when its own register is written
+    u32 packed, words[32], word_count, port;
+    u32 polygon, texparam, palette, primitive;
+    // The last four vertices of the primitive, and how many it has had
+    PcGxVertex ring[4];
+    unsigned corners;
+    float position[3], texcoord[2], uv[2], color[3];
+    Material material;
+    Light lights[4];
+    float shininess[128];
+} gx;
+
+// A row vector times a matrix
+static void Transform(const float in[4], const Matrix *m, float out[restrict 4]) {
+    for (int column = 0; column < 4; column++)
+        out[column] = 0;
+    for (int row = 0; row < 4; row++)
+        for (int column = 0; column < 4; column++)
+            out[column] += in[row] * m->m[row][column];
+}
+
+static Matrix Multiply(const Matrix *a, const Matrix *b) {
+    Matrix out;
+    for (int row = 0; row < 4; row++)
+        Transform(a->m[row], b, out.m[row]);
+    return out;
+}
+
+// From eye space to the screen's clip space, squeezed and raised as a wide scene wants it
+static void Project(const float eye[4], float clip[4]) {
+    Transform(eye, &gx.projection.now, clip);
+    if (PcGx.wide_scene || PcGx.edge_extend) {
+        clip[0] *= PcGx.projection_scale_x;
+        clip[1] = clip[1] * PcGx.projection_scale_y + clip[3] * PcGx.projection_shift_y;
+    }
+}
+
+// ---- matrix commands ----
+
+// NULL in the two modes that work on the modelview pair
+static SingleMatrix *Single(void) {
+    return gx.mode == GX_MTXMODE_PROJECTION ? &gx.projection
+           : gx.mode == GX_MTXMODE_TEXTURE  ? &gx.texture
+                                            : NULL;
+}
+
+static Matrix *Current(void) {
+    SingleMatrix *single = Single();
+    return single ? &single->now : &gx.modelview.position;
+}
+
+static void SetStackDepth(u32 depth) {
+    gx.depth = depth & 31;
+    PcGxStatus = (PcGxStatus & ~REG_G3X_GXSTAT_PV_MASK) | (gx.depth << REG_G3X_GXSTAT_PV_SHIFT);
+}
+
+static void Save(u32 slot) {
+    SingleMatrix *single = Single();
+    if (single)
+        single->saved = single->now;
+    else
+        gx.stack[slot & 31] = gx.modelview;
+}
+
+static void Load(u32 slot) {
+    SingleMatrix *single = Single();
+    if (single)
+        single->now = single->saved;
+    else
+        gx.modelview = gx.stack[slot & 31];
+}
+
+static void Ignore(u32 op, const u32 *words) {
+    (void)op;
+    (void)words;
+}
+
+static void Unimplemented(u32 op, const u32 *words) {
+    (void)words;
+    Fail("Unimplemented geometry operation", op);
+}
+
+static void MatrixMode(u32 op, const u32 *words) {
+    (void)op;
+    gx.mode = words[0] & 3;
+}
+
+static void Push(u32 op, const u32 *words) {
+    (void)op;
+    (void)words;
+    Save(gx.depth);
+    if (gx.mode == GX_MTXMODE_PROJECTION)
+        PcGxStatus |= REG_G3X_GXSTAT_PJ_MASK;
+    else if (!Single())
+        SetStackDepth(gx.depth + 1);
+}
+
+static void Pop(u32 op, const u32 *words) {
+    (void)op;
+    if (gx.mode == GX_MTXMODE_PROJECTION)
+        PcGxStatus &= ~REG_G3X_GXSTAT_PJ_MASK;
+    else if (!Single()) // six bits, signed
+        SetStackDepth(gx.depth - (u32)((s32)(words[0] << 26) >> 26));
+    Load(gx.depth);
+}
+
+static void Store(u32 op, const u32 *words) {
+    (void)op;
+    Save(words[0]);
+}
+
+static void Restore(u32 op, const u32 *words) {
+    (void)op;
+    Load(words[0]);
+}
+
+static void LoadIdentity(u32 op, const u32 *words) {
+    (void)op;
+    (void)words;
+    *Current() = identity;
+    if (gx.mode == GX_MTXMODE_POSITION_VECTOR)
+        gx.modelview.vector = identity;
+}
+
+// 0x16 to 0x1a: a 4x4, 4x3 or 3x3 matrix, loaded or multiplied in front
+static void WholeMatrix(u32 op, const u32 *words) {
+    const unsigned rows = op == 0x1a ? 3 : 4, columns = op == 0x16 || op == 0x18 ? 4 : 3;
+    const bool load = op == 0x16 || op == 0x17;
+    Matrix m = identity;
+    for (unsigned row = 0; row < rows; row++)
+        for (unsigned column = 0; column < columns; column++)
+            m.m[row][column] = (s32)words[row * columns + column] / 4096.0f;
+    Matrix *current = Current();
+    *current = load ? m : Multiply(&m, current);
+    if (gx.mode != GX_MTXMODE_POSITION_VECTOR)
+        return;
+    // Normals do not move
+    m.m[3][0] = m.m[3][1] = m.m[3][2] = 0;
+    gx.modelview.vector = load ? m : Multiply(&m, &gx.modelview.vector);
+}
+
+// 0x1b scales and 0x1c translates; neither reaches the normals' matrix
+static void ScaleOrTranslate(u32 op, const u32 *words) {
+    Matrix m = identity;
+    for (int i = 0; i < 3; i++)
+        m.m[op == 0x1b ? i : 3][i] = (s32)words[i] / 4096.0f;
+    Matrix *current = Current();
+    *current = Multiply(&m, current);
+}
+
+// ---- colour, texture and lighting commands ----
+
+static void Unpack(u32 packed, float out[3]) {
     for (int i = 0; i < 3; i++)
         out[i] = ((packed >> (i * 5)) & 31) / 31.0f;
 }
-static float Signed10(u32 word) {
-    return (float)((s32)(word << 22) >> 22);
+
+// One of the three signed 10-bit fields of a word
+static float Field10(u32 word, int index) {
+    return (float)((s32)(word << (22 - index * 10)) >> 22);
 }
+
+// Normals and light directions are 10-bit fractions, turned by the vector matrix
+static void Direction(u32 word, float local[4], float out[4]) {
+    for (int i = 0; i < 3; i++)
+        local[i] = Field10(word, i) / 512;
+    local[3] = 0;
+    Transform(local, &gx.modelview.vector, out);
+}
+
+static void SetColor(u32 op, const u32 *words) {
+    (void)op;
+    Unpack(words[0], gx.color);
+}
+
+static void Shade(const float normal[4]) {
+    const Material *material = &gx.material;
+    memcpy(gx.color, material->emission, sizeof(gx.color));
+    for (int light = 0; light < 4; light++) {
+        if (!(gx.polygon & (1u << light)))
+            continue;
+        const Light *source = &gx.lights[light];
+        float dot = 0, halfdot = 0;
+        for (int i = 0; i < 3; i++) {
+            dot -= normal[i] * source->direction[i];
+            halfdot -= normal[i] * (source->direction[i] + (i == 2 ? -1 : 0)) * 0.5f;
+        }
+        float shine = fmaxf(0, halfdot);
+        shine *= shine;
+        if (material->shine_table)
+            shine = gx.shininess[(unsigned)fminf(127, shine * 128)];
+        for (int i = 0; i < 3; i++)
+            gx.color[i] += source->color[i] * (material->ambient[i] + material->diffuse[i] * fmaxf(0, dot) +
+                                               material->specular[i] * shine);
+    }
+    for (int i = 0; i < 3; i++)
+        gx.color[i] = fminf(1, gx.color[i]);
+}
+
+static void Normal(u32 op, const u32 *words) {
+    (void)op;
+    float local[4], turned[4];
+    Direction(words[0], local, turned);
+    Shade(turned);
+    if ((gx.texparam >> 30) == GX_TEXGEN_NORMAL) {
+        float generated[4];
+        Transform(local, &gx.texture.now, generated);
+        gx.uv[0] = gx.texcoord[0] + generated[0];
+        gx.uv[1] = gx.texcoord[1] + generated[1];
+    }
+}
+
+static void TexCoord(u32 op, const u32 *words) {
+    (void)op;
+    const float raw[4] = { (s16)words[0] / 16.0f, (s16)(words[0] >> 16) / 16.0f, 1.0f / 16, 1.0f / 16 };
+    memcpy(gx.texcoord, raw, sizeof(gx.texcoord));
+    if ((gx.texparam >> 30) == GX_TEXGEN_TEXCOORD) {
+        float turned[4];
+        Transform(raw, &gx.texture.now, turned);
+        memcpy(gx.uv, turned, sizeof(gx.uv));
+    } else {
+        memcpy(gx.uv, raw, sizeof(gx.uv));
+    }
+}
+
+static void PolygonAttr(u32 op, const u32 *words) {
+    (void)op;
+    gx.polygon = words[0];
+}
+
+static void TexImageParam(u32 op, const u32 *words) {
+    (void)op;
+    gx.texparam = words[0];
+}
+
+static void PaletteBase(u32 op, const u32 *words) {
+    (void)op;
+    gx.palette = words[0];
+}
+
+static void DiffuseAmbient(u32 op, const u32 *words) {
+    (void)op;
+    Unpack(words[0], gx.material.diffuse);
+    Unpack(words[0] >> 16, gx.material.ambient);
+    if (words[0] & 0x8000)
+        memcpy(gx.color, gx.material.diffuse, sizeof(gx.color));
+}
+
+static void SpecularEmission(u32 op, const u32 *words) {
+    (void)op;
+    Unpack(words[0], gx.material.specular);
+    Unpack(words[0] >> 16, gx.material.emission);
+    gx.material.shine_table = (words[0] & 0x8000) != 0;
+}
+
+static void LightVector(u32 op, const u32 *words) {
+    (void)op;
+    float local[4], turned[4];
+    Direction(words[0], local, turned);
+    memcpy(gx.lights[words[0] >> 30].direction, turned, sizeof(gx.lights[0].direction));
+}
+
+static void LightColor(u32 op, const u32 *words) {
+    (void)op;
+    Unpack(words[0], gx.lights[words[0] >> 30].color);
+}
+
+static void Shininess(u32 op, const u32 *words) {
+    (void)op;
+    for (unsigned i = 0; i < 128; i++)
+        gx.shininess[i] = ((words[i / 4] >> ((i % 4) * 8)) & 255) / 256.0f;
+}
+
+// ---- vertices ----
+
 static void SayFull(void) {
     static bool said;
     if (!said)
@@ -193,7 +344,8 @@ bool PcGx_HasRoom(u32 count) {
     SayFull();
     return false;
 }
-static void Triangle(PcGxVertex a, PcGxVertex b, PcGxVertex c) {
+// The corners are numbered from the primitive's first vertex; the ring holds the last four
+static void Triangle(unsigned a, unsigned b, unsigned c) {
     if (PcGx.vertex_count + 3 > (PcGx.eye_capture ? PC_GX_MAX_VERTICES : PC_GX_SCENE_VERTICES)) {
         // More than a frame can hold is left out and said once; the game goes on
         if (PcGx.eye_capture)
@@ -202,20 +354,50 @@ static void Triangle(PcGxVertex a, PcGxVertex b, PcGxVertex c) {
             SayFull();
         return;
     }
-    PcGx.vertices[PcGx.vertex_count++] = a;
-    PcGx.vertices[PcGx.vertex_count++] = b;
-    PcGx.vertices[PcGx.vertex_count++] = c;
+    PcGxVertex *out = &PcGx.vertices[PcGx.vertex_count];
+    out[0] = gx.ring[a & 3];
+    out[1] = gx.ring[b & 3];
+    out[2] = gx.ring[c & 3];
+    PcGx.vertex_count += 3;
 }
+
+static void Quad(unsigned a, unsigned b, unsigned c, unsigned d) {
+    Triangle(a, b, c);
+    Triangle(a, c, d);
+}
+
+// Emits what vertex n of the primitive completes
+static void Assemble(unsigned n) {
+    switch (gx.primitive) {
+    case GX_BEGIN_TRIANGLES:
+        if (n % 3 == 2)
+            Triangle(n - 2, n - 1, n);
+        break;
+    case GX_BEGIN_QUADS:
+        if (n % 4 == 3)
+            Quad(n - 3, n - 2, n - 1, n);
+        break;
+    case GX_BEGIN_TRIANGLE_STRIP: // every other one is turned back to face the same way
+        if (n >= 2)
+            Triangle(n - 2 + (n & 1), n - 1 - (n & 1), n);
+        break;
+    case GX_BEGIN_QUAD_STRIP:
+        if (n >= 3 && (n & 1))
+            Quad(n - 3, n - 2, n, n - 1);
+        break;
+    }
+}
+
 // The bands behind the boy and the girl of the introduction reach a little past the sides of its 4:3 picture. In a
 // wider scene each end moves on outwards, so that it leaves the scene when it left the picture, and the checks keep
 // their size. An end's corner is 1.012 from the middle where the band comes to its point and 3.495 where it does not.
 static void ReachSceneEdge(const float local[4], PcGxVertex *v) {
-    const float scale = gx.position.m[0][0], sceneHalf = 1 / (gx.projection.m[0][0] * PcGx.projection_scale_x);
-    const float pictureHalf = 1 / gx.projection.m[0][0], side = local[0] < 0 ? -1 : 1;
+    const float scale = gx.modelview.position.m[0][0], zoom = gx.projection.now.m[0][0];
+    const float sceneHalf = 1 / (zoom * PcGx.projection_scale_x), pictureHalf = 1 / zoom, side = local[0] < 0 ? -1 : 1;
     if (sceneHalf <= pictureHalf || scale <= 0)
         return;
     const bool point = fabsf(local[0]) < 2;
-    const float corner = gx.position.m[3][0] + side * scale * (point ? 1.012f : 3.495f);
+    const float corner = gx.modelview.position.m[3][0] + side * scale * (point ? 1.012f : 3.495f);
     float shift;
     if (point) {
         // Where the two bands stand side by side their points keep their places; from there they gain on the picture
@@ -229,411 +411,348 @@ static void ReachSceneEdge(const float local[4], PcGxVertex *v) {
     if (fabsf(v->uv[0]) > 128) // the checks, 75 texels to a unit; the outlines' texture runs across their line
         v->uv[0] += shift / scale * 75.05f;
 }
-static void Vertex(void) {
-    PcGxVertex v = { .texture = gx.texparam, .palette = gx.palette | PcGx.scenery_mark, .polygon = gx.polygon };
-    float local[4] = { gx.position_xyz[0], gx.position_xyz[1], gx.position_xyz[2], 1 }, eye[4];
-    Transform(local, gx.position, eye);
-    Transform(eye, gx.projection, v.clip);
+static void EmitVertex(void) {
+    PcGxVertex *v = &gx.ring[gx.corners & 3];
+    const float local[4] = { gx.position[0], gx.position[1], gx.position[2], 1 };
+    float eye[4];
+    Transform(local, &gx.modelview.position, eye);
     if (!PcGx.vertex_count)
-        memcpy(PcGx.first_projection, gx.projection.m, sizeof(PcGx.first_projection));
-    if (PcGx.eye_capture) {
-        memcpy(v.clip, eye, sizeof(v.clip));
-    } else if (PcGx.wide_scene || PcGx.edge_extend) {
-        v.clip[0] *= PcGx.projection_scale_x;
-        v.clip[1] = v.clip[1] * PcGx.projection_scale_y + v.clip[3] * PcGx.projection_shift_y;
+        memcpy(PcGx.first_projection, gx.projection.now.m, sizeof(PcGx.first_projection));
+    if (PcGx.eye_capture)
+        memcpy(v->clip, eye, sizeof(v->clip));
+    else
+        Project(eye, v->clip);
+    memcpy(v->uv, gx.uv, sizeof(v->uv));
+    if ((gx.texparam >> 30) == GX_TEXGEN_VERTEX) {
+        float generated[4];
+        Transform(local, &gx.texture.now, generated);
+        v->uv[0] += generated[0];
+        v->uv[1] += generated[1];
     }
-    v.uv[0] = gx.uv[0];
-    v.uv[1] = gx.uv[1];
-    if ((gx.texparam >> 30) == 3) {
-        float tex[4];
-        Transform(local, gx.texture, tex);
-        v.uv[0] += tex[0];
-        v.uv[1] += tex[1];
-    }
+    v->texture = gx.texparam;
+    v->palette = gx.palette | PcGx.scenery_mark;
+    v->polygon = gx.polygon;
     // The introduction's bands are three units from the camera (near 1, far 1024, no perspective). The boy and the girl
     // stand in front of them, one unit from it, and the pieces of the professor and her Pokémon some seventy behind.
-    if (PcGx.edge_extend && v.clip[2] > v.clip[3] * (2.0f / 1023 - 1) && v.clip[2] < v.clip[3] * (18.0f / 1023 - 1))
-        ReachSceneEdge(local, &v);
-    memcpy(v.color, gx.color, sizeof(gx.color));
-    v.color[3] = ((gx.polygon >> 16) & 31) / 31.0f;
-    unsigned n = gx.primitive_count++;
-    gx.primitive_vertices[n % 4] = v;
-    PcGxVertex *p = gx.primitive_vertices;
-    if (gx.primitive == 0 && n % 3 == 2) {
-        Triangle(p[(n - 2) % 4], p[(n - 1) % 4], v);
-    } else if (gx.primitive == 1 && n % 4 == 3) {
-        Triangle(p[0], p[1], p[2]);
-        Triangle(p[0], p[2], p[3]);
-    } else if (gx.primitive == 2 && n >= 2) {
-        Triangle(p[(n - 2 + (n & 1)) % 4], p[(n - 1 - (n & 1)) % 4], v);
-    } else if (gx.primitive == 3 && n >= 3 && (n & 1)) {
-        Triangle(p[(n - 3) % 4], p[(n - 2) % 4], v);
-        Triangle(p[(n - 3) % 4], v, p[(n - 1) % 4]);
-    }
+    if (PcGx.edge_extend && v->clip[2] > v->clip[3] * (2.0f / 1023 - 1) && v->clip[2] < v->clip[3] * (18.0f / 1023 - 1))
+        ReachSceneEdge(local, v);
+    memcpy(v->color, gx.color, sizeof(gx.color));
+    v->color[3] = ((gx.polygon >> 16) & 31) / 31.0f;
+    Assemble(gx.corners++);
 }
-static unsigned ArgumentCount(u32 op) {
-    switch (op) {
-    case 0:
-    case 0x11:
-    case 0x15:
-    case 0x41:
-        return 0;
-    case 0x16:
-    case 0x18:
-        return 16;
-    case 0x17:
-    case 0x19:
-        return 12;
-    case 0x1a:
-        return 9;
-    case 0x1b:
-    case 0x1c:
-    case 0x70:
-        return 3;
-    case 0x23:
-    case 0x71:
-        return 2;
-    case 0x34:
-        return 32;
-    case 0x10:
-    case 0x12:
-    case 0x13:
-    case 0x14:
-    case 0x20:
-    case 0x21:
-    case 0x22:
-    case 0x24:
-    case 0x25:
-    case 0x26:
-    case 0x27:
-    case 0x28:
-    case 0x29:
-    case 0x2a:
-    case 0x2b:
-    case 0x30:
-    case 0x31:
-    case 0x32:
-    case 0x33:
-    case 0x40:
-    case 0x50:
-    case 0x60:
-    case 0x72:
-        return 1;
-    default:
-        Fail("Unknown geometry command", op);
-        return 0;
-    }
+
+static void Vertex16(u32 op, const u32 *words) {
+    (void)op;
+    gx.position[0] = (s16)words[0] / 4096.0f;
+    gx.position[1] = (s16)(words[0] >> 16) / 4096.0f;
+    gx.position[2] = (s16)words[1] / 4096.0f;
+    EmitVertex();
 }
-static void Execute(u32 op, const u32 *a) {
-    Matrix *current = Current();
-    switch (op) {
-    case 0:
-        break;
-    case 0x10:
-        gx.mode = a[0] & 3;
-        break;
-    case 0x11:
-        if (gx.mode == 0) {
-            gx.projection_stack = gx.projection;
-            PcGxStatus |= REG_G3X_GXSTAT_PJ_MASK;
-        } else if (gx.mode == 3)
-            gx.texture_stack = gx.texture;
-        else {
-            gx.position_stack[gx.stack & 31] = gx.position;
-            gx.vector_stack[gx.stack & 31] = gx.vector;
-            gx.stack = (gx.stack + 1) & 31;
-            PcGxStatus = (PcGxStatus & ~REG_G3X_GXSTAT_PV_MASK) | (gx.stack << REG_G3X_GXSTAT_PV_SHIFT);
-        }
-        break;
-    case 0x12:
-        if (gx.mode == 0) {
-            gx.projection = gx.projection_stack;
-            PcGxStatus &= ~REG_G3X_GXSTAT_PJ_MASK;
-        } else if (gx.mode == 3)
-            gx.texture = gx.texture_stack;
-        else {
-            int amount = (s32)(a[0] << 26) >> 26;
-            gx.stack = (gx.stack - amount) & 31;
-            gx.position = gx.position_stack[gx.stack];
-            gx.vector = gx.vector_stack[gx.stack];
-            PcGxStatus = (PcGxStatus & ~REG_G3X_GXSTAT_PV_MASK) | (gx.stack << REG_G3X_GXSTAT_PV_SHIFT);
-        }
-        break;
-    case 0x13:
-        if (gx.mode == GX_MTXMODE_PROJECTION)
-            gx.projection_stack = gx.projection;
-        else if (gx.mode == GX_MTXMODE_TEXTURE)
-            gx.texture_stack = gx.texture;
-        else {
-            gx.position_stack[a[0] & 31] = gx.position;
-            gx.vector_stack[a[0] & 31] = gx.vector;
-        }
-        break;
-    case 0x14:
-        if (gx.mode == GX_MTXMODE_PROJECTION)
-            gx.projection = gx.projection_stack;
-        else if (gx.mode == GX_MTXMODE_TEXTURE)
-            gx.texture = gx.texture_stack;
-        else {
-            gx.position = gx.position_stack[a[0] & 31];
-            gx.vector = gx.vector_stack[a[0] & 31];
-        }
-        break;
-    case 0x15:
-        *current = Identity();
-        if (gx.mode == 2)
-            gx.vector = Identity();
-        break;
-    case 0x16:
-    case 0x17:
-    case 0x18:
-    case 0x19:
-    case 0x1a: {
-        Matrix m = Identity();
-        unsigned rows = op == 0x1a ? 3 : 4, cols = op == 0x16 || op == 0x18 ? 4 : 3;
-        for (unsigned i = 0; i < rows; i++)
-            for (unsigned j = 0; j < cols; j++)
-                m.m[i][j] = (s32)a[i * cols + j] / 4096.0f;
-        bool load = op == 0x16 || op == 0x17;
-        *current = load ? m : Multiply(m, *current);
-        if (gx.mode == 2) {
-            m.m[3][0] = m.m[3][1] = m.m[3][2] = 0;
-            gx.vector = load ? m : Multiply(m, gx.vector);
-        }
-        break;
-    }
-    case 0x1b:
-    case 0x1c: {
-        Matrix m = Identity();
-        for (int i = 0; i < 3; i++)
-            m.m[op == 0x1b ? i : 3][i] = (s32)a[i] / 4096.0f;
-        *current = Multiply(m, *current);
-        break;
-    }
-    case 0x20:
-        Color(a[0], gx.color);
-        break;
-    case 0x21: {
-        float local[4] = { Signed10(a[0]) / 512, Signed10(a[0] >> 10) / 512, Signed10(a[0] >> 20) / 512, 0 }, normal[4];
-        Transform(local, gx.vector, normal);
-        float diffuse[3], ambient[3], specular[3], emission[3];
-        Color(gx.diffuse_ambient, diffuse);
-        Color(gx.diffuse_ambient >> 16, ambient);
-        Color(gx.specular_emission, specular);
-        Color(gx.specular_emission >> 16, emission);
-        memcpy(gx.color, emission, sizeof(emission));
-        for (int light = 0; light < 4; light++)
-            if (gx.polygon & (1u << light)) {
-                float dot = 0, halfdot = 0;
-                for (int i = 0; i < 3; i++) {
-                    dot -= normal[i] * gx.lights[light][i];
-                    halfdot -= normal[i] * (gx.lights[light][i] + (i == 2 ? -1 : 0)) * 0.5f;
-                }
-                float shine = fmaxf(0, halfdot);
-                shine *= shine;
-                if (gx.specular_emission & 0x8000)
-                    shine = gx.shininess[(unsigned)fminf(127, shine * 128)];
-                for (int i = 0; i < 3; i++)
-                    gx.color[i] +=
-                        gx.light_colors[light][i] * (ambient[i] + diffuse[i] * fmaxf(0, dot) + specular[i] * shine);
-            }
-        for (int i = 0; i < 3; i++)
-            gx.color[i] = fminf(1, gx.color[i]);
-        if ((gx.texparam >> 30) == 2) {
-            float tex[4];
-            Transform(local, gx.texture, tex);
-            gx.uv[0] = gx.base_uv[0] + tex[0];
-            gx.uv[1] = gx.base_uv[1] + tex[1];
-        }
-        break;
-    }
-    case 0x22: {
-        float uv[4] = { (s16)a[0] / 16.0f, (s16)(a[0] >> 16) / 16.0f, 1.0f / 16, 1.0f / 16 }, transformed[4];
-        gx.base_uv[0] = uv[0];
-        gx.base_uv[1] = uv[1];
-        if ((gx.texparam >> 30) == 1) {
-            Transform(uv, gx.texture, transformed);
-            gx.uv[0] = transformed[0];
-            gx.uv[1] = transformed[1];
-        } else {
-            gx.uv[0] = uv[0];
-            gx.uv[1] = uv[1];
-        }
-        break;
-    }
-    case 0x23:
-        gx.position_xyz[0] = (s16)a[0] / 4096.0f;
-        gx.position_xyz[1] = (s16)(a[0] >> 16) / 4096.0f;
-        gx.position_xyz[2] = (s16)a[1] / 4096.0f;
-        Vertex();
-        break;
-    case 0x24:
-        for (int i = 0; i < 3; i++)
-            gx.position_xyz[i] = Signed10(a[0] >> (i * 10)) / 64;
-        Vertex();
-        break;
-    case 0x25:
-    case 0x26:
-    case 0x27:
-        gx.position_xyz[op == 0x27 ? 1 : 0] = (s16)a[0] / 4096.0f;
-        gx.position_xyz[op == 0x25 ? 1 : 2] = (s16)(a[0] >> 16) / 4096.0f;
-        Vertex();
-        break;
-    case 0x28:
-        for (int i = 0; i < 3; i++)
-            gx.position_xyz[i] += Signed10(a[0] >> (i * 10)) / 4096;
-        Vertex();
-        break;
-    case 0x29:
-        gx.polygon = a[0];
-        break;
-    case 0x2a:
-        gx.texparam = a[0];
-        break;
-    case 0x2b:
-        gx.palette = a[0];
-        break;
-    case 0x30:
-        gx.diffuse_ambient = a[0];
-        if (a[0] & 0x8000)
-            Color(a[0], gx.color);
-        break;
-    case 0x31:
-        gx.specular_emission = a[0];
-        break;
-    case 0x32: {
-        float v[4] = { Signed10(a[0]) / 512, Signed10(a[0] >> 10) / 512, Signed10(a[0] >> 20) / 512, 0 }, out[4];
-        Transform(v, gx.vector, out);
-        memcpy(gx.lights[a[0] >> 30], out, 3 * sizeof(float));
-        break;
-    }
-    case 0x33:
-        Color(a[0], gx.light_colors[a[0] >> 30]);
-        break;
-    case 0x34:
-        for (unsigned i = 0; i < 128; i++)
-            gx.shininess[i] = ((a[i / 4] >> ((i % 4) * 8)) & 255) / 256.0f;
-        break;
-    case 0x40:
-        gx.primitive = a[0] & 3;
-        gx.primitive_count = 0;
-        break;
-    case 0x50:
-        PcGx.w_buffer = (a[0] & 2) != 0;
-        break;
-    case 0x41:
-    case 0x60:
-        break;
-    case 0x70: {
-        s16 box[6] = { (s16)a[0], (s16)(a[0] >> 16), (s16)a[1], (s16)(a[1] >> 16), (s16)a[2], (s16)(a[2] >> 16) };
-        unsigned outside_all = 63;
-        for (unsigned corner = 0; corner < 8; corner++) {
-            float local[4] = { (box[0] + ((corner & 1) ? box[3] : 0)) / 4096.0f,
-                               (box[1] + ((corner & 2) ? box[4] : 0)) / 4096.0f,
-                               (box[2] + ((corner & 4) ? box[5] : 0)) / 4096.0f, 1 },
-                  eye[4], clip[4];
-            Transform(local, gx.position, eye);
-            Transform(eye, gx.projection, clip);
-            if (PcGx.wide_scene || PcGx.edge_extend) {
-                clip[0] *= PcGx.projection_scale_x;
-                clip[1] = clip[1] * PcGx.projection_scale_y + clip[3] * PcGx.projection_shift_y;
-            }
-            unsigned outside = (clip[0] < -clip[3] ? 1u : 0u) | (clip[0] > clip[3] ? 2u : 0u) |
-                               (clip[1] < -clip[3] ? 4u : 0u) | (clip[1] > clip[3] ? 8u : 0u) |
-                               (clip[2] < -clip[3] ? 16u : 0u) | (clip[2] > clip[3] ? 32u : 0u);
-            outside_all &= outside;
-        }
-        if (PcGx.eye_capture)
-            outside_all = 0;
-        PcGxStatus = (PcGxStatus & ~REG_G3X_GXSTAT_TR_MASK) | (outside_all ? 0 : REG_G3X_GXSTAT_TR_MASK);
-        break;
-    }
-    default:
-        Fail("Unimplemented geometry operation", op);
-        break;
-    }
+
+static void Vertex10(u32 op, const u32 *words) {
+    (void)op;
+    for (int i = 0; i < 3; i++)
+        gx.position[i] = Field10(words[0], i) / 64;
+    EmitVertex();
 }
-static void Advance(void) {
-    while (gx.commands && !PcGx.failed) {
-        gx.pending = gx.commands & 255;
-        if (ArgumentCount(gx.pending))
+
+// 0x25 XY, 0x26 XZ, 0x27 YZ: the third coordinate stays
+static void VertexPair(u32 op, const u32 *words) {
+    gx.position[op == 0x27 ? 1 : 0] = (s16)words[0] / 4096.0f;
+    gx.position[op == 0x25 ? 1 : 2] = (s16)(words[0] >> 16) / 4096.0f;
+    EmitVertex();
+}
+
+static void VertexDelta(u32 op, const u32 *words) {
+    (void)op;
+    for (int i = 0; i < 3; i++)
+        gx.position[i] += Field10(words[0], i) / 4096;
+    EmitVertex();
+}
+
+static void Begin(u32 op, const u32 *words) {
+    (void)op;
+    gx.primitive = words[0] & 3;
+    gx.corners = 0;
+}
+
+static void SwapBuffers(u32 op, const u32 *words) {
+    (void)op;
+    PcGx.w_buffer = (words[0] & 2) != 0;
+}
+
+// The box passes unless all eight corners are outside one same side of the view
+static void BoxTest(u32 op, const u32 *words) {
+    (void)op;
+    s16 box[6]; // x, y, z, width, height, depth
+    for (int i = 0; i < 6; i++)
+        box[i] = (s16)(words[i / 2] >> (i % 2 * 16));
+    unsigned outside_all = PcGx.eye_capture ? 0 : 63;
+    for (unsigned corner = 0; corner < 8 && outside_all; corner++) {
+        float local[4] = { 0, 0, 0, 1 }, eye[4], clip[4];
+        for (int axis = 0; axis < 3; axis++)
+            local[axis] = (box[axis] + ((corner >> axis) & 1 ? box[axis + 3] : 0)) / 4096.0f;
+        Transform(local, &gx.modelview.position, eye);
+        Project(eye, clip);
+        unsigned outside = 0;
+        for (int axis = 0; axis < 3; axis++)
+            outside |= (clip[axis] < -clip[3] ? 1u : 0u) << (axis * 2) |
+                       (clip[axis] > clip[3] ? 2u : 0u) << (axis * 2);
+        outside_all &= outside;
+    }
+    PcGxStatus = (PcGxStatus & ~REG_G3X_GXSTAT_TR_MASK) | (outside_all ? 0 : REG_G3X_GXSTAT_TR_MASK);
+}
+
+// ---- reading commands ----
+
+typedef struct {
+    void (*run)(u32 op, const u32 *words);
+    u8 words;
+} Command;
+
+static const Command commands[] = {
+    [0x00] = { Ignore, 0 }, // no operation
+    [0x10] = { MatrixMode, 1 },
+    [0x11] = { Push, 0 },
+    [0x12] = { Pop, 1 },
+    [0x13] = { Store, 1 },
+    [0x14] = { Restore, 1 },
+    [0x15] = { LoadIdentity, 0 },
+    [0x16] = { WholeMatrix, 16 },
+    [0x17] = { WholeMatrix, 12 },
+    [0x18] = { WholeMatrix, 16 },
+    [0x19] = { WholeMatrix, 12 },
+    [0x1a] = { WholeMatrix, 9 },
+    [0x1b] = { ScaleOrTranslate, 3 },
+    [0x1c] = { ScaleOrTranslate, 3 },
+    [0x20] = { SetColor, 1 },
+    [0x21] = { Normal, 1 },
+    [0x22] = { TexCoord, 1 },
+    [0x23] = { Vertex16, 2 },
+    [0x24] = { Vertex10, 1 },
+    [0x25] = { VertexPair, 1 },
+    [0x26] = { VertexPair, 1 },
+    [0x27] = { VertexPair, 1 },
+    [0x28] = { VertexDelta, 1 },
+    [0x29] = { PolygonAttr, 1 },
+    [0x2a] = { TexImageParam, 1 },
+    [0x2b] = { PaletteBase, 1 },
+    [0x30] = { DiffuseAmbient, 1 },
+    [0x31] = { SpecularEmission, 1 },
+    [0x32] = { LightVector, 1 },
+    [0x33] = { LightColor, 1 },
+    [0x34] = { Shininess, 32 },
+    [0x40] = { Begin, 1 },
+    [0x41] = { Ignore, 0 }, // end of the primitive
+    [0x50] = { SwapBuffers, 1 },
+    [0x60] = { Ignore, 1 },     // viewport
+    [0x70] = { BoxTest, 3 },
+    [0x71] = { Unimplemented, 2 }, // position test
+    [0x72] = { Unimplemented, 1 }, // vector test
+};
+
+static const Command *Find(u32 op) {
+    if (op < sizeof(commands) / sizeof(commands[0]) && commands[op].run)
+        return &commands[op];
+    Fail("Unknown geometry command", op);
+    return NULL;
+}
+
+static void Run(const Command *command, u32 op) {
+    command->run(op, gx.words);
+    gx.word_count = 0;
+}
+
+// Runs the packed commands that need no more words
+static void RunPacked(void) {
+    while (gx.packed && !PcGx.failed) {
+        const u32 op = gx.packed & 255;
+        const Command *command = Find(op);
+        if (!command || command->words)
             return;
-        Execute(gx.pending, gx.arguments);
-        gx.commands >>= 8;
+        Run(command, op);
+        gx.packed >>= 8;
     }
-    gx.pending = 0;
 }
+
 void PcGx_Write(uptr address, u32 value) {
     if (PcGx.failed)
         return;
-    if (address == 0x04000400) {
-        if (!gx.commands) {
-            gx.commands = value;
-            gx.argument_count = 0;
-            Advance();
-        } else {
-            gx.arguments[gx.argument_count++] = value;
-            if (gx.argument_count == ArgumentCount(gx.pending)) {
-                Execute(gx.pending, gx.arguments);
-                gx.argument_count = 0;
-                gx.commands >>= 8;
-                Advance();
-            }
-        }
-    } else {
-        u32 op = (u32)(address - 0x04000400) / 4;
-        if (gx.argument_count && gx.direct_op != op) {
-            Fail("Interrupted geometry command", op);
+    if (address == 0x04000400) { // the FIFO: a word of commands, then their parameters
+        if (!gx.packed) {
+            gx.packed = value;
+            gx.word_count = 0;
+            RunPacked();
             return;
         }
-        gx.direct_op = op;
-        gx.arguments[gx.argument_count++] = value;
-        if (gx.argument_count >= ArgumentCount(op)) {
-            Execute(op, gx.arguments);
-            gx.argument_count = 0;
+        gx.words[gx.word_count++] = value;
+        const u32 op = gx.packed & 255;
+        const Command *command = Find(op);
+        if (command && gx.word_count >= command->words) {
+            Run(command, op);
+            gx.packed >>= 8;
+            RunPacked();
         }
+        return;
     }
+    const u32 op = (u32)(address - 0x04000400) / 4; // a command's own register
+    if (gx.word_count && gx.port != op) {
+        Fail("Interrupted geometry command", op);
+        return;
+    }
+    gx.port = op;
+    gx.words[gx.word_count++] = value;
+    const Command *command = Find(op);
+    if (command && gx.word_count >= command->words)
+        Run(command, op);
 }
+
+// ---- the frame and the registers read back ----
+
+void PcGx_SetCaptureCallback(PcGxCaptureCallback callback) {
+    captureCallback = callback;
+}
+
+void PcGx_Capture(void) {
+    const u32 control = reg_GX_DISPCAPCNT;
+    if ((control & 0x80000000u) && captureCallback)
+        captureCallback(control);
+    reg_GX_DISPCAPCNT &= ~0x80000000u;
+}
+
+u32 PcGx_GetPolygonCount(void) {
+    return PcGx.vertex_count / 3;
+}
+
+u32 PcGx_GetVertexCount(void) {
+    return PcGx.vertex_count;
+}
+
 void PcGx_BeginFrame(void) {
     PcGx.vertex_count = 0;
-    PcGx.composite_scene = false;
     PcGx.menu_layer_count = 0;
-    PcGx.battle_ui = false;
+    PcGx.composite_scene = PcGx.battle_ui = false;
 }
+
 void PcGx_ClearFifo(void) {
-    gx.commands = gx.pending = gx.argument_count = gx.direct_op = 0;
+    gx.packed = gx.word_count = gx.port = 0;
 }
+
 void PcGx_ResetHardware(void) {
     memset(&gx, 0, sizeof(gx));
+    gx.projection.now = gx.projection.saved = gx.texture.now = gx.texture.saved = identity;
+    gx.modelview.position = gx.modelview.vector = identity;
+    for (int i = 0; i < 32; i++)
+        gx.stack[i] = gx.modelview;
+    gx.polygon = 0x001f00c0;
+    gx.color[0] = gx.color[1] = gx.color[2] = 1;
     PcGx.vertex_count = 0;
     PcGx.failed = false;
     PcGx.error[0] = 0;
-    PcGxStatus = 0;
-    PcGx1DotDepth = 0;
     PcGx.wide_scene = false;
     PcGx.projection_scale_x = 0.75f;
     PcGx.projection_scale_y = 1;
     PcGx.projection_shift_y = 0;
-    gx.projection = gx.position = gx.vector = gx.texture = Identity();
-    for (int i = 0; i < 32; i++)
-        gx.position_stack[i] = gx.vector_stack[i] = Identity();
-    gx.projection_stack = gx.texture_stack = Identity();
-    gx.polygon = 0x001f00c0;
-    gx.color[0] = gx.color[1] = gx.color[2] = 1;
+    PcGxStatus = 0;
+    PcGx1DotDepth = 0;
 }
+
 void PcGx_ReadClipMatrix(void *output) {
     MtxFx44 *dest = output;
-    Matrix clip = Multiply(gx.position, gx.projection);
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-            dest->m[i][j] = (fx32)lrintf(clip.m[i][j] * 4096);
+    const Matrix clip = Multiply(&gx.modelview.position, &gx.projection.now);
+    for (int row = 0; row < 4; row++)
+        for (int column = 0; column < 4; column++)
+            dest->m[row][column] = (fx32)lrintf(clip.m[row][column] * 4096);
 }
+
 void PcGx_ReadVectorMatrix(void *output) {
     MtxFx33 *dest = output;
-    for (int i = 0; i < 3; i++)
-        for (int j = 0; j < 3; j++)
-            dest->m[i][j] = (fx32)lrintf(gx.vector.m[i][j] * 4096);
+    for (int row = 0; row < 3; row++)
+        for (int column = 0; column < 3; column++)
+            dest->m[row][column] = (fx32)lrintf(gx.modelview.vector.m[row][column] * 4096);
 }
+
+// ---- uploads ----
+
+static bool Upload(void *memory, size_t capacity, const void *src, u32 offset, u32 size, const char *error,
+                   u32 value) {
+    if (offset > capacity || size > capacity - offset) {
+        Fail(error, value);
+        return false;
+    }
+    memcpy((u8 *)memory + offset, src, size);
+    return true;
+}
+
+#define UPLOAD_2D(memory, src, offset, size)                                                                           \
+    Upload(memory, sizeof(memory), src, offset, size, "2D VRAM upload out of bounds", offset)
+
+void *G2_GetOBJCharPtr(void) {
+    return PcGx2D[0].object;
+}
+
+void *G2S_GetOBJCharPtr(void) {
+    return PcGx2D[1].object;
+}
+
+void GX_LoadOBJ(const void *src, u32 offset, u32 size) {
+    UPLOAD_2D(PcGx2D[0].object, src, offset, size);
+}
+
+void GXS_LoadOBJ(const void *src, u32 offset, u32 size) {
+    UPLOAD_2D(PcGx2D[1].object, src, offset, size);
+}
+
+void GX_LoadOBJPltt(const void *src, u32 offset, u32 size) {
+    UPLOAD_2D(PcGx2D[0].object_palette, src, offset, size);
+}
+
+void GXS_LoadOBJPltt(const void *src, u32 offset, u32 size) {
+    UPLOAD_2D(PcGx2D[1].object_palette, src, offset, size);
+}
+
+// An empty load is let through wherever it points
+void GX_LoadOBJExtPltt(const void *src, u32 offset, u32 size) {
+    if (size)
+        UPLOAD_2D(PcGx2D[0].object_extended_palette, src, offset, size);
+}
+
+void GXS_LoadOBJExtPltt(const void *src, u32 offset, u32 size) {
+    if (size)
+        UPLOAD_2D(PcGx2D[1].object_extended_palette, src, offset, size);
+}
+
+void GX_LoadOAM(const void *src, u32 offset, u32 size) {
+    UPLOAD_2D(PcGx2D[0].oam, src, offset, size);
+}
+
+void GXS_LoadOAM(const void *src, u32 offset, u32 size) {
+    UPLOAD_2D(PcGx2D[1].oam, src, offset, size);
+}
+
+void GX_LoadTex(const void *src, u32 offset, u32 size) {
+    if (Upload(PcGx.textures, sizeof(PcGx.textures), src, offset, size, "Texture upload out of bounds", offset))
+        PcGxTextureVersion++;
+}
+
+void GX_LoadTexPltt(const void *src, u32 offset, u32 size) {
+    if (Upload(PcGx.palettes, sizeof(PcGx.palettes), src, offset, size, "Palette upload out of bounds", offset))
+        PcGxPaletteVersion++;
+}
+
+void GX_LoadClearImageColor(const void *src, u32 size) {
+    if (Upload(PcGx.clear_color, sizeof(PcGx.clear_color), src, 0, size, "Clear color image upload out of bounds",
+               size))
+        PcGxClearImageVersion++;
+}
+
+void GX_LoadClearImageDepth(const void *src, u32 size) {
+    if (Upload(PcGx.clear_depth, sizeof(PcGx.clear_depth), src, 0, size, "Clear depth image upload out of bounds",
+               size))
+        PcGxClearImageVersion++;
+}
+
+// The host's memory needs no bank remapped around a load, and every load is done when it returns
 void GX_BeginLoadTex(void) {
 }
 void GX_EndLoadTex(void) {
@@ -642,51 +761,30 @@ void GX_BeginLoadTexPltt(void) {
 }
 void GX_EndLoadTexPltt(void) {
 }
-void GX_LoadTex(const void *src, u32 offset, u32 size) {
-    if (offset > sizeof(PcGx.textures) || size > sizeof(PcGx.textures) - offset) {
-        Fail("Texture upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx.textures + offset, src, size);
-    PcGxTextureVersion++;
+void GX_BeginLoadOBJExtPltt(void) {
 }
-void GX_LoadTexPltt(const void *src, u32 offset, u32 size) {
-    if (offset > sizeof(PcGx.palettes) || size > sizeof(PcGx.palettes) - offset) {
-        Fail("Palette upload out of bounds", offset);
-        return;
-    }
-    memcpy(PcGx.palettes + offset, src, size);
-    PcGxPaletteVersion++;
+void GX_EndLoadOBJExtPltt(void) {
 }
-void PcGx_ReadRearPlane(PcGxRearPixel pixels[256 * 192]) {
-    bool image = (PcGxDisplay3D & REG_G3X_DISP3DCNT_PRI_MASK) != 0;
-    u32 offset = reg_G3X_CLRIMAGE_OFFSET;
-    for (unsigned y = 0; y < 192; y++) {
-        for (unsigned x = 0; x < 256; x++) {
-            unsigned source = (((y + (offset >> 8)) & 255) * 256) + ((x + offset) & 255);
-            u32 color = reg_G3X_CLEAR_COLOR;
-            u32 depth = reg_G3X_CLEAR_DEPTH & 0x7fff;
-            if (image) {
-                color = (PcGx.clear_color[source] & 0x7fff) | ((PcGx.clear_color[source] & 0x8000) ? 31u << 16 : 0);
-                depth = PcGx.clear_depth[source] & 0x7fff;
-            }
-            pixels[y * 256 + x].color = color;
-            // The hardware expands 15-bit Z to 24 bits; only the far endpoint fills the low nine bits.
-            pixels[y * 256 + x].depth = (float)((depth << 9) + (depth == 0x7fff ? 511 : 0)) / 16777215.0f;
-        }
-    }
+void GXS_BeginLoadOBJExtPltt(void) {
 }
+void GXS_EndLoadOBJExtPltt(void) {
+}
+void GX_BeginLoadClearImage(void) {
+}
+void GX_EndLoadClearImage(void) {
+}
+
+// ---- the rear plane ----
 
 void GX_SetBankForClearImage(GXVRamClearImage banks) {
     clearImageBanks = banks;
-    if (banks == GX_VRAM_CLEARIMAGE_NONE)
-        PcGxDisplay3D &= ~REG_G3X_DISP3DCNT_PRI_MASK;
-    else
+    PcGxDisplay3D &= ~REG_G3X_DISP3DCNT_PRI_MASK;
+    if (banks != GX_VRAM_CLEARIMAGE_NONE)
         PcGxDisplay3D |= REG_G3X_DISP3DCNT_PRI_MASK;
 }
 
 GXVRamClearImage GX_ResetBankForClearImage(void) {
-    GXVRamClearImage previous = clearImageBanks;
+    const GXVRamClearImage previous = clearImageBanks;
     clearImageBanks = GX_VRAM_CLEARIMAGE_NONE;
     return previous;
 }
@@ -695,25 +793,27 @@ GXVRamClearImage GX_DisableBankForClearImage(void) {
     return GX_ResetBankForClearImage();
 }
 
-void GX_BeginLoadClearImage(void) {
-    // Host clear images have dedicated storage; no VRAM bank remap is required.
+// The hardware widens 15 bits of depth to 24; only the far end fills the low nine
+static float RearDepth(u32 depth) {
+    depth &= 0x7fff;
+    return (float)((depth << 9) + (depth == 0x7fff ? 511 : 0)) / 16777215.0f;
 }
-void GX_LoadClearImageColor(const void *src, u32 size) {
-    if (size > sizeof(PcGx.clear_color)) {
-        Fail("Clear color image upload out of bounds", size);
+
+void PcGx_ReadRearPlane(PcGxRearPixel pixels[256 * 192]) {
+    if (!(PcGxDisplay3D & REG_G3X_DISP3DCNT_PRI_MASK)) {
+        const PcGxRearPixel flat = { reg_G3X_CLEAR_COLOR, RearDepth(reg_G3X_CLEAR_DEPTH) };
+        for (unsigned i = 0; i < 256 * 192; i++)
+            pixels[i] = flat;
         return;
     }
-    memcpy(PcGx.clear_color, src, size);
-    PcGxClearImageVersion++;
-}
-void GX_LoadClearImageDepth(const void *src, u32 size) {
-    if (size > sizeof(PcGx.clear_depth)) {
-        Fail("Clear depth image upload out of bounds", size);
-        return;
+    const u32 offset = reg_G3X_CLRIMAGE_OFFSET;
+    for (unsigned y = 0; y < 192; y++) {
+        const unsigned row = ((y + (offset >> 8)) & 255) * 256;
+        for (unsigned x = 0; x < 256; x++) {
+            const unsigned source = row + ((x + offset) & 255);
+            const u16 color = PcGx.clear_color[source];
+            pixels[y * 256 + x].color = (color & 0x7fff) | ((color & 0x8000) ? 31u << 16 : 0);
+            pixels[y * 256 + x].depth = RearDepth(PcGx.clear_depth[source]);
+        }
     }
-    memcpy(PcGx.clear_depth, src, size);
-    PcGxClearImageVersion++;
-}
-void GX_EndLoadClearImage(void) {
-    // Uploads are synchronous on the game thread.
 }

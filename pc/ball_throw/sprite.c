@@ -112,7 +112,7 @@ static int Coordinate(int at, int size, bool repeats, bool turns) {
     return turns && (at & size) ? size - 1 - within : within;
 }
 
-// A texel as shaders/gx.frag finds it; false where nothing of it shows. A compressed picture is never a sprite's.
+// A texel as shaders/gx_texture.glsl finds it; false where nothing of it shows. A compressed picture is never a sprite's.
 static bool Texel(u32 texture, u32 palette, float u, float v, float color[3]) {
     const u32 format = (texture >> 26) & 7;
     if (!format || format == 5)

@@ -11,127 +11,174 @@
 #include "ui_frame.h"
 #include "ui_widgets.h"
 
-static Font *font;
-static PcUiInput input;
-static PcUiRepeat repeat;
-// leftAt is the row the cursor left the phrases from
-static u32 actionStart, leftAt;
-static void DrawMail(MailSysWork *wk) {
-    font = wk->font;
-    if (wk->initialPhase == MAIL_PHASE_VIEW) {
-        PcUiMenuFrame reader = PcUiFrame_Panel(font, "MAIL", "READ", NULL, PC_UI_CATEGORY_MAIL, NULL);
-        PcUiFrame_Footer(font, "{A} or {B}: Return", NULL, false, false);
-        PcMail mail = { wk->edit->design, { { 0 } }, wk->edit->word, GFL_StrBufGetStringPtr(wk->edit->name), PC_UI_WHITE };
-        SDL_memcpy(mail.sentences, wk->edit->words, sizeof(mail.sentences));
-        PcMailPaper_DrawReading(font, &mail, reader.content);
-        return;
+// The cursor's places as the game numbers them: three phrases, the word, and the two commands
+enum { PHRASES = 3, WORD = 3, FINISH = 4, CANCEL = 5 };
+
+static struct {
+    PcUiInput input;
+    PcUiRepeat repeat;
+    // leftAt is the row the cursor left the phrases from
+    u32 actionStart, leftAt;
+} mail;
+
+static MailSysWork *Work(void) {
+    MailSysWork *work = MailSys_GetNativeWork();
+    if (work)
+        PcUiInput_Sync(&mail.input, work, work->phase);
+    return work;
+}
+
+static void DrawReader(const MailSysWork *work) {
+    PcUiMenuFrame frame = PcUiFrame_Panel(work->font, "MAIL", "READ", NULL, PC_UI_CATEGORY_MAIL, NULL);
+    PcUiFrame_Footer(work->font, "{A} or {B}: Return", NULL, false, false);
+    PcMail paper = { work->edit->design, { { 0 } }, work->edit->word, GFL_StrBufGetStringPtr(work->edit->name),
+                     PC_UI_WHITE };
+    SDL_memcpy(paper.sentences, work->edit->words, sizeof(paper.sentences));
+    PcMailPaper_DrawReading(work->font, &paper, frame.content);
+}
+
+// One of the sheet's lines, which can be chosen while the game is writing
+static void Line(const MailSysWork *work, u32 at, PcUiRect rect) {
+    const bool writing = work->phase == MAIL_PHASE_WRITE;
+    PcUi_SkinControl(PC_MENU_LIGHT_ROW, rect, writing && work->cursor == at,
+                     (PcUiAction){ writing ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, at });
+}
+
+// The left column: whose Mail it is, its three phrases and its word
+static void DrawSheet(const MailSysWork *work, float left, float width) {
+    Font *font = work->font;
+    const float right = left + width;
+    PcUi_LineLabel(font, "From", left + 6, 181, left + 100, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
+    PcUi_LineText(font, GFL_StrBufGetStringPtr(work->edit->name), left + 108, 178, right - 16, PC_UI_INK,
+                  PC_UI_TEXT_CARD_TITLE);
+    for (u32 i = 0; i < PHRASES; i++) {
+        const float y = 244 + i * 91;
+        Line(work, i, (PcUiRect){ left, y, width, 76 });
+        if (!PMSData_IsNotEmpty(&work->edit->words[i])) {
+            PcUi_LineLabel(font, "Choose a phrase…", left + 19, y + 18, right - 19, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
+            continue;
+        }
+        StrBuf *phrase = PMSData_ToString(&work->edit->words[i], HEAPID_USER);
+        PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(phrase), left + 19, y + 13, right - 19, y + 73, PC_UI_INK,
+                           PC_UI_TEXT_BODY);
+        GFL_StrBufFree(phrase);
     }
-    PcUiMenuFrame frame = PcUiFrame_Panel(font, "MAIL", "WRITE", NULL, PC_UI_CATEGORY_MAIL,
+    PcUi_LineLabel(font, "Word", left + 19, 552, left + 140, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
+    Line(work, WORD, (PcUiRect){ left + 157, 541, width - 157, 50 });
+    StrBuf *word = GFL_StrBufCreate(64, HEAPID_USER);
+    loadSayingToString(work->edit->word, word, HEAPID_USER);
+    if (work->edit->word == PMS_WORD_NULL)
+        PcUi_LineLabel(font, "Choose a word…", left + 178, 553, right - 19, PC_UI_INK, PC_UI_TEXT_BODY);
+    else
+        PcUi_LineText(font, GFL_StrBufGetStringPtr(word), left + 178, 553, right - 19, PC_UI_INK, PC_UI_TEXT_BODY);
+    GFL_StrBufFree(word);
+}
+
+// The right column while the game says or asks something
+static void DrawReply(const MailSysWork *work, float left, float width) {
+    const float right = left + width;
+    PcUi_RoleParagraph(work->font, work->nativeMessage, left, 192, right, 437, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+    if (work->menu)
+        PcMenu_Actions(work->font, work->menu, &mail.actionStart, (PcUiRect){ left, 492, width, 36 }, 2);
+    else
+        PcUi_LineLabel(work->font, PcUi_Hint("{A}: Continue"), left, 560, right, PcUi_Category()->accent,
+                       PC_UI_TEXT_BODY);
+}
+
+// And while it is being written: what to do, and the two commands
+static void DrawCommands(const MailSysWork *work, float left, float width) {
+    Font *font = work->font;
+    const float right = left + width;
+    PcUi_LineLabel(font, "YOUR MESSAGE", left, 183, right, PcUi_Category()->accent, PC_UI_TEXT_BODY);
+    PcUi_LineLabel(font, "Choose three phrases", left, 235, right, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+    PcUi_LineLabel(font, "and a word for this Mail.", left, 267, right, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+    PcUi_LineLabel(font, "The Mail is attached", left, 331, right, PC_UI_MUTED, PC_UI_TEXT_BODY);
+    PcUi_LineLabel(font, "when you finish writing.", left, 363, right, PC_UI_MUTED, PC_UI_TEXT_BODY);
+    static const char *const labels[] = { "Finish writing", "Cancel" };
+    for (u32 i = 0; i < SDL_arraysize(labels); i++)
+        PcUi_ButtonLabel(font, labels[i], (PcUiRect){ left, 492 + i * 48, width, 36 }, work->cursor == FINISH + i,
+                         (PcUiAction){ PC_UI_ACTION_ROW, FINISH + i });
+}
+
+static void DrawWriter(const MailSysWork *work) {
+    PcUiMenuFrame frame = PcUiFrame_Panel(work->font, "MAIL", "WRITE", NULL, PC_UI_CATEGORY_MAIL,
                                           "Arrows: Choose a line   {A}: Edit   {START}: Finish");
     // Section 13: two columns, each a panel. What follows was laid out 58 lower; the drawing origin lifts it, and
     // the columns' edges are taken from the frame.
     PcUiFrame_SubPanel(frame.left);
     PcUiFrame_SubPanel(frame.right);
-    const float lx = frame.left.x + PC_UI_SPACE_LG, lw = frame.left.width - 2 * PC_UI_SPACE_LG, lr = lx + lw;
-    const float rx = frame.right.x + PC_UI_SPACE_LG, rw = frame.right.width - 2 * PC_UI_SPACE_LG, rr = rx + rw;
     PcUi_Origin(0, -58);
-    PcUi_LineLabel(font, "From", lx + 6, 181, lx + 100, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
-    PcUi_LineText(font, GFL_StrBufGetStringPtr(wk->edit->name), lx + 108, 178, lr - 16, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
-    for (u32 i = 0; i < 3; i++) {
-        float y = 244 + i * 91;
-        PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx, y, lw, 76 },
-                         wk->cursor == i && wk->phase == MAIL_PHASE_WRITE,
-                         (PcUiAction){ wk->phase == MAIL_PHASE_WRITE ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
-        if (PMSData_IsNotEmpty(&wk->edit->words[i])) {
-            StrBuf *text = PMSData_ToString(&wk->edit->words[i], HEAPID_USER);
-            PcUi_RoleParagraph(font, GFL_StrBufGetStringPtr(text), lx + 19, y + 13, lr - 19, y + 73, PC_UI_INK, PC_UI_TEXT_BODY);
-            GFL_StrBufFree(text);
-        } else
-            PcUi_LineLabel(font, "Choose a phrase…", lx + 19, y + 18, lr - 19, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
-    }
-    PcUi_LineLabel(font, "Word", lx + 19, 552, lx + 140, PC_UI_INK_MUTED, PC_UI_TEXT_BODY);
-    PcUi_SkinControl(PC_MENU_LIGHT_ROW, (PcUiRect){ lx + 157, 541, lw - 157, 50 },
-                     wk->cursor == 3 && wk->phase == MAIL_PHASE_WRITE,
-                     (PcUiAction){ wk->phase == MAIL_PHASE_WRITE ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, 3 });
-    StrBuf *word = GFL_StrBufCreate(64, HEAPID_USER);
-    loadSayingToString(wk->edit->word, word, HEAPID_USER);
-    if (wk->edit->word == PMS_WORD_NULL)
-        PcUi_LineLabel(font, "Choose a word…", lx + 178, 553, lr - 19, PC_UI_INK, PC_UI_TEXT_BODY);
+    DrawSheet(work, frame.left.x + PC_UI_SPACE_LG, frame.left.width - 2 * PC_UI_SPACE_LG);
+    const float left = frame.right.x + PC_UI_SPACE_LG, width = frame.right.width - 2 * PC_UI_SPACE_LG;
+    if (work->phase > MAIL_PHASE_WRITE)
+        DrawReply(work, left, width);
     else
-        PcUi_LineText(font, GFL_StrBufGetStringPtr(word), lx + 178, 553, lr - 19, PC_UI_INK, PC_UI_TEXT_BODY);
-    GFL_StrBufFree(word);
-    if (wk->phase > MAIL_PHASE_WRITE) {
-        PcUi_RoleParagraph(font, wk->nativeMessage, rx, 192, rr, 437, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        if (wk->menu)
-            PcMenu_Actions(font, wk->menu, &actionStart, (PcUiRect){ rx, 492, rw, 36 }, 2);
-        else
-            PcUi_LineLabel(font, PcUi_Hint("{A}: Continue"), rx, 560, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
-    } else {
-        PcUi_LineLabel(font, "YOUR MESSAGE", rx, 183, rr, PcUi_Category()->accent, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "Choose three phrases", rx, 235, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "and a word for this Mail.", rx, 267, rr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "The Mail is attached", rx, 331, rr, PC_UI_MUTED, PC_UI_TEXT_BODY);
-        PcUi_LineLabel(font, "when you finish writing.", rx, 363, rr, PC_UI_MUTED, PC_UI_TEXT_BODY);
-        const char *buttons[] = { "Finish writing", "Cancel" };
-        for (u32 i = 0; i < 2; i++) {
-            PcUi_ButtonLabel(font, buttons[i], (PcUiRect){ rx, 492 + i * 48, rw, 36 }, wk->cursor == i + 4,
-                             (PcUiAction){ PC_UI_ACTION_ROW, i + 4 });
-        }
-    }
+        DrawCommands(work, left, width);
     PcUi_Origin(0, 0);
 }
 
-static void Sync(MailSysWork *work) {
-    PcUiInput_Sync(&input, work, work->phase);
-}
 void PcMenuMail_Reset(void) {
-    input = (PcUiInput){ 0 };
-    repeat = (PcUiRepeat){ 0 };
-    actionStart = leftAt = 0;
+    SDL_zero(mail);
     PcMailPaper_Free();
 }
+
 bool PcMenuMail_Draw(void) {
-    MailSysWork *work = MailSys_GetNativeWork();
+    const MailSysWork *work = Work();
     if (!work)
         return false;
-    Sync(work);
-    PcUi_BeginControls(input.owner, input.phase);
-    if (work->initialPhase == MAIL_PHASE_VIEW || (work->phase > MAIL_PHASE_WRITE && !work->menu))
-        PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
-    DrawMail(work);
+    PcUi_BeginControls(mail.input.owner, mail.input.phase);
+    const bool reading = work->initialPhase == MAIL_PHASE_VIEW;
+    // A Mail being read, or a message with nothing to answer, is left by a click anywhere in the panel
+    if (reading || (work->phase > MAIL_PHASE_WRITE && !work->menu))
+        PcUi_Control((PcUiShape){ .rect = PcUiFrame_MenuLayout().content },
+                     (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+    if (reading)
+        DrawReader(work);
+    else
+        DrawWriter(work);
     return true;
 }
+
 bool PcMenuMail_HandleEvent(PcVideo *video, const SDL_Event *event) {
-    MailSysWork *work = MailSys_GetNativeWork();
-    if (!work)
-        return false;
-    Sync(work);
-    return PcUiInput_Event(&input, video, event);
+    return Work() && PcUiInput_Event(&mail.input, video, event);
 }
+
 // The three phrases and the word are one column and the two commands another, the word level with Cancel; the game
 // runs all six as one list
 static void MoveCursor(const MailSysWork *work, Uint16 steps) {
     const u32 at = work->cursor;
     u32 to;
     if (steps & (PAD_KEY_UP | PAD_KEY_DOWN))
-        to = at < 4 ? PcUi_GridMove(at, 4, 1, steps) : 4 + PcUi_GridMove(at - 4, 2, 1, steps);
-    else if (at < 4) {
-        leftAt = at;
-        to = at == 3 ? 5 : 4;
+        to = at < FINISH ? PcUi_GridMove(at, FINISH, 1, steps) : FINISH + PcUi_GridMove(at - FINISH, 2, 1, steps);
+    else if (at < FINISH) {
+        mail.leftAt = at;
+        to = at == WORD ? CANCEL : FINISH;
     } else
-        to = at == 5 ? 3 : leftAt < 3 ? leftAt : 2;
+        to = at == CANCEL ? WORD : SDL_min(mail.leftAt, (u32)PHRASES - 1);
     if (MailSys_SetNativeCursor(to))
         GFL_SndSEPlay(SEQ_SE_DECIDE1);
 }
+
+// Does what was clicked; true when the game is then to be told to confirm it
+static bool Click(const MailSysWork *work, PcUiAction action) {
+    if (action.kind == PC_UI_ACTION_ROW)
+        return MailSys_SetNativeCursor(action.value);
+    AppTaskMenuNativeState menu;
+    if (action.kind != PC_UI_ACTION_MENU || !AppTaskMenu_GetNativeState(work->menu, &menu) || !menu.ready ||
+        (u32)action.value >= menu.count)
+        return false;
+    AppTaskMenu_SetCursorPos(work->menu, action.value);
+    return true;
+}
+
 Uint16 PcMenuMail_FilterKeys(Uint16 keys) {
-    MailSysWork *work = MailSys_GetNativeWork();
+    const MailSysWork *work = Work();
     if (!work)
         return keys;
-    Sync(work);
     Uint16 pressed;
     PcUiAction action;
-    keys = PcUiInput_Read(&input, keys, &pressed, &action);
-    const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
+    keys = PcUiInput_Read(&mail.input, keys, &pressed, &action);
+    const Uint16 steps = PcUiRepeat_Read(&mail.repeat, keys);
     // Any key closes a Mail that is being read
     if (work->initialPhase != MAIL_PHASE_VIEW) {
         keys &= ~PAD_PLUS_KEY_MASK;
@@ -141,14 +188,7 @@ Uint16 PcMenuMail_FilterKeys(Uint16 keys) {
         else if (steps)
             MoveCursor(work, steps);
     }
-    if (action.kind == PC_UI_ACTION_ROW && MailSys_SetNativeCursor(action.value))
+    if (Click(work, action))
         keys |= PAD_BUTTON_A;
-    if (action.kind == PC_UI_ACTION_MENU) {
-        AppTaskMenuNativeState state;
-        if (AppTaskMenu_GetNativeState(work->menu, &state) && state.ready && (u32)action.value < state.count) {
-            AppTaskMenu_SetCursorPos(work->menu, action.value);
-            keys |= PAD_BUTTON_A;
-        }
-    }
     return keys;
 }

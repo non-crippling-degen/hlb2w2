@@ -10,7 +10,7 @@ typedef struct {
     uint64_t phase;
 } PcGameClock;
 
-/* The first advance produces one frame, including when no time has elapsed. */
+// A new clock owes one tick: the first advance gives it though no time has passed
 void PcGameClock_Init(PcGameClock *clock, uint64_t now_ns);
 unsigned PcGameClock_Advance(PcGameClock *clock, uint64_t now_ns);
 /* When the next tick is due: an advance no earlier than this gives at least one. */

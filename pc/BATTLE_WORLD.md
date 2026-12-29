@@ -17,7 +17,7 @@ player on most maps), where Eidos can build further out.
 | Eidos | Here |
 |---|---|
 | `engine/world/map/` builds chunks, models and textures from the archives | `pc/battle_world/capture.c` redraws the loaded chunks and props with `PcGx.eye_capture`, and copies texture memory |
-| `map/walk.c`, `ground.c`: the walk grid and heights | the game's `FieldG3DMapper_GetTerrain`, read into a grid of 57 squares a side |
+| `map/walk.c`, `ground.c`: the walk grid and heights | the game's `FieldG3DMapper_GetTerrain`, read into a grid of 57 squares a side; on the streets and bridges that have no grid (Castelia City, Skyarrow Bridge), the rails the player goes along (`ReadRails`) |
 | `place/trees.c`: objects found in the map's mesh | `chunk.c`: a chunk's triangles joined by shared corners; pieces that stand become objects |
 | `place/search.c`: the near search | `placement.c`: the same idea with sixteen facings instead of eight and a finer one |
 | `bmap_spots.c`, the spot table and its editor | `overrides.c` and `assets/battle_world/placements.tsv`; no editor |
@@ -39,7 +39,7 @@ player on most maps), where Eidos can build further out.
    then `placement.c` (10 to 300 ms, the longest in a street or a town), `visibility.c`, and the map moved into battle space (`scene.c`). The encounter's
    effect lasts about two seconds, so the battle's first frame never waits in practice; if it had to, it would.
 4. Each battle frame `PcBattleWorld_Compose` takes the game's arena model out of the frame's list and gives the
-   renderer the battle camera's matrix. `gx_video.c` draws a sky, then the map from a vertex buffer that was uploaded
+   renderer the battle camera's matrix. `gx_world.c` draws a sky, then the map from a vertex buffer that was uploaded
    once, with the saved textures, behind the game's own battle picture. The sprites, effects and timing are the game's.
 
 ## Placement
@@ -81,7 +81,9 @@ The search weighs; `validate.c` judges, by tests of its own, the place the searc
 decided what goes: every Pokémon on open ground of the right kind and level, with ground drawn under it (the walk
 grid reaches further than the loaded chunks); each Pokémon in the command camera's view with no ground between; no
 camera under the ground; nothing that stays (the ground's mesh, which holds woods and cliffs too) right before a
-lens; and no view that is mostly nothing. A view is sampled with twenty lines. In a room or a
+lens; no held view (the command view and the one the player's Pokémon is sent out in) that the ground's walls right
+before it take up over half of, or 30 % of when they stand at the lens (`Walled`; a bank at the side of the picture is
+scenery); and no view that is mostly nothing. A view is sampled with twenty lines. In a room or a
 cave there is no sky, and the plain black faces that skirt a room count as nothing: more than 12 % of the command
 view empty, or 40 % of a view the camera passes through, and the place cannot be shown. Black faces with a picture on
 them count too when a place is chosen: with more than 10 % of the command view black, up to eight places are looked at and
@@ -134,7 +136,7 @@ The battle's line in the log has the scale, and a larger one is followed by why 
 
 Nothing is cut. `visibility.c` takes an object out whole, for the whole battle, when a still camera (the command
 camera, the opening's, a close-up) is in or beside it, a Pokémon stands in it, or it crosses the command camera's
-line to a Pokémon; the ends of the waiting camera's way count as still cameras for each side's lead. A tree goes too when it stands at the side of one of these views, so near that it would fill a good part of it (`Fills`): no line to a Pokémon meets it there. What else is only at the side of that camera's view stays, or a fence would lose a length. A building takes with it what stands within it, such as its door. The ground never goes. `repair.c` draws every face from both sides, so a wall seen from behind
+line to a Pokémon; the ends of the waiting camera's way count as still cameras for each side's lead. A tree goes too when it stands at the side of one of these views, so near that it would fill a good part of it (`Fills`): no line to a Pokémon meets it there. What else is only at the side of that camera's view stays, or a fence would lose a length; but what looms there so near that only a piece of it is seen goes (`ClearLooming`), and a board between two posts goes with them, and they with it (`ClearHanging`). A building takes with it what stands within it, such as its door. The ground never goes. `repair.c` draws every face from both sides, so a wall seen from behind
 shows its picture and not the sky; `assets/battle_world/repairs.tsv` can hide a building model or leave it
 one-sided.
 
@@ -151,6 +153,18 @@ drawings are the map's own, read at each battle from the battle's copy of the te
 | `close` | a trash can modelled without its back | its own wall once more, turned half about |
 | `stand` | benches, lamps, stones and stumps built into the ground's mesh | nothing: it is let down to the ground, with all that is within its bounds. With an amount over 7 it is rubble: let down from as high as that, a little into the floor, and alone |
 | `stretch` | palms' trunks, gate posts and pit props | nothing: only the foot comes down |
+
+The field's camera looks down from the south, and most things were modelled for it alone: a house has no north wall, a
+tank is half a cylinder. After the builders, `backs.c` gives every building and piece its missing sides by one rule and
+without a list. It finds the edges that one face alone uses and closes each level cut through the thing with a wall, hangs
+a wall under an edge that lies in the air, and turns a round half (a tank, a pipe) once more about its own line. A wall is
+made only where a look from outside would meet the inside of the thing's faces. It has the picture of the side it starts
+from, a little darker. The ground's own mesh is not looked at.
+
+`capture.c` mends three things as it reads the map: an upright face stretched from one black corner of a picture gets
+the colour of the rest of it, darkened (`ShadeBlack`), the white light on the floor of a cave's mouth is made thin (`ThinLight`), and a ground model
+that reaches over the next block, such as Dragonspiral Tower's, is parted at the block's edge (`PartOverhang`), or
+`extend.c` would take that block for missing and lay a turned-over one on it.
 
 The field draws much of the map 1 to 6 map units over the ground; its high camera hides it and a battle's does not. So
 `PcBwRebuild_Ground` also lets down, without a row for each: level pictures (shadows, flowers, paths, snow) to a tenth
@@ -192,7 +206,8 @@ A tree or a length of fence is an object of its own, so what is in a camera's wa
   encounter squares: single, wild and against a trainer, and wild double. `2` tries every rule, `3` every encounter
   square in all four facings. A line for each kind of ground and battle says how many fall back, why, the first four
   squares that do, how many stand at each scale and what placing costs. A zone without encounter squares is gone through by its
-  open ones.
+  open ones. `4` looks for what a battle would show from behind, black, or in the air: rays from the held views, and the
+  models with the most of it by name.
 - A battle that took another place than the search's own first logs why and how many places were judged.
 - Every battle logs one line: objects, triangles, capture and placement times, cache hits.
 
@@ -294,7 +309,7 @@ comes back with its leaves. It then says whether every camera sees over the spot
 
 ## Clouds and the sea
 
-The sky pass of `shaders/gx.frag` draws clouds in fair weather: two rows of heaps of round puffs with flat feet, in
+The sky pass of `shaders/gx_sky.frag` draws clouds in fair weather: two rows of heaps of round puffs with flat feet, in
 pixels of the console's size, from a hash of where they are; white by day, pink-tinted in the evening, dim at night.
 They keep their bearing on the map, so they pass by as the battle's camera turns.
 
@@ -320,12 +335,15 @@ drawn surface's height before the search.
 
 ## Not done
 
+- Backs that `backs.c` leaves: rooms and pits that are wound inward on purpose, small gaps at some houses' and gates'
+  corners, and stairs inside houses. A cliff whose upper step has no ledge drawn behind it shows specks of sky along its
+  foot (Route 14).
 - What has no row in `repairs.tsv` keeps the field's shape: palms' crowns bent sheets of leaves. Railings that go down
   stairs are sheared pictures, which `ReadCard` does not take, and stay flat. On land one ring of turned-over blocks lies past the loaded chunks (`extend.c`), with haze and sky beyond; the chunks
   the map really has there, which the field has not loaded, are not read.
 - The foe's side is levelled by leaning the map, not by moving the game's slot tables.
 - Field actors are not in the map.
-- A capture of the screen (`CaptureScreen`, `gx_video.c`) would leave the map out. This is as intended while nothing
+- A capture of the screen (`CaptureScreen`, `gx_capture.c`) would leave the map out. This is as intended while nothing
   asks for one: no battle code of the game sets `DISPCAPCNT`, and in whole battles the only capture seen is the
   encounter effect's, of the field, before the map stands.
 

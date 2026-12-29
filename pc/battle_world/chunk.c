@@ -63,6 +63,36 @@ static u32 MainTexture(const PcGxVertex *vertices, u32 count) {
     return used[best].texture;
 }
 
+// A board or a post of it that leans back toward the field's camera, so that it is read from above, is stood upright: at a
+// battle's level view it is a slab that falls over. It turns about the ground, so that a board and its posts stay together. A
+// picture without a thickness is not one, nor a flight of stairs or a ramp, which leads up to ground.
+static void StandBoard(PcBwSnapshot *snapshot, PcBwObject *object) {
+    const float thinnest = 1, thickest = 8, tall = 10, leans = 0.27f;
+    PcGxVertex *vertices = snapshot->vertices + object->firstVertex;
+    float y = 0, z = 0, yy = 0, yz = 0, low = 1e30f, high = -1e30f;
+    const float count = (float)object->vertexCount;
+    for (u32 v = 0; v < object->vertexCount; v++) {
+        const float up = vertices[v].clip[1] - object->min[1], south = vertices[v].clip[2] - object->min[2];
+        y += up / count, z += south / count, yy += up * up / count, yz += up * south / count;
+    }
+    const float slope = (yz - y * z) / fmaxf(yy - y * y, 0.01f);
+    if (object->max[1] - object->min[1] < tall || fabsf(slope) < leans || fabsf(slope) > 1 / leans)
+        return;
+    const float x = (object->min[0] + object->max[0]) / 2, top = slope < 0 ? object->min[2] : object->max[2];
+    const float ground = PcBwGrid_Height(&snapshot->grid, x, slope < 0 ? object->max[2] : object->min[2], object->min[1]);
+    for (u32 v = 0; v < object->vertexCount; v++) {
+        const float foot = vertices[v].clip[2] - slope * (vertices[v].clip[1] - ground);
+        low = fminf(low, foot);
+        high = fmaxf(high, foot);
+    }
+    if (high - low < thinnest || high - low > thickest || PcBwGrid_Height(&snapshot->grid, x, top, ground) > ground + tall / 2)
+        return;
+    for (u32 v = 0; v < object->vertexCount; v++)
+        vertices[v].clip[2] -= slope * (vertices[v].clip[1] - ground);
+    object->min[2] = low;
+    object->max[2] = high;
+}
+
 u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex) {
     // How tall a piece must stand, how wide it may be, and how far over the ground it may begin
     const float tall = 10, widest = 6 * PC_BW_TILE, lifted = 2 * PC_BW_TILE;
@@ -208,11 +238,16 @@ u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex) {
                 object->max[axis] = fmaxf(object->max[axis], sorted[i].clip[axis]);
             }
     }
-    // Triangles of an object that could not be recorded stay with the ground
-    if (count == terrain.vertexCount)
+    // Where one of the objects could not be recorded, all of it stays the ground
+    if (count == terrain.vertexCount) {
         SDL_memcpy(vertices, sorted, count * sizeof(PcGxVertex));
-    else
+        for (u32 i = snapshot->objectCount - made; i < snapshot->objectCount; i++)
+            StandBoard(snapshot, &snapshot->objects[i]);
+    } else {
         snapshot->objects[objectIndex].vertexCount = terrain.vertexCount;
+        snapshot->objectCount -= made;
+        made = 0;
+    }
 done:
     SDL_free(parent);
     SDL_free(table);

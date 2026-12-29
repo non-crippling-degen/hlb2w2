@@ -24,13 +24,24 @@ PcUiAction PcUi_PointerAction(PcVideo *video, const SDL_Event *event, const void
     return pointerAction;
 }
 
-int main(void) {
-    // L on D and X on F for the whole run: bindings the shortcuts must give way to
-    SDL_setenv_unsafe("POKEBW2_TEST_REBIND", "8:D,6:F", 1);
+// One tick of an owner's input: the keys held, and what it is given of them
+typedef struct {
+    Uint16 held, given, pressed;
+} Tick;
+
+static void Ticks(PcUiInput *input, const Tick *ticks, unsigned count) {
+    for (unsigned i = 0; i < count; i++) {
+        Uint16 pressed;
+        PcUiAction action;
+        CHECK(PcUiInput_Read(input, ticks[i].held, &pressed, &action) == ticks[i].given);
+        CHECK(pressed == ticks[i].pressed && action.kind == PC_UI_ACTION_NONE);
+    }
+}
+#define TICKS(input, ...)                                                                                              \
+    Ticks(input, (const Tick[]){ __VA_ARGS__ }, sizeof((const Tick[]){ __VA_ARGS__ }) / sizeof(Tick))
+
+static void Ownership(void) {
     int owner = 0, nextOwner = 0;
-    keyboard[SDL_SCANCODE_ESCAPE] = true;
-    CHECK(PcUi_KeyboardPad(false) & PAD_BUTTON_B);
-    keyboard[SDL_SCANCODE_ESCAPE] = false;
     PcUiInput input = { 0 };
     PcUiInput_Sync(&input, &owner, 1);
     input.pendingKeys = PAD_BUTTON_A;
@@ -39,52 +50,108 @@ int main(void) {
     Uint16 pressed;
     PcUiAction action;
     // R was already down when this owner took over: it is not its key. A came by an event since: it is.
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_A);
+    CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_A && pressed == PAD_BUTTON_A);
     CHECK(action.kind == PC_UI_ACTION_ROW && action.value == 3);
-    CHECK(pressed == PAD_BUTTON_A);
     // Still held: still not its key, however long
-    for (int tick = 0; tick < 100; tick++) {
-        CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == 0);
-        CHECK(!pressed && action.kind == PC_UI_ACTION_NONE);
-    }
+    for (int tick = 0; tick < 100; tick++)
+        TICKS(&input, { PAD_BUTTON_R, 0, 0 });
     // Let go and pressed again: a press like any other; another key pressed meanwhile was never carried
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_B, &pressed, &action) == PAD_BUTTON_B && pressed == PAD_BUTTON_B);
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_R && pressed == PAD_BUTTON_R);
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_R);
-    CHECK(!pressed && action.kind == PC_UI_ACTION_NONE);
+    TICKS(&input, { PAD_BUTTON_B, PAD_BUTTON_B, PAD_BUTTON_B }, { PAD_BUTTON_R, PAD_BUTTON_R, PAD_BUTTON_R },
+          { PAD_BUTTON_R, PAD_BUTTON_R, 0 });
     // A new phase of the same owner: what is held stays held and is no new press; what was pending is dropped
     input.pendingKeys = PAD_BUTTON_A;
     input.action = (PcUiAction){ PC_UI_ACTION_ROW, 5 };
     PcUiInput_Sync(&input, &owner, 2);
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_R, &pressed, &action) == PAD_BUTTON_R);
-    CHECK(!pressed && action.kind == PC_UI_ACTION_NONE);
+    TICKS(&input, { PAD_BUTTON_R, PAD_BUTTON_R, 0 });
     // Another owner: nothing pending or held from the one before reaches it, the confirming key least of all
     input.pendingKeys = PAD_BUTTON_A;
     input.action = (PcUiAction){ PC_UI_ACTION_TAB, 1 };
     PcUiInput_Sync(&input, &nextOwner, 2);
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_A | PAD_BUTTON_R, &pressed, &action) == 0);
-    CHECK(!pressed && action.kind == PC_UI_ACTION_NONE);
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_A, &pressed, &action) == 0 && !pressed);
-    CHECK(PcUiInput_Read(&input, 0, &pressed, &action) == 0 && !pressed);
-    CHECK(PcUiInput_Read(&input, PAD_BUTTON_A, &pressed, &action) == PAD_BUTTON_A && pressed == PAD_BUTTON_A);
-    CHECK(PcUiInput_Read(&input, 0, &pressed, &action) == 0);
+    TICKS(&input, { PAD_BUTTON_A | PAD_BUTTON_R, 0, 0 }, { PAD_BUTTON_A, 0, 0 }, { 0, 0, 0 },
+          { PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_A }, { 0, 0, 0 });
+}
 
-    // What Settings may not bind: the host's own keys to anything, Enter to anything but A or START, an arrow to
-    // anything but its own direction; everything else to anything
-    CHECK(PcUi_BindingRefusal(SDL_SCANCODE_ESCAPE, PAD_BUTTON_B) && PcUi_BindingRefusal(SDL_SCANCODE_F10, PAD_BUTTON_X));
-    CHECK(PcUi_BindingRefusal(SDL_SCANCODE_F2, PAD_BUTTON_A) && PcUi_BindingRefusal(SDL_SCANCODE_F12, PAD_BUTTON_START));
-    CHECK(!PcUi_BindingRefusal(SDL_SCANCODE_RETURN, PAD_BUTTON_START) && !PcUi_BindingRefusal(SDL_SCANCODE_RETURN, PAD_BUTTON_A));
-    CHECK(PcUi_BindingRefusal(SDL_SCANCODE_RETURN, PAD_BUTTON_B) && PcUi_BindingRefusal(SDL_SCANCODE_RETURN, PAD_BUTTON_SELECT));
-    CHECK(!PcUi_BindingRefusal(SDL_SCANCODE_UP, PAD_KEY_UP) && PcUi_BindingRefusal(SDL_SCANCODE_UP, PAD_KEY_DOWN));
-    CHECK(PcUi_BindingRefusal(SDL_SCANCODE_LEFT, PAD_BUTTON_L) && !PcUi_BindingRefusal(SDL_SCANCODE_RIGHT, PAD_KEY_RIGHT));
-    CHECK(!PcUi_BindingRefusal(SDL_SCANCODE_A, PAD_BUTTON_Y) && !PcUi_BindingRefusal(SDL_SCANCODE_BACKSPACE, PAD_BUTTON_SELECT));
-    CHECK(!PcUi_BindingRefusal(SDL_SCANCODE_TAB, PAD_BUTTON_R) && !PcUi_BindingRefusal(SDL_SCANCODE_SPACE, PAD_BUTTON_A));
+// What Settings may not bind: the host's own keys to anything, Enter to anything but A or START, an arrow to
+// anything but its own direction; everything else to anything
+static void Refusals(void) {
+    static const struct {
+        SDL_Scancode key;
+        Uint16 button;
+        bool refused;
+    } cases[] = {
+        { SDL_SCANCODE_ESCAPE, PAD_BUTTON_B, true },          { SDL_SCANCODE_F10, PAD_BUTTON_X, true },
+        { SDL_SCANCODE_F2, PAD_BUTTON_A, true },              { SDL_SCANCODE_F12, PAD_BUTTON_START, true },
+        { SDL_SCANCODE_RETURN, PAD_BUTTON_START, false },     { SDL_SCANCODE_RETURN, PAD_BUTTON_A, false },
+        { SDL_SCANCODE_RETURN, PAD_BUTTON_B, true },          { SDL_SCANCODE_RETURN, PAD_BUTTON_SELECT, true },
+        { SDL_SCANCODE_UP, PAD_KEY_UP, false },               { SDL_SCANCODE_UP, PAD_KEY_DOWN, true },
+        { SDL_SCANCODE_LEFT, PAD_BUTTON_L, true },            { SDL_SCANCODE_RIGHT, PAD_KEY_RIGHT, false },
+        { SDL_SCANCODE_A, PAD_BUTTON_Y, false },              { SDL_SCANCODE_BACKSPACE, PAD_BUTTON_SELECT, false },
+        { SDL_SCANCODE_TAB, PAD_BUTTON_R, false },            { SDL_SCANCODE_SPACE, PAD_BUTTON_A, false },
+    };
+    for (unsigned i = 0; i < SDL_arraysize(cases); i++)
+        CHECK((PcUi_BindingRefusal(cases[i].key, cases[i].button) != NULL) == cases[i].refused);
     // The defaults themselves are all allowed
     for (unsigned slot = 0; slot < PC_SETTINGS_KEYS; slot++)
         CHECK(!PcUi_BindingRefusal((SDL_Scancode)PcSettings_Get()->keys[slot], PcSettings_SlotButton(slot)) || slot == 8 || slot == 6);
+}
 
+// Hints name the key that acts: a bound key the menu does not keep for itself, else the host's, else a shortcut
+static void Hints(void) {
+    static const struct {
+        Uint16 button;
+        const char *label;
+    } hints[] = {
+        { PAD_BUTTON_Y, "A" }, { PAD_BUTTON_L, "D" }, { PAD_BUTTON_X, "F" }, { PAD_BUTTON_R, "W" },
+        { PAD_BUTTON_SELECT, "Bksp" }, { PAD_BUTTON_A, "Z" }, { PAD_BUTTON_B, "X" },
+        // START is bound to Enter, which confirms in a menu: its hint is the shortcut that does give START there
+        { PAD_BUTTON_START, "T" },
+    };
+    for (unsigned i = 0; i < SDL_arraysize(hints); i++)
+        CHECK(!strcmp(PcUi_MenuKeyLabel(hints[i].button), hints[i].label));
+    // Outside menus the binding is the binding
+    CHECK(PcSettings_Key(SDL_SCANCODE_RETURN) == PAD_BUTTON_START && !strcmp(PcSettings_KeyLabel(PAD_BUTTON_START), "Enter"));
+}
+
+static SDL_Event KeyDown(SDL_Scancode code) {
     SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN } };
-    const struct {
+    event.key.scancode = code;
+    return event;
+}
+
+// A screen's own keys: free while bound to nothing, not while bound, never a host key or a shortcut's key
+static void ScreenKeys(void) {
+    static const SDL_Scancode free[] = { SDL_SCANCODE_TAB, SDL_SCANCODE_V, SDL_SCANCODE_Q };
+    static const SDL_Scancode taken[] = { SDL_SCANCODE_D, SDL_SCANCODE_F,  SDL_SCANCODE_RETURN,
+                                          SDL_SCANCODE_T, SDL_SCANCODE_UP, SDL_SCANCODE_UNKNOWN };
+    for (unsigned i = 0; i < SDL_arraysize(free); i++)
+        CHECK(PcUi_KeyFree(free[i]));
+    for (unsigned i = 0; i < SDL_arraysize(taken); i++)
+        CHECK(!PcUi_KeyFree(taken[i]));
+    SDL_Event event = KeyDown(SDL_SCANCODE_V);
+    CHECK(PcUi_HostShortcut(&event, SDL_SCANCODE_V) && !PcUi_HostShortcut(&event, SDL_SCANCODE_TAB));
+    event.key.repeat = true;
+    CHECK(!PcUi_HostShortcut(&event, SDL_SCANCODE_V));
+    event = KeyDown(SDL_SCANCODE_D);
+    CHECK(!PcUi_HostShortcut(&event, SDL_SCANCODE_D));
+}
+
+// Held keys and key events give the same button for every key there is: one resolver. Enter and Escape are read when
+// held whatever is bound (START has Enter here; with START moved away Enter still confirms).
+static void OneResolver(void) {
+    keyboard[SDL_SCANCODE_ESCAPE] = true;
+    CHECK(PcUi_KeyboardPad(false) & PAD_BUTTON_B);
+    keyboard[SDL_SCANCODE_ESCAPE] = false;
+    for (int code = 1; code < SDL_SCANCODE_COUNT; code++) {
+        const SDL_Event event = KeyDown((SDL_Scancode)code);
+        const Uint16 byEvent = PcUi_MenuEventKey(&event);
+        keyboard[code] = true;
+        CHECK(PcUi_KeyboardPad(true) == byEvent);
+        keyboard[code] = false;
+    }
+    keyboard[SDL_SCANCODE_RETURN] = true;
+    CHECK(PcUi_KeyboardPad(true) == PAD_BUTTON_A);
+    keyboard[SDL_SCANCODE_RETURN] = false;
+    static const struct {
         SDL_Scancode key;
         Uint16 button;
     } bindings[] = { { SDL_SCANCODE_RETURN, PAD_BUTTON_A }, { SDL_SCANCODE_Z, PAD_BUTTON_A },
@@ -98,66 +165,45 @@ int main(void) {
                      { SDL_SCANCODE_T, PAD_BUTTON_START },  { SDL_SCANCODE_W, PAD_BUTTON_R },
                      { SDL_SCANCODE_TAB, 0 },               { SDL_SCANCODE_F, PAD_BUTTON_X },
                      { SDL_SCANCODE_S, 0 } };
-    // Hints name the key that acts: a bound key the menu does not keep for itself, else the host's, else a shortcut
-    CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_Y), "A") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_L), "D"));
-    CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_X), "F") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_R), "W"));
-    CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_SELECT), "Bksp") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_A), "Z"));
-    // START is bound to Enter, which confirms in a menu: its hint is the shortcut that does give START there
-    CHECK(!strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_START), "T") && !strcmp(PcUi_MenuKeyLabel(PAD_BUTTON_B), "X"));
-    // Outside menus the binding is the binding
-    CHECK(PcSettings_Key(SDL_SCANCODE_RETURN) == PAD_BUTTON_START && !strcmp(PcSettings_KeyLabel(PAD_BUTTON_START), "Enter"));
-    // A screen's own keys: free while bound to nothing, not while bound, never a host key or a shortcut's key
-    CHECK(PcUi_KeyFree(SDL_SCANCODE_TAB) && PcUi_KeyFree(SDL_SCANCODE_V) && PcUi_KeyFree(SDL_SCANCODE_Q));
-    CHECK(!PcUi_KeyFree(SDL_SCANCODE_D) && !PcUi_KeyFree(SDL_SCANCODE_F) && !PcUi_KeyFree(SDL_SCANCODE_RETURN));
-    CHECK(!PcUi_KeyFree(SDL_SCANCODE_T) && !PcUi_KeyFree(SDL_SCANCODE_UP) && !PcUi_KeyFree(SDL_SCANCODE_UNKNOWN));
-    event.key.scancode = SDL_SCANCODE_V;
-    CHECK(PcUi_HostShortcut(&event, SDL_SCANCODE_V) && !PcUi_HostShortcut(&event, SDL_SCANCODE_TAB));
-    event.key.repeat = true;
-    CHECK(!PcUi_HostShortcut(&event, SDL_SCANCODE_V));
-    event.key.repeat = false;
-    event.key.scancode = SDL_SCANCODE_D;
-    CHECK(!PcUi_HostShortcut(&event, SDL_SCANCODE_D));
-    // Held keys and key events give the same button for every key there is: one resolver. Enter and Escape are
-    // read when held whatever is bound (START has Enter here; with START moved away Enter still confirms).
-    for (int code = 1; code < SDL_SCANCODE_COUNT; code++) {
-        // Only keys something reads when held: the host's, the bound and the shortcuts'
-        event.key.scancode = (SDL_Scancode)code;
-        Uint16 byEvent = PcUi_MenuEventKey(&event);
-        keyboard[code] = true;
-        CHECK(PcUi_KeyboardPad(true) == byEvent);
-        keyboard[code] = false;
-    }
-    // A held direction: at once, nothing for the delay, then every step
-    unsigned moves = 0;
-    for (unsigned held = 0; held < 60; held++)
-        moves += PcUi_RepeatDue(held);
-    CHECK(PcUi_RepeatDue(0) && !PcUi_RepeatDue(1) && !PcUi_RepeatDue(PC_UI_REPEAT_DELAY - 1) && PcUi_RepeatDue(PC_UI_REPEAT_DELAY));
-    CHECK(moves == 1 + (60 - PC_UI_REPEAT_DELAY + PC_UI_REPEAT_STEP - 1) / PC_UI_REPEAT_STEP && !PcUi_RepeatHeld(0));
-    keyboard[SDL_SCANCODE_RETURN] = true;
-    CHECK(PcUi_KeyboardPad(true) == PAD_BUTTON_A);
-    keyboard[SDL_SCANCODE_RETURN] = false;
     for (unsigned i = 0; i < SDL_arraysize(bindings); i++) {
-        event.key.scancode = bindings[i].key;
+        SDL_Event event = KeyDown(bindings[i].key);
         CHECK(PcUi_MenuEventKey(&event) == bindings[i].button);
         event.key.repeat = true;
         CHECK(!PcUi_MenuEventKey(&event));
-        event.key.repeat = false;
         keyboard[bindings[i].key] = true;
         CHECK(PcUi_KeyboardPad(true) == bindings[i].button);
         CHECK(PcUi_KeyboardPad(true) == bindings[i].button);
         keyboard[bindings[i].key] = false;
         CHECK(!PcUi_KeyboardPad(true));
     }
-    event.type = SDL_EVENT_MOUSE_WHEEL;
-    event.wheel.y = 0;
+}
+
+// A held direction: at once, nothing for the delay, then every step
+static void Timing(void) {
+    unsigned moves = 0;
+    for (unsigned held = 0; held < 60; held++)
+        moves += PcUi_RepeatDue(held);
+    CHECK(PcUi_RepeatDue(0) && !PcUi_RepeatDue(1) && !PcUi_RepeatDue(PC_UI_REPEAT_DELAY - 1) && PcUi_RepeatDue(PC_UI_REPEAT_DELAY));
+    CHECK(moves == 1 + (60 - PC_UI_REPEAT_DELAY + PC_UI_REPEAT_STEP - 1) / PC_UI_REPEAT_STEP && !PcUi_RepeatHeld(0));
+}
+
+// The wheel moves up and down, and a click takes what stands under it in the owner's current phase
+static void Pointer(void) {
+    SDL_Event event = { .wheel = { .type = SDL_EVENT_MOUSE_WHEEL } };
     CHECK(!PcUi_MenuEventKey(&event));
     event.wheel.y = 1;
     CHECK(PcUi_MenuEventKey(&event) == PAD_KEY_UP);
+    event.wheel.y = -1;
+    CHECK(PcUi_MenuEventKey(&event) == PAD_KEY_DOWN);
 
-    event = (SDL_Event){ .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN } };
-    event.button.button = SDL_BUTTON_LEFT;
-    pointerOwner = &nextOwner;
+    int owner = 0;
+    PcUiInput input = { 0 };
+    PcUiInput_Sync(&input, &owner, 2);
+    pointerOwner = &owner;
     pointerPhase = 2;
+    Uint16 pressed;
+    PcUiAction action;
+    event = (SDL_Event){ .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT } };
     pointerAction = (PcUiAction){ PC_UI_ACTION_ROW, 4 };
     CHECK(PcUiInput_Event(&input, NULL, &event));
     CHECK(!PcUiInput_Read(&input, 0, &pressed, &action));
@@ -168,13 +214,16 @@ int main(void) {
     CHECK(pressed == PAD_BUTTON_A && action.kind == PC_UI_ACTION_NONE);
     event.button.button = SDL_BUTTON_RIGHT;
     CHECK(!PcUiInput_Event(&input, NULL, &event));
-    event = (SDL_Event){ .key = { .type = SDL_EVENT_KEY_DOWN } };
-    event.key.scancode = SDL_SCANCODE_RETURN;
+    // A key's event is the owner's, and its key is given at the next read only
+    event = KeyDown(SDL_SCANCODE_RETURN);
     CHECK(PcUiInput_Event(&input, NULL, &event));
     CHECK(PcUiInput_Read(&input, 0, &pressed, &action) == PAD_BUTTON_A);
-    CHECK(!pressed);
-    CHECK(!PcUiInput_Read(&input, 0, &pressed, &action));
-    puts("Menu input: owner/phase isolation, held-key edges and key bindings pass");
+    CHECK(!PcUiInput_Read(&input, 0, &pressed, &action) && !pressed);
+    event = (SDL_Event){ .motion = { .type = SDL_EVENT_MOUSE_MOTION } };
+    CHECK(!PcUiInput_Event(&input, NULL, &event));
+}
+
+static void Walks(void) {
     // A click on a row walks the game's cursor there with the game's own keys and then confirms. A stand-in list
     // that reads a press when a key goes down, as the game's lists do, ends on the row, confirmed once.
     PcUiWalk walk = { .target = 5 };
@@ -236,7 +285,9 @@ int main(void) {
     CHECK(PcUiWalk_UnderWay());
     PcUiWalk_BeginTick();
     CHECK(!PcUiWalk_UnderWay());
+}
 
+static void Repeats(void) {
     // A direction acts at once, then after the delay; what was held when the screen opened is no press
     PcUiRepeat repeat = { 0 };
     CHECK(PcUiRepeat_Read(&repeat, PAD_KEY_DOWN) == PAD_KEY_DOWN);
@@ -249,7 +300,9 @@ int main(void) {
     repeat = (PcUiRepeat){ .previous = PC_UI_KEYS_CARRIED };
     CHECK(PcUiRepeat_Read(&repeat, PAD_KEY_UP) == 0);
     CHECK(PcUiRepeat_Read(&repeat, 0) == 0 && PcUiRepeat_Read(&repeat, PAD_KEY_UP) == PAD_KEY_UP);
+}
 
+static void Grids(void) {
     // A list goes round, and left and right do nothing in it
     CHECK(PcUi_GridMove(4, 5, 1, PAD_KEY_DOWN) == 0 && PcUi_GridMove(0, 5, 1, PAD_KEY_UP) == 4);
     CHECK(PcUi_GridMove(2, 5, 1, PAD_KEY_LEFT) == 2 && PcUi_GridMove(2, 5, 1, PAD_KEY_RIGHT) == 2);
@@ -258,5 +311,21 @@ int main(void) {
     CHECK(PcUi_GridMove(4, 5, 2, PAD_KEY_DOWN) == 0 && PcUi_GridMove(0, 5, 2, PAD_KEY_UP) == 4);
     CHECK(PcUi_GridMove(1, 5, 2, PAD_KEY_RIGHT) == 0 && PcUi_GridMove(2, 5, 2, PAD_KEY_LEFT) == 3);
     CHECK(PcUi_GridMove(4, 5, 2, PAD_KEY_RIGHT) == 4 && PcUi_GridMove(0, 0, 2, PAD_KEY_DOWN) == 0);
+}
+
+int main(void) {
+    // L on D and X on F for the whole run: bindings the shortcuts must give way to
+    SDL_setenv_unsafe("POKEBW2_TEST_REBIND", "8:D,6:F", 1);
+    OneResolver();
+    Ownership();
+    Refusals();
+    Hints();
+    ScreenKeys();
+    Timing();
+    Pointer();
+    Walks();
+    Repeats();
+    Grids();
+    puts("Menu input: owner/phase isolation, held-key edges and key bindings pass");
     return 0;
 }

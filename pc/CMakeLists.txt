@@ -40,29 +40,28 @@ foreach(font PixelOperator.ttf PixelOperator-Bold.ttf PixelOperatorHB8.ttf CC0-P
     configure_file(assets/fonts/${font} assets/fonts/${font} COPYONLY)
 endforeach()
 find_program(GLSLC glslc REQUIRED)
-foreach(stage vert frag)
-    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/skin_${stage}.h
-        COMMAND ${GLSLC} -mfmt=c ${CMAKE_CURRENT_SOURCE_DIR}/shaders/skin.${stage}
-            -o ${CMAKE_CURRENT_BINARY_DIR}/skin_${stage}.h
-        DEPENDS shaders/skin.${stage} VERBATIM)
-    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/gx_${stage}.h
-        COMMAND ${GLSLC} -mfmt=c -O ${CMAKE_CURRENT_SOURCE_DIR}/shaders/gx.${stage}
-            -o ${CMAKE_CURRENT_BINARY_DIR}/gx_${stage}.h
-        DEPENDS shaders/gx.${stage} VERBATIM)
-endforeach()
-# The scene's polygons have builds of their own: without the 2D layers, and by what else they need (see gx.frag)
-function(add_scene_shader name)
+# A build of a shader, as a header of its words. The renderer's fragment shaders share pc/shaders/*.glsl.
+file(GLOB SHADER_PARTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl)
+set(SHADER_HEADERS)
+function(add_shader name source)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${name}.h
-        COMMAND ${GLSLC} -mfmt=c -O -DSCENE ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/gx.frag -o ${CMAKE_CURRENT_BINARY_DIR}/${name}.h
-        DEPENDS shaders/gx.frag VERBATIM)
+        COMMAND ${GLSLC} -mfmt=c -O ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${source} -o ${CMAKE_CURRENT_BINARY_DIR}/${name}.h
+        DEPENDS shaders/${source} ${SHADER_PARTS} VERBATIM)
+    set(SHADER_HEADERS ${SHADER_HEADERS} ${CMAKE_CURRENT_BINARY_DIR}/${name}.h PARENT_SCOPE)
 endfunction()
-add_scene_shader(gx_scene_frag)
-add_scene_shader(gx_solid_frag -DSOLID)
-add_scene_shader(gx_cut_frag -DCUT_OUT)
-add_scene_shader(gx_scene_frag_distance -DDISTANCE_DEPTH)
+add_shader(skin_vert skin.vert)
+add_shader(skin_frag skin.frag)
+add_shader(gx_vert gx_polygon.vert)
+add_shader(gx_flat_frag gx_flat.frag)
+add_shader(gx_sky_frag gx_sky.frag)
+# The scene's polygons have builds of their own, by what they need (see gx_scene.frag)
+add_shader(gx_scene_frag gx_scene.frag)
+add_shader(gx_solid_frag gx_scene.frag -DSOLID)
+add_shader(gx_cut_frag gx_scene.frag -DCUT_OUT)
+add_shader(gx_distance_frag gx_scene.frag -DDISTANCE_DEPTH)
 # The same two, reading the enlarged copies of texture_detail.c
-add_scene_shader(gx_detail_frag -DTEXTURE_DETAIL)
-add_scene_shader(gx_detail_frag_distance -DTEXTURE_DETAIL -DDISTANCE_DEPTH)
+add_shader(gx_detail_frag gx_scene.frag -DTEXTURE_DETAIL)
+add_shader(gx_detail_distance_frag gx_scene.frag -DTEXTURE_DETAIL -DDISTANCE_DEPTH)
 
 # Compile the recovered renderer directly. The native type vocabulary is selected before SDK headers.
 file(GLOB NNS_G3D_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../lib/nnsys/src/g3d/*.c)
@@ -158,6 +157,12 @@ set_source_files_properties(../src/ov012/field_g3d_map.c ../src/ov036/field_buil
 # The recovered C of this one reads its vector again after writing the answer, which a caller may have put in the same
 # place (a thrown ball's particles): matrix.c calls it with a copy.
 set_property(SOURCE ../lib/nitro/src/fx/fx_mtx43.c APPEND PROPERTY COMPILE_DEFINITIONS MTX_MultVec43=PcMatrix_MultVec43Apart)
+# What closes over the field before a battle is as wide as the window (encounter_opening.c).
+set_property(SOURCE ../src/ov036/fieldmap.c APPEND PROPERTY COMPILE_DEFINITIONS EncEff_CallRenderFunc=PcEncounter_Draw
+    Fld3DCi_Draw=PcEncounter_DrawCutin)
+set_property(SOURCE ../src/ov146/event_encounter_cutin.c APPEND PROPERTY COMPILE_DEFINITIONS EventFieldEffect_CreateBattleCutin=PcEncounter_StartCutin)
+set_property(SOURCE ../src/ov148/encounter_effect_capture.c APPEND PROPERTY COMPILE_DEFINITIONS GFL_VBlankTCBAdd=PcEncounter_CaptureNext)
+set_property(SOURCE ../src/ov149/encounter_effect_model.c APPEND PROPERTY COMPILE_DEFINITIONS GFL_G3DScreenTexCapture=PcEncounter_Capture)
 # What an effect asks of a Pokémon's shadow also goes to the shadows of the real map.
 set_property(SOURCE ../src/ov168/btlv_effvm.c APPEND PROPERTY COMPILE_DEFINITIONS BtlvMcss_SetShadowVanish=PcBattleWorld_SetShadowVanish)
 # Where a Pokémon is comes with how large it is: its shadow on the map shrinks as it goes into a ball.
@@ -215,11 +220,8 @@ endfunction()
 add_library(pc_layout STATIC layout.c ui_space.c)
 include(sequence.cmake)
 target_include_directories(pc_layout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-add_executable(pokebw2-pc main.c log.c file_map.c video.c gx_video.c boot.c boot_scene.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ability_banner.c ui_motion.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c mail_paper.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c cell_art.c medal_view.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c cgear_ui.c field_windows.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c scene_speech.c registration_ui.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/stairs.c battle_world/deadwood.c battle_world/plants.c battle_world/sea.c battle_world/extend.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/rebuild.c battle_world/shapes.c battle_world/fences.c battle_world/trees.c battle_world/texels.c battle_world/scene.c battle_world/debug.c battle_world/audit.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c battle_world/clearing.c ball_throw/throw.c ball_throw/timeline.c ball_throw/ball.c ball_throw/light.c ball_throw/sprite.c ball_throw/draw.c ball_throw/sendout.c ball_throw/deploy.c screens/tutor.c screens/mailbox.c screens/hall_of_fame.c screens/manual.c screens/monolith.c screens/pass_power.c screens/mission.c screens/pal_pad.c screens/picture.c screens/boards.c screens/diplomas.c screens/pokestar.c screens/pokestar_film.c screens/pokestar_book.c screens/pokestar_theater.c screens/pokestar_records.c screens/pokestar_cinema.c screens/pokestar_set.c screens/facilities.c screens/medals.c screens/extras.c scenery/scenery.c scenery/edges.c scenery/pictures.c audio.c bgm.c save.c save_guard.c timing.c
-    ${CMAKE_CURRENT_BINARY_DIR}/skin_vert.h ${CMAKE_CURRENT_BINARY_DIR}/skin_frag.h
-    ${CMAKE_CURRENT_BINARY_DIR}/gx_vert.h ${CMAKE_CURRENT_BINARY_DIR}/gx_frag.h
-    ${CMAKE_CURRENT_BINARY_DIR}/gx_scene_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_solid_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_cut_frag.h ${CMAKE_CURRENT_BINARY_DIR}/gx_scene_frag_distance.h ${CMAKE_CURRENT_BINARY_DIR}/gx_detail_frag.h
-    ${CMAKE_CURRENT_BINARY_DIR}/gx_detail_frag_distance.h)
+add_executable(pokebw2-pc main.c log.c file_map.c video.c gx_video.c gx_pipelines.c gx_frame.c gx_world.c gx_capture.c boot.c boot_scene.c encounter_opening.c boot_test.c dex_ui.c dex_media.c dex_skin.c ui_draw.c ui_theme.c ui_widgets.c ui_frame.c ability_banner.c ui_motion.c ui_components.c ui_input.c ui_layout.c ui_skin.c ui_assets.c party_ui.c party_view.c menu_ui.c menu_apps.c menu_bag.c menu_summary.c menu_mail.c mail_paper.c menu_phrase.c menu_map.c bag_view.c trainer_ui.c cell_art.c medal_view.c save_ui.c link_ui.c settings.c settings_ui.c battle_ui.c battle_camera.c xtransceiver_ui.c overlay_ui.c cgear_ui.c field_windows.c glyph.c dialogue_text.c dialogue_window.c speaker_point.c naming_ui.c box_ui.c side_fill.c scene_speech.c registration_ui.c start_ui.c talk_frame.c battle_menu.c battle_world/grass.c battle_world/stairs.c battle_world/deadwood.c battle_world/plants.c battle_world/sea.c battle_world/extend.c battle_world/capture.c battle_world/placement.c battle_world/validate.c battle_world/layout.c battle_world/overrides.c battle_world/visibility.c battle_world/repair.c battle_world/rebuild.c battle_world/backs.c battle_world/shapes.c battle_world/fences.c battle_world/trees.c battle_world/texels.c battle_world/scene.c battle_world/debug.c battle_world/audit.c battle_world/snapshot.c battle_world/chunk.c battle_world/lighting.c battle_world/clearing.c ball_throw/throw.c ball_throw/timeline.c ball_throw/ball.c ball_throw/light.c ball_throw/sprite.c ball_throw/draw.c ball_throw/sendout.c ball_throw/deploy.c screens/tutor.c screens/mailbox.c screens/hall_of_fame.c screens/manual.c screens/monolith.c screens/pass_power.c screens/mission.c screens/pal_pad.c screens/picture.c screens/boards.c screens/diplomas.c screens/pokestar.c screens/pokestar_film.c screens/pokestar_book.c screens/pokestar_theater.c screens/pokestar_records.c screens/pokestar_cinema.c screens/pokestar_set.c screens/facilities.c screens/medals.c screens/extras.c scenery/scenery.c scenery/edges.c scenery/pictures.c audio.c bgm.c save.c save_guard.c timing.c
+    ${SHADER_HEADERS})
 target_include_directories(pokebw2-pc PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 foreach(asset naming naming-key start field-shade field-command field-heading field-member field-icon cgear call-header footer tab row light-row button)
     configure_file(assets/menu/${asset}.svg assets/menu/${asset}.svg COPYONLY)
@@ -357,7 +359,7 @@ if(BUILD_TESTING)
     pc_warnings(pc-backup-test)
     add_test(NAME pc-backup COMMAND pc-backup-test)
     add_executable(pc-battle-world-test tests/battle_world_test.c battle_world/grass.c battle_world/stairs.c battle_world/deadwood.c battle_world/plants.c battle_world/sea.c battle_world/placement.c battle_world/visibility.c
-        battle_world/chunk.c battle_world/snapshot.c battle_world/validate.c battle_world/layout.c battle_world/repair.c battle_world/rebuild.c battle_world/shapes.c battle_world/fences.c battle_world/trees.c battle_world/texels.c)
+        battle_world/chunk.c battle_world/snapshot.c battle_world/validate.c battle_world/layout.c battle_world/repair.c battle_world/rebuild.c battle_world/backs.c battle_world/shapes.c battle_world/fences.c battle_world/trees.c battle_world/texels.c)
     target_link_libraries(pc-battle-world-test PRIVATE bw2_g3d)
     pc_dead_strip(pc-battle-world-test)
     pc_warnings(pc-battle-world-test)
@@ -429,6 +431,12 @@ if(BUILD_TESTING)
     pc_warnings(pc-battle-extend-test)
     add_test(NAME pc-battle-extend COMMAND pc-battle-extend-test)
     set_tests_properties(pc-battle-extend PROPERTIES LABELS "cpu")
+    add_executable(pc-battle-backs-test tests/backs_test.c battle_world/backs.c battle_world/snapshot.c battle_world/texels.c)
+    target_link_libraries(pc-battle-backs-test PRIVATE bw2_g3d)
+    pc_dead_strip(pc-battle-backs-test)
+    pc_warnings(pc-battle-backs-test)
+    add_test(NAME pc-battle-backs COMMAND pc-battle-backs-test)
+    set_tests_properties(pc-battle-backs PROPERTIES LABELS "cpu")
     add_executable(pc-fence-depth-test tests/fence_depth_test.c)
     target_link_libraries(pc-fence-depth-test PRIVATE bw2_g3d)
     pc_dead_strip(pc-fence-depth-test)

@@ -257,6 +257,8 @@ void PcBwIndex_SkipBlank(PcBwIndex *index, bool skip);
 void PcBwIndex_SkipBlack(PcBwIndex *index, bool skip);
 // Has the ground count as nothing, to find what else stands on a line
 void PcBwIndex_SkipTerrain(PcBwIndex *index, bool skip);
+// Has all but the ground count as nothing
+void PcBwIndex_OnlyTerrain(PcBwIndex *index, bool only);
 // The cheapest place within PC_BW_NEAR_TILES squares of the encounter, or in the rings from .. to round it
 enum { PC_BW_NEAR_TILES = 6, PC_BW_FAR_TILES = 12 };
 void PcBwPlace_Solve(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwOverride *fixed,

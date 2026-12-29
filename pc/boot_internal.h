@@ -17,5 +17,10 @@ void PcBootScene_Stop(void);
 void PcBootTest_Update(void);
 bool PcBootTest_Touch(unsigned *x, unsigned *y);
 bool PcBootTest_Press(float *x, float *y);
+// Reads the switches as the game starts, false when a file one of them names cannot be read; the input replay's
+// buttons for this tick, false when there is none left; and what the aids hold, given back
+bool PcBootTest_Start(void);
+bool PcBootTest_Replay(u16 *keys);
+void PcBootTest_Stop(void);
 
 #endif

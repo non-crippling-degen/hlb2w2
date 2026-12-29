@@ -103,6 +103,7 @@ void PcBwRepair_Run(PcBwSnapshot *snapshot) {
     if (!snapshot->rebuilt) {
         PcBwRebuild_Ground(snapshot, rebuilt, rebuiltCount);
         PcBwRebuild_Run(snapshot, rebuilt, rebuiltCount);
+        PcBwBacks_Run(snapshot);
     }
     snapshot->rebuilt = true;
     for (u32 i = 0; i < snapshot->objectCount; i++) {

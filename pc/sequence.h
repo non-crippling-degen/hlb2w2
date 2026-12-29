@@ -7,6 +7,16 @@ typedef struct {
     const uint8_t *data;
     size_t size;
 } PcSoundResource;
+// The sound archive's files are little-endian and unaligned: read by the byte, inside what was given
+static inline uint16_t PcSound_Read16(const uint8_t *bytes) {
+    return (uint16_t)(bytes[0] | bytes[1] << 8);
+}
+static inline uint32_t PcSound_Read32(const uint8_t *bytes) {
+    return PcSound_Read16(bytes) | (uint32_t)PcSound_Read16(bytes + 2) << 16;
+}
+static inline bool PcSound_Contains(PcSoundResource resource, size_t offset, size_t size) {
+    return resource.data && offset <= resource.size && size <= resource.size - offset;
+}
 void PcSequence_Init(void);
 void PcSequence_Shutdown(void);
 // priority is the priority of the sequence's channels; channels the ones it may take, or 0 for any.

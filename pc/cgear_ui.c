@@ -37,8 +37,6 @@
 #include "ui_frame.h"
 #include "ui_motion.h"
 
-extern GameSystem *g_GameSystem;
-
 // What is said and asked is the game's: the panel touches the console's own buttons on the lower screen (PcBoot_Tap),
 // and the game does the rest. Two of the lower screen's events are started from here: the Pass Powers', whose button is on
 // a screen of its own (overlay 84) that the port does not have, and the switching off, whose button a C-Gear that is on

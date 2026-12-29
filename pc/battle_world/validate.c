@@ -4,7 +4,7 @@
 // no view that is mostly nothing (past the edge of the loaded map, or through the sides a room was never given).
 // It shares the grid and the triangle index with the search and none of its costs, so the audit can count what the
 // search called fit and was not.
-#include "world.h"
+#include "shapes.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 
@@ -54,6 +54,10 @@ enum { DARK_TRIES = 8 };
 
 // How many of the lines through a view's lens (PcBwPlace_View) may meet something that stays
 static const int blockedCommand = 2, blockedPassing = 4;
+
+// How much of a view that is held may be taken up by the ground's walls: a bank or a shelf at the picture's side is scenery, and
+// what takes up over half of it hides the scene. A wall right at the lens is no more than a blank surface, and may take up less
+static const float walledMost = 0.5f, blankMost = 0.3f;
 
 static bool GroundDrawn(PcBwIndex *index, const float at[3]) {
     static const float around[5][2] = { { 0, 0 }, { 4, 0 }, { -4, 0 }, { 0, 4 }, { 0, -4 } };
@@ -112,6 +116,68 @@ static float Empty(PcBwIndex *index, const PcBwSnapshot *snapshot, const PcBwLay
         }
     }
     return lines ? (float)empty / lines : 0;
+}
+
+// Whether the ground's walls, not two thirds of the way to the nearest Pokémon, take up too much of a held view: the command view
+// or the one the player's Pokémon is sent out in. No line to a Pokémon meets a bank or a stair's flank there, and it still hides
+// the scene. A thing that stands so near is scenery, or goes (visibility.c).
+static bool Walled(PcBwIndex *index, const PcBwLayout *layout, const PcBwPlacement *place) {
+    enum { COLUMNS = 8, ROWS = 5 };
+    // How far these are looked for, as shares of the way to that Pokémon, and how high over the ground
+    const float near = 0.62f, lens = 0.2f, over = PC_BW_TILE;
+    for (u32 eye = 0; eye < 2; eye++) {
+        PcBwView view;
+        float lead[3], forward[3], length = 0, toLead = 0;
+        PcBwPlace_View(layout, place, eye, &view);
+        PcBwPlace_BodyPoint(layout, place, 0, 0, lead);
+        for (int i = 0; i < 3; i++) {
+            forward[i] = view.target[i] - view.from[i];
+            length += forward[i] * forward[i];
+        }
+        length = sqrtf(length);
+        for (int i = 0; i < 3; i++) {
+            forward[i] /= length;
+            toLead += forward[i] * (lead[i] - view.from[i]);
+        }
+        const float flat = fmaxf(sqrtf(forward[0] * forward[0] + forward[2] * forward[2]), 0.01f);
+        const float side[3] = { forward[2] / flat, 0, -forward[0] / flat };
+        const float rise[3] = { -forward[1] * forward[0] / flat, flat, -forward[1] * forward[2] / flat };
+        u32 met = 0, blank = 0;
+        for (int line = 0; line < COLUMNS * ROWS; line++) {
+            const float across = ((line % COLUMNS + 0.5f) / COLUMNS * 2 - 1) * 0.58f, up = 0.2f - (line / COLUMNS + 0.5f) / ROWS * 0.5f;
+            float way[3], to[3], close[3], reach = toLead * near;
+            for (int i = 0; i < 3; i++)
+                way[i] = forward[i] + across * side[i] + up * rise[i];
+            // The ground itself is seen from no nearer than it lies
+            if (way[1] < 0)
+                reach = fminf(reach, fmaxf(view.from[1] - place->ground - over, 0) / -way[1]);
+            for (int i = 0; i < 3; i++) {
+                to[i] = view.from[i] + way[i] * reach;
+                close[i] = view.from[i] + way[i] * fminf(reach, toLead * lens);
+            }
+            if (!PcBwIndex_Crossed(index, view.from, to, NULL))
+                continue;
+            met++;
+            blank += PcBwIndex_Crossed(index, view.from, close, NULL);
+            if (met > walledMost * COLUMNS * ROWS || blank > blankMost * COLUMNS * ROWS)
+                return true;
+        }
+    }
+    return false;
+}
+
+// Whether the ground alone blocks the lens of a view: no matter what goes, such a place cannot be shown
+static bool Grounded(PcBwIndex *index, const PcBwLayout *layout, const PcBwPlacement *place) {
+    for (u32 eye = 0; eye < layout->eyeCount; eye++) {
+        PcBwView view;
+        PcBwPlace_View(layout, place, eye, &view);
+        int blocked = 0;
+        for (int ray = 0; ray < PC_BW_LENS_RAYS; ray++)
+            blocked += PcBwIndex_Crossed(index, view.from, view.nearPoint[ray], NULL);
+        if (blocked > (eye == 0 || eye == PC_BW_EYE_TURNS ? blockedCommand : blockedPassing))
+            return true;
+    }
+    return false;
 }
 
 // Whether the ground, which cannot go, stands between a camera and what it is there to show: the two leads for the view
@@ -222,6 +288,10 @@ static u32 Judge(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const P
         verdict->eyes[eye] = faults;
         verdict->faults |= faults;
     }
+    PcBwIndex_OnlyTerrain(index, true);
+    if (Walled(index, layout, place))
+        verdict->faults |= 1u << PC_BW_FAULT_EYE_BLOCKED;
+    PcBwIndex_OnlyTerrain(index, false);
     // Where a larger scale is needed the walls are near, and the waiting camera would slide behind one: wherever it
     // turns back it has to see both leads past the ground
     for (u32 eye = layout->eyeCount; eye < layout->eyeCount + layout->driftCount && PcBwLayout_Larger(layout); eye++) {
@@ -276,11 +346,66 @@ static bool Shown(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPl
     return false;
 }
 
+// Stands a flat picture that leans back toward the field's camera, a log in a marsh or a stump, upright and turned to the
+// command view: from any other side it would lie on the air. Its texels become square, its foot stays where it is.
+static void FaceBattle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place) {
+    PcBwView view;
+    PcBwPlace_View(layout, place, 0, &view);
+    for (u32 i = 0; i < snapshot->objectCount; i++) {
+        PcBwObject *object = &snapshot->objects[i];
+        if (object->kind != PC_BW_BUILDING || object->flags & (PC_BW_OBJECT_HIDDEN | PC_BW_OBJECT_ADDED) || object->vertexCount != 6)
+            continue;
+        PcGxVertex *v = &snapshot->vertices[object->firstVertex];
+        PcBwCard card, other;
+        if (!PcBwCard_Read(v, &card) || !PcBwCard_Read(v + 3, &other))
+            continue;
+        const float texel = hypotf(card.across[0], card.across[2]), back = hypotf(card.down[0], card.down[2]);
+        float apart = 0;
+        for (int axis = 0; axis < 3; axis++)
+            apart += fabsf(card.across[axis] - other.across[axis]) + fabsf(card.down[axis] - other.down[axis]);
+        // Level along its foot, and leaning by more than a sixth of a right angle and less than five
+        if (apart > 0.01f || fabsf(card.across[1]) > 0.05f * texel || back < -0.27f * card.down[1] || back > -3.7f * card.down[1])
+            continue;
+        // The lowest row with something in it; a picture without a clear edge is a slope or a roof
+        const int left = (int)fminf(card.from[0], other.from[0]), right = (int)fmaxf(card.to[0], other.to[0]);
+        const int top = (int)fminf(card.from[1], other.from[1]);
+        int row = (int)fmaxf(card.to[1], other.to[1]) - 1, clear = 0;
+        for (int y = top; y <= row; y++)
+            clear += PcBwTexels_Alpha(snapshot, v->texture, left, y) < 128;
+        for (bool found = false; !found && row > top; row -= !found)
+            for (int x = left; x < right && !found; x++)
+                found = PcBwTexels_Alpha(snapshot, v->texture, x, row) >= 128;
+        if (clear * 2 < (int)fmaxf(card.to[1], other.to[1]) - top)
+            continue;
+        const float middle = (left + right) / 2.0f, foot = (float)row + 1;
+        float at[3];
+        PcBwCard_At(&card, middle, foot, at);
+        float across[2] = { view.from[2] - at[2], at[0] - view.from[0] };
+        const float length = fmaxf(hypotf(across[0], across[1]), 0.01f) * (across[0] * card.across[0] + across[1] * card.across[2] < 0 ? -1 : 1);
+        for (int corner = 0; corner < 6; corner++) {
+            const float along = (v[corner].uv[0] - middle) * texel / length;
+            v[corner].clip[0] = at[0] + across[0] * along;
+            v[corner].clip[1] = at[1] + (foot - v[corner].uv[1]) * texel;
+            v[corner].clip[2] = at[2] + across[1] * along;
+        }
+        for (int axis = 0; axis < 3; axis++) {
+            object->min[axis] = 1e30f;
+            object->max[axis] = -1e30f;
+            for (int corner = 0; corner < 6; corner++) {
+                object->min[axis] = fminf(object->min[axis], v[corner].clip[axis]);
+                object->max[axis] = fmaxf(object->max[axis], v[corner].clip[axis]);
+            }
+        }
+    }
+}
+
 bool PcBwValidate_Reuse(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place,
                         u32 *hidden, PcBwVerdict *verdict) {
     PcBwIndex *index = PcBwIndex_Create(snapshot);
     bool shown = Shown(snapshot, layout, place, index, hidden, verdict);
     PcBwIndex_Destroy(index);
+    if (shown)
+        FaceBattle(snapshot, layout, place);
     return shown;
 }
 
@@ -312,17 +437,30 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
             unplaced[fault] += found.refused[fault];
         if (!far)
             choice = found;
-        // The next best after the choice. The first of the list is that choice; those with a hard fault are at its end.
+        // The next best after the choice. The first of the list is that choice; those with a hard fault are at its end, a million up.
         for (u32 next = 0; next < SDL_max(found.triedCount, 1u) && !found.unfit && !(dimmed && judged >= DARK_TRIES); next++) {
             *place = found;
             if (next) {
+                if (found.tried[next].cost >= 1e6f)
+                    break;
                 place->x = found.tried[next].x, place->z = found.tried[next].z, place->angle = found.tried[next].angle;
-                PcBwPlace_EvaluateWith(snapshot, layout, place, index);
-                if (place->hard)
-                    continue;
+                PcBwPlace_EvaluateWith(snapshot, layout, place, NULL);
             }
             u32 gone;
-            bool shown = Shown(snapshot, layout, place, index, &gone, &verdict);
+            bool shown = false;
+            // Most places by a high wall need no more than this
+            PcBwIndex_SkipBlank(index, true);
+            PcBwIndex_OnlyTerrain(index, true);
+            const bool walled = !place->overridden && (Grounded(index, layout, place) || Walled(index, layout, place));
+            PcBwIndex_OnlyTerrain(index, false);
+            if (walled) {
+                SDL_zero(verdict);
+                verdict.faults = 1u << PC_BW_FAULT_EYE_BLOCKED;
+            } else {
+                if (next)
+                    PcBwPlace_EvaluateWith(snapshot, layout, place, index);
+                shown = Shown(snapshot, layout, place, index, &gone, &verdict);
+            }
             if (first && !judged)
                 *first = verdict;
             judged++;
@@ -344,6 +482,7 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
                 if (tries)
                     *tries = judged;
                 PcBwIndex_Destroy(index);
+                FaceBattle(snapshot, layout, place);
                 return true;
             }
             for (u32 fault = 0; fault < PC_BW_FAULT_COUNT; fault++)
@@ -359,6 +498,7 @@ bool PcBwValidate_Settle(PcBwSnapshot *snapshot, const PcBwLayout *layout, const
         if (hidden)
             *hidden = gone;
         PcBwIndex_Destroy(index);
+        FaceBattle(snapshot, layout, place);
         return true;
     }
     if (index)

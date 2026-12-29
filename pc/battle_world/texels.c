@@ -1,4 +1,4 @@
-// The pictures in a battle's copy of the texture memory, read as the renderer reads them (shaders/gx.frag).
+// The pictures in a battle's copy of the texture memory, read as the renderer reads them (shaders/gx_texture.glsl).
 #include "shapes.h"
 #include <SDL3/SDL.h>
 

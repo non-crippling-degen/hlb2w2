@@ -1,7 +1,7 @@
 #include "nitro/fs.h"
 #include "../filesystem.h"
-#include "fatal.h"
 #include "../heap.h"
+#include "fatal.h"
 #include "gfl/heap.h"
 #include "gfl/heapsys.h"
 #include "gfl/std.h"
@@ -61,30 +61,42 @@ void PcFs_SetRoot(const char *root) {
     resource_root = root;
 }
 
-void FS_InitFile(FSFile *file) {
-    SDL_zero(*file);
+// The game's paths count from the cartridge's root; a full path of the host's is taken as it is
+static char *HostPath(const char *path) {
+    const bool full = path[0] == '/' || (path[0] && path[1] == ':');
+    if (!resource_root || full)
+        return SDL_strdup(path);
+    char *joined = NULL;
+    return SDL_asprintf(&joined, "%s/%s", resource_root, path) < 0 ? NULL : joined;
 }
+
+// An idle stream of the file, back at its start
+static SDL_IOStream *ReuseStream(const char *path) {
+    for (OpenStream *record = openStreams; record; record = record->next)
+        if (record->idle && SDL_strcmp(record->path, path) == 0 &&
+            SDL_SeekIO(record->stream, 0, SDL_IO_SEEK_SET) == 0) {
+            record->idle = false;
+            return record->stream;
+        }
+    return NULL;
+}
+
+void FS_InitFile(FSFile *file) {
+    SDL_zerop(file);
+}
+
 BOOL FS_OpenFile(FSFile *file, const char *path) {
     const Uint64 began = SDL_GetTicksNS();
-    char *resolved = NULL;
     if (SDL_strncmp(path, "rom:/", 5) == 0)
         path += 5;
-    if (resource_root && path[0] != '/' && !(path[0] && path[1] == ':')) {
-        if (SDL_asprintf(&resolved, "%s/%s", resource_root, path) < 0)
-            return FALSE;
-    } else if (!(resolved = SDL_strdup(path)))
+    char *host = HostPath(path);
+    if (!host)
         return FALSE;
-    file->hostStream = NULL;
-    for (OpenStream *record = openStreams; record; record = record->next) {
-        if (record->idle && SDL_strcmp(record->path, resolved) == 0 && SDL_SeekIO(record->stream, 0, SDL_IO_SEEK_SET) == 0) {
-            record->idle = false;
-            file->hostStream = record->stream;
-            SDL_free(resolved);
-            break;
-        }
-    }
-    if (!file->hostStream) {
-        file->hostStream = TrackStream(SDL_IOFromFile(resolved, "rb"), resolved);
+    file->hostStream = ReuseStream(host);
+    if (file->hostStream) {
+        SDL_free(host);
+    } else {
+        file->hostStream = TrackStream(SDL_IOFromFile(host, "rb"), host);
         PcFsCounters.opens++;
     }
     PcFsCounters.nanoseconds += SDL_GetTicksNS() - began;
@@ -93,6 +105,7 @@ BOOL FS_OpenFile(FSFile *file, const char *path) {
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Opening %s: %s", path, SDL_GetError());
     return file->hostStream != NULL;
 }
+
 BOOL FS_CloseFile(FSFile *file) {
     bool result = true;
     OpenStream **link = &openStreams;
@@ -117,42 +130,52 @@ BOOL FS_CloseFile(FSFile *file) {
     file->hostStream = NULL;
     return result;
 }
+
 BOOL FS_CreateFileFromMemory(FSFile *file, void *data, u32 size) {
     file->hostStream = TrackStream(SDL_IOFromConstMem(data, size), NULL);
     return file->hostStream != NULL;
 }
+
+// A read past the end gives what is there, down to nothing, and is no failure: NitroFS does the same
 s32 FS_ReadFile(FSFile *file, void *dest, s32 size) {
-    if (size < 0 || !file->hostStream)
+    SDL_IOStream *stream = file->hostStream;
+    if (!stream || size < 0)
         return -1;
     const Uint64 began = SDL_GetTicksNS();
-    size_t read = SDL_ReadIO(file->hostStream, dest, (size_t)size);
+    const size_t got = SDL_ReadIO(stream, dest, (size_t)size);
     PcFsCounters.reads++;
-    PcFsCounters.bytes += read;
+    PcFsCounters.bytes += got;
     PcFsCounters.nanoseconds += SDL_GetTicksNS() - began;
-    // NitroFS returns the available bytes, including zero at EOF, without treating that as a read failure.
-    file->error = FS_RESULT_SUCCESS;
-    if (read != (size_t)size && SDL_GetIOStatus(file->hostStream) != SDL_IO_STATUS_EOF) {
-        file->error = FS_RESULT_FAILURE;
-        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Short resource read: %zu/%d", read, size);
-    }
-    return (s32)read;
+    const bool failed = got < (size_t)size && SDL_GetIOStatus(stream) != SDL_IO_STATUS_EOF;
+    file->error = failed ? FS_RESULT_FAILURE : FS_RESULT_SUCCESS;
+    if (failed)
+        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Short resource read: %zu/%d", got, size);
+    return (s32)got;
 }
+
 BOOL FS_SeekFile(FSFile *file, s32 offset, FSSeekFileMode whence) {
-    SDL_IOWhence mode = whence == FS_SEEK_SET   ? SDL_IO_SEEK_SET
-                        : whence == FS_SEEK_CUR ? SDL_IO_SEEK_CUR
-                                                : SDL_IO_SEEK_END;
-    return SDL_SeekIO(file->hostStream, offset, mode) >= 0;
+    static const SDL_IOWhence origins[] = {
+        [FS_SEEK_SET] = SDL_IO_SEEK_SET,
+        [FS_SEEK_CUR] = SDL_IO_SEEK_CUR,
+        [FS_SEEK_END] = SDL_IO_SEEK_END,
+    };
+    return SDL_SeekIO(file->hostStream, offset, origins[whence]) >= 0;
 }
+
 u32 FS_GetFilePosition(FSFile *file) {
     return (u32)SDL_TellIO(file->hostStream);
 }
+
 u32 FS_GetFileLength(FSFile *file) {
     return (u32)SDL_GetIOSize(file->hostStream);
 }
+
 u32 FS_GetLength(FSFile *file) {
     return FS_GetFileLength(file);
 }
 
+// Every block the game holds has a record, found by the block's address: the game frees one all the time, and asks how
+// much of a heap is free, so neither is to walk all that it holds
 typedef struct HeapAllocation {
     struct HeapAllocation *next;
     void *memory;
@@ -160,12 +183,39 @@ typedef struct HeapAllocation {
     u32 size;
     bool aligned;
 } HeapAllocation;
-static HeapAllocation *heap_allocations;
+enum { BLOCK_BUCKETS = 1024 };
+static HeapAllocation *blocks[BLOCK_BUCKETS];
 static struct {
-    BOOL active;
+    bool active;
     HeapID parent;
-    u64 capacity;
+    u64 capacity, used;
 } heaps[HEAPID_TAIL_BIT];
+
+static HeapID HeapIndex(HeapID heapId) {
+    return heapId & (HEAPID_TAIL_BIT - 1);
+}
+
+// The link to the record of the block at an address, or to NULL if the game holds none there
+static HeapAllocation **FindBlock(const void *memory) {
+    HeapAllocation **link = &blocks[(uintptr_t)memory / 16 % BLOCK_BUCKETS];
+    while (*link && (*link)->memory != memory)
+        link = &(*link)->next;
+    return link;
+}
+
+static void Hold(HeapAllocation *record, void *memory, HeapID heapId, u32 size, bool aligned) {
+    HeapAllocation **bucket = &blocks[(uintptr_t)memory / 16 % BLOCK_BUCKETS];
+    *record = (HeapAllocation){ *bucket, memory, HeapIndex(heapId), size, aligned };
+    *bucket = record;
+    heaps[record->heap].used += size;
+}
+
+static HeapAllocation *TakeOut(HeapAllocation **link) {
+    HeapAllocation *record = *link;
+    *link = record->next;
+    heaps[record->heap].used -= record->size;
+    return record;
+}
 
 // The game keeps the address of its field across closing it for another screen and opening it again, as many of its
 // events do: the console's heap always gave the new field the old one's place. Here that place is kept for it.
@@ -175,14 +225,14 @@ static bool fieldInUse;
 // The game frees some of its events' blocks twice, a tick apart (what the Xtransceiver of a script was given, for one),
 // which the console's heap refuses. So that the second time cannot meet another block in the same place, the last
 // ones freed are given back only when as many more have been. Every other block is given back at once: the game also
-// reads some it has freed, through the one that took their place (PokeListBattle_LoadResources). The Medal Box's are kept
-// too: it frees a message as soon as it begins to print it, and goes on reading it to its end.
+// reads some it has freed, through the one that took their place (PokeListBattle_LoadResources). The Medal Box's are
+// kept too: it frees a message as soon as it begins to print it, and goes on reading it to its end.
 enum { HEAPID_MEDALBOX = 0x97 }; // src/ov145/medalbox.c
 static HeapAllocation *freed[2][64];
 static unsigned nextFreed[2];
 
-// The game also frees what it has just asked to be uploaded at the next VBlank, which the console's heap leaves as it was
-// (WbtStadiumGimmick_DrawPortrait); the host's clears it or gives it to another
+// The game also frees what it has just asked to be uploaded at the next VBlank, which the console's heap leaves as it
+// was (WbtStadiumGimmick_DrawPortrait); the host's clears it or gives it to another
 static NNSGfdVramTransferTask *uploads;
 static unsigned uploadCount;
 static HeapAllocation *uploading;
@@ -239,11 +289,9 @@ static void FreeAllocation(HeapAllocation *allocation) {
 }
 
 void PcHeap_Shutdown(void) {
-    while (heap_allocations) {
-        HeapAllocation *allocation = heap_allocations;
-        heap_allocations = allocation->next;
-        FreeAllocation(allocation);
-    }
+    for (unsigned i = 0; i < BLOCK_BUCKETS; i++)
+        while (blocks[i])
+            FreeAllocation(TakeOut(&blocks[i]));
     PcHeap_Uploaded();
     for (unsigned i = 0; i < SDL_arraysize(freed[0]); i++) {
         GiveBack(freed[0][i]);
@@ -256,74 +304,72 @@ void PcHeap_Shutdown(void) {
 }
 
 void GFL_HeapCreateChild(HeapID parentHeapId, HeapID heapId, u32 size) {
-    heapId &= HEAPID_TAIL_BIT - 1;
+    heapId = HeapIndex(heapId);
     if (heaps[heapId].active)
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Heap %u already exists", heapId);
-    heaps[heapId].active = TRUE;
-    heaps[heapId].parent = parentHeapId & (HEAPID_TAIL_BIT - 1);
-    // Preserve the game's cache-sizing budget while allowing wider native structures.
+    heaps[heapId].active = true;
+    heaps[heapId].parent = HeapIndex(parentHeapId);
+    // The game sizes its caches by what is free, and its structures are wider here
     heaps[heapId].capacity = (u64)size * sizeof(void *) / 4;
 }
+
+// The console's arena at `memory` is of its own size: every block here comes from the host
 void GFL_HeapCreateRoot(void *memory, u32 size, HeapID heapId) {
-    (void)memory; // The original static arena has DS-sized storage; native allocations have separate ownership.
+    (void)memory;
     GFL_HeapCreateChild(heapId, heapId, size);
 }
+
 u32 GFL_HeapGetFreeSize(HeapID heapId) {
-    heapId &= HEAPID_TAIL_BIT - 1;
-    u64 used = 0;
-    for (HeapAllocation *allocation = heap_allocations; allocation; allocation = allocation->next)
-        if (allocation->heap == heapId)
-            used += allocation->size;
-    return used >= heaps[heapId].capacity ? 0 : (u32)(heaps[heapId].capacity - used);
+    heapId = HeapIndex(heapId);
+    const u64 capacity = heaps[heapId].capacity, used = heaps[heapId].used;
+    return used < capacity ? (u32)(capacity - used) : 0;
 }
+
+// Host blocks do not split a heap into pieces
 u32 GFL_HeapGetHighestAllocatableSize(HeapID heapId) {
-    // Host allocations do not share a fragmented DS arena.
     return GFL_HeapGetFreeSize(heapId);
 }
+
 void GFL_HeapDumpOnFailure(HeapID heapId) {
     SDL_Log("Native heap %u: %u bytes of cache budget free", heapId, GFL_HeapGetFreeSize(heapId));
 }
+
+// There are no headers in the blocks for the game to spoil
 BOOL GFL_HeapStatusValidate(HeapID heapId) {
-    heapId &= HEAPID_TAIL_BIT - 1;
-    if (!heaps[heapId].active)
-        return FALSE;
-    // Native blocks use the host allocator; validate the ownership records instead of DS arena headers.
-    for (HeapAllocation *record = heap_allocations; record; record = record->next)
-        if (record->heap == heapId && !record->memory)
-            GFL_DebugAssertFailEx(__FILE__, __LINE__, "Invalid allocation record in heap %u", heapId);
-    return TRUE;
+    return heaps[HeapIndex(heapId)].active;
 }
+
+// A block only shrinks where it is, as the game's allocator promises to keep its address
 void GFL_HeapResize(void *ptr, u32 size) {
-    for (HeapAllocation *allocation = heap_allocations; allocation; allocation = allocation->next) {
-        if (allocation->memory == ptr) {
-            if (size > allocation->size)
-                GFL_DebugAssertFailEx(__FILE__, __LINE__, "Native in-place heap growth is unavailable");
-            // Shrinking preserves the address, as the game's allocator promises.
-            allocation->size = size;
-            return;
-        }
-    }
-    GFL_DebugAssertFailEx(__FILE__, __LINE__, "Resizing an unowned allocation");
+    HeapAllocation *record = *FindBlock(ptr);
+    if (!record)
+        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Resizing an unowned allocation");
+    if (size > record->size)
+        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Native in-place heap growth is unavailable");
+    heaps[record->heap].used -= record->size - size;
+    record->size = size;
 }
+
 void GFL_HeapDelete(HeapID heapId) {
-    heapId &= HEAPID_TAIL_BIT - 1;
+    heapId = HeapIndex(heapId);
     for (unsigned i = 0; i < HEAPID_TAIL_BIT; i++)
         if (i != heapId && heaps[i].active && heaps[i].parent == heapId)
             GFL_HeapDelete((HeapID)i);
-    HeapAllocation **link = &heap_allocations;
-    while (*link) {
-        HeapAllocation *allocation = *link;
-        if (allocation->heap == heapId) {
-            *link = allocation->next;
-            FreeAllocation(allocation);
-        } else
-            link = &allocation->next;
+    for (unsigned i = 0; i < BLOCK_BUCKETS; i++) {
+        HeapAllocation **link = &blocks[i];
+        while (*link) {
+            if ((*link)->heap == heapId)
+                FreeAllocation(TakeOut(link));
+            else
+                link = &(*link)->next;
+        }
     }
-    heaps[heapId].active = FALSE;
+    heaps[heapId].active = false;
 }
+
 // Most of the game's sizes come from sizeof, which knows how wide the host's pointers are. The ones written as numbers
-// are counted in the console's four-byte pointers, and what is put there can take up to twice as much, so every block has
-// room for that. Not under AddressSanitizer, which is to find such numbers (pc/heap.h).
+// are counted in the console's four-byte pointers, and what is put there can take up to twice as much, so every block
+// has room for that. Not under AddressSanitizer, which is to find such numbers (pc/heap.h).
 static size_t HostSize(u32 size) {
     return PC_HEAP_EXACT ? size : (size_t)size * sizeof(void *) / 4;
 }
@@ -344,32 +390,24 @@ void *GFL_HeapAllocate(HeapID heapId, u32 size, BOOL clear, const char *file, u1
     HeapAllocation *record = SDL_malloc(sizeof(*record));
     if (!allocation || !record)
         GFL_DebugAssertFailEx(file, line, "Unable to allocate %u bytes", size);
-    *record = (HeapAllocation){ heap_allocations, allocation, heapId & (HEAPID_TAIL_BIT - 1), size, false };
-    heap_allocations = record;
+    Hold(record, allocation, heapId, size, false);
     return allocation;
 }
+
+BOOL GFL_HeapFreeCore(void *ptr) {
+    HeapAllocation **link = FindBlock(ptr);
+    if (!*link)
+        return FALSE;
+    FreeAllocation(TakeOut(link));
+    return TRUE;
+}
+
 void GFL_HeapFree(void *ptr) {
-    for (HeapAllocation **link = &heap_allocations; *link; link = &(*link)->next) {
-        if ((*link)->memory == ptr) {
-            HeapAllocation *record = *link;
-            *link = record->next;
-            FreeAllocation(record);
-            return;
-        }
-    }
     // Freed before, as the console's heap finds by the block's mark, and does nothing
-    if (ptr)
+    if (!GFL_HeapFreeCore(ptr) && ptr)
         SDL_Log("The game freed a block that is not in use");
 }
-BOOL GFL_HeapFreeCore(void *ptr) {
-    for (HeapAllocation *record = heap_allocations; record; record = record->next) {
-        if (record->memory == ptr) {
-            GFL_HeapFree(ptr);
-            return TRUE;
-        }
-    }
-    return FALSE;
-}
+
 static void *AllocateAligned(NNSFndAllocator *allocator, u32 size) {
     void *memory = SDL_aligned_alloc(allocator->heapParam1, HostSize(size));
     HeapAllocation *record = SDL_malloc(sizeof(*record));
@@ -378,30 +416,34 @@ static void *AllocateAligned(NNSFndAllocator *allocator, u32 size) {
         SDL_free(record);
         return NULL;
     }
-    *record = (HeapAllocation){ heap_allocations, memory, allocator->heapParam2 & (HEAPID_TAIL_BIT - 1), size, true };
-    heap_allocations = record;
+    Hold(record, memory, (HeapID)allocator->heapParam2, size, true);
     return memory;
 }
+
 static void FreeAligned(NNSFndAllocator *allocator, void *memory) {
     (void)allocator;
     GFL_HeapFree(memory);
 }
+
 void GFL_HeapCreateAllocator(NNSFndAllocator *allocator, HeapID heapId, int alignment) {
     static const NNSFndAllocatorFunc callbacks = { AllocateAligned, FreeAligned };
-    unsigned magnitude = alignment < 0 ? (unsigned)-(s64)alignment : (unsigned)alignment;
-    if (magnitude < sizeof(void *))
-        magnitude = sizeof(void *);
-    if (magnitude & (magnitude - 1))
+    // The sign says which end of the heap, which means nothing here
+    const u32 asked = alignment < 0 ? 0u - (u32)alignment : (u32)alignment;
+    const u32 bytes = SDL_max(asked, (u32)sizeof(void *));
+    if (bytes & (bytes - 1))
         GFL_DebugAssertFailEx(__FILE__, __LINE__, "Invalid allocator alignment");
-    *allocator = (NNSFndAllocator){ .pFunc = &callbacks, .heapParam1 = magnitude, .heapParam2 = heapId };
+    *allocator = (NNSFndAllocator){ .pFunc = &callbacks, .heapParam1 = bytes, .heapParam2 = heapId };
 }
-// A host command buffer has ordinary coherent memory; it does not need the ARM's dedicated DTCM region.
+
+// The console keeps command buffers in its fast memory; the host has one kind
 void *GFL_HeapDTCMAllocate(u32 size) {
     return GFL_HeapAllocate(HEAPID_SYSTEM, size, FALSE, __FILE__, __LINE__);
 }
+
 void _freeBlkFromDTCM(void *ptr) {
     GFL_HeapFree(ptr);
 }
+
 void (*PcFatal)(const char *text);
 void (*PcTell)(const char *title, const char *text);
 

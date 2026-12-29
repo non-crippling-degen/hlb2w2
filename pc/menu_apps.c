@@ -13,29 +13,33 @@
 #include "save_ui.h"
 #include "nitro/gx.h"
 
-void PcMenu_Name(Font *font, MsgData *bank, u32 id, float x, float y, float right, u32 color, PcUiTextRole role) {
-    u16 text[256];
+// A message of one of the game's banks, as it stands until the next is asked for
+static const u16 *Message(MsgData *bank, u32 id) {
+    static u16 text[512];
     GFL_MsgDataLoadRawStr(bank, id, text, SDL_arraysize(text));
-    PcUi_LineText(font, text, x, y, right, color, role);
+    return text;
 }
+
+void PcMenu_Name(Font *font, MsgData *bank, u32 id, float x, float y, float right, u32 color, PcUiTextRole role) {
+    PcUi_LineText(font, Message(bank, id), x, y, right, color, role);
+}
+
 void PcMenu_Paragraph(Font *font, MsgData *bank, u32 id, float x, float y, float right, float bottom, u32 color,
                       PcUiTextRole role) {
-    u16 text[512];
-    GFL_MsgDataLoadRawStr(bank, id, text, SDL_arraysize(text));
-    PcUi_RoleParagraph(font, text, x, y, right, bottom, color, role);
+    PcUi_RoleParagraph(font, Message(bank, id), x, y, right, bottom, color, role);
 }
+
 // Drawn as they are used even in the ticks before the game's menu is ready and after it is answered: the screens take
 // no click then
 void PcMenu_Actions(Font *font, AppTaskMenu *menu, u32 *start, PcUiRect rect, u32 rows) {
     AppTaskMenuNativeState state;
     if (!AppTaskMenu_GetNativeState(menu, &state))
         return;
-    *start = PcUi_ListStart(*start, state.cursor, rows, state.count);
-    for (u32 row = 0; row < rows && *start + row < state.count; row++) {
-        u32 i = *start + row;
-        PcUi_Button(font, state.labels[i], PcUi_RowRect(rect, rect.height, row), i == state.cursor,
+    const u32 first = *start = PcUi_ListStart(*start, state.cursor, rows, state.count);
+    const u32 end = SDL_min(first + rows, state.count);
+    for (u32 i = first; i < end; i++)
+        PcUi_Button(font, state.labels[i], PcUi_RowRect(rect, rect.height, i - first), i == state.cursor,
                     (PcUiAction){ PC_UI_ACTION_MENU, i });
-    }
 }
 
 // The Musical's dressing room shows both of the console's screens, for the upper says what to do: the upper at the left and

@@ -79,13 +79,19 @@ void PcBwPlace_ToBattle(const PcBwLayout *layout, const PcBwPlacement *place, co
     battle[1] = layout->scale * (map[1] - place->ground) + layout->slots[0][1];
 }
 
+// A triangle's first vertex, and the box round it: most triangles over a cell are nowhere near a line through it
+typedef struct {
+    u32 first;
+    float min[3], max[3];
+} Entry;
 // The snapshot's triangles by the squares they lie over, for lines of sight
 struct PcBwIndex {
     const PcBwSnapshot *snapshot;
     float originX, originZ;
     int width, depth;
-    // cells[i] .. cells[i + 1] of entries are the triangles (their first vertex) over cell i
-    u32 *cells, *entries;
+    // cells[i] .. cells[i + 1] of entries are the triangles over cell i
+    u32 *cells;
+    Entry *entries;
     // The object of each triangle, and the query that last looked at it
     u32 *owner, *seen, query;
     // Whether faces that are drawn plain black count as nothing
@@ -94,6 +100,8 @@ struct PcBwIndex {
     bool skipBlack;
     // Whether the ground counts as nothing
     bool skipTerrain;
+    // and whether all but the ground does
+    bool onlyTerrain;
 };
 
 // A room's map is skirted with plain black faces where the DS showed nothing: untextured, opaque and black. Some have
@@ -114,6 +122,9 @@ void PcBwIndex_SkipBlack(PcBwIndex *index, bool skip) {
 }
 void PcBwIndex_SkipTerrain(PcBwIndex *index, bool skip) {
     index->skipTerrain = skip;
+}
+void PcBwIndex_OnlyTerrain(PcBwIndex *index, bool only) {
+    index->onlyTerrain = only;
 }
 enum { CELL = 2 * PC_BW_TILE };
 
@@ -163,12 +174,18 @@ PcBwIndex *PcBwIndex_Create(const PcBwSnapshot *snapshot) {
     for (int pass = 0; pass < 2; pass++) {
         for (u32 i = 0; i + 2 < snapshot->vertexCount; i += 3) {
             int range[4];
-            TriangleCells(index, &snapshot->vertices[i], range);
+            const PcGxVertex *v = &snapshot->vertices[i];
+            TriangleCells(index, v, range);
+            Entry entry = { .first = i };
+            for (int axis = 0; axis < 3; axis++) {
+                entry.min[axis] = fminf(v[0].clip[axis], fminf(v[1].clip[axis], v[2].clip[axis])) - 0.1f;
+                entry.max[axis] = fmaxf(v[0].clip[axis], fmaxf(v[1].clip[axis], v[2].clip[axis])) + 0.1f;
+            }
             for (int row = range[2]; row <= range[3]; row++)
                 for (int column = range[0]; column <= range[1]; column++) {
                     u32 cell = (u32)(row * index->width + column);
                     if (pass)
-                        index->entries[index->cells[cell]++] = i;
+                        index->entries[index->cells[cell]++] = entry;
                     else
                         index->cells[cell + 1]++;
                 }
@@ -176,7 +193,7 @@ PcBwIndex *PcBwIndex_Create(const PcBwSnapshot *snapshot) {
         if (!pass) {
             for (u32 cell = 0; cell < cellCount; cell++)
                 index->cells[cell + 1] += index->cells[cell];
-            index->entries = SDL_malloc((index->cells[cellCount] + 1) * sizeof(u32));
+            index->entries = SDL_malloc((index->cells[cellCount] + 1) * sizeof(Entry));
             if (!index->entries) {
                 PcBwIndex_Destroy(index);
                 return NULL;
@@ -253,20 +270,31 @@ bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32
     u32 known = UINT32_MAX;
     bool passes = false;
     index->query++;
+    const float low[3] = { fminf(a[0], b[0]), fminf(a[1], b[1]), fminf(a[2], b[2]) };
+    const float high[3] = { fmaxf(a[0], b[0]), fmaxf(a[1], b[1]), fmaxf(a[2], b[2]) };
     float length = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[2] - a[2]) * (b[2] - a[2]));
-    int steps = (int)(length / (CELL / 2)) + 1;
+    int steps = (int)(length / (CELL / 2)) + 1, lastColumn = 0, lastRow = 0;
     for (int step = 0; step <= steps; step++) {
         float along = (float)step / steps;
         float x = a[0] + (b[0] - a[0]) * along, z = a[2] + (b[2] - a[2]) * along;
         int column = (int)floorf((x - index->originX) / CELL), row = (int)floorf((z - index->originZ) / CELL);
+        if (step && column == lastColumn && row == lastRow)
+            continue;
         for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++) {
                 int cx = column + dx, cz = row + dz;
                 if (cx < 0 || cz < 0 || cx >= index->width || cz >= index->depth)
                     continue;
+                // The step before went through this cell
+                if (step && SDL_abs(cx - lastColumn) <= 1 && SDL_abs(cz - lastRow) <= 1)
+                    continue;
                 u32 cell = (u32)(cz * index->width + cx);
                 for (u32 entry = index->cells[cell]; entry < index->cells[cell + 1]; entry++) {
-                    u32 first = index->entries[entry];
+                    const Entry *box = &index->entries[entry];
+                    u32 first = box->first;
+                    if ((box->max[1] < low[1]) | (box->min[1] > high[1]) | (box->max[0] < low[0]) | (box->min[0] > high[0]) |
+                        (box->max[2] < low[2]) | (box->min[2] > high[2]))
+                        continue;
                     if (index->seen[first / 3] == index->query)
                         continue;
                     index->seen[first / 3] = index->query;
@@ -275,7 +303,7 @@ bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32
                         const PcBwObject *of = &snapshot->objects[owner];
                         known = owner;
                         passes = (of->flags & PC_BW_OBJECT_HIDDEN) ||
-                                 (of->kind == PC_BW_TERRAIN ? index->skipTerrain : !Meets(of, a, b));
+                                 (of->kind == PC_BW_TERRAIN ? index->skipTerrain : index->onlyTerrain || !Meets(of, a, b));
                     }
                     if (passes)
                         continue;
@@ -288,6 +316,8 @@ bool PcBwIndex_Crossed(PcBwIndex *index, const float a[3], const float b[3], u32
                     }
                 }
             }
+        lastColumn = column;
+        lastRow = row;
     }
     return false;
 }
@@ -527,11 +557,13 @@ static float Cost(const Search *search, PcBwPlacement *place, float limit) {
     return place->cost = total;
 }
 
+// Without an index only what the squares tell: the two sides' ground
 void PcBwPlace_EvaluateWith(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place, PcBwIndex *index) {
     Search search = { snapshot, layout, index,
                       PcBwGrid_Tile(&snapshot->grid, snapshot->encounter.player[0], snapshot->encounter.player[2]) };
-    PcBwIndex_SkipBlank(index, false);
-    Cost(&search, place, 1e30f);
+    if (index)
+        PcBwIndex_SkipBlank(index, false);
+    Cost(&search, place, index ? 1e30f : 0);
 }
 
 void PcBwPlace_Evaluate(const PcBwSnapshot *snapshot, const PcBwLayout *layout, PcBwPlacement *place) {

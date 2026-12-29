@@ -194,4 +194,7 @@ typedef struct {
 void PcBwRebuild_Ground(PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleCount);
 void PcBwRebuild_Run(PcBwSnapshot *snapshot, const PcBwRule *rules, u32 ruleCount);
 
+// backs.c: gives the map's things the sides that the field's camera never saw, once the builders have run
+void PcBwBacks_Run(PcBwSnapshot *snapshot);
+
 #endif

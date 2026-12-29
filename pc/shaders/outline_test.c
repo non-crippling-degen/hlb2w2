@@ -54,7 +54,8 @@ static SDL_GPUBuffer *Buffer(SDL_GPUBufferUsageFlags usage, const void *data, Ui
     SDL_UnmapGPUTransferBuffer(device, upload);
     SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(device);
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(commands);
-    SDL_UploadToGPUBuffer(pass, &(SDL_GPUTransferBufferLocation){ upload, 0 }, &(SDL_GPUBufferRegion){ buffer, 0, size },
+    SDL_UploadToGPUBuffer(pass, &(SDL_GPUTransferBufferLocation){ upload, 0 },
+                          &(SDL_GPUBufferRegion){ buffer, 0, size },
                           false);
     SDL_EndGPUCopyPass(pass);
     CHECK(SDL_SubmitGPUCommandBuffer(commands));
@@ -70,7 +71,7 @@ static SDL_GPUShader *Shader(const Uint32 *code, size_t size, bool vertex) {
                                             .format = SDL_GPU_SHADERFORMAT_SPIRV,
                                             .stage = vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT,
                                             .num_storage_buffers = vertex ? 0 : 6,
-                                            .num_uniform_buffers = 1 });
+                                            .num_uniform_buffers = vertex ? 1 : 2 });
     CHECK(shader);
     return shader;
 }
@@ -96,7 +97,8 @@ static SDL_GPUGraphicsPipeline *Pipeline(SDL_GPUShader *vertex, SDL_GPUShader *f
         device, &(SDL_GPUGraphicsPipelineCreateInfo){
                     .vertex_shader = vertex,
                     .fragment_shader = fragment,
-                    .vertex_input_state = { &(SDL_GPUVertexBufferDescription){ .pitch = sizeof(Vertex) }, 1, attributes, 4 },
+                    .vertex_input_state = { &(SDL_GPUVertexBufferDescription){ .pitch = sizeof(Vertex) }, 1,
+                                            attributes, 4 },
                     .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
                     .target_info = { .color_target_descriptions = &target, .num_color_targets = 1 },
                 });
@@ -169,8 +171,8 @@ int main(void) {
         SDL_GPUBuffer *quad = Buffer(SDL_GPU_BUFFERUSAGE_VERTEX, corners, sizeof(corners));
         SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(device);
         const struct {
-            float scale[4], world[16];
-        } projection = { { 1, 1 }, { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
+            float matrix[16], lift[4];
+        } projection = { .matrix = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
         SDL_PushGPUVertexUniformData(commands, 0, &projection, sizeof(projection));
         SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(
             commands,
@@ -179,11 +181,13 @@ int main(void) {
             1, NULL);
         SDL_BindGPUVertexBuffers(pass, 0, &(SDL_GPUBufferBinding){ quad, 0 }, 1);
         for (Uint32 edges = 0; edges <= (format == 7); edges++) {
-            // CaptureState, of which only edgePass is not nothing
+            // View and World, of which only drawnPart is not nothing
             Uint32 state[128] = { 0 };
-            state[15] = edges;
+            SDL_PushGPUFragmentUniformData(commands, 1, state, sizeof(state));
+            state[9] = edges;
             SDL_PushGPUFragmentUniformData(commands, 0, state, sizeof(state));
-            SDL_BindGPUGraphicsPipeline(pass, format == 7 ? Pipeline(vertex, cut, edges) : Pipeline(vertex, scene, true));
+            SDL_BindGPUGraphicsPipeline(pass, format == 7 ? Pipeline(vertex, cut, edges) :
+                                        Pipeline(vertex, scene, true));
             SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 6);
             SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
         }

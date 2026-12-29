@@ -3,7 +3,7 @@
 // is drawn once more, chunk by chunk and prop by prop, with the geometry layer keeping eye-space positions. The
 // field camera's matrix is then taken off them. Nothing depends on what the last frame showed: every loaded chunk and
 // every prop on it is drawn whether or not the field's camera saw it.
-#include "world.h"
+#include "shapes.h"
 #include "../texture_detail.h"
 #include "constants/directions.h"
 #include "field/field.h"
@@ -12,8 +12,10 @@
 #include "field/field_internal.h"
 #include "field/field_map.h"
 #include "field/field_map_chunk.h"
+#include "field/field_nogrid_mapper.h"
 #include "field/field_player.h"
 #include "field/field_prop.h"
+#include "field/field_rail.h"
 #include "field/player_state.h"
 #include "gfl/g3d.h"
 #include "nnsys/g3d.h"
@@ -115,6 +117,50 @@ static void NameTextures(PcBwSnapshot *snapshot, const NNSG3dResMdl *model, PcBw
         snapshot->objectCount--;
 }
 
+// A model may reach so far past its block, as Dragonspiral Tower's does, that its middle lies on another. What is there becomes
+// ground of its own, or its block would pass for one that is not there and be filled with a neighbour (extend.c).
+static void PartOverhang(PcBwSnapshot *snapshot, u32 index, float x, float z) {
+    // Woods and banks reach a few squares into the next block, and stay
+    const float half = 16 * PC_BW_TILE, reach = 4 * PC_BW_TILE;
+    PcBwObject whole = snapshot->objects[index];
+    PcGxVertex *vertices = snapshot->vertices + whole.firstVertex;
+    if (fabsf((whole.min[0] + whole.max[0]) / 2 - x) < half && fabsf((whole.min[2] + whole.max[2]) / 2 - z) < half)
+        return;
+    PcGxVertex *sorted = SDL_malloc(whole.vertexCount * sizeof(*sorted));
+    PcBwObject *past = sorted ? PcBwSnapshot_AddObject(snapshot, PC_BW_TERRAIN, whole.model) : NULL;
+    if (!past) {
+        SDL_free(sorted);
+        return;
+    }
+    PcBwObject *parts[2] = { &snapshot->objects[index], past };
+    u32 count = 0;
+    for (int part = 0; part < 2; part++) {
+        parts[part]->firstVertex = whole.firstVertex + count;
+        for (int axis = 0; axis < 3; axis++) {
+            parts[part]->min[axis] = 1e30f;
+            parts[part]->max[axis] = -1e30f;
+        }
+        for (u32 v = 0; v + 2 < whole.vertexCount; v += 3) {
+            const PcGxVertex *t = &vertices[v];
+            bool beyond = false;
+            for (int corner = 0; corner < 3; corner++)
+                beyond |= fabsf(t[corner].clip[0] - x) > half + reach || fabsf(t[corner].clip[2] - z) > half + reach;
+            if (beyond != (part == 1))
+                continue;
+            SDL_memcpy(sorted + count, t, 3 * sizeof(*t));
+            count += 3;
+            for (int corner = 0; corner < 3; corner++)
+                for (int axis = 0; axis < 3; axis++) {
+                    parts[part]->min[axis] = fminf(parts[part]->min[axis], t[corner].clip[axis]);
+                    parts[part]->max[axis] = fmaxf(parts[part]->max[axis], t[corner].clip[axis]);
+                }
+        }
+        parts[part]->vertexCount = whole.firstVertex + count - parts[part]->firstVertex;
+    }
+    SDL_memcpy(vertices, sorted, count * sizeof(*sorted));
+    SDL_free(sorted);
+}
+
 static void DrawChunk(PcBwSnapshot *snapshot, FieldG3DMapper *mapper, FieldPropSystem *props, u32 index) {
     FieldChunk *chunk = mapper->chunkHandles[index].chunk;
     if (!chunk || !FieldChunk_IsActive(chunk) || !FieldChunk_GetModel(chunk) || !FieldChunk_GetModel(chunk)->resMdl)
@@ -129,6 +175,8 @@ static void DrawChunk(PcBwSnapshot *snapshot, FieldG3DMapper *mapper, FieldPropS
     Take(snapshot, first, PC_BW_TERRAIN, index);
     if (snapshot->objectCount != taken)
         NameTextures(snapshot, FieldChunk_GetModel(chunk)->resMdl, &snapshot->objects[taken]);
+    if (snapshot->objectCount != taken)
+        PartOverhang(snapshot, taken, (float)moved.x / FX32_ONE, (float)moved.z / FX32_ONE);
     // Each prop on the chunk is an object of its own, as FieldChunk_RenderProps draws them
     FieldPropResInstanceHandle *handles = chunk->propResBank ? chunk->propResBank->handles : NULL;
     u32 count = chunk->propResBank ? chunk->propResBank->count : 0;
@@ -159,6 +207,188 @@ static void DrawChunk(PcBwSnapshot *snapshot, FieldG3DMapper *mapper, FieldPropS
     FieldChunk_SetWorldPos(chunk, &saved);
 }
 
+// A texel's colour, 0 to 31 each, of a picture with a palette and nothing between clear and solid. False for any other
+static bool ReadTexel(const PcBwSnapshot *snapshot, const PcGxVertex *paint, int x, int y, int color[3]) {
+    const u32 format = (paint->texture >> 26) & 7;
+    if (format < 2 || format > 4 || !PcBwTexels_Alpha(snapshot, paint->texture, x, y))
+        return false;
+    const u32 at = (paint->palette & 0xffff) * (format == 2 ? 8 : 16) + PcBwTexels_Colour(snapshot, paint->texture, x, y) * 2;
+    const u32 value = snapshot->palettes[at % PC_GX_PLTT_BYTES] | snapshot->palettes[(at + 1) % PC_GX_PLTT_BYTES] << 8;
+    for (int i = 0; i < 3; i++)
+        color[i] = (value >> (5 * i)) & 31;
+    return true;
+}
+
+static bool Black(const PcBwSnapshot *snapshot, const PcGxVertex t[3]) {
+    // The middle first, which most faces are told by
+    static const float parts[4][3] = {
+        { 1 / 3.0f, 1 / 3.0f, 1 / 3.0f }, { 0.8f, 0.1f, 0.1f }, { 0.1f, 0.8f, 0.1f }, { 0.1f, 0.1f, 0.8f }
+    };
+    for (int i = 0; i < 4; i++) {
+        float uv[2];
+        int color[3];
+        for (int axis = 0; axis < 2; axis++)
+            uv[axis] = t[0].uv[axis] * parts[i][0] + t[1].uv[axis] * parts[i][1] + t[2].uv[axis] * parts[i][2];
+        if (!ReadTexel(snapshot, t, (int)floorf(uv[0]), (int)floorf(uv[1]), color) || color[0] + color[1] + color[2] > 3)
+            return false;
+    }
+    return true;
+}
+
+// Out of doors a doorway or a wall that the field's camera hardly shows is one black corner of a picture, stretched over the
+// whole of it. From a battle's low camera it is a hole in the scene: it takes the colour of the rest of its picture instead,
+// in a shade that light reaches at the foot. What lies level is a hole or a shadow, and stays.
+static void ShadeBlack(PcBwSnapshot *snapshot) {
+    const float least = 100, deep = 0.35f, foot = 0.9f;
+    // The last picture's colours, for a thing's faces follow one another
+    u32 texture = 0, palette = 0;
+    float sum[3] = { 0 }, count = 0;
+    for (u32 v = 0; v + 2 < snapshot->vertexCount; v += 3) {
+        PcGxVertex *t = &snapshot->vertices[v];
+        float a[3], b[3];
+        for (int axis = 0; axis < 3; axis++) {
+            a[axis] = t[1].clip[axis] - t[0].clip[axis];
+            b[axis] = t[2].clip[axis] - t[0].clip[axis];
+        }
+        const float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
+        const float twice = sqrtf(x * x + y * y + z * z);
+        if (twice < 2 * least || fabsf(y) > 0.8f * twice || !Black(snapshot, t))
+            continue;
+        const bool same = count > 0 && t->texture == texture && t->palette == palette;
+        if (!same) {
+            texture = t->texture;
+            palette = t->palette;
+            count = sum[0] = sum[1] = sum[2] = 0;
+        }
+        for (int row = 0; !same && row < PcBwTexels_Height(t->texture); row++)
+            for (int column = 0; column < PcBwTexels_Width(t->texture); column++) {
+                int color[3];
+                if (!ReadTexel(snapshot, t, column, row, color) || color[0] + color[1] + color[2] <= 3)
+                    continue;
+                for (int i = 0; i < 3; i++)
+                    sum[i] += color[i] / 31.0f;
+                count++;
+            }
+        const float low = fminf(t[0].clip[1], fminf(t[1].clip[1], t[2].clip[1]));
+        const float high = fmaxf(t[0].clip[1], fmaxf(t[1].clip[1], t[2].clip[1]));
+        for (int corner = 0; corner < 3 && count > 0; corner++) {
+            const float shade = foot + (deep - foot) * (t[corner].clip[1] - low) / fmaxf(high - low, 1);
+            for (int i = 0; i < 3; i++)
+                t[corner].color[i] *= shade * sum[i] / count;
+            t[corner].texture = 0;
+        }
+    }
+}
+
+// Whether a picture is a glow: cut out, white in the middle, and nowhere dark
+static bool Glows(const PcBwSnapshot *snapshot, const PcGxVertex *paint) {
+    int white = 0, drawn = 0;
+    const int height = PcBwTexels_Height(paint->texture), width = PcBwTexels_Width(paint->texture);
+    for (int row = 0; row < height; row++)
+        for (int column = 0; column < width; column++) {
+            int color[3];
+            if (!ReadTexel(snapshot, paint, column, row, color))
+                continue;
+            const int sum = color[0] + color[1] + color[2];
+            if (sum < 45)
+                return false;
+            white += sum > 87;
+            drawn++;
+        }
+    return white * 3 > drawn && drawn < width * height;
+}
+
+static float Rise(const PcGxVertex t[3]) {
+    return fmaxf(t[0].clip[1], fmaxf(t[1].clip[1], t[2].clip[1])) - fminf(t[0].clip[1], fminf(t[1].clip[1], t[2].clip[1]));
+}
+
+// The daylight that falls into a cave through its mouth is a plain white picture on the floor, and the mouth itself is filled
+// with the same one. At a battle's level view the mouth is mostly out of sight and the white is a hole in the floor, which
+// shows through it instead.
+static void ThinLight(PcBwSnapshot *snapshot) {
+    enum { KNOWN = 32 };
+    const float light = 0.35f, stands = 8;
+    struct {
+        u32 texture, palette;
+        bool glows;
+    } known[KNOWN];
+    u32 count = 0, at = 0;
+    for (u32 v = 0; v + 2 < snapshot->vertexCount; v += 3) {
+        PcGxVertex *t = &snapshot->vertices[v];
+        if (Rise(t) > 0.1f)
+            continue;
+        if (at >= count || t->texture != known[at].texture || t->palette != known[at].palette)
+            for (at = 0; at < count && (t->texture != known[at].texture || t->palette != known[at].palette); at++)
+                ;
+        if (at == count) {
+            bool glows = false;
+            // The picture first, which few have: then whether one of it stands
+            if (Glows(snapshot, t))
+                for (u32 other = 0; other + 2 < snapshot->vertexCount && !glows; other += 3)
+                    glows = snapshot->vertices[other].texture == t->texture && Rise(&snapshot->vertices[other]) > stands;
+            at = SDL_min(at, KNOWN - 1);
+            known[at].texture = t->texture;
+            known[at].palette = t->palette;
+            known[at].glows = glows;
+            count = at + 1;
+        }
+        for (int corner = 0; corner < 3 && known[at].glows; corner++)
+            t[corner].color[3] *= light;
+    }
+}
+
+// What a square of a tile type is
+static u8 TileOf(u32 type) {
+    const u32 flags = GetTileFlags(type);
+    u8 tile = MapTile_BlocksCollision(type) ? PC_BW_WALL : (flags & TILE_FLAG_WATER) ? PC_BW_WATER : PC_BW_FLOOR;
+    if (flags & TILE_FLAG_ENCOUNT)
+        tile |= PC_BW_TILE_ENCOUNTER;
+    return tile;
+}
+
+// The streets of Castelia City, the great bridges and the like have no grid: the player goes along rails there. Each
+// step along and across each line is a place to walk on. Where one line goes over another, the one nearer the player's
+// height counts
+static void ReadRails(PcBwSnapshot *snapshot, NoGridMapper *mapper) {
+    PcBwGrid *grid = &snapshot->grid;
+    const float player = snapshot->encounter.player[1];
+    FieldRailSystem *rail = FieldNoGridMapper_GetRailSystem(mapper);
+    // The unit the rails work positions out with is left as it was
+    RailUnit *probe = FieldRailSystem_GetProbeWork(rail);
+    const RailUnit kept = *probe;
+    for (u32 line = 0; line < rail->data.lineCount; line++) {
+        // One the game has closed for now
+        bool closed = false;
+        for (int i = 0; i < RAIL_DISABLED_LINE_MAX; i++)
+            closed |= rail->disabledLines.lineIds[i] == line;
+        for (u32 front = 0; !closed && front < rail->data.lines[line].length; front++) {
+            RailPosition at = { .componentId = (u16)line, .componentIsLine = 1, .posFront = (u16)front };
+            const s32 width = FieldRailSystem_GetLocationWidthGrid(rail, &at);
+            for (s32 side = -width; side <= width; side++) {
+                VecFx32 spot;
+                at.posSide = (s16)side;
+                FieldRailSystem_GetLocationPos(rail, &at, &spot);
+                const u32 type = FieldNoGridMapper_GetTileAtPos(mapper, &at);
+                const float height = spot.y / 4096.0f;
+                // A line runs at any angle to the squares: half a step each way leaves none of them out
+                for (int part = 0; part < 4 && type != TILE_TYPE_NONE; part++) {
+                    const int column = (int)floorf((spot.x / 4096.0f + (part & 1 ? 4 : -4) - grid->originX) / PC_BW_TILE);
+                    const int row = (int)floorf((spot.z / 4096.0f + (part & 2 ? 4 : -4) - grid->originZ) / PC_BW_TILE);
+                    if (column < 0 || column >= grid->width || row < 0 || row >= grid->depth)
+                        continue;
+                    const int square = row * grid->width + column;
+                    if (grid->tiles[square] != PC_BW_OUTSIDE &&
+                        fabsf(grid->heights[square] - player) <= fabsf(height - player))
+                        continue;
+                    grid->tiles[square] = TileOf(type);
+                    grid->heights[square] = height;
+                }
+            }
+        }
+    }
+    *probe = kept;
+}
+
 static void ReadGrid(PcBwSnapshot *snapshot, FieldG3DMapper *mapper) {
     enum { REACH = 28 };
     PcBwGrid *grid = &snapshot->grid;
@@ -180,12 +410,7 @@ static void ReadGrid(PcBwSnapshot *snapshot, FieldG3DMapper *mapper) {
             MapTerrainBuf terrain;
             u8 tile = PC_BW_OUTSIDE;
             if (FieldG3DMapper_GetTerrain(mapper, &at, &terrain) && terrain.tileType != TILE_TYPE_NONE) {
-                u32 flags = GetTileFlags(terrain.tileType);
-                tile = MapTile_BlocksCollision(terrain.tileType) ? PC_BW_WALL
-                       : (flags & TILE_FLAG_WATER)                ? PC_BW_WATER
-                                                                  : PC_BW_FLOOR;
-                if (flags & TILE_FLAG_ENCOUNT)
-                    tile |= PC_BW_TILE_ENCOUNTER;
+                tile = TileOf(terrain.tileType);
                 grid->heights[row * grid->width + column] = terrain.height / 4096.0f;
             }
             grid->tiles[row * grid->width + column] = tile;
@@ -276,7 +501,14 @@ PcBwSnapshot *PcBwCapture_Take(u32 rule, bool trainer, const float *at, const ch
 
     SDL_memcpy(snapshot->textures, PcGx.textures, PC_GX_TEX_BYTES);
     SDL_memcpy(snapshot->palettes, PcGx.palettes, PC_GX_PLTT_BYTES);
+    if (encounter->environment != PC_BW_INDOOR)
+        ShadeBlack(snapshot);
+    if (encounter->environment == PC_BW_CAVE || encounter->environment == PC_BW_INDOOR)
+        ThinLight(snapshot);
     ReadGrid(snapshot, mapper);
+    NoGridMapper *rails = Field_GetNoGridMapper(field);
+    if (snapshot->grid.width && rails && FieldNoGridMapper_HasRailData(rails))
+        ReadRails(snapshot, rails);
     u32 drawn = snapshot->objectCount;
     for (u32 i = 0; i < drawn; i++)
         if (snapshot->objects[i].kind == PC_BW_TERRAIN)

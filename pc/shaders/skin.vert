@@ -1,10 +1,13 @@
 #version 450
-layout(set=1,binding=0) uniform SkinRect { vec4 rect; vec4 source; } skin;
-layout(location=0) out vec2 uv;
+// A piece of the interface's pictures. Both rectangles are x, y, width, height in shares: of what is drawn into, from
+// its top left corner, and of the atlas.
+layout(set=1,binding=0) uniform Piece { vec4 shown, taken; };
+layout(location=0) out vec2 texel;
 void main() {
-    const vec2 corners[6] = vec2[6](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,0),vec2(1,1),vec2(0,1));
-    vec2 corner = corners[gl_VertexIndex];
-    vec2 point = skin.rect.xy + corner * skin.rect.zw;
-    gl_Position = vec4(point.x * 2 - 1, 1 - point.y * 2, 0, 1);
-    uv = skin.source.xy + corner * skin.source.zw;
+    // Two triangles of four corners: 0 1 3, 0 3 2
+    const int corners[6] = int[6](0, 1, 3, 0, 3, 2);
+    vec2 corner = vec2(corners[gl_VertexIndex] & 1, corners[gl_VertexIndex] >> 1);
+    vec2 at = shown.xy + corner * shown.zw;
+    gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0, 1);
+    texel = taken.xy + corner * taken.zw;
 }

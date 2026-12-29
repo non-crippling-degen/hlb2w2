@@ -43,6 +43,8 @@ typedef struct {
     // (texture_detail.h)
     u32 scenery_mark;
     bool wide_scene;
+    // The next capture is of all of a wide scene, pressed into the console's 256 pixels, and not of its middle
+    bool capture_whole;
     // What stands farthest back in the 4:3 picture is carried straight out to the scene's edges (the introduction: a
     // gradient, flat ground and the rival's band, which run off the picture's sides), and the 3D layer in front of it
     // is drawn over the scene's whole width, at the picture's size
@@ -66,7 +68,7 @@ typedef struct {
 } PcGxFrame;
 extern PcGxFrame PcGx;
 // Counted up by whoever writes the game's texture memory, its texture palettes and the wide capture (pc/sdk/gx.c,
-// bg.c, display.c; the capture's read-back in pc/gx_video.c): the renderer sends each to the GPU only when its
+// bg.c, display.c; the capture's read-back in pc/gx_capture.c): the renderer sends each to the GPU only when its
 // number has moved. A new writer must count, or its change is not seen; POKEBW2_TEST_TEXTURE_VERSIONS=1 compares the
 // memory with what was last sent every frame and stops the game with an error if one changed uncounted.
 extern u32 PcGxTextureVersion, PcGxPaletteVersion, PcGxWideCaptureVersion;

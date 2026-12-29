@@ -10,25 +10,6 @@
 #include FT_FREETYPE_H
 
 u8 PcUiTextures[PC_UI_TEX_BYTES];
-static u16 fontPixels[PC_UI_ATLAS_WIDTH * PC_UI_ATLAS_HEIGHT];
-static bool fontReady;
-static FT_Library fontLibrary;
-static FT_Face fontFaces[PC_UI_FONT_COUNT];
-static struct {
-    u16 code;
-    u8 advance, left, right;
-    // The rows of its cell that hold ink: the first, and one past the last
-    u8 top, bottom;
-    u32 used;
-    bool loaded;
-    // The game font the glyph was drawn from, and which font that was (PcGlyph_Generation); NULL for the bundled
-    // fallback faces.
-    Font *source;
-    u32 generation;
-} glyphs[PC_UI_FONT_COUNT][128];
-// Where a glyph was last found, by a hash of its character and font: checked before it is believed
-static u8 lookup[PC_UI_FONT_COUNT][256];
-static u32 glyphFrame;
 
 // The layout view's list of what was written this tick: each text's ink, whether some of it was cut away by its box, and
 // how much smaller than asked it was made to fit
@@ -39,6 +20,50 @@ typedef struct {
 } WrittenText;
 static WrittenText written[512], *writing;
 static u32 writtenCount;
+
+// The glyph masks live in the atlas itself: a page of 16 by 8 cells for each face, written when a glyph is first asked
+// for and left there. The atlas's fourth quadrant is the icons' (ui_draw.h), with the white pixel in its corner.
+enum { CELL = 16, ACROSS = 16, CELLS = 128, BUCKETS = 256, WHITE_PIXEL = 255 };
+static const struct {
+    const char *file;
+    u16 x, y;
+    // The row of a cell that the bundled face's letters stand on
+    u8 baseline;
+} faces[PC_UI_FONT_COUNT] = { { "PixelOperator.ttf", 0, 0, 12 },
+                              { "PixelOperator-Bold.ttf", 256, 0, 12 },
+                              { "PixelOperatorHB8.ttf", 256, 128, 14 } };
+typedef struct {
+    // The game font the glyph was drawn from, and which font that was (PcGlyph_Generation); NULL for the bundled
+    // fallback faces.
+    Font *font;
+    u32 generation;
+    // The last frame that drew or measured it: this frame's quads point at its cell, which is not given up
+    u32 used;
+    // 0 for an empty cell
+    u16 code;
+    // The next cell of its bucket, counted from 1; 0 at the end
+    u8 next;
+    u8 advance;
+    // The columns and rows that hold ink: the first, and one past the last (0 for none)
+    u8 left, right, top, bottom;
+} Cell;
+// Cell 0 of each page is the bundled face's '?', the last resort, which is never given up
+static struct {
+    Cell cells[CELLS];
+    u8 first[BUCKETS];
+} pages[PC_UI_FONT_COUNT];
+static bool fontReady;
+static FT_Library fontLibrary;
+static FT_Face fontFaces[PC_UI_FONT_COUNT];
+static u32 glyphFrame;
+
+static u16 *Atlas(void) {
+    return (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
+}
+
+static u32 Bucket(u16 code, u32 generation) {
+    return (code * 31u + generation * 131u) % BUCKETS;
+}
 
 static float originX, originY;
 void PcUi_Origin(float x, float y) {
@@ -52,31 +77,40 @@ float PcUi_OriginY(void) {
     return originY;
 }
 
+// The one place the port's logical pixels become positions: through the frame's space and the group in force
+static void Emit(PcUiRect at, float depth, PcUiRect from, u32 texture, const float color[4]) {
+    // Two triangles round the rectangle: whether each corner is on its right and on its bottom
+    static const u8 corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+    if (!PcGx_HasRoom(SDL_arraysize(corners)))
+        return;
+    const PcUiSpace *space = PcUiSpace_Get();
+    const PcUiAnchor anchor = PcUiSpace_Current();
+    const float x = at.x + originX, y = at.y + originY;
+    float across[2], down[2];
+    PcUiSpace_ToClip(space, anchor, x, y, &across[0], &down[0]);
+    PcUiSpace_ToClip(space, anchor, x + at.width, y + at.height, &across[1], &down[1]);
+    for (u32 i = 0; i < SDL_arraysize(corners); i++) {
+        const u8 right = corners[i][0], bottom = corners[i][1];
+        PcGx.vertices[PcGx.vertex_count++] =
+            (PcGxVertex){ .clip = { across[right], down[bottom], depth, 1 },
+                          .uv = { from.x + right * from.width, from.y + bottom * from.height },
+                          .color = { color[0], color[1], color[2], color[3] },
+                          .texture = texture,
+                          .polygon = PC_GX_POLYGON_UI | PC_GX_POLYGON_UI_TEXTURE | 192 | (31 << 16) };
+    }
+}
+
 void PcUi_Quad(float x, float y, float w, float h, float z, float r, float g, float b, u32 texture, float u, float v,
                float tw, float th) {
-    static const u8 corners[6] = { 0, 1, 2, 0, 2, 3 };
-    x += originX;
-    y += originY;
-    if (!PcGx_HasRoom(6))
-        return;
-    // The one place the port's logical pixels become positions: through the frame's space and the group in force
-    const PcUiSpace *space = PcUiSpace_Get();
-    PcUiAnchor anchor = PcUiSpace_Current();
-    float edges[4];
-    PcUiSpace_ToClip(space, anchor, x, y, &edges[0], &edges[1]);
-    PcUiSpace_ToClip(space, anchor, x + w, y + h, &edges[2], &edges[3]);
-    for (u32 i = 0; i < 6; i++) {
-        u32 corner = corners[i];
-        float right = corner == 1 || corner == 2;
-        float bottom = corner >= 2;
-        PcGx.vertices[PcGx.vertex_count++] = (PcGxVertex){ .clip = { right ? edges[2] : edges[0],
-                                                                     bottom ? edges[3] : edges[1], z, 1 },
-                                                           .uv = { u + right * tw, v + bottom * th },
-                                                           .color = { r, g, b, 1 },
-                                                           .texture = texture,
-                                                           .palette = 0,
-                                                           .polygon = PC_GX_POLYGON_UI | PC_GX_POLYGON_UI_TEXTURE | 192 | (31 << 16) };
-    }
+    Emit((PcUiRect){ x, y, w, h }, z, (PcUiRect){ u, v, tw, th }, texture, (const float[4]){ r, g, b, 1 });
+}
+
+// A colour of 0xrrggbb over the atlas's white pixel
+static void Flat(float x, float y, float width, float height, float depth, u32 color, float alpha) {
+    const float channels[4] = { ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f, (color & 255) / 255.0f,
+                                alpha };
+    Emit((PcUiRect){ x, y, width, height }, depth, (PcUiRect){ WHITE_PIXEL, WHITE_PIXEL, 1, 1 }, PcUi_FontTexture(),
+         channels);
 }
 
 void PcUi_Shutdown(void) {
@@ -90,82 +124,141 @@ void PcUi_Shutdown(void) {
     fontLibrary = NULL;
     fontReady = false;
     glyphFrame = 0;
-    SDL_memset(glyphs, 0, sizeof(glyphs));
-    SDL_memset(fontPixels, 0, sizeof(fontPixels));
-    SDL_memset(PcUiTextures + PC_UI_ATLAS_BASE, 0, sizeof(fontPixels));
+    SDL_zeroa(pages);
+    SDL_memset(Atlas(), 0, PC_UI_ATLAS_WIDTH * PC_UI_ATLAS_HEIGHT * sizeof(u16));
 }
 
-static void GlyphBounds(u32 style, u32 slot, const u16 *bitmap, u32 pitch) {
-    u8 left = 16, right = 0, top = 16, bottom = 0;
-    for (u32 y = 0; y < 16; y++) {
-        for (u32 x = 0; x < 16; x++) {
-            if (bitmap[y * pitch + x]) {
-                left = SDL_min(left, x);
-                right = SDL_max(right, x + 1);
-                top = SDL_min(top, y);
-                bottom = y + 1;
-            }
+// A glyph of the game's own font (pc/glyph.c), its letter without its shadow: menus, battle and labels are set plain,
+// and only dialogue keeps the shadow (pc/dialogue_text.c). False if the font has no such character.
+static bool FromGameFont(Font *font, u16 code, u16 pixels[CELL * CELL], u8 *advance) {
+    PcGlyph glyph;
+    PcGlyph_Extract(font, code, &glyph);
+    if (glyph.missing)
+        return false;
+    for (u32 i = 0; i < CELL * CELL; i++)
+        pixels[i] = glyph.pixels[i] == PC_GLYPH_LETTER ? 0xffff : 0;
+    *advance = glyph.advance;
+    return true;
+}
+
+static bool FromBundledFace(PcUiFont style, u16 code, u16 pixels[CELL * CELL], u8 *advance) {
+    FT_Face face = fontFaces[style];
+    if (!FT_Get_Char_Index(face, code) || FT_Load_Char(face, code, FT_LOAD_RENDER | FT_LOAD_TARGET_MONO))
+        return false;
+    const FT_GlyphSlot glyph = face->glyph;
+    const FT_Bitmap *bitmap = &glyph->bitmap;
+    const int left = glyph->bitmap_left, top = faces[style].baseline - glyph->bitmap_top;
+    for (u32 y = 0; y < bitmap->rows; y++) {
+        const u8 *row = bitmap->buffer + (int)y * bitmap->pitch;
+        for (u32 x = 0; x < bitmap->width; x++) {
+            const int column = left + (int)x, line = top + (int)y;
+            if (column >= 0 && column < CELL && line >= 0 && line < CELL && (row[x / 8] & (0x80 >> (x & 7))))
+                pixels[line * CELL + column] = 0xffff;
         }
     }
-    glyphs[style][slot].left = right ? left : 0;
-    glyphs[style][slot].right = right;
-    glyphs[style][slot].top = right ? top : 0;
-    glyphs[style][slot].bottom = bottom;
+    *advance = (u8)(glyph->advance.x / 64);
+    return true;
+}
+
+// The bundled faces cover screens that have no font loaded and the few characters the game's fonts lack, which they
+// draw as their '?'
+static bool Rasterize(Font *font, u16 code, PcUiFont style, u16 pixels[CELL * CELL], u8 *advance) {
+    return (font && FromGameFont(font, code, pixels, advance)) || FromBundledFace(style, code, pixels, advance);
+}
+
+// Puts a glyph's pixels in a cell and the cell in its bucket
+static void Store(PcUiFont style, u32 index, Font *font, u32 generation, u16 code, const u16 pixels[CELL * CELL],
+                  u8 advance) {
+    Cell *cell = &pages[style].cells[index];
+    u8 *first = &pages[style].first[Bucket(code, generation)];
+    *cell = (Cell){ .font = font,
+                    .generation = generation,
+                    .code = code,
+                    .next = *first,
+                    .advance = advance,
+                    .left = CELL,
+                    .top = CELL };
+    *first = (u8)(index + 1);
+    u16 *to =
+        Atlas() + (faces[style].y + index / ACROSS * CELL) * PC_UI_ATLAS_WIDTH + faces[style].x + index % ACROSS * CELL;
+    for (u32 y = 0; y < CELL; y++) {
+        SDL_memcpy(to + y * PC_UI_ATLAS_WIDTH, pixels + y * CELL, CELL * sizeof(u16));
+        for (u32 x = 0; x < CELL; x++) {
+            if (!pixels[y * CELL + x])
+                continue;
+            cell->left = SDL_min(cell->left, x);
+            cell->right = SDL_max(cell->right, x + 1);
+            cell->top = SDL_min(cell->top, y);
+            cell->bottom = (u8)(y + 1);
+        }
+    }
+    if (!cell->right)
+        cell->left = cell->top = 0;
+}
+
+// The cell that has gone unused longest, taken out of its bucket; 0 if every one is in this frame's quads
+static u32 Claim(PcUiFont style) {
+    Cell *cells = pages[style].cells;
+    u32 oldest = 1;
+    for (u32 i = 2; i < CELLS; i++)
+        if (cells[i].used < cells[oldest].used)
+            oldest = i;
+    if (cells[oldest].used == glyphFrame)
+        return 0;
+    if (cells[oldest].code) {
+        u8 *link = &pages[style].first[Bucket(cells[oldest].code, cells[oldest].generation)];
+        while (*link != oldest + 1)
+            link = &cells[*link - 1].next;
+        *link = cells[oldest].next;
+    }
+    return oldest;
+}
+
+static const Cell *Glyph(Font *font, u16 code, PcUiFont style) {
+    const u32 generation = font ? PcGlyph_Generation(font) : 0;
+    Cell *cells = pages[style].cells;
+    for (u8 i = pages[style].first[Bucket(code, generation)]; i; i = cells[i - 1].next) {
+        Cell *cell = &cells[i - 1];
+        if (cell->code == code && cell->font == font && cell->generation == generation) {
+            cell->used = glyphFrame;
+            return cell;
+        }
+    }
+    u16 pixels[CELL * CELL] = { 0 };
+    u8 advance = 0;
+    u32 index = 0;
+    if (!Rasterize(font, code, style, pixels, &advance) || !(index = Claim(style)))
+        return &cells[0];
+    Store(style, index, font, generation, code, pixels, advance);
+    cells[index].used = glyphFrame;
+    return &cells[index];
+}
+
+static bool OpenFace(const char *basePath, PcUiFont style) {
+    char path[1024];
+    SDL_snprintf(path, sizeof(path), "%sassets/fonts/%s", basePath, faces[style].file);
+    u16 pixels[CELL * CELL] = { 0 };
+    u8 advance = 0;
+    if (FT_New_Face(fontLibrary, path, 0, &fontFaces[style]) || FT_Set_Pixel_Sizes(fontFaces[style], 0, CELL) ||
+        !FromBundledFace(style, '?', pixels, &advance))
+        return false;
+    Store(style, 0, NULL, 0, '?', pixels, advance);
+    return true;
 }
 
 bool PcUi_LoadFonts(const char *basePath) {
-    if (!fontReady) {
-        char path[1024];
-        if (!basePath || FT_Init_FreeType(&fontLibrary)) {
-            PcUi_Shutdown();
-            return false;
-        }
-        static const char *const files[] = { "PixelOperator.ttf", "PixelOperator-Bold.ttf", "PixelOperatorHB8.ttf" };
-        bool okay = true;
-        for (u32 weight = 0; weight < PC_UI_FONT_COUNT && okay; weight++) {
-            FT_Face face;
-            SDL_snprintf(path, sizeof(path), "%sassets/fonts/%s", basePath, files[weight]);
-            if (FT_New_Face(fontLibrary, path, 0, &face)) {
-                okay = false;
-                break;
-            }
-            fontFaces[weight] = face;
-            okay = FT_Set_Pixel_Sizes(face, 0, 16) == 0;
-            for (u32 c = 32; c < 128 && okay; c++) {
-                okay = FT_Load_Char(face, c == 127 ? 0xe9 : c, FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) == 0;
-                if (!okay)
-                    break;
-                FT_GlyphSlot glyph = face->glyph;
-                glyphs[weight][c].code = c == 127 ? 0xe9 : c;
-                glyphs[weight][c].advance = (u8)(glyph->advance.x / 64);
-                glyphs[weight][c].loaded = true;
-                for (u32 y = 0; y < glyph->bitmap.rows; y++) {
-                    for (u32 x = 0; x < glyph->bitmap.width; x++) {
-                        int px = glyph->bitmap_left + (int)x;
-                        int py = (weight == PC_UI_FONT_HEADING ? 14 : 12) - glyph->bitmap_top + (int)y;
-                        if (px >= 0 && px < 16 && py >= 0 && py < 16 &&
-                            (glyph->bitmap.buffer[y * glyph->bitmap.pitch + x / 8] & (0x80 >> (x & 7))))
-                            fontPixels[((c >> 4) * 16 + py + (weight == PC_UI_FONT_HEADING ? 128 : 0)) *
-                                           PC_UI_ATLAS_WIDTH +
-                                       (weight ? 256 : 0) + (c & 15) * 16 + px] = 0xffff;
-                    }
-                }
-            }
-        }
-        if (!okay) {
-            PcUi_Shutdown();
-            return false;
-        }
-        for (u32 style = 0; style < PC_UI_FONT_COUNT; style++) {
-            for (u32 slot = 32; slot < 128; slot++) {
-                u32 tx = (slot & 15) * 16 + (style ? 256 : 0);
-                u32 ty = (slot >> 4) * 16 + (style == PC_UI_FONT_HEADING ? 128 : 0);
-                GlyphBounds(style, slot, fontPixels + ty * PC_UI_ATLAS_WIDTH + tx, PC_UI_ATLAS_WIDTH);
-            }
-        }
-        glyphFrame = 1;
-        fontReady = true;
+    if (fontReady)
+        return true;
+    bool okay = basePath && !FT_Init_FreeType(&fontLibrary);
+    for (u32 style = 0; style < PC_UI_FONT_COUNT && okay; style++)
+        okay = OpenFace(basePath, (PcUiFont)style);
+    if (!okay) {
+        PcUi_Shutdown();
+        return false;
     }
+    Atlas()[WHITE_PIXEL * PC_UI_ATLAS_WIDTH + WHITE_PIXEL] = 0xffff;
+    glyphFrame = 1;
+    fontReady = true;
     return true;
 }
 
@@ -175,10 +268,6 @@ static float textDepth = -0.6f;
 bool PcUi_Begin(void) {
     if (!PcUi_LoadFonts(SDL_GetBasePath()))
         return false;
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    // The whole atlas is the glyph masks again (fontPixels is all of it): icons of the last frame go with it
-    SDL_memcpy(atlas, fontPixels, sizeof(fontPixels));
-    atlas[255 * PC_UI_ATLAS_WIDTH + 255] = 0xffff;
     glyphFrame++;
     started = true;
     return true;
@@ -192,125 +281,56 @@ void PcUi_NewFrame(void) {
     textDepth = -0.6f;
 }
 
-static bool Is(PcUiFont style, u32 slot, Font *font, u32 generation, u16 code) {
-    return glyphs[style][slot].loaded && glyphs[style][slot].code == code && glyphs[style][slot].source == font &&
-           glyphs[style][slot].generation == generation;
+// The hardware's texture word for one of the port's pictures: 16-bit colour, 256 high, and 8 << widthCode wide
+static u32 Picture(u32 base, u32 widthCode) {
+    return (7u << 26) | (5u << 23) | (widthCode << 20) | (base / 8);
 }
-
-static u32 Glyph(Font *font, u16 code, PcUiFont style) {
-    u32 slot = 0;
-    const u32 generation = font ? PcGlyph_Generation(font) : 0;
-    u8 *found = &lookup[style][(code * 31u + generation * 131u) % SDL_arraysize(lookup[style])];
-    if (Is(style, *found, font, generation, code)) {
-        glyphs[style][*found].used = glyphFrame;
-        return *found;
-    }
-    for (u32 i = 0; i < 128; i++) {
-        if (Is(style, i, font, generation, code)) {
-            glyphs[style][i].used = glyphFrame;
-            *found = (u8)i;
-            return i;
-        }
-        // The fallback face's '?' stays loaded as the last resort.
-        if ((glyphs[style][i].code != '?' || glyphs[style][i].source) &&
-            (!glyphs[style][i].loaded || glyphs[style][i].used < glyphs[style][slot].used))
-            slot = i;
-    }
-    if (glyphs[style][slot].used == glyphFrame)
-        return Glyph(NULL, '?', style);
-    u32 tx = (slot & 15) * 16 + (style ? 256 : 0);
-    u32 ty = (slot >> 4) * 16 + (style == PC_UI_FONT_HEADING ? 128 : 0);
-    u16 bitmap[16 * 16] = { 0 };
-    // Text is drawn in the game's own font (pc/glyph.c), its letter without its shadow: menus, battle and labels
-    // are set plain, and only dialogue keeps the shadow (pc/dialogue_text.c). The bundled faces cover screens that
-    // have no font loaded and the few characters the game's fonts lack, which they draw as their '?'.
-    FT_Face face = fontFaces[style];
-    bool drawn = false;
-    if (font) {
-        PcGlyph glyph;
-        PcGlyph_Extract(font, code, &glyph);
-        drawn = !glyph.missing;
-        for (u32 i = 0; drawn && i < 16 * 16; i++)
-            bitmap[i] = glyph.pixels[i] == PC_GLYPH_LETTER ? 0xffff : 0;
-        if (drawn)
-            glyphs[style][slot].advance = glyph.advance;
-    }
-    if (drawn) {
-    } else if (FT_Get_Char_Index(face, code) && !FT_Load_Char(face, code, FT_LOAD_RENDER | FT_LOAD_TARGET_MONO)) {
-        FT_GlyphSlot glyph = face->glyph;
-        glyphs[style][slot].advance = glyph->advance.x / 64;
-        for (u32 y = 0; y < glyph->bitmap.rows; y++) {
-            for (u32 x = 0; x < glyph->bitmap.width; x++) {
-                int px = glyph->bitmap_left + (int)x;
-                int py = (style == PC_UI_FONT_HEADING ? 14 : 12) - glyph->bitmap_top + (int)y;
-                if (px >= 0 && px < 16 && py >= 0 && py < 16 &&
-                    (glyph->bitmap.buffer[y * glyph->bitmap.pitch + x / 8] & (0x80 >> (x & 7))))
-                    bitmap[py * 16 + px] = 0xffff;
-            }
-        }
-    } else {
-        return Glyph(NULL, '?', style);
-    }
-    GlyphBounds(style, slot, bitmap, 16);
-    glyphs[style][slot].code = code;
-    glyphs[style][slot].source = font;
-    glyphs[style][slot].generation = generation;
-    glyphs[style][slot].loaded = true;
-    glyphs[style][slot].used = glyphFrame;
-    *found = (u8)slot;
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    for (u32 y = 0; y < 16; y++) {
-        SDL_memcpy(fontPixels + (ty + y) * PC_UI_ATLAS_WIDTH + tx, bitmap + y * 16, 32);
-        SDL_memcpy(atlas + (ty + y) * PC_UI_ATLAS_WIDTH + tx, bitmap + y * 16, 32);
-    }
-    return slot;
-}
-
 u32 PcUi_FontTexture(void) {
-    return (7u << 26) | (5u << 23) | (6u << 20) | (PC_UI_ATLAS_BASE / 8);
+    return Picture(PC_UI_ATLAS_BASE, 6);
 }
 u32 PcUi_PictureTexture(void) {
-    return (7u << 26) | (5u << 23) | (5u << 20) | (PC_UI_PICTURE_BASE / 8);
+    return Picture(PC_UI_PICTURE_BASE, 5);
 }
 
 enum { TEXT_LIMIT = 512 };
+// What is drawn of a string: its characters, with '\n' for every kind of line break and no commands
+typedef struct {
+    u32 count;
+    u16 codes[TEXT_LIMIT];
+} Chars;
 
-static bool NextCharacter(const u16 *text, u32 *index, u16 *code) {
-    while (*index < TEXT_LIMIT && text[*index] && text[*index] != 0xffff) {
-        u16 c = text[(*index)++];
-        if (c == 0xf000) {
-            u32 command = *index - 1;
-            if (command + 3 > TEXT_LIMIT || text[command + 2] > TEXT_LIMIT - command - 3) {
-                *index = TEXT_LIMIT;
-                return false;
-            }
-            // Original string commands have a marker, command ID, argument count, then arguments.
-            *index = command + 3 + text[command + 2];
+static void Decode(const u16 *text, Chars *out) {
+    out->count = 0;
+    for (u32 at = 0; at < TEXT_LIMIT && text[at] && text[at] != 0xffff;) {
+        u16 code = text[at];
+        // Original string commands have a marker, command ID, argument count, then arguments.
+        if (code == 0xf000) {
+            if (at + 3 > TEXT_LIMIT || text[at + 2] > TEXT_LIMIT - at - 3)
+                break;
+            at += 3 + text[at + 2];
             continue;
         }
-        if (c == '\n' || c == 0xe000 || c == 0xfffe) {
-            *code = '\n';
-            return true;
-        }
-        if (c == '\t' || c == 0x3000)
-            c = ' ';
-        if (c < 32 || c >= 0xe000)
+        at++;
+        if (code == '\n' || code == 0xe000 || code == 0xfffe)
+            code = '\n';
+        else if (code == '\t' || code == 0x3000)
+            code = ' ';
+        else if (code < 32 || code >= 0xe000)
             continue;
-        *code = c;
-        return true;
+        out->codes[out->count++] = code;
     }
-    return false;
 }
 
-static void DecodeLabel(const char *text, u16 wide[TEXT_LIMIT + 1]) {
+// A label of the port's own, in UTF-8; what the game's strings cannot hold becomes '?'
+static void DecodeLabel(const char *text, Chars *out) {
+    u16 wide[TEXT_LIMIT + 1];
     u32 count = 0;
-    if (text) {
-        while (*text && count < TEXT_LIMIT) {
-            u32 codepoint = SDL_StepUTF8(&text, NULL);
-            wide[count++] = codepoint < 0xe000 || (codepoint > 0xf8ff && codepoint < 0xfffe) ? (u16)codepoint : '?';
-        }
+    while (text && *text && count < TEXT_LIMIT) {
+        const u32 point = SDL_StepUTF8(&text, NULL);
+        wide[count++] = point < 0xe000 || (point > 0xf8ff && point < 0xfffe) ? (u16)point : '?';
     }
     wide[count] = 0xffff;
+    Decode(wide, out);
 }
 
 typedef struct {
@@ -318,12 +338,12 @@ typedef struct {
     bool hasInk;
 } TextMetrics;
 
-static TextMetrics Measure(Font *font, const u16 *text, PcUiFont style, bool singleLine) {
+// In the font's own pixels; the widest line, or with singleLine the whole string on one, its breaks as spaces
+static TextMetrics Measure(Font *font, const Chars *chars, PcUiFont style, bool singleLine) {
     TextMetrics metrics = { 0 };
     float x = 0;
-    u32 index = 0;
-    u16 code;
-    while (NextCharacter(text, &index, &code)) {
+    for (u32 i = 0; i < chars->count; i++) {
+        u16 code = chars->codes[i];
         if (code == '\n') {
             if (!singleLine) {
                 x = 0;
@@ -331,15 +351,15 @@ static TextMetrics Measure(Font *font, const u16 *text, PcUiFont style, bool sin
             }
             code = ' ';
         }
-        u32 glyph = Glyph(font, code, style);
-        if (glyphs[style][glyph].right) {
+        const Cell *glyph = Glyph(font, code, style);
+        if (glyph->right) {
             if (!metrics.hasInk)
-                metrics.inkLeft = x + glyphs[style][glyph].left;
+                metrics.inkLeft = x + glyph->left;
             metrics.hasInk = true;
-            metrics.inkRight = SDL_max(metrics.inkRight, x + glyphs[style][glyph].right);
+            metrics.inkRight = SDL_max(metrics.inkRight, x + glyph->right);
         }
-        metrics.width = SDL_max(metrics.width, x + glyphs[style][glyph].right);
-        x += glyphs[style][glyph].advance;
+        metrics.width = SDL_max(metrics.width, x + glyph->right);
+        x += glyph->advance;
         metrics.width = SDL_max(metrics.width, x);
     }
     return metrics;
@@ -353,16 +373,16 @@ static float Stretch(Font *font, PcUiFont style) {
 void PcUi_FrontText(bool front) {
     textDepth = front ? -0.7f : -0.6f;
 }
-static void BeginWriting(const u16 *text, float shrunk) {
+static void BeginWriting(const Chars *chars, float shrunk) {
     writing = NULL;
     if (!PcUi_DebugLayout() || writtenCount == SDL_arraysize(written))
         return;
     writing = &written[writtenCount];
     *writing = (WrittenText){ .left = 1e6f, .top = 1e6f, .right = -1e6f, .bottom = -1e6f, .shrunk = shrunk };
-    u32 index = 0, length = 0;
-    u16 code;
-    while (length + 1 < sizeof(writing->start) && NextCharacter(text, &index, &code))
-        writing->start[length++] = code >= ' ' && code < 127 ? (char)code : '?';
+    for (u32 i = 0; i < chars->count && i + 1 < sizeof(writing->start); i++) {
+        const u16 code = chars->codes[i];
+        writing->start[i] = code >= ' ' && code < 127 ? (char)code : '?';
+    }
 }
 
 static void EndWriting(void) {
@@ -411,140 +431,181 @@ void PcUi_AuditText(void) {
                 b && !SDL_strcmp(fault, "over other text") ? ": " : "", b && !SDL_strcmp(fault, "over other text") ? b->start : "");
     }
 }
-static void DrawGlyph(u32 glyph, PcUiFont style, float x, float y, float right, float bottom, u32 color, float scale) {
-    float horizontal = scale * Stretch(glyphs[style][glyph].source, style);
-    float left = glyphs[style][glyph].left;
+// A string's box and the way it is set
+typedef struct {
+    Font *font;
+    PcUiFont style;
+    float x, y, right, bottom, scale;
+    u32 color;
+} Block;
+
+static bool Drawable(const Block *block) {
+    return fontReady && block->scale > 0 && block->right > block->x && block->bottom > block->y &&
+           (unsigned)block->style < PC_UI_FONT_COUNT;
+}
+
+static void DrawGlyph(const Block *block, const Cell *glyph, float x, float y) {
+    const u32 index = (u32)(glyph - pages[block->style].cells);
+    const float scale = block->scale, horizontal = scale * Stretch(glyph->font, block->style);
+    const float left = glyph->left, inked = (glyph->right - left) * horizontal;
     x += left * horizontal;
-    float width = SDL_min((glyphs[style][glyph].right - left) * horizontal, right - x);
-    float height = SDL_min(16 * scale, bottom - y);
-    if (writing && glyphs[style][glyph].right) {
-        const float inkBottom = y + glyphs[style][glyph].bottom * scale;
-        if (width + 0.5f < (glyphs[style][glyph].right - left) * horizontal || inkBottom > bottom + 0.5f)
+    const float width = SDL_min(inked, block->right - x);
+    const float height = SDL_min(CELL * scale, block->bottom - y);
+    if (writing && glyph->right) {
+        const float inkBottom = y + glyph->bottom * scale;
+        if (width + 0.5f < inked || inkBottom > block->bottom + 0.5f)
             writing->cut = true;
         writing->left = SDL_min(writing->left, x);
         writing->right = SDL_max(writing->right, x + SDL_max(width, 0));
-        writing->top = SDL_min(writing->top, y + glyphs[style][glyph].top * scale);
-        writing->bottom = SDL_max(writing->bottom, SDL_min(inkBottom, bottom));
+        writing->top = SDL_min(writing->top, y + glyph->top * scale);
+        writing->bottom = SDL_max(writing->bottom, SDL_min(inkBottom, block->bottom));
     }
     if (width <= 0 || height <= 0)
         return;
+    const u32 color = block->color;
     PcUi_Quad(x, y, width, height, textDepth, ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
-              (color & 255) / 255.0f, PcUi_FontTexture(), (glyph & 15) * 16 + (style ? 256 : 0) + left,
-              (glyph >> 4) * 16 + (style == PC_UI_FONT_HEADING ? 128 : 0), width / horizontal, height / scale);
+              (color & 255) / 255.0f, PcUi_FontTexture(), faces[block->style].x + index % ACROSS * CELL + left,
+              faces[block->style].y + index / ACROSS * CELL, width / horizontal, height / scale);
 }
 
-float PcUi_Text(Font *font, const u16 *text, float x, float y, float right, float bottom, u32 color, float scale,
-                PcUiFont style) {
-    if (!fontReady || !text || scale <= 0 || right <= x || bottom <= y || style >= PC_UI_FONT_COUNT)
-        return y;
-    float start = x;
-    float horizontal = scale * Stretch(font, style);
-    u32 index = 0;
-    u16 code;
-    BeginWriting(text, 1);
-    while (NextCharacter(text, &index, &code)) {
-        if (code == '\n') {
-            x = start;
-            y += 16 * scale;
+// Lines as the string has them, broken again between characters where one is too long for the box
+static float DrawLines(const Block *block, const Chars *chars) {
+    const float scale = block->scale, horizontal = scale * Stretch(block->font, block->style);
+    float x = block->x, y = block->y;
+    BeginWriting(chars, 1);
+    for (u32 i = 0; i < chars->count; i++) {
+        if (chars->codes[i] == '\n') {
+            x = block->x;
+            y += CELL * scale;
             continue;
         }
-        u32 glyph = Glyph(font, code, style);
-        float advance = glyphs[style][glyph].advance * horizontal;
-        float extent = SDL_max(glyphs[style][glyph].advance, glyphs[style][glyph].right) * horizontal;
-        if (x > start && x + extent > right) {
-            x = start;
-            y += 16 * scale;
+        const Cell *glyph = Glyph(block->font, chars->codes[i], block->style);
+        // The advance and extent are rounded by themselves, not fused into the sums: what just fits a box depends on it
+        const float advance = glyph->advance * horizontal, extent = SDL_max(glyph->advance, glyph->right) * horizontal;
+        if (x > block->x && x + extent > block->right) {
+            x = block->x;
+            y += CELL * scale;
         }
-        if (y + 12 * scale > bottom) {
+        if (y + 12 * scale > block->bottom) {
             if (writing)
                 writing->cut = true;
             break;
         }
-        DrawGlyph(glyph, style, x, y, right, bottom, color, scale);
+        DrawGlyph(block, glyph, x, y);
         x += advance;
     }
     EndWriting();
     return y;
 }
 
-static bool LayoutParagraph(Font *font, const u16 *text, float x, float y, float right, float bottom, u32 color,
-                            float scale, float lineHeight, PcUiFont style, bool draw) {
-    bool fits = true;
-    float horizontal = scale * Stretch(font, style);
-    float start = x;
-    u32 index = 0;
-    u16 code;
-    while (NextCharacter(text, &index, &code)) {
-        // Game strings contain hard wraps for the DS screen; native paragraphs reflow them as spaces.
-        if (code == ' ' || code == '\n') {
-            x += glyphs[style][Glyph(font, ' ', style)].advance * horizontal;
+float PcUi_Text(Font *font, const u16 *text, float x, float y, float right, float bottom, u32 color, float scale,
+                PcUiFont style) {
+    const Block block = { font, style, x, y, right, bottom, scale, color };
+    if (!text || !Drawable(&block))
+        return y;
+    Chars chars;
+    Decode(text, &chars);
+    return DrawLines(&block, &chars);
+}
+
+static bool Blank(u16 code) {
+    return code == ' ' || code == '\n';
+}
+
+// Chinese, Japanese and Korean characters break anywhere; the rest keep their words whole
+static bool InWord(u16 code) {
+    return !Blank(code) && code < 0x2e80;
+}
+
+// Sets the string as a paragraph: the game's strings hold hard wraps for the DS screen, which are spaces here. With
+// draw it is drawn as far as it goes; without, the answer is whether all its ink stays in the box.
+static bool Flow(const Block *block, const Chars *chars, float lineHeight, bool draw) {
+    const float scale = block->scale, horizontal = scale * Stretch(block->font, block->style);
+    float x = block->x, y = block->y;
+    for (u32 i = 0; i < chars->count;) {
+        const u16 code = chars->codes[i];
+        if (Blank(code)) {
+            x += Glyph(block->font, ' ', block->style)->advance * horizontal;
+            i++;
             continue;
         }
-        u32 glyph = Glyph(font, code, style);
-        float width = glyphs[style][glyph].advance * horizontal;
-        if (code < 0x2e80) {
-            u32 lookahead = index;
-            u16 next;
-            while (NextCharacter(text, &lookahead, &next) && next != ' ' && next != '\n' && next < 0x2e80)
-                width += glyphs[style][Glyph(font, next, style)].advance * horizontal;
-        }
-        if (x > start && x + width > right) {
-            x = start;
+        u32 end = i + 1;
+        float width = Glyph(block->font, code, block->style)->advance * horizontal;
+        if (InWord(code))
+            for (; end < chars->count && InWord(chars->codes[end]); end++)
+                width += Glyph(block->font, chars->codes[end], block->style)->advance * horizontal;
+        if (x > block->x && x + width > block->right) {
+            x = block->x;
             y += lineHeight * scale;
         }
-        for (;;) {
-            glyph = Glyph(font, code, style);
-            float advance = glyphs[style][glyph].advance * horizontal;
-            float extent = SDL_max(glyphs[style][glyph].advance, glyphs[style][glyph].right) * horizontal;
-            if (x > start && x + extent > right) {
-                x = start;
+        for (; i < end; i++) {
+            const Cell *glyph = Glyph(block->font, chars->codes[i], block->style);
+            const float advance = glyph->advance * horizontal,
+                        extent = SDL_max(glyph->advance, glyph->right) * horizontal;
+            // A word wider than the box is broken where it reaches the edge
+            if (x > block->x && x + extent > block->right) {
+                x = block->x;
                 y += lineHeight * scale;
             }
-            if (glyphs[style][glyph].right) {
-                if (x + glyphs[style][glyph].right * horizontal > right || y + 16 * scale > bottom) {
-                    if (!draw)
+            if (glyph->right) {
+                if (!draw) {
+                    if (x + glyph->right * horizontal > block->right || y + CELL * scale > block->bottom)
                         return false;
-                    fits = false;
-                }
-                if (draw) {
-                    if (y + 12 * scale > bottom) {
-                        if (writing)
-                            writing->cut = true;
-                        return false;
-                    }
-                    DrawGlyph(glyph, style, x, y, right, bottom, color, scale);
+                } else if (y + 12 * scale > block->bottom) {
+                    if (writing)
+                        writing->cut = true;
+                    return false;
+                } else {
+                    DrawGlyph(block, glyph, x, y);
                 }
             }
             x += advance;
-            u32 nextIndex = index;
-            u16 next;
-            if (code >= 0x2e80 || !NextCharacter(text, &nextIndex, &next) || next == ' ' || next == '\n' ||
-                next >= 0x2e80)
-                break;
-            index = nextIndex;
-            code = next;
         }
     }
-    return fits;
+    return true;
+}
+
+static void DrawParagraph(const Block *block, const Chars *chars, float lineHeight, float shrunk) {
+    BeginWriting(chars, shrunk);
+    Flow(block, chars, lineHeight, true);
+    EndWriting();
 }
 
 void PcUi_Paragraph(Font *font, const u16 *text, float x, float y, float right, float bottom, u32 color, float scale,
                     float lineHeight) {
-    if (!fontReady || !text || scale <= 0 || lineHeight <= 0 || right <= x || bottom <= y)
+    const Block block = { font, PC_UI_FONT_BOLD, x, y, right, bottom, scale, color };
+    if (!text || lineHeight <= 0 || !Drawable(&block))
         return;
-    BeginWriting(text, 1);
-    LayoutParagraph(font, text, x, y, right, bottom, color, scale, lineHeight, PC_UI_FONT_BOLD, true);
-    EndWriting();
+    Chars chars;
+    Decode(text, &chars);
+    DrawParagraph(&block, &chars, lineHeight, 1);
+}
+
+// A scale under the block's own at which the paragraph fits, as large as twenty rounds of closing in find, or 0. Until
+// one fits, the scale is halved, which also takes a single glyph wider than the whole column.
+static float FittingScale(Block block, const Chars *chars, float lineHeight) {
+    const float asked = block.scale;
+    float lower = 0, upper = asked;
+    for (u32 rounds = 0; rounds <= 20; rounds += lower > 0) {
+        block.scale = lower > 0 ? lower + (upper - lower) / 2 : block.scale * 0.5f;
+        if (block.scale == 0)
+            return 0;
+        if (Flow(&block, chars, lineHeight, false))
+            lower = block.scale;
+        else if (lower > 0)
+            upper = block.scale;
+    }
+    return lower;
 }
 
 // The size found last for a paragraph too long for its place, which takes some twenty layouts to find: the same for as
 // long as its characters, its place and its font are
 typedef struct {
     Font *font;
-    u32 generation, length;
+    u32 generation;
     PcUiFont style;
     float x, y, right, bottom, asked, lineHeight;
-    u16 text[TEXT_LIMIT];
+    Chars chars;
 } Paragraph;
 static struct {
     Paragraph paragraph;
@@ -553,168 +614,170 @@ static struct {
 static u32 nextFitted;
 
 static bool SameParagraph(const Paragraph *a, const Paragraph *b) {
-    return a->font == b->font && a->generation == b->generation && a->length == b->length && a->style == b->style &&
-           a->x == b->x && a->y == b->y && a->right == b->right && a->bottom == b->bottom && a->asked == b->asked &&
-           a->lineHeight == b->lineHeight && !SDL_memcmp(a->text, b->text, a->length * sizeof(a->text[0]));
+    return a->font == b->font && a->generation == b->generation && a->chars.count == b->chars.count &&
+           a->style == b->style && a->x == b->x && a->y == b->y && a->right == b->right && a->bottom == b->bottom &&
+           a->asked == b->asked && a->lineHeight == b->lineHeight &&
+           !SDL_memcmp(a->chars.codes, b->chars.codes, a->chars.count * sizeof(a->chars.codes[0]));
+}
+
+static float RememberedScale(const Block *block, const Chars *chars, float lineHeight) {
+    const Paragraph paragraph = { block->font,   block->font ? PcGlyph_Generation(block->font) : 0,
+                                  block->style,  block->x,
+                                  block->y,      block->right,
+                                  block->bottom, block->scale,
+                                  lineHeight,    *chars };
+    for (u32 i = 0; i < SDL_arraysize(fitted); i++)
+        if (SameParagraph(&fitted[i].paragraph, &paragraph))
+            return fitted[i].scale;
+    const float scale = FittingScale(*block, chars, lineHeight);
+    if (scale > 0) {
+        fitted[nextFitted].paragraph = paragraph;
+        fitted[nextFitted].scale = scale;
+        nextFitted = (nextFitted + 1) % SDL_arraysize(fitted);
+    }
+    return scale;
 }
 
 void PcUi_FittedParagraph(Font *font, const u16 *text, float x, float y, float right, float bottom, u32 color,
                           float scale, float lineHeight, PcUiFont style) {
-    if (!fontReady || !text || scale <= 0 || lineHeight <= 0 || right <= x || bottom <= y ||
-        (unsigned)style >= PC_UI_FONT_COUNT)
+    Block block = { font, style, x, y, right, bottom, scale, color };
+    if (!text || lineHeight <= 0 || !Drawable(&block))
         return;
-    const float asked = scale;
-    if (!LayoutParagraph(font, text, x, y, right, bottom, color, scale, lineHeight, style, false)) {
-        Paragraph paragraph = { font, font ? PcGlyph_Generation(font) : 0, 0, style, x, y, right, bottom, asked, lineHeight, { 0 } };
-        u32 index = 0;
-        while (NextCharacter(text, &index, &paragraph.text[paragraph.length]))
-            paragraph.length++;
-        u32 known = 0;
-        while (known < SDL_arraysize(fitted) && !SameParagraph(&fitted[known].paragraph, &paragraph))
-            known++;
-        if (known < SDL_arraysize(fitted)) {
-            scale = fitted[known].scale;
-        } else {
-            float upper = scale;
-            // First find a fitting bracket. This also accommodates a single glyph wider than the whole column.
-            do {
-                scale *= 0.5f;
-                if (scale == 0)
-                    return;
-            } while (!LayoutParagraph(font, text, x, y, right, bottom, color, scale, lineHeight, style, false));
-            float lower = scale;
-            for (unsigned i = 0; i < 20; i++) {
-                float candidate = lower + (upper - lower) / 2;
-                if (LayoutParagraph(font, text, x, y, right, bottom, color, candidate, lineHeight, style, false))
-                    lower = candidate;
-                else
-                    upper = candidate;
-            }
-            scale = lower;
-            fitted[nextFitted].paragraph = paragraph;
-            fitted[nextFitted].scale = scale;
-            nextFitted = (nextFitted + 1) % SDL_arraysize(fitted);
-        }
-    }
-    BeginWriting(text, scale / asked);
-    LayoutParagraph(font, text, x, y, right, bottom, color, scale, lineHeight, style, true);
-    EndWriting();
+    Chars chars;
+    Decode(text, &chars);
+    if (!Flow(&block, &chars, lineHeight, false))
+        block.scale = RememberedScale(&block, &chars, lineHeight);
+    if (block.scale > 0)
+        DrawParagraph(&block, &chars, lineHeight, block.scale / scale);
 }
 
 void PcUi_StyledLabel(Font *font, const char *text, float x, float y, float right, float bottom, u32 color, float scale,
                       PcUiFont style) {
-    u16 wide[TEXT_LIMIT + 1];
-    DecodeLabel(text, wide);
-    PcUi_Text(font, wide, x, y, right, bottom, color, scale, style);
+    const Block block = { font, style, x, y, right, bottom, scale, color };
+    if (!Drawable(&block))
+        return;
+    Chars chars;
+    DecodeLabel(text, &chars);
+    DrawLines(&block, &chars);
 }
 
 void PcUi_Label(Font *font, const char *text, float x, float y, float right, float bottom, u32 color, float scale) {
     PcUi_StyledLabel(font, text, x, y, right, bottom, color, scale, PC_UI_FONT_BOLD);
 }
 
-float PcUi_TextWidth(Font *font, const u16 *text, PcUiFont style, float scale) {
-    if (!fontReady || !text || scale <= 0 || style >= PC_UI_FONT_COUNT)
+static float Width(Font *font, const Chars *chars, PcUiFont style, float scale, bool singleLine) {
+    return Measure(font, chars, style, singleLine).width * scale * Stretch(font, style);
+}
+static bool Measurable(const void *text, PcUiFont style, float scale) {
+    return fontReady && text && scale > 0 && style < PC_UI_FONT_COUNT;
+}
+static float TextWidth(Font *font, const u16 *text, PcUiFont style, float scale, bool singleLine) {
+    if (!Measurable(text, style, scale))
         return 0;
-    return Measure(font, text, style, false).width * scale * Stretch(font, style);
+    Chars chars;
+    Decode(text, &chars);
+    return Width(font, &chars, style, scale, singleLine);
+}
+static float LabelWidth(Font *font, const char *text, PcUiFont style, float scale, bool singleLine) {
+    if (!Measurable(text, style, scale))
+        return 0;
+    Chars chars;
+    DecodeLabel(text, &chars);
+    return Width(font, &chars, style, scale, singleLine);
 }
 
+float PcUi_TextWidth(Font *font, const u16 *text, PcUiFont style, float scale) {
+    return TextWidth(font, text, style, scale, false);
+}
 float PcUi_SingleLineTextWidth(Font *font, const u16 *text, PcUiFont style, float scale) {
-    if (!fontReady || !text || scale <= 0 || style >= PC_UI_FONT_COUNT)
-        return 0;
-    return Measure(font, text, style, true).width * scale * Stretch(font, style);
+    return TextWidth(font, text, style, scale, true);
 }
 float PcUi_SingleLineLabelWidth(Font *font, const char *text, PcUiFont style, float scale) {
-    u16 wide[TEXT_LIMIT + 1];
-    DecodeLabel(text, wide);
-    return PcUi_SingleLineTextWidth(font, wide, style, scale);
+    return LabelWidth(font, text, style, scale, true);
 }
-
 float PcUi_LabelWidth(Font *font, const char *text, PcUiFont style, float scale) {
-    u16 wide[TEXT_LIMIT + 1];
-    DecodeLabel(text, wide);
-    return PcUi_TextWidth(font, wide, style, scale);
+    return LabelWidth(font, text, style, scale, false);
 }
 
-static void FittedText(Font *font, const u16 *text, float left, float y, float right, float bottom, u32 color,
-                       float scale, PcUiFont style, float alignment) {
-    if (!fontReady || !text || scale <= 0 || right <= left || bottom <= y || style >= PC_UI_FONT_COUNT)
-        return;
-    TextMetrics metrics = Measure(font, text, style, true);
-    const float asked = scale;
-    float horizontal = Stretch(font, style);
-    float width = alignment > 0 && metrics.hasInk ? metrics.inkRight - metrics.inkLeft : metrics.width;
+// One line made small enough for its box; the block's scale is the most it may be
+static void FitLine(Block block, const Chars *chars, float alignment) {
+    const TextMetrics metrics = Measure(block.font, chars, block.style, true);
+    const float asked = block.scale, horizontal = Stretch(block.font, block.style), boxed = block.right - block.x;
+    const float width = alignment > 0 && metrics.hasInk ? metrics.inkRight - metrics.inkLeft : metrics.width;
     if (width > 0)
-        scale = SDL_min(scale, (right - left) / (width * horizontal));
-    scale = SDL_min(scale, (bottom - y) / 16);
-    float x = left;
+        block.scale = SDL_min(block.scale, boxed / (width * horizontal));
+    block.scale = SDL_min(block.scale, (block.bottom - block.y) / CELL);
+    float x = block.x;
     if (alignment > 0 && metrics.hasInk)
-        x += (right - left - width * scale * horizontal) * alignment - metrics.inkLeft * scale * horizontal;
-    BeginWriting(text, scale / asked);
+        x += (boxed - width * block.scale * horizontal) * alignment - metrics.inkLeft * block.scale * horizontal;
+    BeginWriting(chars, block.scale / asked);
     if (writing)
-        writing->baseline = y + glyphs[style][Glyph(font, 'H', style)].bottom * scale;
-    u32 index = 0;
-    u16 code;
-    while (NextCharacter(text, &index, &code)) {
-        u32 glyph = Glyph(font, code == '\n' ? ' ' : code, style);
-        DrawGlyph(glyph, style, x, y, right, bottom, color, scale);
-        x += glyphs[style][glyph].advance * scale * horizontal;
+        writing->baseline = block.y + Glyph(block.font, 'H', block.style)->bottom * block.scale;
+    for (u32 i = 0; i < chars->count; i++) {
+        const Cell *glyph = Glyph(block.font, chars->codes[i] == '\n' ? ' ' : chars->codes[i], block.style);
+        DrawGlyph(&block, glyph, x, block.y);
+        x += glyph->advance * block.scale * horizontal;
     }
     EndWriting();
 }
 
-float PcUi_CapitalMiddle(Font *font, PcUiFont style) {
+// The bundled face's capital, or the game font's: NULL where there is none to go by
+static const Cell *Capital(Font *font, PcUiFont style) {
     if (!fontReady || style >= PC_UI_FONT_COUNT)
-        return 8;
-    u32 glyph = Glyph(font, 'H', style);
-    if (!glyphs[style][glyph].bottom)
-        return 8;
-    return (glyphs[style][glyph].top + glyphs[style][glyph].bottom) / 2.0f;
+        return NULL;
+    const Cell *glyph = Glyph(font, 'H', style);
+    return glyph->bottom ? glyph : NULL;
+}
+
+float PcUi_CapitalMiddle(Font *font, PcUiFont style) {
+    const Cell *glyph = Capital(font, style);
+    return glyph ? (glyph->top + glyph->bottom) / 2.0f : 8;
 }
 
 // How tall a capital of a face is drawn, in the font's own pixels: the visible height of a role is this times its
 // scale (pc/UI_DESIGN.md, section 4)
 float PcUi_CapitalHeight(Font *font, PcUiFont style) {
-    if (!fontReady || style >= PC_UI_FONT_COUNT)
-        return 8;
-    u32 glyph = Glyph(font, 'H', style);
-    if (!glyphs[style][glyph].bottom)
-        return 8;
-    return glyphs[style][glyph].bottom - glyphs[style][glyph].top;
+    const Cell *glyph = Capital(font, style);
+    return glyph ? glyph->bottom - glyph->top : 8;
 }
 
 void PcUi_AlignedText(Font *font, const u16 *text, float left, float y, float right, float bottom, u32 color,
                       float scale, PcUiFont style, float alignment) {
-    FittedText(font, text, left, y, right, bottom, color, scale, style, SDL_clamp(alignment, 0, 1));
+    const Block block = { font, style, left, y, right, bottom, scale, color };
+    if (!text || !Drawable(&block))
+        return;
+    Chars chars;
+    Decode(text, &chars);
+    FitLine(block, &chars, SDL_clamp(alignment, 0, 1));
 }
 void PcUi_AlignedLabel(Font *font, const char *text, float left, float y, float right, float bottom, u32 color,
                        float scale, PcUiFont style, float alignment) {
-    u16 wide[TEXT_LIMIT + 1];
-    DecodeLabel(text, wide);
-    PcUi_AlignedText(font, wide, left, y, right, bottom, color, scale, style, alignment);
+    const Block block = { font, style, left, y, right, bottom, scale, color };
+    if (!Drawable(&block))
+        return;
+    Chars chars;
+    DecodeLabel(text, &chars);
+    FitLine(block, &chars, SDL_clamp(alignment, 0, 1));
 }
 
 void PcUi_FittedText(Font *font, const u16 *text, float x, float y, float right, float bottom, u32 color, float scale,
                      PcUiFont style) {
-    FittedText(font, text, x, y, right, bottom, color, scale, style, false);
+    PcUi_AlignedText(font, text, x, y, right, bottom, color, scale, style, 0);
 }
 
 void PcUi_FittedLabel(Font *font, const char *text, float x, float y, float right, float bottom, u32 color, float scale,
                       PcUiFont style) {
-    u16 wide[TEXT_LIMIT + 1];
-    DecodeLabel(text, wide);
-    PcUi_FittedText(font, wide, x, y, right, bottom, color, scale, style);
+    PcUi_AlignedLabel(font, text, x, y, right, bottom, color, scale, style, 0);
 }
 
 void PcUi_CenteredText(Font *font, const u16 *text, float left, float y, float right, float bottom, u32 color,
                        float scale) {
-    FittedText(font, text, left, y, right, bottom, color, scale, PC_UI_FONT_BOLD, 0.5f);
+    PcUi_AlignedText(font, text, left, y, right, bottom, color, scale, PC_UI_FONT_BOLD, 0.5f);
 }
 
 void PcUi_CenteredLabel(Font *font, const char *text, float left, float y, float right, float bottom, u32 color,
                         float scale) {
-    u16 wide[TEXT_LIMIT + 1];
-    DecodeLabel(text, wide);
-    PcUi_CenteredText(font, wide, left, y, right, bottom, color, scale);
+    PcUi_AlignedLabel(font, text, left, y, right, bottom, color, scale, PC_UI_FONT_BOLD, 0.5f);
 }
 
 u32 PcUi_Mix(u32 from, u32 to, float amount) {
@@ -755,21 +818,12 @@ void PcUi_DebugRect(float x, float y, float width, float height, u32 color, bool
 }
 
 void PcUi_Solid(float x, float y, float width, float height, u32 color, float alpha) {
-    u32 first = PcGx.vertex_count;
-    PcUi_Quad(x, y, width, height, -0.61f, ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
-              (color & 255) / 255.0f, PcUi_FontTexture(), 255, 255, 1, 1);
-    for (u32 i = first; i < PcGx.vertex_count; i++)
-        PcGx.vertices[i].color[3] = alpha;
+    Flat(x, y, width, height, -0.61f, color, alpha);
 }
 
 void PcUi_Fill(float x, float y, float width, float height, float depth, u32 color, float alpha) {
-    u32 first = PcGx.vertex_count;
-    if (width <= 0 || height <= 0)
-        return;
-    PcUi_Quad(x, y, width, height, depth, ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
-              (color & 255) / 255.0f, PcUi_FontTexture(), 255, 255, 1, 1);
-    for (u32 i = first; i < PcGx.vertex_count; i++)
-        PcGx.vertices[i].color[3] = alpha;
+    if (width > 0 && height > 0)
+        Flat(x, y, width, height, depth, color, alpha);
 }
 
 // The cut corners as bands one step high: each band starts a step further in at the top left, and ends a step

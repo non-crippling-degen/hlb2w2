@@ -450,6 +450,155 @@ int main(void) {
           snapshot->objects[1].max[1] == 40 && snapshot->objects[1].firstVertex == 6);
     PcBwSnapshot_Free(snapshot);
 
+    // A board that hangs between two posts and leans north, in a chunk's mesh: all three stood upright, still
+    // together, and with one post gone the rest goes. A ramp up to higher ground leans as much and stays.
+    for (int ramp = 0; ramp < 2; ramp++) {
+        snapshot = Field();
+        const float parts[3][4] = { { 100, 106, 0, 40 }, { 107, 143, 8, 38 }, { 144, 150, 0, 40 } };
+        for (int part = 0; part < 3; part++) {
+            const u32 first = snapshot->vertexCount;
+            Box(snapshot, parts[part][0], 100, parts[part][1], 104, parts[part][3] - parts[part][2]);
+            for (u32 v = first; v < snapshot->vertexCount; v++) {
+                snapshot->vertices[v].clip[1] += parts[part][2];
+                snapshot->vertices[v].clip[2] -= 0.6f * snapshot->vertices[v].clip[1];
+            }
+        }
+        if (ramp)
+            Tiles(snapshot, 0, 0, SIZE - 1, 4, PC_BW_FLOOR, 40);
+        snapshot->objectCount = 1;
+        snapshot->objects[0].vertexCount = snapshot->vertexCount;
+        CHECK(PcBwChunk_Split(snapshot, 0) == 3 && snapshot->objects[2].min[1] == 8);
+        for (int part = 1; part <= 3; part++) {
+            const PcBwObject *object = &snapshot->objects[part];
+            const float leans = ramp ? 0.6f * (object->max[1] - object->min[1]) : 0;
+            CHECK(fabsf(object->max[2] - object->min[2] - 4 - leans) < 0.1f && (ramp || fabsf(object->min[2] - 100) < 0.1f));
+        }
+        for (int gone = 1; gone <= 3 && !ramp; gone++) {
+            for (int part = 1; part <= 3; part++)
+                snapshot->objects[part].flags = part == gone ? PC_BW_OBJECT_HIDDEN : 0;
+            CHECK(PcBwVisibility_Decide(snapshot, &layout, &place) == 2);
+        }
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // A picture that leans back toward the field's camera, with clear texels at its edges: once the place is found it stands
+    // upright, square to the command view, its texels square and its lowest drawn row where that was
+    {
+        const u32 texture = 0x100 | 1u << 20 | 1u << 23 | 4u << 26 | 1u << 29;
+        const float at[3] = { 180, 14, 180 }, across[3] = { 1, 0, 0 }, down[3] = { 0, -1, 1.5f };
+        snapshot = Field();
+        snapshot->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        for (int y = 4; y < 12; y++)
+            SDL_memset(snapshot->textures + 0x100 * 8 + y * 16 + 3, 1, 10);
+        Picture(snapshot, PC_BW_BUILDING, "log", texture, at, across, down, 16, 16);
+        u32 gone, tries;
+        CHECK(PcBwValidate_Settle(snapshot, &layout, NULL, &place, &gone, NULL, &tries));
+        const PcBwObject *log = &snapshot->objects[1];
+        const PcGxVertex *corner = &snapshot->vertices[log->firstVertex];
+        PcBwView view;
+        PcBwPlace_View(&layout, &place, 0, &view);
+        CHECK(fabsf(log->max[1] - log->min[1] - 16) < 0.01f && fabsf(log->min[1] + 4 - 2) < 0.01f);
+        CHECK(Square(snapshot, log->firstVertex, 6, 1));
+        const float way[2] = { corner[1].clip[0] - corner[0].clip[0], corner[1].clip[2] - corner[0].clip[2] };
+        CHECK(fabsf(way[0] * (view.from[0] - 188) + way[1] * (view.from[2] - 198)) < 0.01f * 16 * hypotf(view.from[0] - 188, view.from[2] - 198));
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // A line meets something among many triangles just where it meets one of them alone, however far it goes
+    {
+        enum { TRIANGLES = 60, LINES = 400 };
+        PcBwIndex *each[TRIANGLES], *all;
+        PcBwSnapshot *alone[TRIANGLES];
+        u32 seed = 7, met = 0;
+        snapshot = SDL_calloc(1, sizeof(*snapshot));
+        for (u32 i = 0; i < TRIANGLES; i++) {
+            PcGxVertex t[3] = { 0 };
+            alone[i] = SDL_calloc(1, sizeof(*snapshot));
+            for (int part = 0; part < 9; part++) {
+                seed = seed * 1103515245 + 12345;
+                t[part / 3].clip[part % 3] = (float)((seed >> 16) % 80) + (part % 3 == 1 ? 0 : (float)(i * (part % 3 ? 131 : 97) % 640));
+            }
+            PcBwSnapshot *const both[2] = { snapshot, alone[i] };
+            for (int into = 0; into < 2; into++) {
+                PcBwObject *object = PcBwSnapshot_AddObject(both[into], PC_BW_TERRAIN, 0);
+                object->vertexCount = 3;
+                PcBwSnapshot_AddVertices(both[into], t, 3);
+            }
+            each[i] = PcBwIndex_Create(alone[i]);
+        }
+        all = PcBwIndex_Create(snapshot);
+        for (u32 line = 0; line < LINES; line++) {
+            float ends[2][3];
+            bool crossed = false;
+            for (int part = 0; part < 6; part++) {
+                seed = seed * 1103515245 + 12345;
+                ends[part / 3][part % 3] = (float)((seed >> 16) % (part % 3 == 1 ? 80 : 720));
+            }
+            for (u32 i = 0; i < TRIANGLES; i++)
+                crossed |= PcBwIndex_Crossed(each[i], ends[0], ends[1], NULL);
+            CHECK(PcBwIndex_Crossed(all, ends[0], ends[1], NULL) == crossed);
+            met += crossed;
+        }
+        CHECK(met > LINES / 8 && met < LINES * 7 / 8);
+        PcBwIndex_Destroy(all);
+        for (u32 i = 0; i < TRIANGLES; i++) {
+            PcBwIndex_Destroy(each[i]);
+            PcBwSnapshot_Free(alone[i]);
+        }
+        PcBwSnapshot_Free(snapshot);
+    }
+
+    // Banks in the send-out's view. At its side one is scenery, and the search's first choice stays; across the whole of it, or
+    // at its side but right at the lens, it hides the scene, and no such place is taken
+    static const struct {
+        float from, ahead;
+        bool hides;
+    } banks[] = { { 16, 50, false }, { -40, 50, true }, { 5, 25, true } };
+    for (u32 which = 0; which < SDL_arraysize(banks); which++) {
+        const float from = banks[which].from, ahead = banks[which].ahead;
+        const bool hides = banks[which].hides;
+        PcBwLayout formation;
+        PcBwPlacement here = { .x = (middle + 0.5f) * PC_BW_TILE, .z = (middle + 0.5f) * PC_BW_TILE };
+        PcBwVerdict verdict;
+        PcBwView view;
+        u32 gone, tries;
+        PcBwLayout_For(&formation, PC_BW_SINGLE, false);
+        snapshot = Field();
+        PcBwPlace_View(&formation, &here, 1, &view);
+        const float to[2] = { view.target[0] - view.from[0], view.target[2] - view.from[2] };
+        const float length = hypotf(to[0], to[1]);
+        PcGxVertex bank[6];
+        static const float corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+        for (int c = 0; c < 6; c++) {
+            const float side = from + corners[c][0] * (45 - from);
+            bank[c] = (PcGxVertex){ .clip = { view.from[0] + (to[0] * ahead - to[1] * side) / length, corners[c][1] * 60,
+                                              view.from[2] + (to[1] * ahead + to[0] * side) / length, 1 } };
+        }
+        PcBwObject *ground = PcBwSnapshot_AddObject(snapshot, PC_BW_TERRAIN, 1);
+        ground->firstVertex = 6;
+        ground->vertexCount = 6;
+        PcBwSnapshot_AddVertices(snapshot, bank, 6);
+        PcBwValidate_Run(snapshot, &formation, &here, &verdict);
+        // Not told by the lines through the lens
+        const u32 blocked = 1u << PC_BW_FAULT_EYE_BLOCKED;
+        CHECK((hides ? verdict.faults & blocked : !verdict.faults) && !(verdict.eyes[1] & blocked));
+        CHECK(PcBwValidate_Settle(snapshot, &formation, NULL, &place, &gone, NULL, &tries));
+        CHECK(hides || tries == 1);
+        CHECK(!PcBwValidate_Run(snapshot, &formation, &place, NULL));
+        // Of a mast as near as this nothing but a leg would be seen: it goes
+        for (int c = 0; c < 6; c++) {
+            bank[c].clip[0] -= to[0] / length * (ahead - 30), bank[c].clip[2] -= to[1] / length * (ahead - 30);
+            snapshot->vertices[6 + c] = bank[c];
+        }
+        snapshot->objects[1].kind = PC_BW_BUILDING;
+        for (int axis = 0; axis < 3; axis++) {
+            snapshot->objects[1].min[axis] = fminf(bank[0].clip[axis], bank[2].clip[axis]);
+            snapshot->objects[1].max[axis] = fmaxf(bank[0].clip[axis], bank[2].clip[axis]);
+        }
+        CHECK(PcBwVisibility_Decide(snapshot, &formation, &here) == 1);
+        PcBwSnapshot_Free(snapshot);
+    }
+
     // Every rule on open ground, wild and against a trainer: placed, and nothing found wrong with the place
     for (u32 variant = 0; variant < 8; variant++) {
         PcBwLayout formation;

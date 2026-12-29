@@ -1,37 +1,15 @@
 #include "nitro/math.h"
-#include <stddef.h>
+#include <SDL3/SDL.h>
 
-static void SwapElements(u8 *a, u8 *b, u32 width) {
-    for (u32 i = 0; i < width; i++) {
-        u8 byte = a[i];
-        a[i] = b[i];
-        b[i] = byte;
-    }
+// The game's comparisons take what they compare without const
+static int SDLCALL Compare(void *compare, const void *a, const void *b) {
+    return (*(MATHCompareFunc *)compare)((void *)a, (void *)b);
 }
 
-static void SiftDown(u8 *data, size_t root, size_t count, u32 width, MATHCompareFunc compare) {
-    while (root < count / 2) {
-        size_t child = root * 2 + 1;
-        if (child + 1 < count && compare(data + child * width, data + (child + 1) * width) < 0)
-            child++;
-        if (compare(data + root * width, data + child * width) >= 0)
-            return;
-        SwapElements(data + root * width, data + child * width, width);
-        root = child;
-    }
-}
-
+// The SDK's is a quicksort in ARM, which needs the caller's room for its stack. Every key the game sorts by is its own,
+// so which sort it is does not show.
 void MATH_QSort(void *head, u32 num, u32 width, MATHCompareFunc compare, void *stackBuffer) {
-    // The SDK routine is ARM assembly. Heapsort preserves its comparator ABI without
-    // a global qsort callback adapter, allocation, or the SDK's recursion scratch space.
     (void)stackBuffer;
-    if (num < 2 || !width)
-        return;
-    u8 *data = head;
-    for (size_t root = num / 2; root > 0; root--)
-        SiftDown(data, root - 1, num, width, compare);
-    for (size_t end = num - 1; end > 0; end--) {
-        SwapElements(data, data + end * width, width);
-        SiftDown(data, 0, end, width, compare);
-    }
+    if (num > 1 && width)
+        SDL_qsort_r(head, num, width, Compare, &compare);
 }

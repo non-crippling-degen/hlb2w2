@@ -1,8 +1,7 @@
 #include "ui_layout.h"
 
 PcUiRect PcUi_RowRect(PcUiRect first, float stride, unsigned row) {
-    first.y += stride * row;
-    return first;
+    return (PcUiRect){ first.x, first.y + stride * row, first.width, first.height };
 }
 
 PcUiShape PcUi_CutShape(PcUiRect rect, float cut) {
@@ -10,10 +9,22 @@ PcUiShape PcUi_CutShape(PcUiRect rect, float cut) {
 }
 
 bool PcUi_Contains(PcUiShape shape, float x, float y) {
-    float left = x - shape.rect.x, top = y - shape.rect.y;
-    float right = shape.rect.width - left, bottom = shape.rect.height - top;
-    return left >= 0 && top >= 0 && right > 0 && bottom > 0 && left + top >= shape.topLeft &&
-           right + top >= shape.topRight && right + bottom >= shape.bottomRight && left + bottom >= shape.bottomLeft;
+    // The distances to the four sides: the left and top sides are inside, the right and bottom ones are not
+    const float left = x - shape.rect.x, top = y - shape.rect.y;
+    const float right = shape.rect.width - left, bottom = shape.rect.height - top;
+    if (!(left >= 0 && top >= 0 && right > 0 && bottom > 0))
+        return false;
+    // Each corner's cut takes the points whose two distances to it add up to less
+    const float corners[4][2] = {
+        { left + top, shape.topLeft },
+        { right + top, shape.topRight },
+        { right + bottom, shape.bottomRight },
+        { left + bottom, shape.bottomLeft },
+    };
+    for (unsigned i = 0; i < 4; i++)
+        if (corners[i][0] < corners[i][1])
+            return false;
+    return true;
 }
 
 void PcUiControls_Begin(PcUiControls *controls, const void *owner, unsigned phase) {
@@ -23,21 +34,24 @@ void PcUiControls_Begin(PcUiControls *controls, const void *owner, unsigned phas
 }
 
 bool PcUiControls_Add(PcUiControls *controls, PcUiShape shape, PcUiAction action) {
-    if (!controls->owner || action.kind == PC_UI_ACTION_NONE || shape.rect.width <= 0 || shape.rect.height <= 0 ||
-        controls->count == sizeof(controls->controls) / sizeof(controls->controls[0]))
+    const size_t room = sizeof(controls->controls) / sizeof(controls->controls[0]);
+    const bool clickable = action.kind != PC_UI_ACTION_NONE && shape.rect.width > 0 && shape.rect.height > 0;
+    if (!controls->owner || !clickable || controls->count == room)
         return false;
     controls->controls[controls->count++] = (PcUiControl){ shape, action };
     return true;
 }
 
 PcUiAction PcUiControls_Hit(const PcUiControls *controls, const void *owner, unsigned phase, float x, float y) {
-    if (owner && controls->owner == owner && controls->phase == phase) {
-        /* Later controls overlay earlier ones, just as their drawing does. */
-        for (size_t i = controls->count; i > 0; i--)
-            if (PcUi_Contains(controls->controls[i - 1].shape, x, y))
-                return controls->controls[i - 1].action;
-    }
-    return (PcUiAction){ PC_UI_ACTION_NONE, 0 };
+    const PcUiAction none = { PC_UI_ACTION_NONE, 0 };
+    if (!owner || controls->owner != owner || controls->phase != phase)
+        return none;
+    // Later controls overlay earlier ones, just as their drawing does
+    size_t i = controls->count;
+    while (i--)
+        if (PcUi_Contains(controls->controls[i].shape, x, y))
+            return controls->controls[i].action;
+    return none;
 }
 
 PcUiModal PcUi_ModalLayout(float width, unsigned lines, unsigned buttons) {

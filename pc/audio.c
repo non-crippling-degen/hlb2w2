@@ -18,41 +18,47 @@
 #include <limits.h>
 #include <math.h>
 
-// SDL consumes decoded samples. Archive lookup and the game's stream/cry lifetimes remain in NNS/GFL.
+// The host side of the game's sound: the archive it is played from, the SDL streams it goes out on, and the GFL and
+// NNS calls the game makes. Notes are sequence.c's; the background music's fades and stack are bgm.c's.
+enum { SEQUENCE_PLAYERS = 16, EFFECT_PLAYERS = 5, CRY_CHANNELS = 16 };
+
 static NNSSndArc archive;
 static u8 *archive_data;
 static size_t archive_size;
-static MATHRandContext32 random_context;
-static SDL_AudioStream *sequence_stream;
-static unsigned sequence_ids[16];
-static NNSSndHandle player_handles[16];
-static NNSSndSeqPlayer bgm_handles[16];
 static void *sound_heap_memory;
 static NNSSndHeapHandle sound_heap;
-static NNSSndHandle bgm_handle;
+static MATHRandContext32 random_context;
+
+// Every stream has a device of its own, whose gain holds the game's master volume and the host's
+static SDL_AudioStream *sequence_output;
+// The title's recorded music, decoded whole. Positions and lengths are in samples of one channel.
+static struct NNSSndStrmPlayer {
+    SDL_AudioStream *output;
+    s16 *samples;
+    u32 count, loop_start, rate, position;
+    u32 fade_left, fade_length; // In ticks
+    unsigned channels;
+    float volume;
+    bool loop, playing;
+} title;
+// A cry is handed to SDL whole; what is kept is how long it will sound
+struct NNSSndWaveOut {
+    SDL_AudioStream *output;
+    double ticks_left;
+    bool allocated;
+};
+static struct NNSSndWaveOut cries[CRY_CHANNELS];
+
+// The sequence on each player, and the handles the game is given for the players
+static unsigned sequence_ids[SEQUENCE_PLAYERS];
+static NNSSndSeqPlayer handle_players[SEQUENCE_PLAYERS];
+static NNSSndHandle effect_handles[EFFECT_PLAYERS], bgm_handle;
+
 static float sequence_peak, bgm_peak, effect_peak;
 static bool trace_audio;
 static unsigned trace_ticks;
 static float master_volume = 1.0f;
 static bool mono_output;
-
-struct NNSSndWaveOut {
-    SDL_AudioStream *stream;
-    double frames;
-    bool allocated;
-};
-static struct NNSSndWaveOut voices[16];
-
-struct NNSSndStrmPlayer {
-    SDL_AudioStream *stream;
-    s16 *samples;
-    u32 sample_count, loop_start, rate, position;
-    u32 fade_frames, fade_total;
-    unsigned channels;
-    float volume;
-    bool loop, playing;
-};
-static struct NNSSndStrmPlayer music;
 
 // The window out of focus with the setting to fall silent then
 static bool muted;
@@ -61,20 +67,22 @@ static bool muted;
 static float HostGain(Uint8 part) {
     return muted ? 0 : master_volume * PcSettings_Get()->volume / 10.0f * part / 10.0f;
 }
+static void SetOutputGain(SDL_AudioStream *output, Uint8 part) {
+    if (output)
+        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(output), HostGain(part));
+}
+// The players of the BGM are 0, the second BGM's and the levels of the BGM stack; the rest play effects
+static bool IsBgmPlayer(unsigned player) {
+    return player == 0 || (player >= PC_BGM_SECOND_PLAYER && player < PC_BGM_PLAYERS);
+}
 static void ApplyGains(void) {
     const PcSettings *settings = PcSettings_Get();
-    if (sequence_stream)
-        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(sequence_stream), HostGain(10));
+    SetOutputGain(sequence_output, 10);
     for (unsigned i = 0; i <= PC_BGM_PLAYERS; i++)
-        PcSequence_SetGain(i, (i == 0 || (i >= PC_BGM_SECOND_PLAYER && i < PC_BGM_PLAYERS) ? settings->musicVolume
-                                                                                         : settings->effectVolume) /
-                                  10.0f);
-    if (music.stream)
-        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(music.stream), HostGain(settings->musicVolume));
-    for (unsigned i = 0; i < SDL_arraysize(voices); i++) {
-        if (voices[i].stream)
-            SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(voices[i].stream), HostGain(settings->cryVolume));
-    }
+        PcSequence_SetGain(i, (IsBgmPlayer(i) ? settings->musicVolume : settings->effectVolume) / 10.0f);
+    SetOutputGain(title.output, settings->musicVolume);
+    for (unsigned i = 0; i < CRY_CHANNELS; i++)
+        SetOutputGain(cries[i].output, settings->cryVolume);
 }
 void PcAudio_SetMuted(bool mute) {
     if (muted != mute) {
@@ -87,16 +95,6 @@ void NNS_SndSetMasterVolume(int volume) {
     ApplyGains();
 }
 
-static u16 Read16(const u8 *data) {
-    return (u16)(data[0] | (u16)data[1] << 8);
-}
-static u32 Read32(const u8 *data) {
-    return data[0] | (u32)data[1] << 8 | (u32)data[2] << 16 | (u32)data[3] << 24;
-}
-static bool InArchive(size_t offset, size_t size) {
-    return offset <= archive_size && size <= archive_size - offset;
-}
-
 // With no sound device to open (none fitted, or a driver named that is not there) the game is played without sound:
 // SDL's own silent device takes the streams and consumes them in real time, so everything that waits for a sound to
 // end still sees it end. A device that goes away while playing is SDL's to follow: its streams move to the new
@@ -107,61 +105,69 @@ static bool Silent(void) {
     SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     return SDL_InitSubSystem(SDL_INIT_AUDIO);
 }
+static SDL_AudioStream *OpenOutput(SDL_AudioFormat format, int channels, int rate) {
+    SDL_AudioSpec spec = { format, channels, rate };
+    return SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+}
 
-bool PcAudio_Init(const char *root) {
+// A file's row in the archive's allocation table: where it lies and how long it is, then eight bytes unused
+static const u8 *FileRow(u32 id) {
+    return archive_data + PcSound_Read32(archive_data + 32) + 12 + id * 16;
+}
+// Maps the archive and makes it the SDK's current one, with every file resident
+static bool LoadArchive(const char *root) {
     char *path = NULL;
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO) && !Silent())
-        return false;
     if (SDL_asprintf(&path, "%s/swan_sound_data.sdat", root) < 0)
         return false;
     // Most of its 85 MB is never played in one sitting
     archive_data = PcFileMap_Open(path, &archive_size);
     SDL_free(path);
-    if (!archive_data || archive_size < sizeof(archive.header) || SDL_memcmp(archive_data, "SDAT", 4) != 0) {
-        SDL_SetError("Invalid sound archive");
-        goto fail;
-    }
+    if (!archive_data || archive_size < sizeof(archive.header) || SDL_memcmp(archive_data, "SDAT", 4) != 0)
+        return SDL_SetError("Invalid sound archive");
     SDL_memcpy(&archive.header, archive_data, sizeof(archive.header));
-    u32 info = Read32(archive_data + 24), fat = Read32(archive_data + 32);
-    if (!InArchive(info, archive.header.infoSize) || archive.header.infoSize < sizeof(NNSSndArcInfo) ||
-        !InArchive(fat, 12)) {
-        SDL_SetError("Invalid SDAT tables");
-        goto fail;
-    }
-    u32 count = Read32(archive_data + fat + 8);
-    if (count > (archive_size - fat - 12) / 16) {
-        SDL_SetError("Invalid SDAT file count");
-        goto fail;
-    }
+    PcSoundResource file = { archive_data, archive_size };
+    u32 info = PcSound_Read32(archive_data + 24), fat = PcSound_Read32(archive_data + 32);
+    if (!PcSound_Contains(file, info, archive.header.infoSize) || archive.header.infoSize < sizeof(NNSSndArcInfo) ||
+        !PcSound_Contains(file, fat, 12))
+        return SDL_SetError("Invalid SDAT tables");
+    u32 count = PcSound_Read32(archive_data + fat + 8);
+    if (count > (archive_size - fat - 12) / 16)
+        return SDL_SetError("Invalid SDAT file count");
     archive.fat = SDL_calloc(1, sizeof(*archive.fat) + count * sizeof(NNSSndArcFileInfo));
-    if (!archive.fat) {
-        goto fail;
-    }
+    if (!archive.fat)
+        return false;
     archive.fat->count = count;
     for (u32 i = 0; i < count; i++) {
-        NNSSndArcFileInfo *file = &archive.fat->files[i];
-        file->offset = Read32(archive_data + fat + 12 + i * 16);
-        file->size = Read32(archive_data + fat + 16 + i * 16);
-        if (!InArchive(file->offset, file->size)) {
-            SDL_SetError("Invalid SDAT file extent");
-            goto fail;
-        }
-        file->mem = archive_data + file->offset;
+        NNSSndArcFileInfo *entry = &archive.fat->files[i];
+        entry->offset = PcSound_Read32(FileRow(i));
+        entry->size = PcSound_Read32(FileRow(i) + 4);
+        if (!PcSound_Contains(file, entry->offset, entry->size))
+            return SDL_SetError("Invalid SDAT file extent");
+        entry->mem = archive_data + entry->offset;
     }
     archive.info = (NNSSndArcInfo *)(archive_data + info);
     FS_InitFile(&archive.file);
-    bool opened = FS_OpenFile(&archive.file, "swan_sound_data.sdat");
-    if (!opened)
-        goto fail;
+    if (!FS_OpenFile(&archive.file, "swan_sound_data.sdat"))
+        return false;
     archive.file_open = TRUE;
     NNS_SndArcSetCurrent(&archive);
-    SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, 48000 };
-    sequence_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-    if (!sequence_stream && Silent())
-        sequence_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+    return true;
+}
+static bool OpenSequenceOutput(void) {
+    sequence_output = OpenOutput(SDL_AUDIO_F32, 2, 48000);
+    if (!sequence_output && Silent())
+        sequence_output = OpenOutput(SDL_AUDIO_F32, 2, 48000);
     ApplyGains();
-    if (!sequence_stream || !SDL_ResumeAudioStreamDevice(sequence_stream))
-        goto fail;
+    return sequence_output && SDL_ResumeAudioStreamDevice(sequence_output);
+}
+
+bool PcAudio_Init(const char *root) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO) && !Silent())
+        return false;
+    if (!LoadArchive(root) || !OpenSequenceOutput()) {
+        PcAudio_Shutdown();
+        return false;
+    }
     PcSequence_Init();
     PcBgm_Reset();
     sequence_peak = bgm_peak = effect_peak = 0;
@@ -170,16 +176,18 @@ bool PcAudio_Init(const char *root) {
     MATH_InitRand32(&random_context, 0);
     PokeVoice_Init(0, getResIDFunc, getWaveInfoFunc);
     return true;
-fail:
-    PcAudio_Shutdown();
-    return false;
 }
 
-static void FreeMusic(void) {
-    if (music.stream)
-        SDL_DestroyAudioStream(music.stream);
-    SDL_free(music.samples);
-    SDL_zero(music);
+static void FreeTitle(void) {
+    if (title.output)
+        SDL_DestroyAudioStream(title.output);
+    SDL_free(title.samples);
+    SDL_zero(title);
+}
+static void StopTitle(void) {
+    title.playing = false;
+    if (title.output)
+        SDL_ClearAudioStream(title.output);
 }
 
 void PcAudio_Shutdown(void) {
@@ -187,12 +195,12 @@ void PcAudio_Shutdown(void) {
     if (sequence_peak > 0)
         SDL_Log("Rendered sequence audio; peak %.6f (music %.6f, effects %.6f)", sequence_peak, bgm_peak, effect_peak);
     PcSequence_Shutdown();
-    if (sequence_stream)
-        SDL_DestroyAudioStream(sequence_stream);
-    sequence_stream = NULL;
-    FreeMusic();
-    for (unsigned i = 0; i < SDL_arraysize(voices); i++)
-        NNS_SndWaveOutFreeChannel(&voices[i]);
+    if (sequence_output)
+        SDL_DestroyAudioStream(sequence_output);
+    sequence_output = NULL;
+    FreeTitle();
+    for (unsigned i = 0; i < CRY_CHANNELS; i++)
+        NNS_SndWaveOutFreeChannel(&cries[i]);
     if (sound_heap)
         NNS_SndHeapDestroy(sound_heap);
     sound_heap = NULL;
@@ -209,7 +217,7 @@ void PcAudio_Shutdown(void) {
 }
 
 // IMA ADPCM, the same predictor and index bounds used by the recovered NNS stream decoder.
-int16_t PcAudio_DecodeSample(int nibble, int *sample, int *index) {
+static int16_t DecodeAdpcm(int nibble, int *sample, int *index) {
     static const s16 steps[] = { 7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,
                                  23,    25,    28,    31,    34,    37,    41,    45,    50,    55,    60,    66,
                                  73,    80,    88,    97,    107,   118,   130,   143,   157,   173,   190,   209,
@@ -219,15 +227,51 @@ int16_t PcAudio_DecodeSample(int nibble, int *sample, int *index) {
                                  7132,  7845,  8630,  9493,  10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350,
                                  22385, 24623, 27086, 29794, 32767 };
     static const int changes[] = { -1, -1, -1, -1, 2, 4, 6, 8 };
-    int step = steps[*index];
-    int delta =
-        (step >> 3) + ((nibble & 4) ? step : 0) + ((nibble & 2) ? step >> 1 : 0) + ((nibble & 1) ? step >> 2 : 0);
+    // The nibble's low three bits are quarters of the step on top of an eighth; the fourth is the sign
+    int step = steps[*index], delta = step >> 3;
+    for (int bit = 0; bit < 3; bit++)
+        if (nibble & (4 >> bit))
+            delta += step >> bit;
     *sample = SDL_clamp(*sample + ((nibble & 8) ? -delta : delta), -32768, 32767);
     *index = SDL_clamp(*index + changes[nibble & 7], 0, 88);
     return (s16)*sample;
 }
+int16_t PcAudio_WaveSample(const uint8_t *data, int format, size_t i, int *sample, int *index) {
+    if (format == 0)
+        return (s16)((s8)data[i] * 256);
+    if (format == 1)
+        return (s16)PcSound_Read16(data + i * 2);
+    return DecodeAdpcm((data[4 + i / 2] >> ((i & 1) * 4)) & 15, sample, index);
+}
 
-static bool LoadStream(int number, u32 offset) {
+// A STRM file's blocks, in which each channel has a run of its own of the same length; the last block is shorter
+static bool DecodeStream(const u8 *data, u32 size, s16 *out, u32 count, unsigned channels) {
+    unsigned format = data[24];
+    u32 blocks = PcSound_Read32(data + 44), block_size = PcSound_Read32(data + 48), written = 0;
+    for (u32 block = 0; block < blocks; block++) {
+        bool last = block + 1 == blocks;
+        u32 bytes = PcSound_Read32(data + (last ? 56 : 48));
+        u32 samples = PcSound_Read32(data + (last ? 60 : 52));
+        u64 start = PcSound_Read32(data + 40) + (u64)block * block_size * channels;
+        u64 needed = format == 0 ? samples : format == 1 ? (u64)samples * 2 : 4 + ((u64)samples + 1) / 2;
+        if (written > count || samples > count - written || needed > bytes || start > size ||
+            (u64)bytes * channels > size - start)
+            return SDL_SetError("Invalid STRM block");
+        for (unsigned channel = 0; channel < channels; channel++) {
+            const u8 *source = data + start + channel * bytes;
+            int sample = format == 2 ? (s16)PcSound_Read16(source) : 0;
+            int index = format == 2 ? source[2] : 0;
+            if (index > 88)
+                return SDL_SetError("Invalid STRM ADPCM predictor");
+            for (u32 i = 0; i < samples; i++)
+                out[(written + i) * channels + channel] = PcAudio_WaveSample(source, (int)format, i, &sample, &index);
+        }
+        written += samples;
+    }
+    return written == count || SDL_SetError("STRM sample count mismatch");
+}
+// offset is where to start, in milliseconds
+static bool LoadTitle(int number, u32 offset) {
     const NNSSndArcStrmInfo *info = NNS_SndArcGetStrmInfo(number);
     if (!info)
         return SDL_SetError("Missing sound stream %d", number);
@@ -235,67 +279,38 @@ static bool LoadStream(int number, u32 offset) {
     u32 size = NNS_SndArcGetFileSize(info->fileId);
     if (!data || size < 64 || SDL_memcmp(data, "STRM", 4) != 0)
         return SDL_SetError("Invalid STRM header");
-    unsigned format = data[24], channels = data[26];
-    u32 count = Read32(data + 36), blocks = Read32(data + 44);
-    u32 block_size = Read32(data + 48), block_samples = Read32(data + 52);
-    if (format > 2 || channels == 0 || channels > 2 || !Read16(data + 28) || !count || !blocks ||
-        count > INT_MAX / (channels * sizeof(s16)))
+    unsigned channels = data[26];
+    u32 count = PcSound_Read32(data + 36);
+    if (data[24] > 2 || channels == 0 || channels > 2 || !PcSound_Read16(data + 28) || !count ||
+        !PcSound_Read32(data + 44) || count > INT_MAX / (channels * sizeof(s16)))
         return SDL_SetError("Unsupported STRM dimensions");
-    music.samples = SDL_malloc((size_t)count * channels * sizeof(s16));
-    if (!music.samples)
+    title.samples = SDL_malloc((size_t)count * channels * sizeof(s16));
+    if (!title.samples || !DecodeStream(data, size, title.samples, count, channels))
         return false;
-    u32 written = 0;
-    for (u32 block = 0; block < blocks; block++) {
-        u32 bytes = block + 1 == blocks ? Read32(data + 56) : block_size;
-        u32 samples = block + 1 == blocks ? Read32(data + 60) : block_samples;
-        u64 start = Read32(data + 40) + (u64)block * block_size * channels;
-        u64 needed = format == 0 ? samples : format == 1 ? (u64)samples * 2 : 4 + ((u64)samples + 1) / 2;
-        if (written > count || samples > count - written || needed > bytes || start > size ||
-            (u64)bytes * channels > size - start)
-            return SDL_SetError("Invalid STRM block");
-        for (unsigned channel = 0; channel < channels; channel++) {
-            const u8 *source = data + start + channel * bytes;
-            int sample = format == 2 ? (s16)Read16(source) : 0;
-            int index = format == 2 ? source[2] : 0;
-            if (index > 88)
-                return SDL_SetError("Invalid STRM ADPCM predictor");
-            for (u32 i = 0; i < samples; i++) {
-                s16 value = format == 0 ? (s8)source[i] * 256
-                            : format == 1
-                                ? (s16)Read16(source + i * 2)
-                                : PcAudio_DecodeSample((source[4 + i / 2] >> ((i & 1) * 4)) & 15, &sample, &index);
-                music.samples[(written + i) * channels + channel] = value;
-            }
-        }
-        written += samples;
-    }
-    if (written != count)
-        return SDL_SetError("STRM sample count mismatch");
-    music.rate = Read16(data + 28);
-    music.channels = channels;
-    music.sample_count = count;
-    music.loop_start = Read32(data + 32);
-    music.loop = data[25] != 0;
-    music.position = (u64)offset * music.rate / 1000;
-    if (music.position >= count || (music.loop && music.loop_start >= count))
+    title.rate = PcSound_Read16(data + 28);
+    title.channels = channels;
+    title.count = count;
+    title.loop_start = PcSound_Read32(data + 32);
+    title.loop = data[25] != 0;
+    title.position = (u64)offset * title.rate / 1000;
+    if (title.position >= count || (title.loop && title.loop_start >= count))
         return SDL_SetError("Invalid STRM loop or start position");
-    music.volume = info->volume / 127.0f;
-    SDL_AudioSpec spec = { .format = SDL_AUDIO_S16, .channels = (int)channels, .freq = (int)music.rate };
-    music.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+    title.volume = info->volume / 127.0f;
+    title.output = OpenOutput(SDL_AUDIO_S16, (int)channels, (int)title.rate);
     ApplyGains();
-    return music.stream && SDL_SetAudioStreamGain(music.stream, music.volume);
+    return title.output && SDL_SetAudioStreamGain(title.output, title.volume);
 }
 
-// Music and sound effects are measured apart, so that working effects cannot hide silent music. The players of the
-// BGM are 0, the second BGM's and the levels of the BGM stack; the rest play effects. POKEBW2_TRACE_AUDIO=1 logs both
-// once a second with the state of the BGM's player; player 16 there stands for channels no player owns.
+// Music and sound effects are measured apart, so that working effects cannot hide silent music.
+// POKEBW2_TRACE_AUDIO=1 logs both once a second with the state of the BGM's player; player 16 there stands for
+// channels no player owns.
 static void TracePeaks(void) {
     // One more than the players: the last is for channels no player owns.
     static float seconds[PC_BGM_PLAYERS + 1];
     for (unsigned i = 0; i <= PC_BGM_PLAYERS; i++) {
         float peak = PcSequence_TakePeak(i);
         seconds[i] = SDL_max(seconds[i], peak);
-        if (i == 0 || (i >= PC_BGM_SECOND_PLAYER && i < PC_BGM_PLAYERS))
+        if (IsBgmPlayer(i))
             bgm_peak = SDL_max(bgm_peak, peak);
         else if (i < PC_BGM_PLAYERS)
             effect_peak = SDL_max(effect_peak, peak);
@@ -319,10 +334,83 @@ static void TracePeaks(void) {
 
 static unsigned game_speed = 1;
 // The sequence queue is refilled to the target when it falls under the low mark, in frames at 48 kHz: 50 and 100 ms
-enum { SEQUENCE_QUEUE_LOW = 2400, SEQUENCE_QUEUE_TARGET = 4800 };
+enum { SEQUENCE_QUEUE_LOW = 2400, SEQUENCE_QUEUE_TARGET = 4800, SEQUENCE_BLOCK = 800 };
 
 void PcAudio_SetSpeed(unsigned speed) {
     game_speed = speed;
+}
+
+// At most SEQUENCE_BLOCK frames
+static void QueueBlock(unsigned frames) {
+    float samples[SEQUENCE_BLOCK * 2];
+    PcSequence_Render(samples, frames);
+    if (mono_output)
+        for (unsigned i = 0; i < frames; i++)
+            samples[i * 2] = samples[i * 2 + 1] = (samples[i * 2] + samples[i * 2 + 1]) * 0.5f;
+    for (unsigned i = 0; i < frames * 2; i++)
+        sequence_peak = SDL_max(sequence_peak, fabsf(samples[i]));
+    // Bounded fast-forward tests still advance the sequence clock without building an unlimited audio queue.
+    if (SDL_GetAudioStreamQueued(sequence_output) < 48000 * 2 * (int)sizeof(float) / 4 &&
+        !SDL_PutAudioStreamData(sequence_output, samples, (int)(frames * 2 * sizeof(float))))
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Sequence output: %s", SDL_GetError());
+}
+static void FeedSequences(void) {
+    PcBgm_Update();
+    // A fast-forwarded tick is a shorter stretch of real time, so the music keeps its tempo.
+    unsigned pending = SEQUENCE_BLOCK / game_speed;
+    // Each tick queues what the device plays in a tick, so the queue only ever holds what it happened to start
+    // with. A slow frame, ticks the clock gave up on or a device that runs a little fast uses that up, and from
+    // then on every read of the device comes up short, which crackles until something refills it. Refill it.
+    int queued = SDL_GetAudioStreamQueued(sequence_output) / (int)(2 * sizeof(float));
+    if (queued < SEQUENCE_QUEUE_LOW)
+        pending += (unsigned)(SEQUENCE_QUEUE_TARGET - queued);
+    while (pending) {
+        unsigned frames = SDL_min(pending, (unsigned)SEQUENCE_BLOCK);
+        pending -= frames;
+        QueueBlock(frames);
+    }
+    TracePeaks();
+}
+// One tick of the title music: its fade, and more of it for the stream
+static void FeedTitle(void) {
+    enum { CHUNK = 4096 };
+    if (!title.playing)
+        return;
+    if (title.fade_left) {
+        title.fade_left--;
+        SDL_SetAudioStreamGain(title.output, title.volume * title.fade_left / title.fade_length);
+        if (!title.fade_left) {
+            StopTitle();
+            return;
+        }
+    }
+    // Topped up while under a chunk is left: a frame that runs long must not find it empty.
+    if (SDL_GetAudioStreamQueued(title.output) >= CHUNK * (int)(title.channels * sizeof(s16)))
+        return;
+    if (title.position == title.count) {
+        if (!title.loop) {
+            if (SDL_GetAudioStreamQueued(title.output) == 0 && SDL_GetAudioStreamAvailable(title.output) == 0)
+                title.playing = false;
+            return;
+        }
+        title.position = title.loop_start;
+    }
+    u32 samples = SDL_min((u32)CHUNK, title.count - title.position);
+    const s16 *source = title.samples + title.position * title.channels;
+    s16 mono[CHUNK * 2];
+    if (mono_output && title.channels == 2) {
+        for (u32 i = 0; i < samples; i++)
+            mono[i * 2] = mono[i * 2 + 1] = (source[i * 2] + source[i * 2 + 1]) / 2;
+        source = mono;
+    }
+    if (!SDL_PutAudioStreamData(title.output, source, samples * title.channels * sizeof(s16))) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Stream playback: %s", SDL_GetError());
+        title.playing = false;
+        return;
+    }
+    title.position += samples;
+    if (title.position == title.count)
+        SDL_FlushAudioStream(title.output);
 }
 
 void PcAudio_Update(void) {
@@ -337,133 +425,61 @@ void PcAudio_Update(void) {
     if (settings->gameValid)
         mono_output = settings->sound != 0;
     PcMic_Update();
-    if (sequence_stream) {
-        PcBgm_Update();
-        // A fast-forwarded tick is a shorter stretch of real time, so the music keeps its tempo.
-        unsigned pending = 800 / game_speed;
-        // Each tick queues what the device plays in a tick, so the queue only ever holds what it happened to start
-        // with. A slow frame, ticks the clock gave up on or a device that runs a little fast uses that up, and from
-        // then on every read of the device comes up short, which crackles until something refills it. Refill it.
-        int queued = SDL_GetAudioStreamQueued(sequence_stream) / (int)(2 * sizeof(float));
-        if (queued < SEQUENCE_QUEUE_LOW)
-            pending += (unsigned)(SEQUENCE_QUEUE_TARGET - queued);
-        while (pending) {
-            float samples[800 * 2];
-            unsigned count = SDL_min(pending, 800u);
-            pending -= count;
-            PcSequence_Render(samples, count);
-            if (mono_output) {
-                for (unsigned i = 0; i < count; i++) {
-                    float sample = (samples[i * 2] + samples[i * 2 + 1]) * 0.5f;
-                    samples[i * 2] = samples[i * 2 + 1] = sample;
-                }
-            }
-            for (unsigned i = 0; i < count * 2; i++)
-                sequence_peak = SDL_max(sequence_peak, fabsf(samples[i]));
-            // Bounded fast-forward tests still advance the sequence clock without building an unlimited audio queue.
-            if (SDL_GetAudioStreamQueued(sequence_stream) < 48000 * 2 * (int)sizeof(float) / 4 &&
-                !SDL_PutAudioStreamData(sequence_stream, samples, (int)(count * 2 * sizeof(float))))
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Sequence output: %s", SDL_GetError());
-        }
-        TracePeaks();
-    }
-    for (unsigned i = 0; i < SDL_arraysize(voices); i++)
-        if (voices[i].frames > 0)
-            voices[i].frames--;
+    if (sequence_output)
+        FeedSequences();
+    for (unsigned i = 0; i < CRY_CHANNELS; i++)
+        if (cries[i].ticks_left > 0)
+            cries[i].ticks_left--;
     PokeVoice_Update();
-    if (!music.playing)
-        return;
-    if (music.fade_frames) {
-        music.fade_frames--;
-        SDL_SetAudioStreamGain(music.stream, music.volume * music.fade_frames / music.fade_total);
-        if (!music.fade_frames) {
-            music.playing = false;
-            SDL_ClearAudioStream(music.stream);
-            return;
-        }
-    }
-    // Topped up while under 4096 frames are left: a frame that runs long must not find it empty.
-    if (SDL_GetAudioStreamQueued(music.stream) < 4096 * (int)(music.channels * sizeof(s16))) {
-        if (music.position == music.sample_count) {
-            if (music.loop)
-                music.position = music.loop_start;
-            else {
-                if (SDL_GetAudioStreamQueued(music.stream) == 0 && SDL_GetAudioStreamAvailable(music.stream) == 0)
-                    music.playing = false;
-                return;
-            }
-        }
-        u32 samples = SDL_min(4096u, music.sample_count - music.position);
-        const s16 *source = music.samples + music.position * music.channels;
-        s16 mono[4096 * 2];
-        if (mono_output && music.channels == 2) {
-            for (u32 i = 0; i < samples; i++)
-                mono[i * 2] = mono[i * 2 + 1] = (source[i * 2] + source[i * 2 + 1]) / 2;
-            source = mono;
-        }
-        if (!SDL_PutAudioStreamData(music.stream, source, samples * music.channels * sizeof(s16))) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Stream playback: %s", SDL_GetError());
-            music.playing = false;
-            return;
-        }
-        music.position += samples;
-        if (music.position == music.sample_count)
-            SDL_FlushAudioStream(music.stream);
-    }
+    FeedTitle();
+}
+void GFL_SndUpdate(void) {
+    PcAudio_Update();
 }
 
+// The game's sound heap and the archive. PcAudio_Init makes every file resident, so loading is only checking.
 NNSSndHeapHandle GFL_SndGetHeap(void) {
+    enum { HEAP_SIZE = 0x140000 };
     if (!sound_heap) {
-        sound_heap_memory = SDL_malloc(0x140000);
+        sound_heap_memory = SDL_malloc(HEAP_SIZE);
         if (sound_heap_memory)
-            sound_heap = NNS_SndHeapCreate(sound_heap_memory, 0x140000);
+            sound_heap = NNS_SndHeapCreate(sound_heap_memory, HEAP_SIZE);
         if (!sound_heap)
             GFL_DebugAssertFailEx(__FILE__, __LINE__, "Creating native sound heap");
     }
     return sound_heap;
 }
+// The file a group's item stands for, by the item's type, or -1
+static s64 GroupFile(const NNSSndArcGroupItem *item) {
+    switch (item->type) {
+    case 0: {
+        const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(item->index);
+        return info ? (s64)info->fileId : -1;
+    }
+    case 1: {
+        const NNSSndArcBankInfo *info = NNS_SndArcGetBankInfo(item->index);
+        return info ? (s64)info->fileId : -1;
+    }
+    case 2: {
+        const NNSSndArcWaveArcInfo *info = NNS_SndArcGetWaveArcInfo(item->index);
+        return info ? (s64)info->fileId : -1;
+    }
+    case 3: {
+        const NNSSndArcSeqArcInfo *info = NNS_SndArcGetSeqArcInfo(item->index);
+        return info ? (s64)info->fileId : -1;
+    }
+    default:
+        return -1;
+    }
+}
 BOOL NNS_SndArcLoadGroup(int groupNo, NNSSndHeapHandle heap) {
-    const NNSSndArcGroupInfo *group = NNS_SndArcGetGroupInfo(groupNo);
     (void)heap;
+    const NNSSndArcGroupInfo *group = NNS_SndArcGetGroupInfo(groupNo);
     if (!group)
         return FALSE;
-    // PcAudio_Init makes every archive file resident; group loads validate those entries.
     for (u32 i = 0; i < group->count; i++) {
-        const NNSSndArcGroupItem *item = &group->item[i];
-        u32 file;
-        switch (item->type) {
-        case 0: {
-            const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(item->index);
-            if (!info)
-                return FALSE;
-            file = info->fileId;
-            break;
-        }
-        case 1: {
-            const NNSSndArcBankInfo *info = NNS_SndArcGetBankInfo(item->index);
-            if (!info)
-                return FALSE;
-            file = info->fileId;
-            break;
-        }
-        case 2: {
-            const NNSSndArcWaveArcInfo *info = NNS_SndArcGetWaveArcInfo(item->index);
-            if (!info)
-                return FALSE;
-            file = info->fileId;
-            break;
-        }
-        case 3: {
-            const NNSSndArcSeqArcInfo *info = NNS_SndArcGetSeqArcInfo(item->index);
-            if (!info)
-                return FALSE;
-            file = info->fileId;
-            break;
-        }
-        default:
-            return FALSE;
-        }
-        if (!NNS_SndArcGetFileAddress(file))
+        s64 file = GroupFile(&group->item[i]);
+        if (file < 0 || !NNS_SndArcGetFileAddress((u32)file))
             return FALSE;
     }
     return TRUE;
@@ -471,9 +487,50 @@ BOOL NNS_SndArcLoadGroup(int groupNo, NNSSndHeapHandle heap) {
 BOOL GFL_SndIsLoadThreadRunning(void) {
     return FALSE;
 }
+BOOL GFL_IRQCartDataTransferIsEnabled(void) {
+    // Native archive reads complete synchronously, without cartridge DMA interrupts.
+    return FALSE;
+}
+void GFL_SndSetSeqVerifyCallback(BOOL (*callback)(u32 seq)) {
+    // Nor is there a load thread for playback to be gated on
+    (void)callback;
+}
+
+// The musical plays a sequence and a bank of its own in the place of the archive's, and puts them back
+static void SetFile(u32 id, void *data, u32 size) {
+    NNS_SndArcSetFileAddress(id, data);
+    archive.fat->files[id].size = size;
+}
+static void RestoreFile(u32 id) {
+    SetFile(id, archive_data + NNS_SndArcGetFileOffset(id), PcSound_Read32(FileRow(id) + 4));
+}
+BOOL GFL_SndBGMSetLoadedData(void *seqData, void *bankData, u32 seq) {
+    const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(seq);
+    const NNSSndArcBankInfo *bank = info ? NNS_SndArcGetBankInfo(info->param.bankNo) : NULL;
+    if (!bank || !seqData || !bankData)
+        return FALSE;
+    SetFile(info->fileId, seqData, PcSound_Read32((u8 *)seqData + 8));
+    SetFile(bank->fileId, bankData, PcSound_Read32((u8 *)bankData + 8));
+    PcBgm_SetId(seq);
+    return TRUE;
+}
+void GFL_SndBGMClearLoadedData(void) {
+    RestoreFile(NNS_SndArcGetBankInfo(0x3f2)->fileId);
+    RestoreFile(NNS_SndArcGetSeqInfo(SEQ_BGM_SHINKA)->fileId);
+    PcSequence_ClearWaveReplacements();
+}
 static PcSoundResource SoundFile(u32 id) {
     return (PcSoundResource){ NNS_SndArcGetFileAddress(id), NNS_SndArcGetFileSize(id) };
 }
+BOOL GFL_SndReplaceWave(u16 waveArc, u16 index, const SNDWaveArc *source, u16 sourceIndex) {
+    const NNSSndArcWaveArcInfo *info = NNS_SndArcGetWaveArcInfo(waveArc);
+    if (!info || !source)
+        return FALSE;
+    PcSoundResource resource = { (const u8 *)source, PcSound_Read32((const u8 *)source + 8) };
+    return PcSequence_ReplaceWave(SoundFile(info->fileId), index, resource, sourceIndex);
+}
+
+// A sequence on the player given, or on its own if that is -1
 static void StartSequence(u32 number, int player) {
     const NNSSndArcSeqInfo *seq = NNS_SndArcGetSeqInfo(number);
     const NNSSndArcBankInfo *bank = seq ? NNS_SndArcGetBankInfo(seq->param.bankNo) : NULL;
@@ -505,14 +562,14 @@ static void StartSequence(u32 number, int player) {
     sequence_ids[player] = number;
     SDL_Log("Playing original SSEQ %u on player %d at tick %llu", number, player, (unsigned long long)PcBoot_Ticks());
 }
-void PcBgm_StartSequence(uint32_t sequence, unsigned player) {
-    StartSequence(sequence, (int)player);
+
+// Sound effects. The game's effect player p is sequence player p + 1.
+static bool IsEffectPlayer(s32 player) {
+    return player >= 0 && player < EFFECT_PLAYERS;
 }
-void GFL_SndBGMPlay(u32 bgm, u32 channelMask) {
-    PcBgm_Play(bgm, channelMask);
-}
-void GFL_SndBGMStop(u32 bgm) {
-    PcBgm_PlaySecond(bgm);
+static void CheckEffectPlayer(s32 player) {
+    if (!IsEffectPlayer(player))
+        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Invalid sound-effect player %d", player);
 }
 void GFL_SndSEPlay(u32 se) {
     if (se == SEQ_SE_SELECT1 && PcUiWalk_UnderWay())
@@ -520,126 +577,76 @@ void GFL_SndSEPlay(u32 se) {
     PcUi_SoundHeard();
     StartSequence(se, -1);
 }
+void GFL_SndSEPlayEx(u32 se, u32 volume) {
+    GFL_SndSEPlay(se);
+    const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(se);
+    PcBgm_SetVolume(info->param.playerNo, volume);
+}
 void GFL_SEPlayKeepVol(u32 se, s32 player) {
-    if (player < 0 || player >= 5)
-        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Invalid sound-effect player %d", player);
+    CheckEffectPlayer(player);
     unsigned volume = PcBgm_Volume(player + 1);
     PcUi_SoundHeard();
     StartSequence(se, player + 1);
     PcBgm_SetVolume(player + 1, volume);
 }
 BOOL GFL_SndIsPlaying(u32 seq) {
-    for (unsigned i = 0; i < SDL_arraysize(sequence_ids); i++) {
+    for (unsigned i = 0; i < SEQUENCE_PLAYERS; i++)
         if (sequence_ids[i] == seq && PcSequence_Active(i))
             return TRUE;
-    }
     return FALSE;
 }
-u32 GFL_SndBGMGetTick(void) {
-    return PcSequence_Tick(PcBgm_Player());
+s32 GFL_SndSeqGetPlayerIndex(u32 sequence) {
+    if (sequence < SEQ_SE_DUMMY || sequence >= SEQ_SE_END)
+        return 1;
+    const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(sequence);
+    return info ? (s32)info->param.playerNo - 1 : -1;
 }
-void GFL_SndBGMStopSeq(void) {
-    GFL_SndBGMStopImmediate();
+void GFL_SndPlayerSetVolume(s32 player, u32 volume) {
+    if (IsEffectPlayer(player))
+        PcBgm_SetVolume(player + 1, volume);
 }
-void GFL_SndBGMClearLoadedData(void) {
-    u32 bank = NNS_SndArcGetBankInfo(0x3f2)->fileId;
-    u32 sequence = NNS_SndArcGetSeqInfo(SEQ_BGM_SHINKA)->fileId;
-    // Restore resident SDAT data after the musical's temporary sequence and bank are released.
-    NNS_SndArcSetFileAddress(bank, archive_data + NNS_SndArcGetFileOffset(bank));
-    NNS_SndArcSetFileAddress(sequence, archive_data + NNS_SndArcGetFileOffset(sequence));
-    u32 fat = Read32(archive_data + 32);
-    archive.fat->files[bank].size = Read32(archive_data + fat + 16 + bank * 16);
-    archive.fat->files[sequence].size = Read32(archive_data + fat + 16 + sequence * 16);
-    PcSequence_ClearWaveReplacements();
+void GFL_SndPlayerSetParams(s32 player, s32 tempo, s32 pitch, s32 pan) {
+    if (IsEffectPlayer(player))
+        PcSequence_Params(player + 1, tempo, pitch, pan);
 }
-BOOL GFL_SndBGMSetLoadedData(void *seqData, void *bankData, u32 seq) {
-    const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(seq);
-    const NNSSndArcBankInfo *bank = info ? NNS_SndArcGetBankInfo(info->param.bankNo) : NULL;
-    if (!bank || !seqData || !bankData)
-        return FALSE;
-    NNS_SndArcSetFileAddress(info->fileId, seqData);
-    NNS_SndArcSetFileAddress(bank->fileId, bankData);
-    archive.fat->files[info->fileId].size = Read32((u8 *)seqData + 8);
-    archive.fat->files[bank->fileId].size = Read32((u8 *)bankData + 8);
-    PcBgm_SetId(seq);
-    return TRUE;
+void GFL_SndPlayerStop(s32 player) {
+    if (IsEffectPlayer(player))
+        PcSequence_Stop(player + 1);
 }
-void GFL_SndBGMStartSeq(u16 seq) {
-    PcBgm_StartCurrent(seq);
+void GFL_SndStop(void) {
+    for (s32 player = 0; player < EFFECT_PLAYERS; player++)
+        GFL_SndPlayerStop(player);
 }
-BOOL GFL_SndReplaceWave(u16 waveArc, u16 index, const SNDWaveArc *source, u16 sourceIndex) {
-    const NNSSndArcWaveArcInfo *info = NNS_SndArcGetWaveArcInfo(waveArc);
-    if (!info || !source)
-        return FALSE;
-    PcSoundResource resource = { (const u8 *)source, Read32((const u8 *)source + 8) };
-    return PcSequence_ReplaceWave(SoundFile(info->fileId), index, resource, sourceIndex);
+BOOL GFL_SndPlayerIsActive(s32 player) {
+    return IsEffectPlayer(player) && PcSequence_Active(player + 1);
 }
-BOOL GFL_IRQCartDataTransferIsEnabled(void) {
-    // Native archive reads complete synchronously, without cartridge DMA interrupts.
+BOOL GFL_SndPlayerIsActiveAny(void) {
+    for (s32 player = 0; player < EFFECT_PLAYERS; player++)
+        if (GFL_SndPlayerIsActive(player))
+            return TRUE;
     return FALSE;
+}
+
+// Players by handle, as the SDK has them
+static NNSSndHandle *Handle(NNSSndHandle *handle, unsigned player) {
+    handle_players[player].playerNo = player;
+    handle->player = &handle_players[player];
+    return handle;
 }
 NNSSndHandle *GFL_SndPlayerGetHandle(s32 player) {
-    if (player < 0 || player >= 5)
-        GFL_DebugAssertFailEx(__FILE__, __LINE__, "Invalid sound-effect player %d", player);
-    bgm_handles[player + 1].playerNo = player + 1;
-    player_handles[player + 1].player = &bgm_handles[player + 1];
-    return &player_handles[player + 1];
+    CheckEffectPlayer(player);
+    return Handle(&effect_handles[player], player + 1);
+}
+NNSSndHandle *GFL_SndBGMGetHandle(void) {
+    return Handle(&bgm_handle, PcBgm_Player());
 }
 void NNS_SndPlayerSetPlayerVolume(int playerNo, int volume) {
-    if (playerNo >= 0 && playerNo < 16)
+    if (playerNo >= 0 && playerNo < SEQUENCE_PLAYERS)
         PcBgm_SetVolume(playerNo, SDL_clamp(volume, 0, 127));
 }
 void NNS_SndPlayerSetVolume(NNSSndHandle *handle, int volume) {
     if (handle && handle->player)
         NNS_SndPlayerSetPlayerVolume(handle->player->playerNo, volume);
-}
-void GFL_SndPlayerSetVolumeEx(u32 volume, u32 playerMask) {
-    for (unsigned i = 0; i < 16; i++) {
-        if (playerMask & (1u << i))
-            NNS_SndPlayerSetPlayerVolume(i, volume);
-    }
-}
-// As the game's own (src/system/snd_sys.c): "on" is the sound on, at full volume; off is volume 0
-void GFL_SndPlayerSetMuteStateEx(BOOL on, u32 playerMask) {
-    GFL_SndPlayerSetVolumeEx(on ? 127 : 0, playerMask);
-}
-void GFL_SndSetStereo(BOOL stereo) {
-    mono_output = stereo != TRUE;
-}
-void GFL_SndDestroyHeap(void) {
-    // The archive remains resident, but no voices may keep references across the game's sound reset.
-    for (unsigned i = 0; i < 16; i++) {
-        PcSequence_Stop(i);
-        NNS_SndWaveOutStop(&voices[i]);
-    }
-    if (music.stream)
-        SDL_ClearAudioStream(music.stream);
-    music.playing = false;
-    PcBgm_Reset();
-    if (sound_heap)
-        NNS_SndHeapClear(sound_heap);
-}
-void GFL_SndInit(void) {
-    GFL_SndDestroyHeap();
-    PcSequence_Init();
-    SDL_zero(sequence_ids);
-    SDL_zero(player_handles);
-    bgm_handle.player = NULL;
-    PcBgm_Reset();
-    NNS_SndSetMasterVolume(127);
-}
-void GFL_SndSEPlayEx(u32 se, u32 volume) {
-    GFL_SndSEPlay(se);
-    const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(se);
-    PcBgm_SetVolume(info->param.playerNo, volume);
-}
-u32 GFL_SndBGMGetID(void) {
-    return PcBgm_Id();
-}
-NNSSndHandle *GFL_SndBGMGetHandle(void) {
-    bgm_handles[PcBgm_Player()].playerNo = PcBgm_Player();
-    bgm_handle.player = &bgm_handles[PcBgm_Player()];
-    return &bgm_handle;
 }
 void NNS_SndPlayerSetTrackPitch(NNSSndHandle *handle, u16 trackBitMask, int pitch) {
     if (handle && handle->player)
@@ -653,21 +660,46 @@ void NNS_SndPlayerSetTrackModSpeed(NNSSndHandle *handle, u16 trackBitMask, int v
     if (handle && handle->player)
         PcSequence_Modulation(handle->player->playerNo, trackBitMask, -1, value);
 }
+void GFL_SndPlayerSetVolumeEx(u32 volume, u32 playerMask) {
+    for (unsigned i = 0; i < SEQUENCE_PLAYERS; i++)
+        if (playerMask & (1u << i))
+            NNS_SndPlayerSetPlayerVolume(i, volume);
+}
+// As the game's own (src/system/snd_sys.c): "on" is the sound on, at full volume; off is volume 0
+void GFL_SndPlayerSetMuteStateEx(BOOL on, u32 playerMask) {
+    GFL_SndPlayerSetVolumeEx(on ? 127 : 0, playerMask);
+}
+
+// The background music, whose control is bgm.c's
+void PcBgm_StartSequence(uint32_t sequence, unsigned player) {
+    StartSequence(sequence, (int)player);
+}
+void GFL_SndBGMPlay(u32 bgm, u32 channelMask) {
+    PcBgm_Play(bgm, channelMask);
+}
+void GFL_SndBGMStop(u32 bgm) {
+    PcBgm_PlaySecond(bgm);
+}
+void GFL_SndBGMStartSeq(u16 seq) {
+    PcBgm_StartCurrent(seq);
+}
+void GFL_SndBGMStopImmediate(void) {
+    PcBgm_StopImmediate();
+}
+void GFL_SndBGMStopSeq(void) {
+    PcBgm_StopImmediate();
+}
 void GFL_SndBGMRequestChange(u32 bgm, u16 channelMask, s32 fadeOutFrames, s32 fadeInFrames) {
     PcBgm_RequestChange(bgm, channelMask, fadeOutFrames, fadeInFrames);
 }
-void GFL_SndSetSeqVerifyCallback(BOOL (*callback)(u32 seq)) {
-    // Native archive reads finish synchronously, so playback never needs a load-thread gate.
-    (void)callback;
+void GFL_SndBGMFadeOut(u16 frames) {
+    PcBgm_FadeOut(frames);
+}
+void GFL_SndBGMFadeIn(u16 frames) {
+    PcBgm_FadeIn(frames);
 }
 void GFL_SndBGMSetPaused(BOOL paused) {
     PcBgm_SetPaused(paused);
-}
-void GFL_SndBGMSetVolume(u16 trackMask, s32 volume) {
-    PcSequence_TrackParams(PcBgm_Player(), trackMask, -1, -1, -1, volume);
-}
-void GFL_SndBGMSetParams(u16 trackMask, s32 tempoRatio, s32 pitch, s32 pan) {
-    PcSequence_TrackParams(PcBgm_Player(), trackMask, tempoRatio, pitch, pan, -1);
 }
 void GFL_SndBGMPush(void) {
     // A full stack refuses the push, as the console's does
@@ -676,89 +708,81 @@ void GFL_SndBGMPush(void) {
 void GFL_SndBGMPop(void) {
     PcBgm_Pop();
 }
-BOOL GFL_SndBGMLoadStep(u32 seq, u32 *step, BOOL start) {
-    // Files are resident; retain the original start/poll protocol for field transitions.
-    if (start) {
-        GFL_SndBGMStopImmediate();
-        *step = 0;
-        return FALSE;
-    }
-    // The verify callback only restricts playback during asynchronous loading;
-    // native loading has already finished before a sequence can be started.
-    GFL_SndBGMPlay(seq, 0xffff);
-    *step = 3;
-    return TRUE;
-}
-void GFL_SndUpdate(void) {
-    PcAudio_Update();
-}
-void GFL_SndBGMStopImmediate(void) {
-    PcBgm_StopImmediate();
-}
 BOOL GFL_SndBGMIsPlaying(void) {
     return PcBgm_IsPlaying();
 }
 BOOL GFL_SndBGMIsFading(void) {
     return PcBgm_IsFading();
 }
-void GFL_SndBGMFadeOut(u16 frames) {
-    PcBgm_FadeOut(frames);
+u32 GFL_SndBGMGetID(void) {
+    return PcBgm_Id();
 }
-void GFL_SndBGMFadeIn(u16 frames) {
-    PcBgm_FadeIn(frames);
+u32 GFL_SndBGMGetTick(void) {
+    return PcSequence_Tick(PcBgm_Player());
 }
-s32 GFL_SndSeqGetPlayerIndex(u32 sequence) {
-    if (sequence < SEQ_SE_DUMMY || sequence >= SEQ_SE_END)
-        return 1;
-    const NNSSndArcSeqInfo *info = NNS_SndArcGetSeqInfo(sequence);
-    return info ? (s32)info->param.playerNo - 1 : -1;
+void GFL_SndBGMSetVolume(u16 trackMask, s32 volume) {
+    PcSequence_TrackParams(PcBgm_Player(), trackMask, -1, -1, -1, volume);
 }
-void GFL_SndPlayerSetVolume(s32 player, u32 volume) {
-    if (player >= 0 && player < 5)
-        PcBgm_SetVolume(player + 1, volume);
+void GFL_SndBGMSetParams(u16 trackMask, s32 tempoRatio, s32 pitch, s32 pan) {
+    PcSequence_TrackParams(PcBgm_Player(), trackMask, tempoRatio, pitch, pan, -1);
 }
-void GFL_SndPlayerSetParams(s32 player, s32 tempo, s32 pitch, s32 pan) {
-    if (player >= 0 && player < 5)
-        PcSequence_Params(player + 1, tempo, pitch, pan);
-}
-void GFL_SndPlayerStop(s32 player) {
-    if (player >= 0 && player < 5)
-        PcSequence_Stop(player + 1);
-}
-void GFL_SndStop(void) {
-    for (unsigned player = 1; player <= 5; player++)
-        PcSequence_Stop(player);
-}
-BOOL GFL_SndPlayerIsActiveAny(void) {
-    for (unsigned i = 1; i <= 5; i++)
-        if (PcSequence_Active(i))
-            return TRUE;
-    return FALSE;
-}
-BOOL GFL_SndPlayerIsActive(s32 player) {
-    return player >= 0 && player < 5 && PcSequence_Active(player + 1);
-}
-u32 GFL_RandomLC(u32 max) {
-    return MATH_Rand32(&random_context, max);
-}
-u32 GFL_RandomLCAlt(u32 max) {
-    random_context.x = random_context.mul * random_context.x + random_context.add;
-    return (u32)(((random_context.x >> 32) * max) >> 32);
+BOOL GFL_SndBGMLoadStep(u32 seq, u32 *step, BOOL start) {
+    // Files are resident; retain the original start/poll protocol for field transitions.
+    if (start) {
+        PcBgm_StopImmediate();
+        *step = 0;
+        return FALSE;
+    }
+    PcBgm_Play(seq, 0xffff);
+    *step = 3;
+    return TRUE;
 }
 u32 GFL_SndBGMStack_Preload(const u32 *seqs, u32 count) {
-    // The native archive is resident for the session, including sequence banks and wave archives.
-    for (u32 i = 0; i < count; i++) {
+    for (u32 i = 0; i < count; i++)
         if (!NNS_SndArcGetSeqInfo(seqs[i]))
             GFL_DebugAssertFailEx(__FILE__, __LINE__, "Missing sequence %u", seqs[i]);
-    }
     return 0;
 }
 void GFL_SndBGMStack_Unload(u32 handle) {
     (void)handle;
 }
+
+void GFL_SndSetStereo(BOOL stereo) {
+    mono_output = stereo != TRUE;
+}
+void GFL_SndDestroyHeap(void) {
+    // The archive remains resident, but no voices may keep references across the game's sound reset.
+    for (unsigned i = 0; i < SEQUENCE_PLAYERS; i++)
+        PcSequence_Stop(i);
+    for (unsigned i = 0; i < CRY_CHANNELS; i++)
+        NNS_SndWaveOutStop(&cries[i]);
+    StopTitle();
+    PcBgm_Reset();
+    if (sound_heap)
+        NNS_SndHeapClear(sound_heap);
+}
+void GFL_SndInit(void) {
+    GFL_SndDestroyHeap();
+    PcSequence_Init();
+    SDL_zero(sequence_ids);
+    SDL_zero(effect_handles);
+    SDL_zero(bgm_handle);
+    PcBgm_Reset();
+    NNS_SndSetMasterVolume(127);
+}
+
+u32 GFL_RandomLC(u32 max) {
+    return MATH_Rand32(&random_context, max);
+}
+// Scales the next number even when max is 0, where GFL_RandomLC gives it whole
+u32 GFL_RandomLCAlt(u32 max) {
+    return (u32)(((u64)MATH_Rand32(&random_context, 0) * max) >> 32);
+}
 void OS_Sleep(u32 milliseconds) {
     SDL_Delay(milliseconds);
 }
+
+// The stream player: the title's music only, on the SDK's player 0
 void NNS_SndArcStrmInit(u32 priority, NNSSndHeapHandle heap) {
     (void)priority;
     (void)heap;
@@ -768,7 +792,7 @@ BOOL NNS_SndArcStrmAllocChannel(int player) {
 }
 void NNS_SndArcStrmFreeChannel(int player) {
     if (player == 0)
-        FreeMusic();
+        FreeTitle();
 }
 void NNS_SndStrmHandleInit(NNSSndStrmHandle *handle) {
     handle->player = NULL;
@@ -777,62 +801,55 @@ void NNS_SndStrmHandleRelease(NNSSndStrmHandle *handle) {
     handle->player = NULL;
 }
 BOOL NNS_SndArcStrmStart(NNSSndStrmHandle *handle, int number, u32 offset) {
-    FreeMusic();
+    FreeTitle();
     handle->player = NULL;
-    if (!LoadStream(number, offset)) {
+    if (!LoadTitle(number, offset)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Starting title audio: %s", SDL_GetError());
-        FreeMusic();
+        FreeTitle();
         return FALSE;
     }
-    handle->player = &music;
+    handle->player = &title;
     NNS_SndArcStrmStartPrepared(handle);
-    SDL_Log("Playing original STRM %d: %u Hz, %u channels", number, music.rate, music.channels);
+    SDL_Log("Playing original STRM %d: %u Hz, %u channels", number, title.rate, title.channels);
     return TRUE;
 }
 void NNS_SndArcStrmStartPrepared(NNSSndStrmHandle *handle) {
-    if (handle->player && music.stream) {
-        music.playing = true;
-        SDL_ResumeAudioStreamDevice(music.stream);
+    if (handle->player && title.output) {
+        title.playing = true;
+        SDL_ResumeAudioStreamDevice(title.output);
         PcAudio_Update();
     }
 }
 void NNS_SndArcStrmStop(NNSSndStrmHandle *handle, int frames) {
     if (!handle->player)
         return;
-    music.fade_total = music.fade_frames = frames > 0 ? (u32)frames : 0;
-    if (frames <= 0) {
-        music.playing = false;
-        if (music.stream)
-            SDL_ClearAudioStream(music.stream);
-    }
+    title.fade_length = title.fade_left = frames > 0 ? (u32)frames : 0;
+    if (frames <= 0)
+        StopTitle();
 }
 u32 NNS_SndArcStrmGetCurrentPlayingPos(NNSSndStrmHandle *handle) {
-    return handle->player && music.playing ? 1 + (u64)music.position * 1000 / music.rate : 0;
+    return handle->player && title.playing ? 1 + (u64)title.position * 1000 / title.rate : 0;
 }
 
+// Cries
 NNSSndWaveOutHandle NNS_SndWaveOutAllocChannel(int channel) {
-    if (channel < 0 || channel >= (int)SDL_arraysize(voices) || voices[channel].allocated)
+    if (channel < 0 || channel >= CRY_CHANNELS || cries[channel].allocated)
         return NULL;
-    voices[channel].allocated = true;
-    return &voices[channel];
+    cries[channel].allocated = true;
+    return &cries[channel];
 }
 void NNS_SndWaveOutFreeChannel(NNSSndWaveOutHandle handle) {
     if (!handle)
         return;
-    if (handle->stream)
-        SDL_DestroyAudioStream(handle->stream);
+    if (handle->output)
+        SDL_DestroyAudioStream(handle->output);
     SDL_zero(*handle);
 }
-BOOL NNS_SndWaveOutStart(NNSSndWaveOutHandle handle, NNSSndWaveFormat format, const void *data, BOOL loop,
-                         int loop_start, int samples, int rate, int volume, int speed, int pan) {
-    (void)loop_start;
-    if (!handle || !data || samples <= 0 || samples > INT_MAX / 8 || rate <= 0 || speed <= 0 || loop)
-        return FALSE;
-    if (format != NNS_SND_WAVE_FORMAT_PCM8 && format != NNS_SND_WAVE_FORMAT_PCM16)
-        return FALSE;
+// A mono wave panned into stereo, the caller's to free
+static float *PanWave(const void *data, NNSSndWaveFormat format, int samples, int pan) {
     float *stereo = SDL_malloc((size_t)samples * 2 * sizeof(float));
     if (!stereo)
-        return FALSE;
+        return NULL;
     float right = mono_output ? 0.5f : SDL_clamp(pan, 0, 127) / 127.0f;
     for (int i = 0; i < samples; i++) {
         float sample =
@@ -840,37 +857,48 @@ BOOL NNS_SndWaveOutStart(NNSSndWaveOutHandle handle, NNSSndWaveFormat format, co
         stereo[i * 2] = sample * (1 - right);
         stereo[i * 2 + 1] = sample * right;
     }
-    SDL_AudioSpec spec = { .format = SDL_AUDIO_F32, .channels = 2, .freq = rate };
-    if (handle->stream)
-        SDL_DestroyAudioStream(handle->stream);
-    handle->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-    if (handle->stream)
-        SDL_SetAudioDeviceGain(SDL_GetAudioStreamDevice(handle->stream), HostGain(PcSettings_Get()->cryVolume));
-    bool result = handle->stream && SDL_SetAudioStreamGain(handle->stream, volume / 127.0f) &&
-                  SDL_SetAudioStreamFrequencyRatio(handle->stream, speed / 32768.0f) &&
-                  SDL_PutAudioStreamData(handle->stream, stereo, samples * 2 * sizeof(float)) &&
-                  SDL_FlushAudioStream(handle->stream) && SDL_ResumeAudioStreamDevice(handle->stream);
+    return stereo;
+}
+// speed is a ratio in 32768ths. A loop is refused: no cry has one.
+BOOL NNS_SndWaveOutStart(NNSSndWaveOutHandle handle, NNSSndWaveFormat format, const void *data, BOOL loop,
+                         int loop_start, int samples, int rate, int volume, int speed, int pan) {
+    (void)loop_start;
+    if (!handle || !data || samples <= 0 || samples > INT_MAX / 8 || rate <= 0 || speed <= 0 || loop)
+        return FALSE;
+    if (format != NNS_SND_WAVE_FORMAT_PCM8 && format != NNS_SND_WAVE_FORMAT_PCM16)
+        return FALSE;
+    float *stereo = PanWave(data, format, samples, pan);
+    if (!stereo)
+        return FALSE;
+    if (handle->output)
+        SDL_DestroyAudioStream(handle->output);
+    handle->output = OpenOutput(SDL_AUDIO_F32, 2, rate);
+    SetOutputGain(handle->output, PcSettings_Get()->cryVolume);
+    bool result = handle->output && SDL_SetAudioStreamGain(handle->output, volume / 127.0f) &&
+                  SDL_SetAudioStreamFrequencyRatio(handle->output, speed / 32768.0f) &&
+                  SDL_PutAudioStreamData(handle->output, stereo, samples * 2 * sizeof(float)) &&
+                  SDL_FlushAudioStream(handle->output) && SDL_ResumeAudioStreamDevice(handle->output);
     SDL_free(stereo);
-    handle->frames = result ? (double)samples * 60 * 32768 / rate / speed : 0;
+    handle->ticks_left = result ? (double)samples * 60 * 32768 / rate / speed : 0;
     return result;
 }
 BOOL NNS_SndWaveOutIsPlaying(NNSSndWaveOutHandle handle) {
-    return handle && handle->frames > 0;
+    return handle && handle->ticks_left > 0;
 }
 void NNS_SndWaveOutStop(NNSSndWaveOutHandle handle) {
-    if (handle && handle->stream) {
-        SDL_ClearAudioStream(handle->stream);
-        handle->frames = 0;
+    if (handle && handle->output) {
+        SDL_ClearAudioStream(handle->output);
+        handle->ticks_left = 0;
     }
 }
 void NNS_SndWaveOutWaitForChannelStop(NNSSndWaveOutHandle handle) {
     NNS_SndWaveOutStop(handle);
 }
 void NNS_SndWaveOutSetVolume(NNSSndWaveOutHandle handle, int volume) {
-    if (handle && handle->stream)
-        SDL_SetAudioStreamGain(handle->stream, SDL_clamp(volume, 0, 127) / 127.0f);
+    if (handle && handle->output)
+        SDL_SetAudioStreamGain(handle->output, SDL_clamp(volume, 0, 127) / 127.0f);
 }
 void NNS_SndWaveOutSetSpeed(NNSSndWaveOutHandle handle, int speed) {
-    if (handle && handle->stream)
-        SDL_SetAudioStreamFrequencyRatio(handle->stream, speed / 32768.0f);
+    if (handle && handle->output)
+        SDL_SetAudioStreamFrequencyRatio(handle->output, speed / 32768.0f);
 }

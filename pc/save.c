@@ -10,7 +10,8 @@
 #include "system/text_speed.h"
 #include <SDL3/SDL.h>
 
-static bool initialized;
+// The game's save data, once the save is open
+static SaveControl *loaded;
 
 u32 DWCi_GetGameCode(void) {
     return 0x4952414a; // The shared online game code used by DWCRapCommon_Init.
@@ -176,7 +177,7 @@ static bool OpenAnyway(char *path, size_t size, bool *first) {
 }
 
 bool PcSave_Init(void) {
-    if (initialized)
+    if (loaded)
         return true;
     char path[1024];
     if (!PcSave_Path(path, sizeof(path)))
@@ -193,14 +194,13 @@ bool PcSave_Init(void) {
             return false;
     }
     mainBackupSystemInit(HEAPID_USER, NULL, NULL);
-    saveMainSaveAreaAddress(SaveControl_Create(HEAPID_USER));
-    setImportantJABlockAddresses(SaveControl_GetInstance());
-    initialized = true;
+    loaded = SaveControl_Create(HEAPID_USER);
+    saveMainSaveAreaAddress(loaded);
+    setImportantJABlockAddresses(loaded);
     return true;
 }
 void PcSave_Shutdown(void) {
-    if (initialized)
-        SaveControl_Free();
+    SaveControl_Free(); // nothing to do when none was made, or the game's save error freed it
     PcCard_CloseBackup();
-    initialized = false;
+    loaded = NULL;
 }

@@ -14,195 +14,198 @@
 #include "system/app_menu_common.h"
 #include "system/poke_icon.h"
 #include "ui_draw.h"
+#include "ui_layout.h"
 #include <SDL3/SDL.h>
 
-static struct {
-    u16 pixels[64 * 32];
-    u32 type, language, width, height, left, top, visibleWidth, visibleHeight;
-    bool loaded;
-} typeBadges[16];
+// A sprite's two files, its tiles and its colours, out of one of the game's archives
+typedef struct {
+    void *charFile, *paletteFile;
+    NNSG2dCharacterData *chars;
+    NNSG2dPaletteData *palette;
+} Sprite;
 
-static void TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float width, float height, bool centered) {
-    if (type >= 18 || slot >= SDL_arraysize(typeBadges))
-        return;
-    if (!typeBadges[slot].loaded || typeBadges[slot].type != type || typeBadges[slot].language != language) {
-        NNSG2dCharacterData *chars;
-        NNSG2dPaletteData *palette;
-        void *charFile =
-            GFL_G2DIOReadOBJNCGR(getUINarcIdx(), AppMenuCommon_GetTypeIconCharFile(type), FALSE, &chars, HEAPID_USER);
-        void *paletteFile =
-            GFL_G2DIOReadNCLR(getUINarcIdx(), AppMenuCommon_GetTypeIconPaletteFile(), &palette, HEAPID_USER);
-        SDL_zero(typeBadges[slot]);
-        typeBadges[slot].type = type;
-        typeBadges[slot].language = language;
-        typeBadges[slot].loaded = true;
-        typeBadges[slot].left = 64;
-        typeBadges[slot].top = 32;
-        if (charFile && paletteFile && chars->szByte >= 256) {
-            if (language < 6)
-                PokedexInfo_LoadNativeTypeCharacters(type, language, chars->pRawData);
-            const u8 *tiles = chars->pRawData;
-            const u16 *colors = palette->pRawData;
-            u32 paletteBase = AppMenuCommon_GetTypeIconPaletteIndex(type) * 16;
-            u32 tilesWide = chars->W == 0xffff ? 4 : chars->W;
-            u32 tilesHigh = chars->H == 0xffff ? 2 : chars->H;
-            if (tilesWide > 8 || tilesHigh > 4 || tilesWide * tilesHigh * 32 > chars->szByte)
-                tilesWide = tilesHigh = 0;
-            typeBadges[slot].width = tilesWide * 8;
-            typeBadges[slot].height = tilesHigh * 8;
-            for (u32 y = 0; y < typeBadges[slot].height; y++) {
-                for (u32 x = 0; x < typeBadges[slot].width; x++) {
-                    u32 tile = (y / 8) * tilesWide + x / 8;
-                    u32 offset = tile * 32 + (y & 7) * 4 + (x & 7) / 2;
-                    u32 index = (tiles[offset] >> ((x & 1) * 4)) & 15;
-                    typeBadges[slot].pixels[y * 64 + x] = index ? colors[paletteBase + index] | 0x8000 : 0;
-                    if (index) {
-                        typeBadges[slot].left = SDL_min(typeBadges[slot].left, x);
-                        typeBadges[slot].top = SDL_min(typeBadges[slot].top, y);
-                        typeBadges[slot].visibleWidth = SDL_max(typeBadges[slot].visibleWidth, x + 1);
-                        typeBadges[slot].visibleHeight = SDL_max(typeBadges[slot].visibleHeight, y + 1);
-                    }
-                }
-            }
-            if (typeBadges[slot].visibleWidth && typeBadges[slot].visibleHeight) {
-                typeBadges[slot].visibleWidth -= typeBadges[slot].left;
-                typeBadges[slot].visibleHeight -= typeBadges[slot].top;
-            }
+static bool OpenSprite(Sprite *sprite, u32 arc, u32 charId, u32 paletteId, bool compressed) {
+    sprite->charFile = GFL_G2DIOReadOBJNCGR(arc, charId, compressed, &sprite->chars, HEAPID_USER);
+    sprite->paletteFile = GFL_G2DIOReadNCLR(arc, paletteId, &sprite->palette, HEAPID_USER);
+    return sprite->charFile && sprite->paletteFile;
+}
+
+static void CloseSprite(Sprite *sprite) {
+    if (sprite->paletteFile)
+        GFL_HeapFree(sprite->paletteFile);
+    if (sprite->charFile)
+        GFL_HeapFree(sprite->charFile);
+}
+
+// 4-bit tiles, across of them a row and rows of pixels high, as the port's 16-bit pixels: colour 0 is nothing
+static void DecodeTiles(const u8 *tiles, const u16 *colors, u32 across, u32 rows, u16 *out, u32 stride) {
+    for (u32 y = 0; y < rows; y++, out += stride)
+        for (u32 x = 0; x < across * 8; x++) {
+            const u8 pair = tiles[((y / 8) * across + x / 8) * 32 + (y & 7) * 4 + (x & 7) / 2];
+            const u32 index = (pair >> ((x & 1) * 4)) & 15;
+            out[x] = index ? colors[index] | 0x8000 : 0;
         }
-        if (paletteFile)
-            GFL_HeapFree(paletteFile);
-        if (charFile)
-            GFL_HeapFree(charFile);
+}
+
+void PcUi_DecodeIconTiles(const u8 *tiles, const u16 *colors, u32 rows, u16 *out, u32 stride) {
+    DecodeTiles(tiles, colors, 4, rows, out, stride);
+}
+
+// The part of a picture that is not empty; no size if none is
+static SDL_Rect Shown(const u16 *pixels, u32 width, u32 height, u32 stride) {
+    int left = (int)width, top = (int)height, right = 0, bottom = 0;
+    for (int y = 0; y < (int)height; y++)
+        for (int x = 0; x < (int)width; x++) {
+            if (!pixels[y * (int)stride + x])
+                continue;
+            left = SDL_min(left, x);
+            top = SDL_min(top, y);
+            right = SDL_max(right, x + 1);
+            bottom = SDL_max(bottom, y + 1);
+        }
+    return right ? (SDL_Rect){ left, top, right - left, bottom - top } : (SDL_Rect){ 0 };
+}
+
+// A picture into one of the port's own, its corner at (x, y)
+static void Blit(u32 base, u32 baseWidth, u32 x, u32 y, const u16 *pixels, u32 width, u32 height, u32 stride) {
+    u16 *to = (u16 *)(PcUiTextures + base) + y * baseWidth + x;
+    for (u32 row = 0; row < height; row++)
+        SDL_memcpy(to + row * baseWidth, pixels + row * stride, width * sizeof(u16));
+}
+
+// Draws the part shown of a picture that stands in the atlas with its corner at (u, v)
+static void AtlasQuad(u32 u, u32 v, SDL_Rect shown, float x, float y, float width, float height) {
+    PcUi_Quad(x, y, width, height, -0.45f, 1, 1, 1, PcUi_FontTexture(), (float)(u + shown.x), (float)(v + shown.y),
+              (float)shown.w, (float)shown.h);
+}
+
+enum { BADGE_WIDTH = 64, BADGE_HEIGHT = 32 };
+typedef struct {
+    u16 pixels[BADGE_WIDTH * BADGE_HEIGHT];
+    u32 type, language, width, height;
+    SDL_Rect shown;
+    bool loaded;
+} TypeBadge;
+
+static void LoadTypeBadge(TypeBadge *badge, u32 type, u32 language) {
+    SDL_zerop(badge);
+    badge->type = type;
+    badge->language = language;
+    badge->loaded = true;
+    Sprite sprite;
+    if (OpenSprite(&sprite, getUINarcIdx(), AppMenuCommon_GetTypeIconCharFile(type),
+                   AppMenuCommon_GetTypeIconPaletteFile(), false) &&
+        sprite.chars->szByte >= 256) {
+        if (language < 6)
+            PokedexInfo_LoadNativeTypeCharacters(type, language, sprite.chars->pRawData);
+        const u32 across = sprite.chars->W == 0xffff ? 4 : sprite.chars->W;
+        const u32 down = sprite.chars->H == 0xffff ? 2 : sprite.chars->H;
+        if (across <= BADGE_WIDTH / 8 && down <= BADGE_HEIGHT / 8 && across * down * 32 <= sprite.chars->szByte) {
+            badge->width = across * 8;
+            badge->height = down * 8;
+            const u16 *colors =
+                (const u16 *)sprite.palette->pRawData + AppMenuCommon_GetTypeIconPaletteIndex(type) * 16;
+            DecodeTiles(sprite.chars->pRawData, colors, across, badge->height, badge->pixels, BADGE_WIDTH);
+            badge->shown = Shown(badge->pixels, badge->width, badge->height, BADGE_WIDTH);
+        }
     }
-    if (!typeBadges[slot].visibleWidth || !typeBadges[slot].visibleHeight)
+    CloseSprite(&sprite);
+}
+
+static void DrawTypeBadge(u32 type, u32 slot, u32 language, PcUiRect box, bool centered) {
+    static TypeBadge badges[16];
+    if (type >= 18 || slot >= SDL_arraysize(badges))
+        return;
+    TypeBadge *badge = &badges[slot];
+    if (!badge->loaded || badge->type != type || badge->language != language)
+        LoadTypeBadge(badge, type, language);
+    const SDL_Rect shown = badge->shown;
+    if (!shown.w)
         return;
     // Eight places of 64 by 32, and in the lower half of each, which a badge of the game's leaves free, eight more
-    const u32 row = 224 - (slot % 8 / 4) * 32 + (slot / 8) * 16;
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    for (u32 y = 0; y < typeBadges[slot].height; y++)
-        SDL_memcpy(atlas + (row + y) * PC_UI_ATLAS_WIDTH + (slot % 4) * 64,
-                   typeBadges[slot].pixels + y * 64, typeBadges[slot].width * sizeof(u16));
-    float scale = SDL_min(width / typeBadges[slot].visibleWidth, height / typeBadges[slot].visibleHeight);
+    const u32 column = (slot % 4) * BADGE_WIDTH, row = 224 - (slot % 8 / 4) * 32 + (slot / 8) * 16;
+    Blit(PC_UI_ATLAS_BASE, PC_UI_ATLAS_WIDTH, column, row, badge->pixels, badge->width, badge->height, BADGE_WIDTH);
+    const float scale = SDL_min(box.width / shown.w, box.height / shown.h);
     if (centered) {
-        x += (width - typeBadges[slot].visibleWidth * scale) * 0.5f;
-        y += (height - typeBadges[slot].visibleHeight * scale) * 0.5f;
+        box.x += (box.width - shown.w * scale) * 0.5f;
+        box.y += (box.height - shown.h * scale) * 0.5f;
     }
-    PcUi_Quad(x, y, typeBadges[slot].visibleWidth * scale, typeBadges[slot].visibleHeight * scale, -0.45f, 1, 1, 1,
-              PcUi_FontTexture(), (slot % 4) * 64 + typeBadges[slot].left, row + typeBadges[slot].top,
-              typeBadges[slot].visibleWidth, typeBadges[slot].visibleHeight);
+    AtlasQuad(column, row, shown, box.x, box.y, shown.w * scale, shown.h * scale);
 }
 
 void PcUi_TypeBadge(u32 type, u32 slot, u32 language, float x, float y, float width, float height) {
-    TypeBadge(type, slot, language, x, y, width, height, false);
+    DrawTypeBadge(type, slot, language, (PcUiRect){ x, y, width, height }, false);
 }
 
 void PcUi_CenteredTypeBadge(u32 type, u32 slot, u32 language, float x, float y, float width, float height) {
-    TypeBadge(type, slot, language, x, y, width, height, true);
+    DrawTypeBadge(type, slot, language, (PcUiRect){ x, y, width, height }, true);
+}
+
+// The two signs of the battle's gauges, one tile across and two down
+enum { SIGN_WIDTH = 8, SIGN_HEIGHT = 16, SIGNS_ROW = 160 };
+typedef struct {
+    u16 pixels[SIGN_WIDTH * SIGN_HEIGHT];
+    SDL_Rect shown;
+} Sign;
+
+static void LoadSigns(Sign signs[2]) {
+    Sprite sprite;
+    if (OpenSprite(&sprite, ARCID_BTLV, 0x1b2, BtlvGauge_PaletteFile(), false) && sprite.chars->szByte >= 0x400 &&
+        sprite.palette->szByte >= 32) {
+        for (u32 i = 0; i < 2; i++) {
+            // BtlvGauge_DrawSex takes two consecutive tiles per mark from this sheet.
+            const u8 *tiles = (const u8 *)sprite.chars->pRawData + 0x380 + i * 64;
+            DecodeTiles(tiles, sprite.palette->pRawData, SIGN_WIDTH / 8, SIGN_HEIGHT, signs[i].pixels, SIGN_WIDTH);
+            signs[i].shown = Shown(signs[i].pixels, SIGN_WIDTH, SIGN_HEIGHT, SIGN_WIDTH);
+        }
+    }
+    CloseSprite(&sprite);
 }
 
 void PcUi_BattleGender(u32 sex, float x, float y, float height) {
-    static struct {
-        u16 pixels[8 * 16];
-        u32 left, top, width, height;
-    } signs[2];
+    static Sign signs[2];
     static bool loaded;
     if (sex >= SDL_arraysize(signs))
         return;
     if (!loaded) {
-        NNSG2dCharacterData *chars;
-        NNSG2dPaletteData *palette;
-        void *charFile = GFL_G2DIOReadOBJNCGR(ARCID_BTLV, 0x1b2, FALSE, &chars, HEAPID_USER);
-        void *paletteFile = GFL_G2DIOReadNCLR(ARCID_BTLV, BtlvGauge_PaletteFile(), &palette, HEAPID_USER);
-        if (charFile && paletteFile && chars->szByte >= 0x400 && palette->szByte >= 32) {
-            const u8 *tiles = chars->pRawData;
-            const u16 *colors = palette->pRawData;
-            for (u32 i = 0; i < SDL_arraysize(signs); i++) {
-                signs[i].left = 8;
-                signs[i].top = 16;
-                for (u32 py = 0; py < 16; py++) {
-                    for (u32 px = 0; px < 8; px++) {
-                        // BtlvGauge_DrawSex takes two consecutive tiles per mark from this sheet.
-                        u32 offset = 0x380 + i * 64 + (py / 8) * 32 + (py & 7) * 4 + px / 2;
-                        u32 index = (tiles[offset] >> ((px & 1) * 4)) & 15;
-                        signs[i].pixels[py * 8 + px] = index ? colors[index] | 0x8000 : 0;
-                        if (index) {
-                            signs[i].left = SDL_min(signs[i].left, px);
-                            signs[i].top = SDL_min(signs[i].top, py);
-                            signs[i].width = SDL_max(signs[i].width, px + 1);
-                            signs[i].height = SDL_max(signs[i].height, py + 1);
-                        }
-                    }
-                }
-                if (signs[i].width && signs[i].height) {
-                    signs[i].width -= signs[i].left;
-                    signs[i].height -= signs[i].top;
-                }
-            }
-        }
-        if (charFile)
-            GFL_HeapFree(charFile);
-        if (paletteFile)
-            GFL_HeapFree(paletteFile);
+        LoadSigns(signs);
         loaded = true;
     }
-    if (!signs[sex].width || !signs[sex].height)
+    const SDL_Rect shown = signs[sex].shown;
+    if (!shown.w)
         return;
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    for (u32 row = 0; row < 16; row++)
-        SDL_memcpy(atlas + (160 + row) * PC_UI_ATLAS_WIDTH + sex * 8, signs[sex].pixels + row * 8, 16);
-    float scale = height / signs[sex].height;
-    PcUi_Quad(x, y, signs[sex].width * scale, height, -0.45f, 1, 1, 1, PcUi_FontTexture(), sex * 8 + signs[sex].left,
-              160 + signs[sex].top, signs[sex].width, signs[sex].height);
+    Blit(PC_UI_ATLAS_BASE, PC_UI_ATLAS_WIDTH, sex * SIGN_WIDTH, SIGNS_ROW, signs[sex].pixels, SIGN_WIDTH, SIGN_HEIGHT,
+         SIGN_WIDTH);
+    AtlasQuad(sex * SIGN_WIDTH, SIGNS_ROW, shown, x, y, shown.w * (height / shown.h), height);
 }
 
-void PcUi_DecodeIconTiles(const u8 *tiles, const u16 *colors, u32 rows, u16 *out, u32 stride) {
-    u16 shown[16] = { 0 };
-    for (u32 i = 1; i < SDL_arraysize(shown); i++)
-        shown[i] = colors[i] | 0x8000;
-    for (u32 py = 0; py < rows; py++, out += stride)
-        for (u32 tile = 0; tile < 4; tile++) {
-            const u8 *row = tiles + ((py / 8) * 4 + tile) * 32 + (py & 7) * 4;
-            for (u32 pair = 0; pair < 4; pair++) {
-                out[tile * 8 + pair * 2] = shown[row[pair] & 15];
-                out[tile * 8 + pair * 2 + 1] = shown[row[pair] >> 4];
-            }
-        }
-}
-
+// An icon of 32 by 32, in one of eight places of the atlas
 static void ArchiveIcon(u32 arc, u32 charId, u32 paletteId, u32 paletteIndex, u32 slot, float x, float y, float size) {
-    static struct {
+    enum { SIDE = 32, ICONS_ROW = 128 };
+    typedef struct {
         u32 arc, charId, paletteId, paletteIndex;
+    } Key;
+    static struct {
+        Key key;
         bool loaded;
-        u16 pixels[32 * 32];
+        u16 pixels[SIDE * SIDE];
     } icons[8];
     if (slot >= SDL_arraysize(icons))
         return;
-    if (!icons[slot].loaded || icons[slot].arc != arc || icons[slot].charId != charId ||
-        icons[slot].paletteId != paletteId || icons[slot].paletteIndex != paletteIndex) {
-        NNSG2dCharacterData *chars;
-        NNSG2dPaletteData *palette;
-        void *charFile = GFL_G2DIOReadOBJNCGR(arc, charId, FALSE, &chars, HEAPID_USER);
-        void *paletteFile = GFL_G2DIOReadNCLR(arc, paletteId, &palette, HEAPID_USER);
+    const Key key = { arc, charId, paletteId, paletteIndex };
+    if (!icons[slot].loaded || SDL_memcmp(&icons[slot].key, &key, sizeof(key))) {
         SDL_zero(icons[slot]);
-        icons[slot].arc = arc;
-        icons[slot].charId = charId;
-        icons[slot].paletteId = paletteId;
-        icons[slot].paletteIndex = paletteIndex;
+        icons[slot].key = key;
         icons[slot].loaded = true;
-        if (charFile && paletteFile && chars->szByte >= 512 && palette->szByte >= (paletteIndex + 1) * 32) {
-            const u8 *tiles = chars->pRawData;
-            const u16 *colors = (const u16 *)palette->pRawData + paletteIndex * 16;
-            PcUi_DecodeIconTiles(tiles, colors, 32, icons[slot].pixels, 32);
-        }
-        if (charFile)
-            GFL_HeapFree(charFile);
-        if (paletteFile)
-            GFL_HeapFree(paletteFile);
+        Sprite sprite;
+        if (OpenSprite(&sprite, arc, charId, paletteId, false) && sprite.chars->szByte >= 512 &&
+            sprite.palette->szByte >= (paletteIndex + 1) * 32)
+            PcUi_DecodeIconTiles(sprite.chars->pRawData, (const u16 *)sprite.palette->pRawData + paletteIndex * 16,
+                                 SIDE, icons[slot].pixels, SIDE);
+        CloseSprite(&sprite);
     }
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    for (u32 row = 0; row < 32; row++)
-        SDL_memcpy(atlas + (128 + row) * PC_UI_ATLAS_WIDTH + slot * 32, icons[slot].pixels + row * 32, 64);
-    PcUi_Quad(x, y, size, size, -0.45f, 1, 1, 1, PcUi_FontTexture(), slot * 32, 128, 32, 32);
+    Blit(PC_UI_ATLAS_BASE, PC_UI_ATLAS_WIDTH, slot * SIDE, ICONS_ROW, icons[slot].pixels, SIDE, SIDE, SIDE);
+    AtlasQuad(slot * SIDE, ICONS_ROW, (SDL_Rect){ 0, 0, SIDE, SIDE }, x, y, size, size);
 }
 
 void PcUi_ItemIcon(u32 item, u32 slot, float x, float y, float size) {
@@ -221,51 +224,33 @@ static bool LoadFront(u32 species, u32 form, u32 sex, bool rare, bool egg, SDL_R
     enum { SIDE = 96, STORED = SIDE + 1 };
     static struct {
         u16 pixels[STORED * STORED];
-        u32 species, form, sex, left, top, right, bottom;
+        u32 species, form, sex;
         bool rare, egg;
+        SDL_Rect shown;
     } picture;
     if (picture.species != species || picture.form != form || picture.sex != sex || picture.rare != rare || picture.egg != egg) {
-        NNSG2dCharacterData *chars;
-        NNSG2dPaletteData *palette;
         const u32 arc = GetPokemonGraphicsARCID();
-        void *charFile = GFL_G2DIOReadOBJNCGR(arc, GetPokemonSingleCellCharacterDataNo(arc, species, form, sex, rare, POKEGRA_DIR_FRONT, egg),
-                                              TRUE, &chars, HEAPID_USER);
-        void *paletteFile = GFL_G2DIOReadNCLR(arc, GetPokemonPaletteDataNo(arc, species, form, sex, rare, POKEGRA_DIR_FRONT, egg), &palette, HEAPID_USER);
         SDL_zero(picture);
         picture.species = species;
         picture.form = form;
         picture.sex = sex;
         picture.rare = rare;
         picture.egg = egg;
-        picture.left = picture.top = SIDE;
-        if (charFile && paletteFile && chars->szByte >= SIDE * SIDE / 2 && palette->szByte >= 32) {
-            PokeGra_CellCharsToImage(chars, HEAPID_USER);
-            const u8 *tiles = chars->pRawData;
-            const u16 *colors = palette->pRawData;
-            for (u32 y = 0; y < SIDE; y++)
-                for (u32 x = 0; x < SIDE; x++) {
-                    const u32 offset = ((y / 8) * (SIDE / 8) + x / 8) * 32 + (y & 7) * 4 + (x & 7) / 2;
-                    const u32 index = (tiles[offset] >> ((x & 1) * 4)) & 15;
-                    if (!index)
-                        continue;
-                    picture.pixels[y * STORED + x] = colors[index] | 0x8000;
-                    picture.left = SDL_min(picture.left, x);
-                    picture.top = SDL_min(picture.top, y);
-                    picture.right = SDL_max(picture.right, x + 1);
-                    picture.bottom = SDL_max(picture.bottom, y + 1);
-                }
+        Sprite sprite;
+        if (OpenSprite(&sprite, arc,
+                       GetPokemonSingleCellCharacterDataNo(arc, species, form, sex, rare, POKEGRA_DIR_FRONT, egg),
+                       GetPokemonPaletteDataNo(arc, species, form, sex, rare, POKEGRA_DIR_FRONT, egg), true) &&
+            sprite.chars->szByte >= SIDE * SIDE / 2 && sprite.palette->szByte >= 32) {
+            PokeGra_CellCharsToImage(sprite.chars, HEAPID_USER);
+            DecodeTiles(sprite.chars->pRawData, sprite.palette->pRawData, SIDE / 8, SIDE, picture.pixels, STORED);
+            picture.shown = Shown(picture.pixels, SIDE, SIDE, STORED);
         }
-        if (charFile)
-            GFL_HeapFree(charFile);
-        if (paletteFile)
-            GFL_HeapFree(paletteFile);
+        CloseSprite(&sprite);
     }
-    if (picture.right <= picture.left)
+    if (!picture.shown.w)
         return false;
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
-    for (u32 row = 0; row < STORED; row++)
-        SDL_memcpy(atlas + row * PC_UI_PICTURE_SIDE, picture.pixels + row * STORED, STORED * sizeof(u16));
-    *shown = (SDL_Rect){ (int)picture.left, (int)picture.top, (int)(picture.right - picture.left), (int)(picture.bottom - picture.top) };
+    Blit(PC_UI_PICTURE_BASE, PC_UI_PICTURE_SIDE, 0, 0, picture.pixels, STORED, STORED, STORED);
+    *shown = picture.shown;
     return true;
 }
 

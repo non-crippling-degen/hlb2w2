@@ -15,32 +15,58 @@
 //
 // A screen's own keys (Tab for the next page, V for the back view and the like) are the host's too, but only while
 // the player has given the key no button: PcUi_HostShortcut. They are never also a button.
-static const struct {
+typedef struct {
     SDL_Scancode key;
     Uint16 button;
-} shortcuts[] = { { SDL_SCANCODE_T, PAD_BUTTON_START }, { SDL_SCANCODE_A, PAD_BUTTON_SELECT }, { SDL_SCANCODE_D, PAD_BUTTON_Y } };
+} KeyButton;
+static const KeyButton hostKeys[] = { { SDL_SCANCODE_RETURN, PAD_BUTTON_A }, { SDL_SCANCODE_ESCAPE, PAD_BUTTON_B },
+                                      { SDL_SCANCODE_UP, PAD_KEY_UP },       { SDL_SCANCODE_DOWN, PAD_KEY_DOWN },
+                                      { SDL_SCANCODE_LEFT, PAD_KEY_LEFT },   { SDL_SCANCODE_RIGHT, PAD_KEY_RIGHT } };
+static const KeyButton shortcuts[] = { { SDL_SCANCODE_T, PAD_BUTTON_START },
+                                       { SDL_SCANCODE_A, PAD_BUTTON_SELECT },
+                                       { SDL_SCANCODE_D, PAD_BUTTON_Y } };
 
-static bool HostKey(SDL_Scancode code) {
-    return code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_UP || code == SDL_SCANCODE_DOWN ||
-           code == SDL_SCANCODE_LEFT || code == SDL_SCANCODE_RIGHT;
+static Uint16 ButtonIn(const KeyButton *keys, size_t count, SDL_Scancode code) {
+    for (size_t i = 0; i < count; i++)
+        if (keys[i].key == code)
+            return keys[i].button;
+    return 0;
+}
+static Uint16 HostButton(SDL_Scancode code) {
+    return ButtonIn(hostKeys, SDL_arraysize(hostKeys), code);
+}
+static Uint16 ShortcutButton(SDL_Scancode code) {
+    return ButtonIn(shortcuts, SDL_arraysize(shortcuts), code);
 }
 
-static Uint16 MenuKey(SDL_Scancode code) {
-    for (unsigned i = 0; i < SDL_arraysize(shortcuts); i++)
-        if (shortcuts[i].key == code)
-            return shortcuts[i].button;
-    return 0;
+// The host's own key, else what the player bound
+static Uint16 GameButton(SDL_Scancode code) {
+    const Uint16 host = HostButton(code);
+    return host ? host : PcSettings_Key(code);
+}
+// The same, else a menu's shortcut
+static Uint16 MenuButton(SDL_Scancode code) {
+    const Uint16 button = GameButton(code);
+    return button ? button : ShortcutButton(code);
+}
+
+Uint16 PcUi_EventKey(const SDL_Event *event) {
+    if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+        const float turn = PcSettings_Get()->invertWheel ? -event->wheel.y : event->wheel.y;
+        return turn > 0 ? PAD_KEY_UP : turn < 0 ? PAD_KEY_DOWN : 0;
+    }
+    return event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat ? GameButton(event->key.scancode) : 0;
 }
 
 Uint16 PcUi_MenuEventKey(const SDL_Event *event) {
-    Uint16 key = PcUi_EventKey(event);
-    if (!key && event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat)
-        key = MenuKey(event->key.scancode);
-    return key;
+    const Uint16 button = PcUi_EventKey(event);
+    if (button || event->type != SDL_EVENT_KEY_DOWN || event->key.repeat)
+        return button;
+    return ShortcutButton(event->key.scancode);
 }
 
 bool PcUi_KeyFree(SDL_Scancode code) {
-    return code && !HostKey(code) && !PcSettings_Key(code) && !MenuKey(code);
+    return code && !MenuButton(code);
 }
 
 bool PcUi_HostShortcut(const SDL_Event *event, SDL_Scancode code) {
@@ -79,7 +105,7 @@ const char *PcUi_MenuKeyLabel(Uint16 button) {
     for (unsigned pass = 0; pass < 2; pass++)
         for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++) {
             SDL_Scancode code = (SDL_Scancode)(pass ? settings->alternate[i] : settings->keys[i]);
-            if (code && !HostKey(code) && PcSettings_Key(code) == button)
+            if (code && !HostButton(code) && PcSettings_Key(code) == button)
                 return PcSettings_CodeLabel(code);
         }
     // The host's own key for it
@@ -97,100 +123,62 @@ const char *PcUi_MenuKeyLabel(Uint16 button) {
 Uint16 PcUi_KeyboardPad(bool menu) {
     if (!menu)
         return PcSettings_Keyboard() | PcSettings_Gamepad();
-    const bool *pressed = SDL_GetKeyboardState(NULL);
-    Uint16 keys = PcSettings_MenuGamepad();
-    // Every key the player bound, and the arrows: each goes the way a key event of it would
-    const PcSettings *settings = PcSettings_Get();
-    // The host's own keys are read whatever is bound: Enter confirms in a menu even when START has another key
-    SDL_Scancode held[2 * PC_SETTINGS_KEYS + 6] = { SDL_SCANCODE_UP,    SDL_SCANCODE_DOWN,   SDL_SCANCODE_LEFT,
-                                                    SDL_SCANCODE_RIGHT, SDL_SCANCODE_RETURN, SDL_SCANCODE_ESCAPE };
-    unsigned count = 6;
-    for (unsigned i = 0; i < PC_SETTINGS_KEYS; i++) {
-        held[count++] = (SDL_Scancode)settings->keys[i];
-        held[count++] = (SDL_Scancode)settings->alternate[i];
-    }
-    for (unsigned i = 0; i < count; i++) {
-        if (!held[i] || !pressed[held[i]])
-            continue;
-        SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN } };
-        event.key.scancode = held[i];
-        keys |= PcUi_MenuEventKey(&event);
-    }
-    // The shortcuts, which are bound to nothing
-    for (unsigned i = 0; i < SDL_arraysize(shortcuts); i++) {
-        SDL_Event event = { .key = { .type = SDL_EVENT_KEY_DOWN } };
-        event.key.scancode = shortcuts[i].key;
-        if (pressed[event.key.scancode])
-            keys |= PcUi_MenuEventKey(&event);
-    }
-    return keys;
-}
-
-Uint16 PcUi_EventKey(const SDL_Event *event) {
-    if (event->type == SDL_EVENT_MOUSE_WHEEL) {
-        float direction = PcSettings_Get()->invertWheel ? -event->wheel.y : event->wheel.y;
-        return direction > 0 ? PAD_KEY_UP : direction < 0 ? PAD_KEY_DOWN : 0;
-    }
-    if (event->type != SDL_EVENT_KEY_DOWN || event->key.repeat)
-        return 0;
-    // The host's own keys first, which no binding changes: Enter confirms and Escape goes back in every menu, and the
-    // arrows move. Everything else is whatever the player bound.
-    switch (event->key.scancode) {
-    case SDL_SCANCODE_RETURN:
-        return PAD_BUTTON_A;
-    case SDL_SCANCODE_ESCAPE:
-        return PAD_BUTTON_B;
-    case SDL_SCANCODE_UP:
-        return PAD_KEY_UP;
-    case SDL_SCANCODE_DOWN:
-        return PAD_KEY_DOWN;
-    case SDL_SCANCODE_LEFT:
-        return PAD_KEY_LEFT;
-    case SDL_SCANCODE_RIGHT:
-        return PAD_KEY_RIGHT;
-    default:
-        return PcSettings_Key(event->key.scancode);
-    }
+    // Every key held goes the way a key event of it would: the host's own are read whatever is bound, so that Enter
+    // confirms in a menu even when START has another key
+    int count = 0;
+    const bool *down = SDL_GetKeyboardState(&count);
+    Uint16 buttons = PcSettings_MenuGamepad();
+    for (int code = SDL_SCANCODE_UNKNOWN + 1; code < count; code++)
+        if (down[code])
+            buttons |= MenuButton((SDL_Scancode)code);
+    return buttons;
 }
 
 void PcUiInput_Sync(PcUiInput *input, const void *owner, unsigned phase) {
-    if (input->owner != owner)
-        *input = (PcUiInput){ .owner = owner, .phase = phase, .carried = PC_UI_KEYS_CARRIED };
-    else if (input->phase != phase) {
-        input->phase = phase;
-        input->pendingKeys = 0;
-        input->action = (PcUiAction){ 0 };
-        // A held page key must not become a fresh press merely because that page changed.
+    if (input->owner == owner && input->phase == phase)
+        return;
+    PcUiInput fresh = { .owner = owner, .phase = phase, .carried = PC_UI_KEYS_CARRIED };
+    // A new phase of the same owner drops what is pending and keeps what is held: a held page key must not become a
+    // fresh press merely because that page changed
+    if (input->owner == owner) {
+        fresh.previousKeys = input->previousKeys;
+        fresh.carried = input->carried;
     }
+    *input = fresh;
 }
 
 bool PcUiInput_Event(PcUiInput *input, PcVideo *video, const SDL_Event *event) {
     input->pendingKeys |= PcUi_MenuEventKey(event);
-    if (event->type == SDL_EVENT_KEY_DOWN)
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_MOUSE_WHEEL:
         return true;
-    if (event->type == SDL_EVENT_MOUSE_WHEEL)
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        if (event->button.button != SDL_BUTTON_LEFT)
+            return false;
+        const PcUiAction clicked = PcUi_PointerAction(video, event, input->owner, input->phase);
+        if (clicked.kind == PC_UI_ACTION_KEY)
+            input->pendingKeys |= clicked.value;
+        else if (clicked.kind != PC_UI_ACTION_NONE)
+            input->action = clicked;
         return true;
-    if (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN || event->button.button != SDL_BUTTON_LEFT)
+    }
+    default:
         return false;
-    PcUiAction action = PcUi_PointerAction(video, event, input->owner, input->phase);
-    if (action.kind == PC_UI_ACTION_KEY)
-        input->pendingKeys |= action.value;
-    else if (action.kind != PC_UI_ACTION_NONE)
-        input->action = action;
-    return true;
+    }
 }
 
 Uint16 PcUiInput_Read(PcUiInput *input, Uint16 keys, Uint16 *pressed, PcUiAction *action) {
     // What was down when the owner took over stays out until it is let go; what an event brought since is the
     // owner's own
     input->carried &= keys;
-    keys = (keys & ~input->carried) | input->pendingKeys;
-    input->pendingKeys = 0;
-    *pressed = keys & ~input->previousKeys;
-    input->previousKeys = keys;
+    const Uint16 given = (keys & ~input->carried) | input->pendingKeys;
+    *pressed = given & ~input->previousKeys;
     *action = input->action;
+    input->previousKeys = given;
+    input->pendingKeys = 0;
     input->action = (PcUiAction){ 0 };
-    return keys;
+    return given;
 }
 
 Uint16 PcUiRepeat_Read(PcUiRepeat *repeat, Uint16 keys) {

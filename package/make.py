@@ -178,13 +178,10 @@ def prepare() -> Path:
     include = made / "include"
     shutil.copytree(part("sdl-windows") / "SDL3-3.4.22/x86_64-w64-mingw32/include", include)
     shutil.copytree(HERE / "shim", include, dirs_exist_ok=True, ignore=shutil.ignore_patterns("iconv.c"))
-    for name in ("gx", "skin"):
-        for stage in ("vert", "frag"):
-            run("glslc", "-mfmt=c", "-O", PORT / f"pc/shaders/{name}.{stage}", "-o", include / f"{name}_{stage}.h")
-    scene = re.findall(r"(?m)^add_scene_shader\((\w+)([^)]*)\)", lists)
-    assert scene, "pc/CMakeLists.txt no longer names the scene's shaders as it did"
-    for name, flags in scene:
-        run("glslc", "-mfmt=c", "-O", "-DSCENE", *flags.split(), PORT / "pc/shaders/gx.frag", "-o", include / f"{name}.h")
+    shaders = re.findall(r"(?m)^add_shader\((\w+) ([\w.]+)([^)]*)\)", lists)
+    assert shaders, "pc/CMakeLists.txt no longer names the shaders as it did"
+    for name, source, flags in shaders:
+        run("glslc", "-mfmt=c", "-O", *flags.split(), PORT / "pc/shaders" / source, "-o", include / f"{name}.h")
     launcher.lay_port()
 
     cmake = WORK / "cmake"
