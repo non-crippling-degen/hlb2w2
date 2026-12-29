@@ -7,14 +7,15 @@
 #define FT_LOAD_TARGET_MONO 2
 
 typedef struct {
+    unsigned rows, width;
+    int pitch;
+    const unsigned char *buffer;
+} FT_Bitmap;
+typedef struct {
     struct {
         long x;
     } advance;
-    struct {
-        unsigned rows, width;
-        int pitch;
-        const unsigned char *buffer;
-    } bitmap;
+    FT_Bitmap bitmap;
     int bitmap_left, bitmap_top;
 } *FT_GlyphSlot;
 typedef struct {

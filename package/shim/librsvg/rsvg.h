@@ -29,6 +29,8 @@ bool rsvg_handle_render_document(RsvgHandle *picture, cairo_t *context, const Rs
 #define cairo_surface_status(surface) ((surface) ? CAIRO_STATUS_SUCCESS : 1)
 #define cairo_status_to_string(status) ((void)(status), SDL_GetError())
 #define cairo_image_surface_get_data(surface) ((surface)->pixels)
+#define cairo_image_surface_get_width(surface) ((surface)->w)
+#define cairo_image_surface_get_height(surface) ((surface)->h)
 #define cairo_image_surface_get_stride(surface) ((surface)->pitch)
 #define cairo_surface_destroy(surface) SDL_DestroySurface(surface)
 #endif

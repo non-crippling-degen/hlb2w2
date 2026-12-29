@@ -7,7 +7,7 @@
 #include "shim/names.h"
 
 static int drawn;
-static RsvgHandle *Draw(const guint8 *text, gsize length, GError **error) {
+static RsvgHandle *DrawAndSave(const guint8 *text, gsize length, GError **error) {
     RsvgHandle *document = rsvg_handle_new_from_data(text, length, error);
     double width, height;
     char path[1100];
@@ -30,7 +30,7 @@ static RsvgHandle *Draw(const guint8 *text, gsize length, GError **error) {
     g_object_unref(document);
     return NULL;
 }
-#define rsvg_handle_new_from_data Draw
+#define rsvg_handle_new_from_data DrawAndSave
 #include "../pc/dex_skin.c"
 
 static bool Glyph(SDL_IOStream *out, FT_Face face, Uint32 code) {
@@ -62,8 +62,8 @@ int main(int argc, char **argv) {
         okay = SDL_CloseIO(out) && okay;
     }
     making.basePath = SDL_GetBasePath();
-    for (int i = 0; i < SKIN_COUNT; i++)
+    for (int i = 0; i < PC_MENU_SKIN_COUNT; i++)
         Rasterize(skinNames[i]);
-    SDL_Log("%d of %d pictures drawn", drawn, SKIN_COUNT);
-    return !okay || drawn != SKIN_COUNT;
+    SDL_Log("%d of %d pictures drawn", drawn, PC_MENU_SKIN_COUNT);
+    return !okay || drawn != PC_MENU_SKIN_COUNT;
 }
