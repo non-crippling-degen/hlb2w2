@@ -137,7 +137,7 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
         Uint32 worldMode, shadowCount, part;
         float sky[4], shadowStyle[4], fog[4], fogRange[4], tint[4], shadows[8][4];
         Uint32 captureSize[4];
-        float clouds[4];
+        float clouds[4], heavens[4];
         Uint32 film;
     } state = { .rect = { viewport->x, viewport->y, viewport->w, viewport->h },
                 .depth = { viewport->min_depth, viewport->max_depth, scene && !renderer.rearFar ? 1 : 0, scene && PcGx.w_buffer ? 1 : 0 },
@@ -161,6 +161,7 @@ static void SetWorldViewport(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *
         SDL_memcpy(state.sky, world->sky, sizeof(world->sky));
         state.sky[3] = world->horizon;
         SDL_memcpy(state.clouds, world->clouds, sizeof(world->clouds));
+        SDL_memcpy(state.heavens, world->heavens, sizeof(world->heavens));
         SDL_memcpy(state.fog, world->fog, sizeof(state.fog));
         SDL_memcpy(state.tint, world->tint, sizeof(state.tint));
         if (worldMode == 1) {

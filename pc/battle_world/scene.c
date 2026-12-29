@@ -564,6 +564,12 @@ void PcBattleWorld_Compose(void) {
                 frame->horizon = SDL_clamp((1 - y / w) / 2, 0.30f, 4.0f) * (1 - sea) + top * sea;
             frame->clouds[0] = -bearing * projection[1][1] * PcGx.projection_scale_y / 2 + scene.snapshot->encounter.zone * 0.37f;
             frame->clouds[1] = clouded ? 0 : 1;
+            // The sun and the moon keep their place over the map, as the clouds do
+            static const float stands[5] = { 1.2f, 2.6f, 4.4f, 2.0f, 3.4f };
+            frame->heavens[0] = remainderf(bearing - stands[hour], 2 * SDL_PI_F) * projection[1][1] * PcGx.projection_scale_y / 2;
+            frame->heavens[1] = hour;
+            frame->heavens[2] = 1 - sea;
+            frame->heavens[3] = 1;
         }
     }
     if (light->fog) {

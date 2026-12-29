@@ -53,6 +53,9 @@ layout(set=3, binding=0) uniform CaptureState {
     uvec4 captureSize;
     // The battle sky's clouds: how far round they have gone, in heights of the scene, and how much of them shows
     vec4 clouds;
+    // The rest of that sky: how far right of the scene's middle the sun or the moon stands, in heights of the scene;
+    // the hour (0 morning to 4 the dead of night); how much of the far hills shows; and 1 where there is such a sky
+    vec4 heavens;
     // 1 while a film is shown: its frames are enlarged smoothly
     uint filmFilter;
 };
@@ -534,14 +537,48 @@ void main() {
             if (height < skyColor.a) {
                 float t = height / skyColor.a;
                 sky = fogColor.a > 0.0 ? mix(mix(skyColor.rgb, pale, 0.45), pale, t) : mix(skyColor.rgb, pale, t * t * t);
+                // In the game's own pixels, 216 to the scene's height
+                float across = (gl_FragCoord.x - sceneRect.x) / sceneRect.w;
+                vec2 at = floor(vec2(across + clouds.x, skyColor.a - height) * 216.0);
+                // The sky as a cloud covers it: stars, the sun and the moon are behind the clouds
+                vec3 bare = sky;
+                if (clouds.y > 0.0 && heavens.w > 0.0) {
+                    // Stars by night, fewer toward the horizon; then the sun or the moon
+                    vec3 mixed = fract(mod(at, 1024.0).xyx * 0.1031);
+                    mixed += dot(mixed, mixed.yzx + 33.33);
+                    float star = fract((mixed.x + mixed.y) * mixed.z);
+                    if (heavens.y >= 3.0 && star > 0.9935 && at.y > 6.0 + 40.0 * fract(star * 91.0))
+                        sky = mix(sky, vec3(1), 0.35 + 0.6 * fract(star * 57.0));
+                    // The sun is low and large at evening, and the moon a crescent
+                    bool moon = heavens.y >= 3.0, low = heavens.y == 2.0;
+                    float radius = low ? 9.0 : moon ? 6.0 : 7.0;
+                    vec2 from = vec2(floor((across - sceneRect.z / sceneRect.w * 0.5 - heavens.x) * 216.0),
+                                     at.y - (low ? 13.0 : heavens.y == 0.0 ? 24.0 : 44.0)) + 0.5;
+                    float away = length(from);
+                    vec3 body = moon ? vec3(0.93, 0.94, 0.86) : low ? vec3(1.0, 0.86, 0.55) : vec3(1.0, 0.97, 0.80);
+                    if (away < radius && !(moon && length(from - vec2(3.0, 1.5)) < radius))
+                        sky = body;
+                    else if (!moon)
+                        // Its glow, in three steps
+                        sky = mix(sky, body, 0.14 * floor(clamp(1.0 - (away - radius) / 26.0, 0.0, 1.0) * 3.99));
+                }
                 if (clouds.y > 0.0) {
-                    // In the game's own pixels, 216 to the scene's height; the far row is lower, smaller and paler
-                    vec2 at = floor(vec2((gl_FragCoord.x - sceneRect.x) / sceneRect.w + clouds.x, skyColor.a - height) * 216.0);
+                    // The far row is lower, smaller and paler
                     int near = cloudRow(at, 150.0, 30.0, 15.0, 0.0), far = near != 0 ? 0 : cloudRow(at, 64.0, 7.0, 5.0, 9.0);
                     // White by day, and by night little lighter than the sky
                     float light = max(skyColor.r, max(skyColor.g, skyColor.b));
                     float tone = near != 0 ? float(near) / 3.0 : far != 0 ? 0.3 + float(far) * 0.1 : 0.0;
-                    sky = mix(sky, vec3(1), tone * light * 0.95 * clouds.y);
+                    sky = mix(tone > 0.0 ? bare : sky, vec3(1), tone * light * 0.95 * clouds.y);
+                }
+                if (heavens.z > 0.0) {
+                    // Hills along the horizon where the land goes on: a far ridge, and a nearer, darker and lower one
+                    float far = 7.0 + 4.0 * sin(at.x * 0.021 + 1.0) + 2.0 * sin(at.x * 0.057) + sin(at.x * 0.13 + 2.0);
+                    float near = 3.0 + 2.5 * sin(at.x * 0.034 + 4.0) + 1.5 * sin(at.x * 0.083 + 0.5);
+                    float veil = fogColor.a > 0.0 ? 0.5 : 0.0;
+                    if (at.y < floor(near * heavens.z))
+                        sky = mix(pale * vec3(0.60, 0.74, 0.76), pale, veil);
+                    else if (at.y < floor(far * heavens.z))
+                        sky = mix(pale * vec3(0.78, 0.86, 0.94), pale, veil);
                 }
             } else {
                 float t = clamp((height - skyColor.a) / max(1.0 - skyColor.a, 0.001), 0.0, 1.0);

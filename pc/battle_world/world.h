@@ -386,6 +386,10 @@ typedef struct {
     float horizon;
     // How far round the clouds of the sky have gone, in heights of the scene, and how much of them shows (0 for none)
     float clouds[2];
+    // The rest of the sky, out of doors: how far right of the scene's middle the sun or the moon stands, in heights of
+    // the scene; the hour (0 morning to 4 the dead of night); how much of the far hills shows (none over the sea);
+    // and 1 where there is such a sky at all
+    float heavens[4];
     // Up to eight shadows: where each falls (x, ground height, z) and its radius; then how soft and how dark
     float shadows[8][4];
     u32 shadowCount;
