@@ -14,14 +14,15 @@
 // gets its own faces once more instead, turned half about that line. The wall shows the picture of the side it starts
 // from, texel for texel and at the same height, read back and forth over that side's own length so that nothing else of
 // the texture comes into it, and is a little darker.
+// The ground's own mesh is left as it is, but for its thin parts that hang clear of the ground (MendHanging).
 #include "shapes.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 
 // Corners nearer than an eighth of a unit are one
 static const float weld = 8;
-// How much darker a side is that the field's light was never worked out for
-static const float shade = 0.85f;
+// How much darker a side is that the field's light was never worked out for, and an underside
+static const float shade = 0.85f, underShade = 0.6f;
 
 typedef struct {
     float at[3][3], normal[3], low, high;
@@ -57,7 +58,8 @@ typedef struct {
     u32 round[16], roundCount, square[32], squareCount;
     // How low the thing goes
     float foot;
-    bool failed;
+    // It is thin and has nothing close under it
+    bool hangs, failed;
 } Thing;
 
 static float Dot(const float a[3], const float b[3]) {
@@ -323,8 +325,9 @@ typedef struct {
     float at[3], start[3], along;
 } Spot;
 
-// The texel a point of the painted face's plane has, on or off the face
-static void Texel(const PcGxVertex *t, const float at[3], float uv[2]) {
+// The texel a point of the painted face's plane has, on or off the face, and the light there, which stays within the
+// face's own
+static void Texel(const PcGxVertex *t, const float at[3], float uv[2], float colour[3]) {
     float e1[3], e2[3], w[3];
     for (int i = 0; i < 3; i++) {
         e1[i] = t[1].clip[i] - t[0].clip[i];
@@ -337,6 +340,10 @@ static void Texel(const PcGxVertex *t, const float at[3], float uv[2]) {
                 b2 = area > 1e-9f ? (d11 * w2 - d12 * w1) / area : 0;
     for (int i = 0; i < 2; i++)
         uv[i] = t[0].uv[i] + b1 * (t[1].uv[i] - t[0].uv[i]) + b2 * (t[2].uv[i] - t[0].uv[i]);
+    for (int i = 0; i < 3; i++) {
+        const float a = t[0].color[i], b = t[1].color[i], c = t[2].color[i];
+        colour[i] = SDL_clamp(a + b1 * (b - a) + b2 * (c - a), fminf(a, fminf(b, c)), fmaxf(a, fmaxf(b, c)));
+    }
 }
 
 // The part of a polygon whose points are before or past a distance along the wall
@@ -381,11 +388,14 @@ static void Paste(Thing *thing, const Paint *paint, const Spot *spots, u32 count
                 for (int axis = 0; axis < 3; axis++)
                     at[axis] = paint->plain ? paint->face->clip[axis] : of[c]->start[axis] + paint->back[axis] * within;
                 t[c] = *paint->face;
-                Texel(paint->face, at, t[c].uv);
+                float light[3];
+                Texel(paint->face, at, t[c].uv, light);
                 SDL_memcpy(t[c].clip, of[c]->at, sizeof(of[c]->at));
                 t[c].clip[3] = 1;
                 t[c].polygon |= 0xc0;
-                SDL_memcpy(t[c].color, paint->colour, sizeof(paint->colour));
+                // The light along a pipe's side is what makes it look round
+                for (int i = 0; i < 3; i++)
+                    t[c].color[i] = thing->hangs ? light[i] : paint->colour[i];
                 t[c].color[3] = 1;
             }
             Note(thing, t);
@@ -451,7 +461,8 @@ static void Lift(const float normal[3], const float at[3], float height, float o
 }
 
 // The picture for a wall that no side of the thing leads up to: that of the nearest side that stands, one across the
-// wall's own way before one along it (the front, with its door). where gets the corner of it that the wall starts from
+// wall's own way before one along it (the front, with its door); a hanging part has no front, and its other side is
+// what this one looks like. where gets the corner of it that the wall starts from
 static Paint Borrow(const Thing *thing, const float out[3], const float near[3], u32 fallback, float where[3]) {
     u32 best = NONE, corner = 0;
     float least = 1e30f;
@@ -462,7 +473,7 @@ static Paint Borrow(const Thing *thing, const float out[3], const float near[3],
         for (u32 c = 0; c < 3; c++) {
             const float away = hypotf(face->at[c][0] - near[0], face->at[c][2] - near[2]) +
                                fabsf(face->at[c][1] - near[1]) * 0.25f +
-                               (fabsf(Dot(face->normal, out)) > 0.8f ? 4096.0f : 0.0f);
+                               (fabsf(Dot(face->normal, out)) > 0.8f != thing->hangs ? 4096.0f : 0.0f);
             if (away < least) {
                 least = away;
                 best = f;
@@ -554,7 +565,9 @@ static bool Missing(const Thing *thing, const float d0[3], const float d1[3], co
         if (Meets(thing, from, in, 1e30f, &along, &behind))
             behind ? inside++ : front++;
     }
-    if (just ? !inside || inside < front || there > 1 : inside < 6 || there > 1 || covered > 5)
+    // A slab that hangs may lack the sides across from each other too, so that a look through it meets nothing
+    const bool open = thing->hangs || (just ? inside && inside >= front : inside >= 6);
+    if (!open || there > 1 || (!just && covered > 5))
         return false;
     float low[3], high[3], from[3];
     Along(d0, u0, 0.5f, low);
@@ -1033,7 +1046,7 @@ static void Hang(Thing *thing) {
         const float run = hypotf(u[0] - d[0], u[2] - d[2]);
         float out[3];
         if (ledge.top || run < 0.25f || fmaxf(d[1], u[1]) - thing->foot < 0.3f || !Outward(d, u, out) ||
-            !Unseen(out, true))
+            !Unseen(out, !thing->hangs))
             continue;
         if (ledge.face != NONE) {
             // Not the back of its own face, where that goes down from it
@@ -1157,8 +1170,8 @@ static void Hang(Thing *thing) {
     }
 }
 
-// Gives one thing its walls. Returns whether any were made: they are thing->made
-static bool Mend(Thing *thing) {
+// Gives one thing its walls: they are thing->made
+static void Mend(Thing *thing) {
     Rail *rails = SDL_malloc((thing->openCount + 1) * sizeof(*rails));
     u32 count = 0;
     for (u32 i = 0; rails && i < thing->openCount; i++) {
@@ -1208,7 +1221,110 @@ static bool Mend(Thing *thing) {
         Close(thing, rails, count);
     Hang(thing);
     SDL_free(rails);
-    return thing->madeCount && !thing->failed;
+}
+
+// What a hanging part shows from above, once more as its underside. What was made round has one
+static void Under(Thing *thing) {
+    const u32 faces = thing->faceCount;
+    if (thing->roundCount)
+        return;
+    for (u32 f = 0; f < faces; f++) {
+        const Face *face = &thing->faces[f];
+        // One is there
+        if (!face->flat && face->normal[1] < -0.5f)
+            return;
+    }
+    for (u32 f = 0; f < faces; f++) {
+        const Face *face = &thing->faces[f];
+        if (face->vertex == NONE || face->flat || face->normal[1] < 0.05f)
+            continue;
+        PcGxVertex *t = Room(thing, 3);
+        if (!t)
+            return;
+        for (int c = 0; c < 3; c++) {
+            t[c] = thing->vertices[face->vertex + (c ? 3 - c : 0)];
+            t[c].clip[1] = thing->foot;
+            t[c].polygon |= 0xc0;
+            for (int i = 0; i < 3; i++)
+                t[c].color[i] *= underShade;
+        }
+    }
+}
+
+// Whether a run of triangles is a thin slab with nothing close under it: it has upright sides, and they all go down to
+// one height, unlike an arch's or a pond's
+static bool Hangs(const PcBwSnapshot *snapshot, const PcGxVertex *vertices, u32 count) {
+    float low = 1e30f, high = -1e30f;
+    for (u32 v = 0; v < count; v++) {
+        low = fminf(low, vertices[v].clip[1]);
+        high = fmaxf(high, vertices[v].clip[1]);
+    }
+    if (high - low < 2 || high - low > PC_BW_TILE)
+        return false;
+    bool sides = false;
+    for (u32 v = 0; v < count; v += 3) {
+        const PcGxVertex *t = &vertices[v];
+        Face face;
+        for (int c = 0; c < 3; c++)
+            SDL_memcpy(face.at[c], t[c].clip, sizeof(face.at[c]));
+        SetFace(&face);
+        if (SeeThrough(snapshot, t))
+            return false;
+        if (!face.flat && fabsf(face.normal[1]) < 0.05f) {
+            if (face.low > low + 1)
+                return false;
+            sides = true;
+        }
+        const float under[3] = { (t[0].clip[0] + t[1].clip[0] + t[2].clip[0]) / 3, low + 0.5f,
+                                 (t[0].clip[2] + t[1].clip[2] + t[2].clip[2]) / 3 };
+        if (Ground(snapshot, under) > low - PC_BW_TILE / 4)
+            return false;
+    }
+    return sides;
+}
+
+// The thin parts of a block's own mesh that hang clear of the ground, too long to be things (chunk.c): the pipes and
+// the raised walkways of a works. They get their missing sides as a thing does, and an underside, as a battle's camera
+// comes lower than they are. What is made is the ground's, as they are
+static u32 MendHanging(PcBwSnapshot *snapshot, const PcBwObject *block) {
+    Thing mesh;
+    u32 parts = 0;
+    PcGxVertex *part = SDL_malloc(block->vertexCount * sizeof(*part));
+    bool *done = SDL_calloc(block->vertexCount, sizeof(*done));
+    if (Weld(&mesh, snapshot, snapshot->vertices + block->firstVertex, block->vertexCount) && part && done) {
+        const u32 faces = mesh.faceCount;
+        for (u32 first = 0; first < faces; first++) {
+            const u32 name = mesh.faces[first].part;
+            if (done[name])
+                continue;
+            done[name] = true;
+            u32 count = 0;
+            for (u32 f = first; f < faces; f++)
+                if (mesh.faces[f].part == name) {
+                    SDL_memcpy(part + count, mesh.vertices + mesh.faces[f].vertex, 3 * sizeof(*part));
+                    count += 3;
+                }
+            if (count < 9 || mesh.faces[first].picture || !Hangs(snapshot, part, count))
+                continue;
+            Thing thing;
+            if (Weld(&thing, snapshot, part, count)) {
+                thing.hangs = true;
+                Mend(&thing);
+                Under(&thing);
+                if (thing.madeCount && !thing.failed &&
+                    PcBwSnapshot_AddVertices(snapshot, thing.made, thing.madeCount)) {
+                    parts++;
+                    // The list may have moved
+                    mesh.vertices = snapshot->vertices + block->firstVertex;
+                }
+            }
+            Free(&thing);
+        }
+    }
+    Free(&mesh);
+    SDL_free(part);
+    SDL_free(done);
+    return parts;
 }
 
 void PcBwBacks_Run(PcBwSnapshot *snapshot) {
@@ -1232,8 +1348,18 @@ void PcBwBacks_Run(PcBwSnapshot *snapshot) {
             for (int c = 0; c < 3; c++)
                 t[c].polygon ^= 0xc0;
         }
+        const bool hangs = object.model >= PC_BW_PIECE &&
+                           Hangs(snapshot, snapshot->vertices + object.firstVertex, object.vertexCount);
         Thing thing;
-        if (Weld(&thing, snapshot, snapshot->vertices + object.firstVertex, object.vertexCount) && Mend(&thing)) {
+        bool mended = Weld(&thing, snapshot, snapshot->vertices + object.firstVertex, object.vertexCount);
+        if (mended) {
+            thing.hangs = hangs;
+            Mend(&thing);
+            if (hangs)
+                Under(&thing);
+            mended = thing.madeCount && !thing.failed;
+        }
+        if (mended) {
             // The whole of it at the list's end, so that it stays one thing that goes or stays whole
             PcGxVertex *whole = SDL_malloc((object.vertexCount + thing.madeCount) * sizeof(*whole));
             if (whole) {
@@ -1264,6 +1390,28 @@ void PcBwBacks_Run(PcBwSnapshot *snapshot) {
             }
         }
         Free(&thing);
+    }
+    const u32 first = snapshot->vertexCount;
+    for (u32 i = 0; i < count; i++) {
+        const PcBwObject block = snapshot->objects[i];
+        if (block.kind == PC_BW_TERRAIN && block.vertexCount >= 9 &&
+            !(block.flags & (PC_BW_OBJECT_HIDDEN | PC_BW_OBJECT_ADDED)))
+            things += MendHanging(snapshot, &block);
+    }
+    PcBwObject *sides = snapshot->vertexCount > first ? PcBwSnapshot_AddObject(snapshot, PC_BW_TERRAIN, 0) : NULL;
+    if (sides) {
+        sides->firstVertex = first;
+        sides->vertexCount = snapshot->vertexCount - first;
+        sides->flags = PC_BW_OBJECT_ADDED;
+        for (int axis = 0; axis < 3; axis++) {
+            sides->min[axis] = 1e30f;
+            sides->max[axis] = -1e30f;
+            for (u32 v = first; v < snapshot->vertexCount; v++) {
+                sides->min[axis] = fminf(sides->min[axis], snapshot->vertices[v].clip[axis]);
+                sides->max[axis] = fmaxf(sides->max[axis], snapshot->vertices[v].clip[axis]);
+            }
+        }
+        triangles += sides->vertexCount / 3;
     }
     if (things)
         SDL_Log("Battle world: %u things got their missing sides, %u triangles, %.1f ms", things, triangles,

@@ -192,6 +192,47 @@ int main(void) {
         CHECK(Gained(map, low) == 0);
         PcBwSnapshot_Free(map);
     }
+    // Pipes of the ground's own mesh, a top, a front and two ends each: one that hangs gets its north side and its
+    // underside, and one as low as the ground does not
+    {
+        PcBwSnapshot *map = Floor();
+        for (int low = 0; low < 2; low++) {
+            const float foot = low ? 0.0f : 26, x = low ? 400.0f : 0;
+            Walls(map, 0, x, 0, x + 200, 4, foot, foot + 4, true);
+            Top(map, 0, x, 0, x + 200, 4, foot + 4);
+        }
+        const u32 ground = map->objects[0].vertexCount, first = map->vertexCount;
+        PcBwBacks_Run(map);
+        CHECK(map->objects[0].vertexCount == ground && map->objectCount == 2);
+        const PcBwObject *made = &map->objects[1];
+        CHECK(made->kind == PC_BW_TERRAIN && made->flags == PC_BW_OBJECT_ADDED && made->firstVertex == first);
+        float north = 0, under = 0;
+        for (u32 v = first; v < first + made->vertexCount; v += 3) {
+            float normal[3];
+            Normal(&map->vertices[v], normal);
+            CHECK(map->vertices[v].clip[0] < 201 && fabsf(normal[0]) < 1e-2f);
+            CHECK(normal[1] < 1e-2f && normal[2] < 1e-2f);
+            north -= normal[2] / 2;
+            under -= normal[1] / 2;
+        }
+        CHECK(fabsf(north - 800) < 1 && fabsf(under - 800) < 1);
+        PcBwSnapshot_Free(map);
+    }
+    // An arch of the ground's that hangs is no slab: it stays as it is
+    {
+        PcBwSnapshot *map = Floor();
+        for (int half = 0; half < 2; half++) {
+            const float x0 = half ? 100.0f : 0, x1 = x0 + 100, a = half ? 32.0f : 26, b = half ? 26.0f : 32;
+            const float south[4][3] = { { x0, a, 40 }, { x1, b, 40 }, { x1, b + 4, 40 }, { x0, a + 4, 40 } };
+            const float top[4][3] = { { x0, a + 4, 40 }, { x1, b + 4, 40 }, { x1, b + 4, 0 }, { x0, a + 4, 0 } };
+            Quad(map, 0, south, FRONT);
+            Quad(map, 0, top, ROOF);
+        }
+        const u32 vertices = map->vertexCount;
+        PcBwBacks_Run(map);
+        CHECK(map->objectCount == 1 && map->vertexCount == vertices);
+        PcBwSnapshot_Free(map);
+    }
     // What has nothing missing gains nothing
     {
         PcBwSnapshot *map = Floor();

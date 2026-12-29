@@ -159,7 +159,8 @@ tank is half a cylinder. After the builders, `backs.c` gives every building and 
 without a list. It finds the edges that one face alone uses and closes each level cut through the thing with a wall, hangs
 a wall under an edge that lies in the air, and turns a round half (a tank, a pipe) once more about its own line. A wall is
 made only where a look from outside would meet the inside of the thing's faces. It has the picture of the side it starts
-from, a little darker. The ground's own mesh is not looked at.
+from, a little darker. Of the ground's own mesh only the thin, flat parts that hang clear of the ground get theirs, and an
+underside: Virbank Complex's walkways and the pipes across them. Those show the side across from them, in its own light.
 
 `capture.c` mends three things as it reads the map: an upright face stretched from one black corner of a picture gets
 the colour of the rest of it, darkened (`ShadeBlack`), the white light on the floor of a cave's mouth is made thin (`ThinLight`), and a ground model
