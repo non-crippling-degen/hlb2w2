@@ -1,6 +1,7 @@
 #include "registration_ui.h"
 
 #include <SDL3/SDL.h>
+#include <math.h>
 
 #include "app/pokedex_info.h"
 #include "app/pokedex_nickname.h"
@@ -183,8 +184,8 @@ static bool Inside(const Point *corner, Point at) {
 
 // The outline of a Poké Ball behind the Pokémon
 static bool OnBall(float x, float y) {
-    const float down = y - 84.5f, away = SDL_sqrtf((x - 159.5f) * (x - 159.5f) + down * down);
-    return (away > 76 && away < 82) || (away > 20 && away < 26) || (SDL_fabsf(down) < 3 && away >= 26 && away <= 76);
+    const float down = y - 84.5f, away = sqrtf((x - 159.5f) * (x - 159.5f) + down * down);
+    return (away > 76 && away < 82) || (away > 20 && away < 26) || (fabsf(down) < 3 && away >= 26 && away <= 76);
 }
 
 static u32 PixelColor(int half, int x, int y) {
@@ -211,7 +212,7 @@ static u32 PixelColor(int half, int x, int y) {
     }
     if ((half == WHITE_HALF) == (x < Seam(at.y)))
         return 0;
-    return SDL_fabsf(x - Seam(at.y)) < 3 ? edge[half] : OnBall(at.x, at.y) ? ball[half] : ground[half];
+    return fabsf(x - Seam(at.y)) < 3 ? edge[half] : OnBall(at.x, at.y) ? ball[half] : ground[half];
 }
 
 // The two halves as runs of one colour, worked out once
@@ -271,15 +272,15 @@ static void DrawPokemon(const float *offsets, int colored) {
     // Its shadow
     enum { SHADOW_WIDTH = 72, SHADOW_ROWS = 10, SHADOW_LEFT = MIDDLE / PIXEL - SHADOW_WIDTH / 2, SHADOW_TOP = (FLOOR - 20) / PIXEL };
     for (int row = 0; row < SHADOW_ROWS; row++) {
-        const float up = (row - 4.5f) / (SHADOW_ROWS / 2), reach = SDL_floorf(SHADOW_WIDTH / 2 * SDL_sqrtf(1 - up * up) + 0.5f);
+        const float up = (row - 4.5f) / (SHADOW_ROWS / 2), reach = floorf(SHADOW_WIDTH / 2 * sqrtf(1 - up * up) + 0.5f);
         const float middle = SHADOW_LEFT + SHADOW_WIDTH / 2, from = middle - reach, to = middle + reach;
-        const float cut = SDL_clamp(SDL_ceilf(Seam((float)(SHADOW_TOP + row))), from, to), y = (float)(SHADOW_TOP + row) * PIXEL;
+        const float cut = SDL_clamp(ceilf(Seam((float)(SHADOW_TOP + row))), from, to), y = (float)(SHADOW_TOP + row) * PIXEL;
         PcUi_Fill(from * PIXEL + offsets[BLACK_HALF], y, (cut - from) * PIXEL, PIXEL, -0.35f, 0x000004, 1);
         PcUi_Fill(cut * PIXEL + offsets[WHITE_HALF], y, (to - cut) * PIXEL, PIXEL, -0.35f, 0xb9b9c4, 1);
     }
     for (int row = 0; row < shown.h; row++) {
         const float y = (float)(top + row * scale), seam = Seam((y + scale / 2.0f) / PIXEL) * PIXEL;
-        const int cut = SDL_clamp((int)SDL_ceilf((seam - left) / scale - 0.5f), 0, shown.w);
+        const int cut = SDL_clamp((int)ceilf((seam - left) / scale - 0.5f), 0, shown.w);
         for (int half = 0; half < HALVES; half++) {
             const int from = half ? cut : 0, across = half ? shown.w - cut : cut;
             if (!across)
@@ -342,7 +343,7 @@ void PcRegistration_Draw(void) {
     const float whole = SDL_max(bounds[2] - bounds[0], (float)PC_UI_WIDTH);
     const bool entry = state.param->mode == 0;
     PcUi_Fill(bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], -0.29f, PC_UI_PURE_BLACK, 1);
-    const float apart = SDL_roundf((state.left ? Out(state.left, 0, SLIDE) : 1 - Out(state.shown, 0, SLIDE)) * whole / PIXEL) * PIXEL;
+    const float apart = roundf((state.left ? Out(state.left, 0, SLIDE) : 1 - Out(state.shown, 0, SLIDE)) * whole / PIXEL) * PIXEL;
     if (apart >= whole)
         return;
     const float offsets[HALVES] = { -apart, apart };
@@ -358,5 +359,5 @@ void PcRegistration_Draw(void) {
     const float away = state.read ? Out(state.read, 0, SLIDE) : 1 - Out(state.shown, WORDS_AT, SLIDE);
     if (away >= 1)
         return;
-    DrawWords(PcStartUi_HostFont(), SDL_roundf(away * whole / PIXEL) * PIXEL);
+    DrawWords(PcStartUi_HostFont(), roundf(away * whole / PIXEL) * PIXEL);
 }

@@ -25,6 +25,7 @@
 #include "ui_frame.h"
 #include "ui_motion.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 static PcUiInput input;
 static unsigned held;
@@ -407,7 +408,7 @@ static void Name(Font *font, int entrant, float x, float y, float right, bool to
 
 // A stretch of the bracket's lines, from one place to another across or down, 4 thick
 static void Line(float x1, float y1, float x2, float y2, bool lit) {
-    PcUi_Fill(SDL_min(x1, x2) - 2, SDL_min(y1, y2) - 2, SDL_fabsf(x2 - x1) + 4, SDL_fabsf(y2 - y1) + 4, lit ? -0.39f : -0.38f,
+    PcUi_Fill(SDL_min(x1, x2) - 2, SDL_min(y1, y2) - 2, fabsf(x2 - x1) + 4, fabsf(y2 - y1) + 4, lit ? -0.39f : -0.38f,
               lit ? PcUi_Category()->accent : PC_UI_PANEL_LINE, 1);
 }
 

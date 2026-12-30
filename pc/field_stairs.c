@@ -4,8 +4,11 @@
 #include "stair_pictures.h"
 #include "texture_detail.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 
 enum { TEXTURE_BITS = 0x3ff0ffff, NOTES = 16, MOST_TEXELS = 128 * 128, MOST_SLOPES = 512, MOST_STEPS = 128 };
+// In place of a slope's number
+enum { NONE = MOST_SLOPES };
 
 static struct {
     u32 texture;
@@ -28,12 +31,26 @@ typedef struct {
     float wide;
     // Which of u and v goes down the slope
     int along;
+    // How far off its plane is
+    float away;
     u32 vertex, flight;
-    // Whether it stays as it is
-    bool stays;
+    // The first of the flight with its number, and the next of its own flight, or NONE
+    u32 first, next;
+    // Whether it stays as it is, or steps have taken its place
+    bool stays, stood;
+    // Which of its edges another triangle of the flight has too
+    bool shared[3];
 } Slope;
 static Slope slopes[MOST_SLOPES];
 static u32 slopeCount;
+// The boxes round them, by themselves: each is held against many others
+typedef struct {
+    float low[3], high[3];
+} Box;
+static Box boxes[MOST_SLOPES];
+// The pairs near enough to share a corner, each slope with itself too. Few of these there could be are ever used
+static u16 near[MOST_SLOPES * (MOST_SLOPES + 1) / 2][2];
+static u32 nearCount;
 
 static struct {
     float projection[4][4], axes[3][3], scale[2], shift;
@@ -67,7 +84,7 @@ static void Unproject(const float clip[4], float level[3]) {
 }
 
 // Where a corner is drawn, and as deep as if it were so many times as far off
-static void Project(const float level[3], float further, float clip[4]) {
+static void Project(const float level[3], float further, float clip[restrict 4]) {
     const float (*p)[4] = view.projection;
     float at[3];
     for (int i = 0; i < 3; i++)
@@ -82,7 +99,7 @@ static void Project(const float level[3], float further, float clip[4]) {
 }
 
 // Whether a triangle is part of a slope with steps painted on it
-static bool Read(u32 vertex, float steps, Slope *slope) {
+static bool Read(u32 vertex, float steps, Slope *slope, Box *box) {
     const PcGxVertex *v = &PcGx.vertices[vertex];
     for (int c = 0; c < 3; c++) {
         if (v[c].clip[3] <= 0)
@@ -99,7 +116,7 @@ static bool Read(u32 vertex, float steps, Slope *slope) {
     n[0] = a[1] * b[2] - a[2] * b[1];
     n[1] = a[2] * b[0] - a[0] * b[2];
     n[2] = a[0] * b[1] - a[1] * b[0];
-    const float length = SDL_sqrtf(Dot(n, n));
+    const float length = sqrtf(Dot(n, n));
     if (length < 1e-3f)
         return false;
     // Upward, whichever way round the triangle is
@@ -110,7 +127,7 @@ static bool Read(u32 vertex, float steps, Slope *slope) {
         return false;
     // How the picture changes over one unit of height straight down the slope, and over one unit level along it
     const float flat = n[0] * n[0] + n[2] * n[2], down[2] = { n[0] * n[1] / flat, n[2] * n[1] / flat };
-    const float level[2] = { -n[2] / SDL_sqrtf(flat), n[0] / SDL_sqrtf(flat) }, area = a[0] * b[2] - a[2] * b[0];
+    const float level[2] = { -n[2] / sqrtf(flat), n[0] / sqrtf(flat) }, area = a[0] * b[2] - a[2] * b[0];
     float change[2][2];
     for (int way = 0; way < 2; way++) {
         const float *d = way ? level : down;
@@ -121,8 +138,8 @@ static bool Read(u32 vertex, float steps, Slope *slope) {
     // The way that stays the same along a step. The other may change down the slope too, where the picture lies skewed.
     // Where neither changes along a step, the one that goes down
     const float still = 0.01f;
-    slope->along = SDL_fabsf(change[0][1]) * (SDL_fabsf(change[1][0]) + still) >=
-                   SDL_fabsf(change[0][0]) * (SDL_fabsf(change[1][1]) + still);
+    slope->along = fabsf(change[0][1]) * (fabsf(change[1][0]) + still) >=
+                   fabsf(change[0][0]) * (fabsf(change[1][1]) + still);
     slope->lines.rate = change[0][slope->along];
     slope->lines.step = (float)(8 << (v->texture >> (slope->along ? 23 : 20) & 7)) / steps;
     float ends[3];
@@ -130,62 +147,145 @@ static bool Read(u32 vertex, float steps, Slope *slope) {
         ends[c] = slope->t[c].at[0] * level[0] + slope->t[c].at[2] * level[1];
     slope->wide = SDL_max(ends[0], SDL_max(ends[1], ends[2])) - SDL_min(ends[0], SDL_min(ends[1], ends[2]));
     slope->lines.zero = v[0].uv[slope->along] + slope->lines.rate * slope->t[0].at[1];
-    slope->lines.top = SDL_max(slope->t[0].at[1], SDL_max(slope->t[1].at[1], slope->t[2].at[1]));
-    slope->lines.foot = SDL_min(slope->t[0].at[1], SDL_min(slope->t[1].at[1], slope->t[2].at[1]));
+    for (int i = 0; i < 3; i++) {
+        box->low[i] = SDL_min(slope->t[0].at[i], SDL_min(slope->t[1].at[i], slope->t[2].at[i]));
+        box->high[i] = SDL_max(slope->t[0].at[i], SDL_max(slope->t[1].at[i], slope->t[2].at[i]));
+    }
+    slope->lines.top = box->high[1];
+    slope->lines.foot = box->low[1];
     slope->paint = *v;
+    // Its steps are seen from either side
+    slope->paint.polygon |= 192;
+    slope->away = Dot(n, slope->t[0].at);
     slope->vertex = vertex;
+    slope->stood = false;
+    SDL_zeroa(slope->shared);
     // The painted steps lie across the slope
-    slope->stays = SDL_fabsf(change[1][slope->along]) > 0.25f * SDL_fabsf(slope->lines.rate) * SDL_sqrtf(flat) / n[1];
+    slope->stays = fabsf(change[1][slope->along]) > 0.25f * fabsf(slope->lines.rate) * sqrtf(flat) / n[1];
     // A rail beside the steps has a texel or two of the picture
-    return (slope->lines.top - slope->lines.foot) * SDL_fabsf(slope->lines.rate) > slope->lines.step * 0.75f;
+    return (slope->lines.top - slope->lines.foot) * fabsf(slope->lines.rate) > slope->lines.step * 0.75f;
 }
+
+// Corners nearer than this along each axis are one
+static const float one_place = 0.3f;
 
 static bool SameCorner(const float a[3], const float b[3]) {
-    return SDL_fabsf(a[0] - b[0]) < 0.3f && SDL_fabsf(a[1] - b[1]) < 0.3f && SDL_fabsf(a[2] - b[2]) < 0.3f;
+    return fabsf(a[0] - b[0]) < one_place && fabsf(a[1] - b[1]) < one_place && fabsf(a[2] - b[2]) < one_place;
 }
 
-static int SharedCorners(const Slope *one, const Slope *other) {
+// Whether two are too far apart to share a corner: nearly all are
+static bool Apart(const Box *one, const Box *other) {
+    for (int i = 0; i < 3; i++)
+        if (one->low[i] - other->high[i] >= one_place || other->low[i] - one->high[i] >= one_place)
+            return true;
+    return false;
+}
+
+// How many corners two share, and which
+static int SharedCorners(const Slope *one, const Slope *other, bool same[3][3]) {
     int shared = 0;
     for (int c = 0; c < 9; c++)
-        shared += SameCorner(one->t[c / 3].at, other->t[c % 3].at);
+        shared += same[c / 3][c % 3] = SameCorner(one->t[c / 3].at, other->t[c % 3].at);
     return shared;
 }
 
+static int SDLCALL ByFoot(const void *a, const void *b) {
+    const float one = boxes[*(const u16 *)a].low[1], other = boxes[*(const u16 *)b].low[1];
+    return (one > other) - (one < other);
+}
+
+// The last slope of a flight. Until all are joined each leads to a later one, and the last to itself
+static u32 Last(u32 slope) {
+    while (slopes[slope].flight != slope)
+        slope = slopes[slope].flight;
+    return slope;
+}
+
 // Slopes in one plane that share a corner are one flight. So are two that share an edge, where the flight winds or
-// turns round a corner.
+// turns round a corner. A flight has the number of its last slope.
 static void Join(void) {
+    // From the lowest up, so that each need only be held against those that begin under its top
+    u16 order[MOST_SLOPES];
     for (u32 i = 0; i < slopeCount; i++) {
-        Slope *own = &slopes[i];
-        own->flight = i;
-        for (u32 before = 0; before < i; before++) {
-            const Slope *other = &slopes[before];
-            const int shared = SharedCorners(own, other);
-            const u32 from = other->flight;
-            const bool joined = shared >= (Dot(own->normal, other->normal) > 0.999f ? 1 : 2);
-            for (u32 member = 0; joined && from != own->flight && member <= i; member++)
-                if (slopes[member].flight == from)
-                    slopes[member].flight = own->flight;
+        order[i] = (u16)i;
+        slopes[i].flight = i;
+    }
+    SDL_qsort(order, slopeCount, sizeof(order[0]), ByFoot);
+    nearCount = 0;
+    for (u32 n = 0; n < slopeCount; n++) {
+        const u32 one = order[n];
+        const Box *box = &boxes[one];
+        for (u32 m = n; m < slopeCount && boxes[order[m]].low[1] - box->high[1] < one_place; m++) {
+            const u32 other = order[m];
+            if (Apart(box, &boxes[other]))
+                continue;
+            near[nearCount][0] = (u16)one;
+            near[nearCount++][1] = (u16)other;
+            const u32 last = Last(one), too = Last(other);
+            bool same[3][3];
+            if (last != too && SharedCorners(&slopes[one], &slopes[other], same) >=
+                                   (Dot(slopes[one].normal, slopes[other].normal) > 0.999f ? 1 : 2))
+                slopes[SDL_min(last, too)].flight = SDL_max(last, too);
+        }
+    }
+    for (u32 i = 0; i < slopeCount; i++)
+        slopes[i].first = NONE;
+    for (u32 i = slopeCount; i-- > 0;) {
+        slopes[i].flight = slopes[slopes[i].flight].flight;
+        u32 *first = &slopes[slopes[i].flight].first;
+        slopes[i].next = *first;
+        *first = i;
+    }
+}
+
+// Finds the edges that two of a flight have. Some maps have a part of a flight twice, which is no neighbour of itself
+static void ShareEdges(void) {
+    for (u32 n = 0; n < nearCount; n++) {
+        Slope *one = &slopes[near[n][0]], *other = &slopes[near[n][1]];
+        bool same[3][3];
+        if (one->flight != other->flight || one->stays || other->stays || SharedCorners(one, other, same) == 3)
+            continue;
+        for (int c = 0; c < 9; c++) {
+            const int edge = c / 3, to = (edge + 1) % 3, with = c % 3, after = (with + 1) % 3;
+            const bool shared = (same[edge][with] && same[to][after]) || (same[to][with] && same[edge][after]);
+            one->shared[edge] |= shared;
+            other->shared[with] |= shared;
         }
     }
 }
 
+// A picture's texels. Those of the last few are kept, and found again by all that they were read from
+static const u32 *Texels(u32 texture, u32 palette) {
+    static struct {
+        u64 hash;
+        u32 texels[MOST_TEXELS];
+    } kept[8];
+    static u32 oldest;
+    const u64 hash = PcTextureDetail_Hash(texture, palette, PcGx.textures, PcGx.palettes);
+    for (u32 i = 0; hash && i < SDL_arraysize(kept); i++)
+        if (kept[i].hash == hash)
+            return kept[i].texels;
+    const u32 i = oldest++ % SDL_arraysize(kept);
+    kept[i].hash = hash;
+    PcTextureDetail_Read(texture, palette, PcGx.textures, PcGx.palettes, kept[i].texels);
+    return kept[i].texels;
+}
+
 // The texel where a painted step's tread begins, on one slope of a flight
 static float Begin(const Slope *slope) {
-    static u32 texels[MOST_TEXELS];
-    enum { ROWS = 128 };
     const u32 word = slope->paint.texture;
     const int along = slope->along, width = 8 << (word >> 20 & 7), height = 8 << (word >> 23 & 7),
               way = slope->lines.rate < 0 ? -1 : 1, sizes[2] = { width, height };
-    PcTextureDetail_Read(word, slope->paint.palette & 0xffff, PcGx.textures, PcGx.palettes, texels);
-    const float length = SDL_fabsf(slope->lines.rate) * (slope->lines.top - slope->lines.foot);
-    const int rows = SDL_min((int)(SDL_max(length, slope->lines.step) + 0.5f), ROWS);
-    const float from = SDL_floorf(slope->lines.zero - slope->lines.rate * slope->lines.top + 0.5f);
+    const u32 *texels = Texels(word, slope->paint.palette & 0xffff);
+    const float length = fabsf(slope->lines.rate) * (slope->lines.top - slope->lines.foot);
+    const int rows = SDL_min((int)(SDL_max(length, slope->lines.step) + 0.5f), PC_STAIRS_ROWS);
+    const float from = floorf(slope->lines.zero - slope->lines.rate * slope->lines.top + 0.5f);
     // How light each row of the picture is, or column, whichever crosses the slope, in the middle of what the slope
     // shows
     const float a = slope->t[0].uv[!along], b = slope->t[1].uv[!along], c = slope->t[2].uv[!along];
     const float low = SDL_min(a, SDL_min(b, c)), wide = SDL_min(SDL_max(a, SDL_max(b, c)) - low, (float)sizes[!along]);
-    const int first = (int)SDL_floorf(low + wide / 4), last = (int)SDL_ceilf(low + wide * 3 / 4);
-    float bright[ROWS] = { 0 };
+    const int first = (int)floorf(low + wide / 4), last = (int)ceilf(low + wide * 3 / 4);
+    float bright[PC_STAIRS_ROWS] = { 0 };
     for (int row = 0; row < rows; row++)
         for (int i = first; i < SDL_max(last, first + 1); i++) {
             int at[2];
@@ -202,8 +302,8 @@ static float Begin(const Slope *slope) {
         }
     // A picture that does not repeat ends where the slope does
     const bool repeats = word >> (16 + along) & 1;
-    return from +
-           (float)way * PcStairs_Begin(bright, rows, slope->lines.step, repeats ? ROWS : rows - (int)slope->lines.step);
+    const int most = repeats ? PC_STAIRS_ROWS : rows - (int)slope->lines.step;
+    return from + (float)way * PcStairs_Begin(bright, rows, slope->lines.step, most);
 }
 
 static Point Between(const Point *a, const Point *b, float part) {
@@ -217,41 +317,54 @@ static Point Between(const Point *a, const Point *b, float part) {
     return p;
 }
 
-// What of a polygon lies over a height, or under it
-static int Cut(const Point *shape, int count, float height, bool over, Point *out) {
-    int kept = 0;
-    for (int i = 0; i < count; i++) {
-        const Point *a = &shape[i], *b = &shape[(i + 1) % count];
-        const float da = (a->at[1] - height) * (over ? 1 : -1), db = (b->at[1] - height) * (over ? 1 : -1);
-        if (da >= 0)
-            out[kept++] = *a;
-        if ((da > 0 && db < 0) || (da < 0 && db > 0))
-            out[kept++] = Between(a, b, da / (da - db));
+// What of a polygon lies over a height, or under it: the polygon itself if all of it does, as most do
+static const Point *Cut(const Point *shape, int *count, float height, bool over, Point *out) {
+    float past[7];
+    bool whole = true;
+    for (int i = 0; i < *count; i++) {
+        past[i] = (shape[i].at[1] - height) * (over ? 1 : -1);
+        whole &= past[i] >= 0;
     }
-    return kept;
+    if (whole)
+        return shape;
+    int kept = 0;
+    for (int i = 0; i < *count; i++) {
+        const int next = i + 1 < *count ? i + 1 : 0;
+        const float da = past[i], db = past[next];
+        if (da >= 0)
+            out[kept++] = shape[i];
+        if ((da > 0 && db < 0) || (da < 0 && db > 0))
+            out[kept++] = Between(&shape[i], &shape[next], da / (da - db));
+    }
+    *count = kept;
+    return out;
 }
 
 // The steps lie under the slope, and so may the ground there; a wall beside the flight lies in the same place as its
 // sides. So that none of that comes through, the steps are as deep as the slope is where they are seen, but for a
 // little of their own depth, which keeps them in order.
 static float Further(const Slope *slope, const float at[3]) {
-    return 1 + (Dot(slope->normal, slope->t[0].at) / Dot(slope->normal, at) - 1) * 0.9f;
+    return 1 + (slope->away / Dot(slope->normal, at) - 1) * 0.9f;
 }
 
 static void Face(const Slope *slope, const Point *corners, int count, float light) {
-    for (int i = 2; i < count; i++) {
-        const Point *of[3] = { &corners[0], &corners[i - 1], &corners[i] };
-        for (int c = 0; c < 3; c++) {
-            PcGxVertex v = slope->paint;
-            Project(of[c]->at, Further(slope, of[c]->at), v.clip);
-            SDL_memcpy(v.uv, of[c]->uv, sizeof(v.uv));
-            for (int channel = 0; channel < 4; channel++)
-                v.color[channel] = of[c]->color[channel] * (channel < 3 ? light : 1);
-            // Seen from either side
-            v.polygon |= 192;
-            PcGx.vertices[PcGx.vertex_count++] = v;
+    if (count < 3)
+        return;
+    // A fan of triangles. Each corner is written where it is the newest, then the first and the one before beside it
+    PcGxVertex *fan = &PcGx.vertices[PcGx.vertex_count];
+    for (int c = 0; c < count; c++) {
+        PcGxVertex *v = &fan[c < 2 ? c : c * 3 - 4];
+        *v = slope->paint;
+        Project(corners[c].at, Further(slope, corners[c].at), v->clip);
+        SDL_memcpy(v->uv, corners[c].uv, sizeof(v->uv));
+        for (int channel = 0; channel < 4; channel++)
+            v->color[channel] = corners[c].color[channel] * (channel < 3 ? light : 1);
+        if (c > 2) {
+            v[-2] = fan[0];
+            v[-1] = v[-3];
         }
     }
+    PcGx.vertex_count += 3 * ((u32)count - 2);
 }
 
 static Point Set(const Point *from, float height, int along, float texel) {
@@ -264,15 +377,20 @@ static Point Set(const Point *from, float height, int along, float texel) {
 // The part of a tread between two heights of its slope. Its picture goes from texel to texel over that part.
 static void Tread(const Slope *slope, const Point *part, int corners, const float heights[2], float low,
                   const float texels[2]) {
-    Point over[6], tread[7];
-    corners = Cut(part, corners, heights[1], true, over);
-    corners = Cut(over, corners, heights[0], false, tread);
+    Point over[6], under[7], tread[7];
+    part = Cut(part, &corners, heights[1], true, over);
+    part = Cut(part, &corners, heights[0], false, under);
     for (int c = 0; c < corners; c++)
         tread[c] =
-            Set(&tread[c], low, slope->along,
+            Set(&part[c], low, slope->along,
                 texels[0] + (texels[1] - texels[0]) *
-                                SDL_clamp((heights[0] - tread[c].at[1]) / (heights[0] - heights[1]), 0.0f, 1.0f));
+                                SDL_clamp((heights[0] - part[c].at[1]) / (heights[0] - heights[1]), 0.0f, 1.0f));
     Face(slope, tread, corners, 1);
+}
+
+// The first of a flight's steps that can reach as high as this. One too early does no harm
+static u32 FirstStep(float top, float rise, float height) {
+    return (u32)SDL_max((top - height) / rise - 1, 0.0f);
 }
 
 // The steps over one triangle of a flight between top and foot
@@ -280,14 +398,18 @@ static void Steps(const Slope *slope, float top, float foot, u32 count, float st
     const float rise = (top - foot) / (float)count, half = (slope->lines.rate < 0 ? -1 : 1) * slope->lines.step / 2;
     // The camera looks up a flight that comes down toward it, and sees its risers. Of one that goes another way it sees
     // little but the treads: those keep the whole painted step, or its lines would go with the risers.
-    const float *n = slope->normal, flat = SDL_sqrtf(n[0] * n[0] + n[2] * n[2]);
+    const float *n = slope->normal, flat = sqrtf(n[0] * n[0] + n[2] * n[2]);
     const bool facing = n[2] > 0.7f * flat;
     // Of one that goes away from the camera, the tread above hides this much of each: the lines are on the rest
     const float *up = view.axes[1], hidden = SDL_clamp(-n[2] / n[1] * up[1] / SDL_max(up[2], 0.01f), 0.0f, 0.9f);
-    for (u32 step = 0; step < count; step++) {
+    for (u32 step = FirstStep(top, rise, slope->lines.top); step < count; step++) {
         const float high = top - rise * (float)step, low = step + 1 < count ? high - rise : foot;
-        Point over[4], part[5];
-        const int left = Cut(slope->t, 3, low, true, over), corners = Cut(over, left, high, false, part);
+        if (high < slope->lines.foot)
+            break;
+        Point over[4], under[5];
+        int corners = 3;
+        const Point *part = Cut(slope->t, &corners, low, true, over);
+        part = Cut(part, &corners, high, false, under);
         if (corners < 3)
             continue;
         const float begin = PcStairs_StepAt(&slope->lines, start, high);
@@ -331,9 +453,9 @@ static void Steps(const Slope *slope, float top, float foot, u32 count, float st
 static bool Seam(const float a[3], const float b[3]) {
     for (int i = 0; i < 2; i++) {
         const float at = Dot(a, view.across[i]) - view.origin[i], to = Dot(b, view.across[i]) - view.origin[i];
-        const float seam = SDL_roundf(at / 512) * 512;
+        const float seam = roundf(at / 512) * 512;
         const float past = at - seam;
-        if (SDL_fabsf(at - to) < 0.5f && (SDL_fabsf(past) < 0.5f || SDL_fabsf(past - 8) < 0.5f))
+        if (fabsf(at - to) < 0.5f && (fabsf(past) < 0.5f || fabsf(past - 8) < 0.5f))
             return true;
     }
     return false;
@@ -345,13 +467,16 @@ static void Side(const Slope *slope, int edge, float top, float foot, u32 count,
     const float rise = (top - foot) / (float)count;
     const Point *a = &slope->t[edge], *b = &slope->t[(edge + 1) % 3], *c = &slope->t[(edge + 2) % 3];
     const float span = b->at[1] - a->at[1];
-    if (SDL_fabsf(span) < 0.1f)
+    if (fabsf(span) < 0.1f)
         return;
-    for (u32 step = 0; step < count; step++) {
+    const float highest = SDL_max(a->at[1], b->at[1]), lowest = SDL_min(a->at[1], b->at[1]);
+    for (u32 step = FirstStep(top, rise, highest); step < count; step++) {
         const float high = top - rise * (float)step, low = high - rise;
+        if (high < lowest)
+            break;
         const float from = SDL_clamp((high - a->at[1]) / span, 0.0f, 1.0f),
                     to = SDL_clamp((low - a->at[1]) / span, 0.0f, 1.0f);
-        if (SDL_fabsf(to - from) < 1e-3f)
+        if (fabsf(to - from) < 1e-3f)
             continue;
         Point face[3] = { Between(a, b, from), Between(a, b, to), Between(a, b, from) };
         face[2].at[1] = SDL_max(low, foot);
@@ -363,50 +488,48 @@ static void Side(const Slope *slope, int edge, float top, float foot, u32 count,
     }
 }
 
-// Whether another triangle of the flight has an edge too. Some maps have a part of a flight twice, which is no
-// neighbour of itself
-static bool SharedEdge(const Slope *slope, int edge) {
-    const float *from = slope->t[edge].at, *to = slope->t[(edge + 1) % 3].at;
-    for (u32 i = 0; i < slopeCount; i++) {
-        if (slopes[i].flight != slope->flight || slopes[i].stays || SharedCorners(slope, &slopes[i]) == 3)
-            continue;
-        for (int with = 0; with < 3; with++) {
-            const float *a = slopes[i].t[with].at, *b = slopes[i].t[(with + 1) % 3].at;
-            if ((SameCorner(a, from) && SameCorner(b, to)) || (SameCorner(a, to) && SameCorner(b, from)))
-                return true;
+// The largest part of a flight, which says how high the steps are
+static const Slope *Largest(u32 flight) {
+    const Slope *main = NULL;
+    float largest = 0;
+    for (u32 i = slopes[flight].first; i != NONE; i = slopes[i].next) {
+        const Slope *slope = &slopes[i];
+        const float size = slope->wide * (slope->lines.top - slope->lines.foot);
+        if (!slope->stays && size > largest) {
+            largest = size;
+            main = slope;
         }
     }
-    return false;
+    return main;
+}
+
+// How many painted steps go to a unit of height
+static float Rate(const Slope *slope) {
+    return fabsf(slope->lines.rate) / slope->lines.step;
+}
+
+// A part of a flight with next to nothing painted across it stays
+static void LeaveBare(u32 flight) {
+    const Slope *main = Largest(flight);
+    for (u32 i = slopes[flight].first; main && i != NONE; i = slopes[i].next)
+        slopes[i].stays |= Rate(&slopes[i]) * 1.5f < Rate(main);
 }
 
 static void Stand(u32 flight) {
-    // The largest part says how high the steps are
-    const Slope *main = NULL;
-    float largest = 0, rate = 0;
-    for (u32 i = 0; i < slopeCount; i++) {
-        const Slope *slope = &slopes[i];
-        const float size = slope->wide * (slope->lines.top - slope->lines.foot);
-        if (slope->flight == flight && !slope->stays && size > largest) {
-            largest = size;
-            main = slope;
-            rate = SDL_fabsf(slope->lines.rate) / slope->lines.step;
-        }
-    }
+    const Slope *main = Largest(flight);
     // One as narrow as this is a rail beside the steps
     if (!main || main->wide < 3)
         return;
+    const u32 first = slopes[flight].first;
+    const float rate = Rate(main);
     float top = -1e30f, foot = 1e30f, needed = 0;
-    for (u32 i = 0; i < slopeCount; i++) {
-        Slope *slope = &slopes[i];
-        if (slope->flight != flight)
-            continue;
-        // So is a part with next to nothing painted across it
-        slope->stays |= SDL_fabsf(slope->lines.rate) / slope->lines.step * 1.5f < rate;
+    for (u32 i = first; i != NONE; i = slopes[i].next) {
+        const Slope *slope = &slopes[i];
         if (slope->stays)
             continue;
         // Seen along the slope or from under it, the game's slope does: there is no telling a step's depth
         for (int c = 0; c < 3; c++)
-            if (Dot(slope->normal, slope->t[c].at) > -0.12f * SDL_sqrtf(Dot(slope->t[c].at, slope->t[c].at)))
+            if (Dot(slope->normal, slope->t[c].at) > -0.12f * sqrtf(Dot(slope->t[c].at, slope->t[c].at)))
                 return;
         top = SDL_max(top, slope->lines.top);
         foot = SDL_min(foot, slope->lines.foot);
@@ -417,19 +540,17 @@ static void Stand(u32 flight) {
     if (!count || count > MOST_STEPS || (float)PcGx.vertex_count + needed > PC_GX_SCENE_VERTICES)
         return;
     const float start = Begin(main);
-    for (u32 i = 0; i < slopeCount; i++) {
-        const Slope *slope = &slopes[i];
-        if (slope->flight != flight || slope->stays)
+    for (u32 i = first; i != NONE; i = slopes[i].next) {
+        Slope *slope = &slopes[i];
+        if (slope->stays)
             continue;
         // A part may have the picture the other way up
         const float begin = (slope->lines.rate < 0) == (main->lines.rate < 0) ? start : Begin(slope);
         Steps(slope, top, foot, count, begin);
         for (int edge = 0; edge < 3; edge++)
-            if (!SharedEdge(slope, edge) && !Seam(slope->t[edge].at, slope->t[(edge + 1) % 3].at))
+            if (!slope->shared[edge] && !Seam(slope->t[edge].at, slope->t[(edge + 1) % 3].at))
                 Side(slope, edge, top, foot, count, begin);
-        // The game's triangle goes
-        for (int c = 0; c < 3; c++)
-            PcGx.vertices[slope->vertex + c].polygon = ~0u;
+        slope->stood = true;
     }
 }
 
@@ -445,7 +566,7 @@ void PcFieldStairs_Give(u32 first, const float projection[4][4], const float wor
     SDL_memcpy(y, up, sizeof(view.axes[1]));
     for (int i = 0; i < 3; i++)
         x[i] = (i == 0) - up[0] * up[i];
-    const float length = SDL_sqrtf(Dot(x, x));
+    const float length = sqrtf(Dot(x, x));
     const u32 count = noteCount, end = PcGx.vertex_count;
     noteCount = 0;
     // Only a perspective view can be undone here
@@ -462,24 +583,41 @@ void PcFieldStairs_Give(u32 first, const float projection[4][4], const float wor
         view.origin[i] = Dot(world[i * 2], world[3]);
     }
     slopeCount = 0;
-    for (u32 i = first; i + 2 < end; i += 3)
-        for (u32 n = 0; n < count; n++)
-            if (notes[n].texture == (PcGx.vertices[i].texture & TEXTURE_BITS)) {
-                // With more than there is room for, a flight could be half read: the model stays as it is
-                if (slopeCount == MOST_SLOPES)
-                    return;
-                if (Read(i, notes[n].steps, &slopes[slopeCount]))
-                    slopeCount++;
-                break;
-            }
+    // Triangles come in runs of one texture
+    u32 texture = ~0u, note = count;
+    for (u32 i = first; i + 2 < end; i += 3) {
+        if ((PcGx.vertices[i].texture & TEXTURE_BITS) != texture) {
+            texture = PcGx.vertices[i].texture & TEXTURE_BITS;
+            for (note = 0; note < count && notes[note].texture != texture;)
+                note++;
+        }
+        if (note == count)
+            continue;
+        // With more than there is room for, a flight could be half read: the model stays as it is
+        if (slopeCount == MOST_SLOPES)
+            return;
+        if (Read(i, notes[note].steps, &slopes[slopeCount], &boxes[slopeCount]))
+            slopeCount++;
+    }
     Join();
     for (u32 i = 0; i < slopeCount; i++)
         if (slopes[i].flight == i)
+            LeaveBare(i);
+    ShareEdges();
+    for (u32 i = 0; i < slopeCount; i++)
+        if (slopes[i].flight == i)
             Stand(i);
-    u32 kept = first;
-    for (u32 i = first; i < PcGx.vertex_count; i++)
-        if (PcGx.vertices[i].polygon != ~0u)
-            PcGx.vertices[kept++] = PcGx.vertices[i];
+    // The game's triangles go where steps stand
+    u32 kept = 0, from = 0;
+    for (u32 i = 0; i <= slopeCount; i++) {
+        if (i < slopeCount && !slopes[i].stood)
+            continue;
+        const u32 to = i < slopeCount ? slopes[i].vertex : PcGx.vertex_count;
+        if (kept != from)
+            SDL_memmove(&PcGx.vertices[kept], &PcGx.vertices[from], (to - from) * sizeof(PcGx.vertices[0]));
+        kept += to - from;
+        from = to + 3;
+    }
     PcGx.vertex_count = kept;
 }
 

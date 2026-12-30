@@ -7,6 +7,7 @@
 #include "menu_apps.h"
 #include "ui_frame.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 // The picture is 256 by 168 of the game's pixels. The list at its side shows LIST_ROWS of the places.
 enum { PLACES = 85, MAP_WIDTH = 256, MAP_HEIGHT = 168, LIST_ROWS = 6 };
@@ -55,7 +56,7 @@ static float Reach(const Choice *of) {
     float reach = 12;
     for (u32 i = 0; i < map.count; i++) {
         const SDL_FPoint at = map.choices[i].at;
-        const float apart = SDL_max(SDL_fabsf(at.x - of->at.x), SDL_fabsf(at.y - of->at.y));
+        const float apart = SDL_max(fabsf(at.x - of->at.x), fabsf(at.y - of->at.y));
         if (&map.choices[i] != of && apart > 0)
             reach = SDL_min(reach, apart * mapScale / 2);
     }
@@ -70,7 +71,7 @@ static void Frame(float x, float y) {
 }
 
 static void DrawRegion(const TownMapNativeState *state, float left, float width) {
-    const float mapX = left + SDL_floorf((width - MAP_WIDTH * mapScale) / 2), mapY = 215;
+    const float mapX = left + floorf((width - MAP_WIDTH * mapScale) / 2), mapY = 215;
     PcUi_LineLabel(state->font, "UNOVA REGION", left + 6, 174, left + width, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
     const u16 *pixels = PcDexMedia_Map();
     if (pixels) {

@@ -37,9 +37,16 @@ typedef struct {
 } Place;
 
 // The blocks of the battle's map as the field drew them, from the capture until the battle has its place
+// A level triangle: its first vertex, and from where to where it lies along x and z, a little over. Most are nowhere
+// near a point that is asked about
+typedef struct {
+    u32 first;
+    float low[2], high[2];
+} Floor;
+
 static struct {
     PcGxVertex *vertices;
-    u32 *level; // level triangles, by their first vertices
+    Floor *level;
     Block blocks[GRID][GRID];
     // The first place's column and row on the map
     int west, north;
@@ -79,6 +86,19 @@ static bool Level(const PcGxVertex *v) {
     return size >= PC_BW_TILE * PC_BW_TILE && fabsf(ny) >= 0.9f * size; // half a square
 }
 
+static Floor FloorOf(u32 first) {
+    // Rounding may put a point that is this near a triangle on it
+    const float past = 1;
+    const PcGxVertex *v = &kept.vertices[first];
+    Floor floor = { .first = first };
+    for (int axis = 0; axis < 2; axis++) {
+        const float a = v[0].clip[axis * 2], b = v[1].clip[axis * 2], c = v[2].clip[axis * 2];
+        floor.low[axis] = fminf(a, fminf(b, c)) - past;
+        floor.high[axis] = fmaxf(a, fmaxf(b, c)) + past;
+    }
+    return floor;
+}
+
 // Where most of the ground ends towards either side along an axis (0 is x, 1 is z), from the block's own side low to
 // high. A block at the map's edge has ground past its sides; trees reach over the end, a path or a stream stops short.
 static void FindEnds(Block *block, int axis, float low, float high, float acrossLow) {
@@ -89,7 +109,10 @@ static void FindEnds(Block *block, int axis, float low, float high, float across
         ends[0][line] = high;
         ends[1][line] = low;
         for (u32 i = 0; i < block->levelCount; i++) {
-            const PcGxVertex *v = &kept.vertices[kept.level[block->levelFirst + i]];
+            const Floor *floor = &kept.level[block->levelFirst + i];
+            const PcGxVertex *v = &kept.vertices[floor->first];
+            if (at < floor->low[!axis] || at > floor->high[!axis])
+                continue;
             for (int side = 0; side < 3; side++) {
                 const float *p = v[side].clip, *q = v[(side + 1) % 3].clip;
                 if ((p[over] < at) == (q[over] < at))
@@ -164,7 +187,7 @@ void PcBwExtend_Keep(const PcBwSnapshot *snapshot) {
                            object->vertexCount * sizeof(*kept.vertices));
                 for (u32 v = count; v + 2 < count + object->vertexCount; v += 3)
                     if (Level(&kept.vertices[v]))
-                        kept.level[levels++] = v;
+                        kept.level[levels++] = FloorOf(v);
                 count += object->vertexCount;
             }
             block->count = count - block->first;
@@ -245,8 +268,12 @@ static void Weigh(const Place *place, const PcGxVertex *v, float x, float z, flo
 // The lowest ground at a point of a place: its height there and the triangle's first vertex
 static const PcGxVertex *Ground(const Place *place, float x, float z, float *height) {
     const PcGxVertex *found = NULL;
+    const float px = (x - place->move[0]) * place->turn[0], pz = (z - place->move[1]) * place->turn[1];
+    const Floor *floors = &kept.level[place->block->levelFirst];
     for (u32 i = 0; i < place->block->levelCount; i++) {
-        const PcGxVertex *v = &kept.vertices[kept.level[place->block->levelFirst + i]];
+        if (px < floors[i].low[0] || px > floors[i].high[0] || pz < floors[i].low[1] || pz > floors[i].high[1])
+            continue;
+        const PcGxVertex *v = &kept.vertices[floors[i].first];
         float second, third;
         Weigh(place, v, x, z, &second, &third);
         const float level = v[0].clip[1] + second * (v[1].clip[1] - v[0].clip[1]) + third * (v[2].clip[1] - v[0].clip[1]);

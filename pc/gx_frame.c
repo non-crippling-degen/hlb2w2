@@ -6,6 +6,7 @@
 #include "texture_detail.h"
 #include "ui_draw.h"
 #include "ui_theme.h"
+#include <math.h>
 #include <stddef.h>
 
 // What the shaders read, in the order of their bindings
@@ -51,6 +52,8 @@ static struct {
     // Something of the scene can lie behind the rear plane
     bool rearNear;
     float sceneNear, sceneFar, sceneScale;
+    // What is opaque in the scene is drawn before the 2D layers that lie behind it
+    bool sceneFirst;
 } frame;
 
 // Six corners that fill whatever they are drawn into: the rear plane and the sky, after the frame's own vertices
@@ -256,6 +259,10 @@ static bool Upload(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const 
     return true;
 }
 
+static float DepthOf(const PcGxVertex *vertex) {
+    return (vertex->clip[2] / vertex->clip[3] + 1) * 0.5f;
+}
+
 static int LayerOf(const PcGxVertex *vertex, bool inScene) {
     if (vertex->polygon & PC_GX_POLYGON_UI)
         return LAYER_OWN;
@@ -263,26 +270,115 @@ static int LayerOf(const PcGxVertex *vertex, bool inScene) {
         return LAYER_SCENE;
     // The 3D scene is the console's BG0 and lies among the other layers. The wide capture is one of them: before the
     // scene where a door's fade shows it, behind it where a cut-in does
-    const float depth = (vertex->clip[2] / vertex->clip[3] + 1) * 0.5f;
-    return PcGx.composite_scene && depth < frame.sceneFar ? LAYER_BEFORE : LAYER_BEHIND;
+    return PcGx.composite_scene && DepthOf(vertex) < frame.sceneFar ? LAYER_BEFORE : LAYER_BEHIND;
+}
+
+// Whether a triangle shows a background layer with nothing in it: the field has two, over the whole picture. Each of
+// their pixels would be worked out only to be left out. This follows layerPixel in gx_flat.frag, for text layers.
+static bool Blank(const PcGxVertex *corners) {
+    const unsigned engine = corners->palette & 1, layer = corners->texture;
+    if (!(corners->polygon & 0x80000000u) || (corners->polygon & PC_GX_POLYGON_FOOTAGE) || layer > 3 ||
+        (!engine && layer == 2 && PcGx_WideCaptureActive()))
+        return false;
+    const u32 display = engine ? PcGxSubDisplay : PcGxMainDisplay, mode = display & 7;
+    // Turned layers and bitmaps
+    if ((layer == 2 && (mode == 2 || mode >= 4)) || (layer == 3 && mode))
+        return false;
+    const u32 control = PcGxRegisters[engine].halves[4 + layer], scroll = PcGxRegisters[engine].words[4 + layer];
+    const u32 mask = engine ? 131071 : 524287, bytes = control & 128 ? 64 : 32;
+    const u32 map = (control >> 8 & 31) * 2048 + (engine ? 0 : (display >> 27 & 7) * 65536);
+    const u32 tiles = (control >> 2 & 15) * 16384 + (engine ? 0 : (display >> 24 & 7) * 65536);
+    const u32 wide = control & 1 << 14 ? 64 : 32, high = control & 1 << 15 ? 64 : 32;
+    // The tiles it reaches, and a texel on every side for what rounding makes of its edges
+    int low[2], most[2];
+    for (int axis = 0; axis < 2; axis++) {
+        const float a = corners[0].uv[axis], b = corners[1].uv[axis], c = corners[2].uv[axis];
+        const int moved = (int)(scroll >> axis * 16 & 511);
+        low[axis] = ((int)floorf(SDL_min(SDL_min(a, b), c)) - 1 + moved) >> 3;
+        most[axis] = ((int)floorf(SDL_max(SDL_max(a, b), c)) + 1 + moved) >> 3;
+    }
+    static const u8 nothing[64];
+    // The last tile that was found empty: such a layer is mostly made of one
+    u32 empty = 1024;
+    for (int y = low[1]; y <= most[1]; y++)
+        for (int x = low[0]; x <= most[0]; x++) {
+            // The map is in blocks of 32 by 32
+            const u32 column = (u32)x & (wide - 1), row = (u32)y & (high - 1);
+            const u32 at = (row / 32 * (wide / 32) + column / 32) * 1024 + row % 32 * 32 + column % 32;
+            const u8 *entry = &PcGxBackground[engine][(map + at * 2) & mask];
+            const u32 tile = entry[0] | (entry[1] & 3u) << 8;
+            if (tile == empty)
+                continue;
+            if (SDL_memcmp(&PcGxBackground[engine][(tiles + tile * bytes) & mask], nothing, bytes))
+                return false;
+            empty = tile;
+        }
+    return true;
+}
+
+// Whether a texture with shades of alpha has a texel that is solid. Of one that has none nothing can be in the depth
+// buffer, and it need not be drawn once more to find that out.
+static bool HasSolid(const PcGxVertex *vertex) {
+    const u32 texture = vertex->texture, format = texture >> 26 & 7;
+    // A decal is as solid as the polygon under it, whatever its texture has. Fences drawn anew and enlarged copies are
+    // not in the game's memory (field_fences.c, texture_detail.c)
+    if ((format != 1 && format != 6) || (vertex->polygon >> 4 & 3) == 1 ||
+        (vertex->polygon & PC_GX_POLYGON_UI_TEXTURE) || vertex->palette >> 16)
+        return true;
+    const u32 from = (texture & 65535) * 8, width = 8u << (texture >> 20 & 7),
+              size = width * (8u << (texture >> 23 & 7));
+    const u8 least = format == 1 ? 7 << 5 : 31 << 3;
+    // One that runs on past the end of the memory begins again at its start
+    if (from + size > PC_GX_TEX_BYTES)
+        return true;
+    for (u32 row = 0; row < size; row += width) {
+        u8 most = 0;
+        for (u32 i = 0; i < width; i++)
+            most = SDL_max(most, PcGx.textures[from + row + i]);
+        if (most >= least)
+            return true;
+    }
+    return false;
 }
 
 // The list is gone through once here, and its runs for each layer and phase
-static void FindRuns(void) {
+static void FindRuns(bool world) {
     frame.runCount = 0;
+    // The scene hides nearly all of the layers behind it, and drawn first it spares their pixels: each reads the map,
+    // the tile and the palette of its layer. A battle's map is drawn after them, and so are the edges of a picture
+    // that is carried outwards.
+    frame.sceneFirst = PcGx.composite_scene && !world && !PcGx.edge_extend;
     frame.drawn = frame.rearShown;
+    const PcGxVertex *asked = NULL;
+    bool solid = true;
     for (u32 i = 0; i < PcGx.vertex_count; i += 3) {
         const PcGxVertex *vertex = &PcGx.vertices[i];
         // Polygons are the scene's also on screens that show nothing else, and then fill the frame
         const bool inScene = PcGxLook_InScene(vertex), composed = inScene && PcGx.composite_scene;
         // The port's own polygons and the 2D pictures carried past the frame share the scene's rectangle
         const bool own = (vertex->polygon & (PC_GX_POLYGON_UI | PC_GX_POLYGON_SCENE_SPACE)) != 0;
-        const Run run = { .first = i,
-                          .count = 3,
-                          .look = PcGxLook_Of(vertex, composed && PcGx.w_buffer, frame.rearNear),
-                          .layer = (Uint8)LayerOf(vertex, inScene),
-                          .place = composed ? PLACE_SCENE : own ? PLACE_OWN : PLACE_FRAME };
+        Run run = { .first = i,
+                    .count = 3,
+                    .look = PcGxLook_Of(vertex, composed && PcGx.w_buffer, frame.rearNear),
+                    .layer = (Uint8)LayerOf(vertex, inScene),
+                    .place = composed ? PLACE_SCENE : own ? PLACE_OWN : PLACE_FRAME };
         frame.drawn = frame.drawn || run.place != PLACE_OWN;
+        // Both triangles of its rectangle (PushLayer in pc/sdk/bg.c)
+        if (Blank(vertex)) {
+            i += 3;
+            continue;
+        }
+        for (int corner = 0; run.layer == LAYER_BEHIND && corner < 3; corner++)
+            frame.sceneFirst = frame.sceneFirst && DepthOf(&vertex[corner]) > frame.sceneFar + 0.0001f;
+        if (run.look.again == PART_SOLID) {
+            // Triangles of one texture follow one another
+            if (!asked || vertex->texture != asked->texture || vertex->palette != asked->palette ||
+                vertex->polygon != asked->polygon)
+                solid = HasSolid(vertex);
+            asked = vertex;
+            if (!solid)
+                run.look.again = PART_ALL;
+        }
         Run *last = frame.runCount ? &frame.runs[frame.runCount - 1] : NULL;
         if (last && last->layer == run.layer && last->place == run.place && last->look.pipe == run.look.pipe &&
             last->look.again == run.look.again && last->look.late == run.look.late)
@@ -350,18 +446,22 @@ static void Bind(SDL_GPUDevice *device, PcGxPass *to) {
     PcTextureDetail_Bind(device, to->pass, PC_TEXTURE_DETAIL_FRAME);
 }
 
+// It lies just behind the scene, so that it can also be drawn after what is opaque there
 static void DrawRearPlane(PcGxPass *to, const PcGxView *scene) {
-    PcGxPass_SetView(to, scene);
+    PcGxView view = *scene;
+    view.viewport.min_depth = view.viewport.max_depth = nextafterf(frame.sceneFar, 1);
+    PcGxPass_SetView(to, &view);
     PcGxPass_Draw(to, PIPE_FLAT_BLENDED, frame.rearFirst, SDL_arraysize(filling));
 }
 
-static void DrawLayer(PcGxPass *to, const PcGxView places[PLACES], int layer) {
-    // What is opaque, then what is solid of the rest, then the edges of cut-outs, then what is translucent
+// What is opaque, then what is solid of the rest, then the edges of cut-outs, then what is translucent
+enum { PHASE_OPAQUE, PHASE_SOLID, PHASE_EDGES, PHASE_BLENDED, PHASES };
+static void DrawPhases(PcGxPass *to, const PcGxView places[PLACES], int layer, int phase, int end) {
     static const struct {
         bool late;
         PcGxPart part;
-    } phases[] = { { false, PART_ALL }, { true, PART_SOLID }, { false, PART_EDGES }, { true, PART_ALL } };
-    for (size_t phase = 0; phase < SDL_arraysize(phases); phase++) {
+    } phases[PHASES] = { { false, PART_ALL }, { true, PART_SOLID }, { false, PART_EDGES }, { true, PART_ALL } };
+    for (; phase < end; phase++) {
         const PcGxPart part = phases[phase].part;
         const Uint32 capture = places[PLACE_FRAME].capture;
         // A capture has the console's hard edges
@@ -381,6 +481,12 @@ static void DrawLayer(PcGxPass *to, const PcGxView places[PLACES], int layer) {
             PcGxPass_Draw(to, run->look.pipe + (part != PART_ALL), run->first, run->count);
         }
     }
+}
+
+static void DrawLayer(PcGxPass *to, const PcGxView places[PLACES], int layer) {
+    if (layer == LAYER_BEHIND && frame.sceneFirst)
+        DrawPhases(to, places, LAYER_SCENE, PHASE_OPAQUE, PHASE_SOLID);
+    DrawPhases(to, places, layer, layer == LAYER_SCENE && frame.sceneFirst ? PHASE_SOLID : PHASE_OPAQUE, PHASES);
 }
 
 bool PcGxFrame_Drawn(void) {
@@ -435,12 +541,12 @@ static void ExtendEdges(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, c
     // pixels (the checks of the bands) continues unbroken. The strips go by way of a picture of their own,
     // since a picture cannot be copied onto itself.
     // Only whole pixels are taken: where a side falls inside a pixel, that pixel is part picture and part black
-    const float left = SDL_ceilf(picture->x + picture->w * PC_PICTURE_X / PC_CANVAS_WIDTH);
-    const float right = SDL_floorf(picture->x + picture->w * (PC_PICTURE_X + PC_PICTURE_WIDTH) / PC_CANVAS_WIDTH);
+    const float left = ceilf(picture->x + picture->w * PC_PICTURE_X / PC_CANVAS_WIDTH);
+    const float right = floorf(picture->x + picture->w * (PC_PICTURE_X + PC_PICTURE_WIDTH) / PC_CANVAS_WIDTH);
     const float period = picture->w * PC_PICTURE_WIDTH / PC_CANVAS_WIDTH / 256 * 16;
     const float edgeLeft = (float)whole.x, edgeRight = (float)(whole.x + whole.width);
-    const int top = (int)SDL_max(SDL_roundf(picture->y), 0.0f), height = (int)SDL_roundf(picture->y + picture->h) - top;
-    const int strip = (int)SDL_roundf(period);
+    const int top = (int)SDL_max(roundf(picture->y), 0.0f), height = (int)roundf(picture->y + picture->h) - top;
+    const int strip = (int)roundf(period);
     if (!frame.edge || strip < 2 || strip > EDGE_STRIP)
         return;
     for (int side = 0; side < 2; side++)
@@ -454,11 +560,11 @@ static void ExtendEdges(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, c
                         far = side ? near + period : near - period;
             const float first = SDL_min(near, far), low = SDL_max(first, edgeLeft),
                         high = SDL_min(SDL_max(near, far), edgeRight);
-            const int x = (int)SDL_roundf(low), width = (int)SDL_roundf(high) - x;
+            const int x = (int)roundf(low), width = (int)roundf(high) - x;
             if (high <= low || width <= 0)
                 break;
-            const int from = (int)SDL_roundf((low - first) / period * strip),
-                      to = (int)SDL_roundf((high - first) / period * strip);
+            const int from = (int)roundf((low - first) / period * strip),
+                      to = (int)roundf((high - first) / period * strip);
             const int taken = SDL_min(SDL_max(to, from + 1), strip) - from;
             CopyStrip(commands, frame.edge, (SDL_Rect){ side * EDGE_STRIP + from, top, taken, height }, targets->color,
                       (SDL_Rect){ x, top, width, height });
@@ -549,7 +655,7 @@ bool PcGxFrame_Draw(SDL_GPUDevice *device, SDL_GPUCommandBuffer *commands, const
     frame.rearFirst = PcGx.vertex_count;
     // Where the console shows BG0 and it is the 3D layer
     frame.rearShown = PcGx.composite_scene && (PcGxMainDisplay & 0x108) == 0x108;
-    FindRuns();
+    FindRuns(world != NULL);
     const SDL_FColor ground = Ground(menu);
     PcGxPass to = { .commands = commands, .samples = menu ? 0 : PcGxVideo_Targets()->samples };
     BeginPass(&to, &ground, to.samples || PcGx.edge_extend);

@@ -90,30 +90,50 @@ static bool Level(const PcGxVertex *t) {
     return fmaxf(fmaxf(t[0].clip[1], t[1].clip[1]), t[2].clip[1]) - fminf(fminf(t[0].clip[1], t[1].clip[1]), t[2].clip[1]) <= 3;
 }
 
-// The sheet over a point: the highest such triangle there
-static const PcGxVertex *Sheet(const PcBwSnapshot *snapshot, float x, float z, float ground) {
-    const PcGxVertex *found = NULL;
-    float height = ground - 4;
+// Every triangle that can be the sheet, so that the squares need not look through the whole map
+typedef struct {
+    u32 vertex, object;
+} Flat;
+static Flat *Flats(const PcBwSnapshot *snapshot, u32 *count) {
+    Flat *flats = NULL;
+    u32 room = 0;
+    *count = 0;
     for (u32 i = 0; i < snapshot->objectCount; i++) {
         const PcBwObject *object = &snapshot->objects[i];
-        if (object->kind == PC_BW_BUILDING || x < object->min[0] || x > object->max[0] || z < object->min[2] || z > object->max[2])
-            continue;
-        for (u32 v = object->firstVertex; v + 2 < object->firstVertex + object->vertexCount; v += 3) {
-            const PcGxVertex *t = &snapshot->vertices[v];
-            if (!Level(t))
+        for (u32 v = object->firstVertex; object->kind != PC_BW_BUILDING && v + 2 < object->firstVertex + object->vertexCount; v += 3) {
+            if (!Level(&snapshot->vertices[v]))
                 continue;
-            float side[3];
-            for (int corner = 0; corner < 3; corner++) {
-                const float *a = t[corner].clip, *b = t[(corner + 1) % 3].clip;
-                side[corner] = (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0]);
+            if (*count == room) {
+                Flat *grown = SDL_realloc(flats, (room ? room * 2 : 256) * sizeof(*grown));
+                if (!grown)
+                    return flats;
+                flats = grown;
+                room = room ? room * 2 : 256;
             }
-            if ((side[0] < 0 || side[1] < 0 || side[2] < 0) && (side[0] > 0 || side[1] > 0 || side[2] > 0))
-                continue;
-            if (t[0].clip[1] > height && t[0].clip[1] < ground + over) {
-                height = t[0].clip[1];
-                found = t;
-            }
+            flats[(*count)++] = (Flat){ v, i };
         }
+    }
+    return flats;
+}
+
+// The sheet over a point: the highest such triangle there
+static const PcGxVertex *Sheet(const PcBwSnapshot *snapshot, const Flat *flats, u32 count, float x, float z, float ground) {
+    const PcGxVertex *found = NULL;
+    float height = ground - 4;
+    for (u32 i = 0; i < count; i++) {
+        const PcBwObject *object = &snapshot->objects[flats[i].object];
+        const PcGxVertex *t = &snapshot->vertices[flats[i].vertex];
+        if (t[0].clip[1] <= height || t[0].clip[1] >= ground + over || x < object->min[0] || x > object->max[0] || z < object->min[2] || z > object->max[2])
+            continue;
+        float side[3];
+        for (int corner = 0; corner < 3; corner++) {
+            const float *a = t[corner].clip, *b = t[(corner + 1) % 3].clip;
+            side[corner] = (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0]);
+        }
+        if ((side[0] < 0 || side[1] < 0 || side[2] < 0) && (side[0] > 0 || side[1] > 0 || side[2] > 0))
+            continue;
+        height = t[0].clip[1];
+        found = t;
     }
     return found;
 }
@@ -127,11 +147,18 @@ static bool Grassy(const PcBwGrid *grid, float x, float z) {
     return (tile & PC_BW_TILE_KIND) == PC_BW_FLOOR && (tile & PC_BW_TILE_ENCOUNTER);
 }
 
+typedef struct {
+    // From and to, as x and z
+    const float *covers[PC_BW_COVERS];
+    u32 count;
+} Stairs;
+
 // Where one tuft is, and what it is like
 typedef struct {
-    const PcBwGrid *grid;
+    const PcBwSnapshot *snapshot;
     PcGxVertex paint;
     float root[3];
+    Stairs stairs;
 } Tuft;
 
 static PcGxVertex Corner(const Tuft *tuft, float x, float y, float z, float u, float v, float light) {
@@ -148,17 +175,35 @@ static PcGxVertex Corner(const Tuft *tuft, float x, float y, float z, float u, f
     return corner;
 }
 
-// Whether all of what was made lies over the bed, and none of it over stairs
-static bool Inside(const PcBwSnapshot *snapshot, const PcGxVertex *vertices, u32 count) {
-    for (u32 i = 0; i < count; i++)
-        if (!Grassy(&snapshot->grid, vertices[i].clip[0], vertices[i].clip[2]) || PcBwStairs_Cover(snapshot, vertices[i].clip[0], vertices[i].clip[2]))
-            return false;
-    return true;
+// The stairs so near to the middle of a square that its tuft could reach them (PcBwStairs_Cover)
+static void FindStairs(const PcBwSnapshot *snapshot, float x, float z, Stairs *stairs) {
+    enum { FAR = 3 * PC_BW_TILE };
+    stairs->count = 0;
+    for (u32 i = 0; i < snapshot->coverCount; i++) {
+        const float *cover = snapshot->covers[i];
+        if (x + FAR > cover[0] && x - FAR < cover[2] && z + FAR > cover[1] && z - FAR < cover[3])
+            stairs->covers[stairs->count++] = cover;
+    }
+}
+
+static bool OnStairs(const Stairs *stairs, float x, float z) {
+    for (u32 i = 0; i < stairs->count; i++) {
+        const float *cover = stairs->covers[i];
+        if (x > cover[0] && x < cover[2] && z > cover[1] && z < cover[3])
+            return true;
+    }
+    return false;
+}
+
+// Whether a corner lies over the bed, and not over stairs
+static bool Inside(const Tuft *tuft, const PcGxVertex *corner) {
+    const float x = corner->clip[0], z = corner->clip[2];
+    return Grassy(&tuft->snapshot->grid, x, z) && !OnStairs(&tuft->stairs, x, z);
 }
 
 // One leaf: from its root it leans out by lean and bends down by bend more, in radians. Folded, it has a face on each
 // side of its rib. It is as wide all along as at its widest, its picture cutting out the shape, and lit evenly, so that
-// its colours stay flat. Returns how many vertices it took
+// its colours stay flat. Returns how many vertices it took, 0 for one that would hang out of the bed
 enum { CUTS = 3, BLADE_MAX = 12 * CUTS };
 typedef struct {
     float x, z, yaw, lean, bend, length, width, light;
@@ -183,6 +228,8 @@ static u32 MakeBlade(const Tuft *tuft, const Blade *blade, bool folded, PcGxVert
             now[side] = Corner(tuft, blade->x + along[0] * (far - fold * 0.5f) - along[1] * across * half, up + fold * 0.5f,
                                blade->z + along[1] * (far - fold * 0.5f) + along[0] * across * half, WIDTH / 2 * (1 + across * 0.99f),
                                HEIGHT * (1 - t) * 0.99f, blade->light);
+            if (!Inside(tuft, &now[side]))
+                return 0;
         }
         for (int side = 0; cut && side + 1 < sides; side++) {
             const PcGxVertex faces[6] = { before[side], before[side + 1], now[side + 1], before[side], now[side + 1], now[side] };
@@ -194,7 +241,7 @@ static u32 MakeBlade(const Tuft *tuft, const Blade *blade, bool folded, PcGxVert
     return count;
 }
 
-// The heap a tuft stands out of: a low dome, closed on the ground
+// The heap a tuft stands out of: a low dome, closed on the ground. 0 too where it would reach out of the bed
 enum { HEAP_SIDES = 7, HEAP_MAX = HEAP_SIDES * 9 };
 static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, float light, PcGxVertex *out) {
     u32 count = 0;
@@ -202,12 +249,16 @@ static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, fl
     // One light for all of it, its picture being darker toward the ground
     const float flat = light * 0.80f;
     const PcGxVertex top = Corner(tuft, 0, height, 0, WIDTH / 2, 0, flat);
+    if (!Inside(tuft, &top))
+        return 0;
     for (int side = 0; side <= HEAP_SIDES; side++) {
         const float angle = turn + 2 * SDL_PI_F * (side % HEAP_SIDES) / HEAP_SIDES, x = cosf(angle), z = sinf(angle);
         const float stray = radius * (0.85f + 0.3f * PcBwShape_Chance(tuft->root[0] + side % HEAP_SIDES, tuft->root[2], 90));
         const float u = side & 1 ? WIDTH * 0.99f : 0;
         low[1] = Corner(tuft, x * stray, 0, z * stray, u, HEIGHT * 0.7f, flat);
         high[1] = Corner(tuft, x * stray * 0.7f, height * 0.7f, z * stray * 0.7f, u, HEIGHT * 0.3f, flat);
+        if (!Inside(tuft, &low[1]) || !Inside(tuft, &high[1]))
+            return 0;
         if (side) {
             const PcGxVertex faces[9] = { low[0], low[1], high[1], low[0], high[1], high[0], high[0], high[1], top };
             SDL_memcpy(out + count, faces, sizeof(faces));
@@ -221,13 +272,13 @@ static u32 MakeHeap(const Tuft *tuft, float radius, float height, float turn, fl
 
 // Where the tuft of the square round a point is rooted. False where stairs leave it no room; where they lie over a part of the
 // square it is in the middle of the rest
-static bool Root(const PcBwSnapshot *snapshot, float x, float z, float ground, float root[3]) {
+static bool Root(const Stairs *stairs, float x, float z, float ground, float root[3]) {
     enum { SIDE = 8 };
     float free[2] = { 0, 0 };
-    int count = 0;
-    for (int i = 0; i < SIDE * SIDE; i++) {
+    int count = stairs->count ? 0 : SIDE * SIDE;
+    for (int i = 0; stairs->count && i < SIDE * SIDE; i++) {
         const float at[2] = { x + ((i % SIDE + 0.5f) / SIDE - 0.5f) * PC_BW_TILE, z + ((i / SIDE + 0.5f) / SIDE - 0.5f) * PC_BW_TILE };
-        if (PcBwStairs_Cover(snapshot, at[0], at[1]))
+        if (OnStairs(stairs, at[0], at[1]))
             continue;
         free[0] += at[0];
         free[1] += at[1];
@@ -251,10 +302,12 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
     // the second a little further in, each of its leaves between two of the first
     enum { BLADES = 15, FEW = 8, RING = 6, SKIRT = 2 * RING };
     static const float degree = 0.01745329f, golden = 2.39996f;
-    const PcBwGrid *grid = &snapshot->grid;
 #define CHANCE(purpose, from, to) ((from) + PcBwShape_Chance(x, z, purpose) * ((to) - (from)))
-    Tuft tuft = { grid, *sheet, { 0 } };
-    if (!Root(snapshot, x, z, ground, tuft.root))
+    Tuft tuft;
+    tuft.snapshot = snapshot;
+    tuft.paint = *sheet;
+    FindStairs(snapshot, x, z, &tuft.stairs);
+    if (!Root(&tuft.stairs, x, z, ground, tuft.root))
         return;
     const u32 first = snapshot->vertexCount;
     // How big it is, which way the whole of it leans, and how bright it is
@@ -266,7 +319,7 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
     float radius = 4.4f * size;
     for (int tries = 0; near && tries < 5; tries++, radius *= 0.8f) {
         const u32 count = MakeHeap(&tuft, radius, 3.2f * size, turn, bright, made);
-        if (Inside(snapshot, made, count)) {
+        if (count) {
             PcBwSnapshot_AddVertices(snapshot, made, count);
             break;
         }
@@ -276,7 +329,7 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
         const u32 purpose = 10 + i * 6;
         // Out from the middle: the first stand tall in it, the last hang over its edge
         const bool inner = i >= blades + RING;
-        const float out = inner ? 0.66f : skirt ? 0.86f : SDL_sqrtf((i + 0.5f) / blades);
+        const float out = inner ? 0.66f : skirt ? 0.86f : sqrtf((i + 0.5f) / blades);
         const float angle = skirt ? turn + (i - blades + (inner ? 0 : 0.5f)) * 2 * SDL_PI_F / RING : turn + golden * i;
         const float yaw = angle + CHANCE(purpose, -35, 35) * degree;
         // Every fourth is a young one, low over the roots
@@ -295,7 +348,7 @@ static void Stand(PcBwSnapshot *snapshot, const PcGxVertex *sheet, const Kind *k
         // One that would hang out of the bed is a smaller one, nearer to the middle
         for (int tries = 0; tries < 6; tries++) {
             const u32 count = MakeBlade(&tuft, &blade, near, made);
-            if (Inside(snapshot, made, count)) {
+            if (count) {
                 PcBwSnapshot_AddVertices(snapshot, made, count);
                 break;
             }
@@ -315,27 +368,36 @@ static void Remain(PcBwSnapshot *snapshot, const PcGxVertex triangle[3], const b
     const PcBwGrid *grid = &snapshot->grid;
     const float *a = triangle[0].clip, *b = triangle[1].clip, *c = triangle[2].clip;
     const float area = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
-    for (int square = 0; square < grid->width * grid->depth && fabsf(area) > 1e-3f; square++) {
-        const float x = grid->originX + square % grid->width * PC_BW_TILE, z = grid->originZ + square / grid->width * PC_BW_TILE;
-        if (stands[square] || !Grassy(grid, x + PC_BW_TILE / 2, z + PC_BW_TILE / 2))
-            continue;
-        PcBwCorner corners[4];
-        bool within = true;
-        for (int corner = 0; corner < 5 && within; corner++) {
-            // The middle, which must be in the triangle, and the four corners
-            const float px = x + (corner ? corner == 2 || corner == 3 : 0.5f) * PC_BW_TILE - a[0];
-            const float pz = z + (corner ? corner > 2 : 0.5f) * PC_BW_TILE - a[2];
-            const float u = (px * (c[2] - a[2]) - (c[0] - a[0]) * pz) / area, w = ((b[0] - a[0]) * pz - px * (b[2] - a[2])) / area;
-            if (!corner) {
-                within = u >= 0 && w >= 0 && u + w <= 1;
+    if (fabsf(area) <= 1e-3f)
+        return;
+    // The squares round it, and one more to each side
+    const int left = SDL_max((int)((fminf(a[0], fminf(b[0], c[0])) - grid->originX) / PC_BW_TILE) - 1, 0);
+    const int right = SDL_min((int)((fmaxf(a[0], fmaxf(b[0], c[0])) - grid->originX) / PC_BW_TILE) + 1, grid->width - 1);
+    const int top = SDL_max((int)((fminf(a[2], fminf(b[2], c[2])) - grid->originZ) / PC_BW_TILE) - 1, 0);
+    const int bottom = SDL_min((int)((fmaxf(a[2], fmaxf(b[2], c[2])) - grid->originZ) / PC_BW_TILE) + 1, grid->depth - 1);
+    for (int row = top; row <= bottom; row++) {
+        for (int column = left; column <= right; column++) {
+            const float x = grid->originX + column * PC_BW_TILE, z = grid->originZ + row * PC_BW_TILE;
+            if (stands[row * grid->width + column] || !Grassy(grid, x + PC_BW_TILE / 2, z + PC_BW_TILE / 2))
                 continue;
+            PcBwCorner corners[4];
+            bool within = true;
+            for (int corner = 0; corner < 5 && within; corner++) {
+                // The middle, which must be in the triangle, and the four corners
+                const float px = x + (corner ? corner == 2 || corner == 3 : 0.5f) * PC_BW_TILE - a[0];
+                const float pz = z + (corner ? corner > 2 : 0.5f) * PC_BW_TILE - a[2];
+                const float u = (px * (c[2] - a[2]) - (c[0] - a[0]) * pz) / area, w = ((b[0] - a[0]) * pz - px * (b[2] - a[2])) / area;
+                if (!corner) {
+                    within = u >= 0 && w >= 0 && u + w <= 1;
+                    continue;
+                }
+                corners[corner - 1] = (PcBwCorner){ { a[0] + px, a[1], a[2] + pz }, { 0 }, 1 };
+                for (int i = 0; i < 2; i++)
+                    corners[corner - 1].uv[i] = triangle[0].uv[i] + (triangle[1].uv[i] - triangle[0].uv[i]) * u + (triangle[2].uv[i] - triangle[0].uv[i]) * w;
             }
-            corners[corner - 1] = (PcBwCorner){ { a[0] + px, a[1], a[2] + pz }, { 0 }, 1 };
-            for (int i = 0; i < 2; i++)
-                corners[corner - 1].uv[i] = triangle[0].uv[i] + (triangle[1].uv[i] - triangle[0].uv[i]) * u + (triangle[2].uv[i] - triangle[0].uv[i]) * w;
+            if (within)
+                PcBwShape_Face(snapshot, &triangle[0], corners, 4);
         }
-        if (within)
-            PcBwShape_Face(snapshot, &triangle[0], corners, 4);
     }
 }
 
@@ -370,7 +432,10 @@ static bool Part(PcBwSnapshot *snapshot, const PcGxVertex t[3], const bool *stan
             if (!stands[square])
                 continue;
             float root[3];
-            Root(snapshot, x + 0.5f * PC_BW_TILE, z + 0.5f * PC_BW_TILE, grid->heights[square], root);
+            Stairs stairs;
+            const float middle[2] = { x + 0.5f * PC_BW_TILE, z + 0.5f * PC_BW_TILE };
+            FindStairs(snapshot, middle[0], middle[1], &stairs);
+            Root(&stairs, middle[0], middle[1], grid->heights[square], root);
             PcBwSnapshot_AddTuft(snapshot, first, root);
         }
     }
@@ -384,11 +449,18 @@ static void Settle(PcBwSnapshot *snapshot, const bool *stands) {
         PcBwObject *object = &snapshot->objects[i];
         u32 left = 0;
         for (u32 v = 0; object->kind != PC_BW_BUILDING && v + 2 < object->vertexCount; v += 3) {
+            const PcGxVertex *from = &snapshot->vertices[object->firstVertex + v];
+            if (!Level(from)) {
+                if (left != v)
+                    SDL_memcpy(&snapshot->vertices[object->firstVertex + left], from, 3 * sizeof(*from));
+                left += 3;
+                continue;
+            }
             PcGxVertex t[3];
-            SDL_memcpy(t, &snapshot->vertices[object->firstVertex + v], sizeof(t));
+            SDL_memcpy(t, from, sizeof(t));
             const float x = (t[0].clip[0] + t[1].clip[0] + t[2].clip[0]) / 3, z = (t[0].clip[2] + t[1].clip[2] + t[2].clip[2]) / 3;
             const float ground = PcBwGrid_Height(grid, x, z, 0), lift = t[0].clip[1] - ground;
-            if (Level(t) && Grassy(grid, x, z) && lift > 0 && lift < over) {
+            if (Grassy(grid, x, z) && lift > 0 && lift < over) {
                 for (int corner = 0; corner < 3; corner++)
                     t[corner].clip[1] = ground + (t[corner].clip[1] - ground) * 0.1f;
                 const u32 format = (t[0].texture >> 26) & 7;
@@ -417,6 +489,11 @@ void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcB
     if (!stands)
         return;
     Kind kinds[KINDS];
+    // Read at the first square of grass. Nothing made here is one of them: it all goes to the list's end, which is of no object
+    // yet
+    u32 flatCount = 0;
+    Flat *flats = NULL;
+    bool looked = false;
     // Where the drawings of the kinds so far end: far tufts leave some unused, which would look free to the next kind
     u32 painted = 0;
     for (int row = 0; row < grid->depth; row++) {
@@ -432,7 +509,10 @@ void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcB
             for (u32 eye = 0; eye < layout->eyeCount; eye++)
                 if (hypotf(battle[0] - layout->eyes[eye][0][0], battle[2] - layout->eyes[eye][0][2]) < lens)
                     low = SDL_clamp((layout->eyes[eye][0][1] - lens - battle[1]) / (tall * layout->scale), least, low);
-            const PcGxVertex *found = Sheet(snapshot, x, z, ground);
+            if (!looked)
+                flats = Flats(snapshot, &flatCount);
+            looked = true;
+            const PcGxVertex *found = Sheet(snapshot, flats, flatCount, x, z, ground);
             if (!found)
                 continue;
             // By value: the list moves as it grows
@@ -451,6 +531,7 @@ void PcBwGrass_Stand(PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcB
             Stand(snapshot, &sheet, &kinds[kind], x, z, ground, low, away < fine);
         }
     }
+    SDL_free(flats);
     if (squares)
         Settle(snapshot, stands);
     SDL_free(stands);

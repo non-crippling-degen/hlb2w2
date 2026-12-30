@@ -23,6 +23,7 @@ typedef struct {
 typedef struct {
     u32 vertex, tree;
     PcGxVertex t[3];
+    float min[3], max[3];
 } Piece;
 typedef struct {
     Piece *items;
@@ -42,11 +43,11 @@ static float Chance(Wood *wood, float from, float to) {
 }
 
 static float Distance(const float a[3], const float b[3]) {
-    return SDL_sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+    return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
 }
 
 static void Unit(float way[3]) {
-    const float length = SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    const float length = sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
     for (int i = 0; i < 3 && length > 1e-5f; i++)
         way[i] /= length;
 }
@@ -119,7 +120,7 @@ static void Bough(Wood *wood, const float from[3], const float to[3], float thic
     for (u32 i = 0; i < points; i++) {
         const float part = (float)i / (points - 1), bow = 4 * part * (1 - part);
         const float crook = i && i < points - 1 ? 0.045f : 0, x = bend[0] * bow + Chance(wood, -crook, crook), y = bend[1] * bow + Chance(wood, -crook, crook);
-        wide[i] = thick * SDL_powf(1 - part, 0.8f) + 0.14f;
+        wide[i] = thick * powf(1 - part, 0.8f) + 0.14f;
         for (int k = 0; k < 3; k++)
             at[i][k] = from[k] + (way[k] * part + side[k] * x + up[k] * y) * length;
         if (i)
@@ -213,6 +214,14 @@ static void Settle(const Wood *wood, Tree *tree) {
 
 static bool SameCorner(const float a[4], const float b[4]) {
     return fabsf(a[0] - b[0]) < 0.3f && fabsf(a[1] - b[1]) < 0.3f && fabsf(a[2] - b[2]) < 0.3f;
+}
+
+// Whether two triangles are near enough to share a corner
+static bool Beside(const Piece *a, const Piece *b) {
+    bool beside = true;
+    for (int axis = 0; axis < 3 && beside; axis++)
+        beside = a->min[axis] < b->max[axis] + 1 && a->max[axis] > b->min[axis] - 1;
+    return beside;
 }
 
 // Reads a trunk's middle line from its triangles: the corners along whose edge the bark's row does not change are one ring
@@ -326,6 +335,10 @@ static bool Keep(Pieces *pieces, u32 vertex, const PcGxVertex *t) {
     Piece *piece = &pieces->items[pieces->count];
     *piece = (Piece){ .vertex = vertex, .tree = pieces->count };
     SDL_memcpy(piece->t, t, sizeof(piece->t));
+    for (int axis = 0; axis < 3; axis++) {
+        piece->min[axis] = fminf(t[0].clip[axis], fminf(t[1].clip[axis], t[2].clip[axis]));
+        piece->max[axis] = fmaxf(t[0].clip[axis], fmaxf(t[1].clip[axis], t[2].clip[axis]));
+    }
     pieces->count++;
     return true;
 }
@@ -362,15 +375,30 @@ static void Start(Wood *wood, const PcBwPlacement *place, const PcGxVertex *pain
     wood->near = hypotf(at[0] - place->x, at[2] - place->z) < fine;
 }
 
+// Whether a texture's name is one of the chasm's
+static bool IsDead(const char *name) {
+    return *name == 'o' && !SDL_strncmp(name, "out52_", 6);
+}
+
 void PcBwDeadwood_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place) {
     Pieces trunks = { 0 }, cards = { 0 }, stars = { 0 }, lying = { 0 };
     const u32 first = snapshot->vertexCount;
+    u32 names = 0;
+    while (names < snapshot->textureNameCount && !IsDead(snapshot->textureNames[names].name))
+        names++;
+    if (names == snapshot->textureNameCount)
+        return;
+    u32 texture = 0;
+    const char *name = PcBwSnapshot_TextureName(snapshot, texture);
     for (u32 i = 0; i < snapshot->objectCount; i++) {
         const PcBwObject *object = &snapshot->objects[i];
         for (u32 v = object->firstVertex; v + 2 < object->firstVertex + object->vertexCount && !(object->flags & PC_BW_OBJECT_HIDDEN); v += 3) {
             const PcGxVertex *t = &snapshot->vertices[v];
-            const char *name = PcBwSnapshot_TextureName(snapshot, t->texture);
-            if (SDL_strncmp(name, "out52_", 6) || hypotf(t->clip[0] - place->x, t->clip[2] - place->z) > reach + 48)
+            if (t->texture != texture) {
+                texture = t->texture;
+                name = PcBwSnapshot_TextureName(snapshot, texture);
+            }
+            if (!IsDead(name) || hypotf(t->clip[0] - place->x, t->clip[2] - place->z) > reach + 48)
                 continue;
             const float wide = fmaxf(t[0].uv[0], fmaxf(t[1].uv[0], t[2].uv[0])) - fminf(t[0].uv[0], fminf(t[1].uv[0], t[2].uv[0]));
             if (!SDL_strcmp(name, "out52_touboku") || !SDL_strcmp(name, "out52_toubok2"))
@@ -381,12 +409,19 @@ void PcBwDeadwood_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place) {
                 Keep(&lying, v, t);
         }
     }
+    if (!trunks.count && !lying.count) {
+        SDL_free(cards.items);
+        SDL_free(stars.items);
+        return;
+    }
     // Triangles that share a corner are one trunk
     for (u32 i = 0; i < trunks.count; i++)
         for (u32 before = 0; before < i; before++) {
             const u32 from = trunks.items[before].tree, to = trunks.items[i].tree;
+            if (from == to || !Beside(&trunks.items[before], &trunks.items[i]))
+                continue;
             bool touch = false;
-            for (int c = 0; from != to && c < 9 && !touch; c++)
+            for (int c = 0; c < 9 && !touch; c++)
                 touch = SameCorner(trunks.items[i].t[c / 3].clip, trunks.items[before].t[c % 3].clip);
             for (u32 member = 0; touch && member <= i; member++)
                 if (trunks.items[member].tree == from)
@@ -434,7 +469,7 @@ void PcBwDeadwood_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place) {
                 const float way[3] = { to[0] - on[0], to[1] - on[1], to[2] - on[2] };
                 // From the same part of the trunk as it lies now
                 Nearest(&tree, on, spare, &here);
-                const float lift = Chance(&wood, 0, 0.25f) * SDL_sqrtf(way[0] * way[0] + way[2] * way[2]);
+                const float lift = Chance(&wood, 0, 0.25f) * sqrtf(way[0] * way[0] + way[2] * way[2]);
                 const float end[3] = { spare[0] + way[0], spare[1] + way[1] + lift, spare[2] + way[2] };
                 Bough(&wood, spare, end, SDL_clamp(here * 0.48f, 0.35f, 1.5f), here > 2 ? 2 : 1);
             }
@@ -462,7 +497,8 @@ void PcBwDeadwood_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place) {
             const u32 size = SDL_min(object->vertexCount - v, 3u);
             if (gone[object->firstVertex + v])
                 continue;
-            SDL_memmove(&snapshot->vertices[object->firstVertex + left], &snapshot->vertices[object->firstVertex + v], size * sizeof(PcGxVertex));
+            if (left != v)
+                SDL_memmove(&snapshot->vertices[object->firstVertex + left], &snapshot->vertices[object->firstVertex + v], size * sizeof(PcGxVertex));
             left += size;
         }
         object->vertexCount = left;

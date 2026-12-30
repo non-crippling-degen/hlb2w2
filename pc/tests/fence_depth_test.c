@@ -86,7 +86,24 @@ int main(void) {
     // Four repeats, each with 4 x 16 texels of rail and 7 x 8 of post under it
     Check(fabsf(area[0] - 480) < 1 && fabsf(area[1] - 480) < 1, "front and back show every solid texel once");
 
+    // The rail's texels taken out of the same place in memory, and put back
+    static PcGxVertex whole[1500];
     const u32 count = PcGx.vertex_count;
+    memcpy(whole, PcGx.vertices, count * sizeof(whole[0]));
+    for (int back = 0; back < 2; back++) {
+        for (int y = 0; y < 16 && !back; y++)
+            memset(&PcGx.textures[AT * 8 + y * 32 + 7], 0, 4);
+        if (back)
+            DrawPicture();
+        PcGx.vertex_count = 0;
+        AddFence(WORD + 0x100);
+        AddFence(WORD);
+        PcFenceDepth_NoteTexture("t2_saku01", WORD);
+        PcFenceDepth_Give(0, projection, up);
+        const bool same = PcGx.vertex_count == count && !memcmp(PcGx.vertices, whole, count * sizeof(whole[0]));
+        Check(same == back, back ? "a picture that comes back gets its body back" : "a picture that changes gets another body");
+    }
+
     PcFenceDepth_Give(0, projection, up);
     Check(PcGx.vertex_count == count, "once for each time it is named");
     PcGx.eye_capture = true;

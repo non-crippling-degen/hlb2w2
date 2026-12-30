@@ -39,6 +39,7 @@
 #include "xtransceiver_ui.h"
 
 #include "boot_internal.h"
+#include <math.h>
 
 // What a frame of the game looks like: which of the game's 2D layers, sprites and 3D go where on the canvas, which
 // native screen draws over or instead of them, and the widescreen policy of each scene (the workspace's
@@ -157,7 +158,7 @@ static void CarryFlightOn(void) {
             else if (part == TOWN && left < parts[TOWN].left - 1)
                 part = COUNTRY;
             if (!pass) {
-                flight = flight || (part == SKY && SDL_fabsf(left - parts[SKY].left) < 0.1f && right - left > 50);
+                flight = flight || (part == SKY && fabsf(left - parts[SKY].left) < 0.1f && right - left > 50);
                 continue;
             }
             // The haze before the mountains is a sheet with ends cut to the console's screen: these are drawn out
@@ -249,7 +250,7 @@ static void CarryShutters(u32 first) {
         PcGxVertex *vertex = &PcGx.vertices[i];
         vertex->clip[0] *= PcGx.picture_scale;
         vertex->clip[1] *= PcGx.picture_scale;
-        if (SDL_fabsf(vertex->clip[0]) > side - 0.001f)
+        if (fabsf(vertex->clip[0]) > side - 0.001f)
             vertex->clip[0] = vertex->clip[0] < 0 ? -edge : edge;
         PcUiSpace_FrameClipToScene(space, &vertex->clip[0], &vertex->clip[1]);
         vertex->polygon |= PC_GX_POLYGON_SCENE_SPACE;

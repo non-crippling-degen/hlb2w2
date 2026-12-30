@@ -50,6 +50,7 @@
 #include "ui_components.h"
 #include "ui_draw.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 typedef enum {
     LAYER_NONE,
@@ -520,24 +521,25 @@ static void EndFrom(PcUiMotion motion, float shown, float x, float y) {
     PcUi_MotionEnd(motion, x * (1 - shown) * PC_UI_MOTION_TRAVEL, y * (1 - shown) * PC_UI_MOTION_TRAVEL);
 }
 
+void PcOverlayUi_YesNo(Font *font, u32 answer, PcUiActionKind kind) {
+    static const char *const answers[] = { "Yes", "No" };
+    for (u32 i = 0; i < 2; i++) {
+        const PcUiRect rect = PcUi_AnswerRect(i);
+        PcUi_SkinControl(PC_BATTLE_ACTION, rect, answer == i ? 1 : 4, (PcUiAction){ kind, (int)i });
+        PcUi_BoxLabel(font, answers[i], rect, 22, answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    }
+}
+
 // The game's own shop windows and sprites are left out of the picture while this draws the shop.
 bool PcOverlayUi_ShopOpen(void) {
     return Current() == LAYER_SHOP;
 }
 
-static void DrawShop(void) {
+// Its name and the money, at the top left
+static void DrawShopFunds(Font *font, const char *sign) {
     static const char *const titles[] = { "POKÉ MART", "BATTLE POINTS", "MOVE TUTOR" };
     static const char *const funds[] = { "MONEY", "BP", "SHARDS" };
-    // The game's fonts draw the dollar sign as the Pokémon dollar's
-    const char *sign = shop.currency ? "" : "$";
-    Font *font = shop.font;
     char text[32];
-    float bounds[4];
-    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
-    PcMenuSkin_Add(PC_MENU_FIELD_SHADE, bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], 0);
-    // The shop's name and money come from the left, its list from the right and its foot from below
-    const float header = PcUi_Shown(&shop, 0, 0, PC_UI_MOTION_PANEL), foot = PcUi_Shown(&shop, 1, 0, PC_UI_MOTION_PANEL);
-    PcUiMotion motion = PcUi_MotionBegin();
     PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 40, 320, 52, PC_MENU_SKIN_FRAME);
     PcUi_RoleLabel(font, titles[shop.currency], 44, 50, 330, 90, PC_UI_CYAN, PC_UI_TEXT_CARD_TITLE);
     PcMenuSkin_Add(PC_BATTLE_ACTION, 24, 100, 320, 52, PC_MENU_SKIN_FRAME);
@@ -545,40 +547,32 @@ static void DrawShop(void) {
     // Money runs to its new sum in whole units. The last one is not left to the glide, which a float this large may
     // never finish
     const float held = PcUi_Glide(&shop, shop.currency, (float)shop.balance, PC_UI_MOTION_VALUE);
-    const u32 money = SDL_fabsf(held - (float)shop.balance) < 2 ? (u32)shop.balance : (u32)held;
+    const u32 money = fabsf(held - (float)shop.balance) < 2 ? (u32)shop.balance : (u32)held;
     SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)money);
     PcUi_RightLabel(font, text, 180, 108, 326, 148, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-    EndFrom(motion, header, -1, 0);
+}
 
-    // The game's list keeps seven rows on screen. While its cursor is on the way, it is drawn as it will stand.
-    u32 cursor = shop.top + shop.row, top = shop.top, answer = shop.answer;
-    if (listWalk.target >= 0 && shop.asking) {
-        answer = (u32)listWalk.target;
-    } else if (listWalk.target >= 0) {
-        top = (u32)ListTop(shop.top, (int)cursor, listWalk.target, SDL_min(shop.count, 7), shop.count);
-        cursor = (u32)listWalk.target;
-    }
+// Seven rows of the list from top, each coming in from the right, and the marks of what is above and below
+static void DrawShopList(Font *font, const char *sign, u32 top, u32 cursor, float shown) {
+    char text[32];
+    // A row takes clicks only while the list is being browsed
+    const PcUiActionKind click = !shop.message && !shop.choosing && !shop.asking ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE;
     for (u32 i = 0; i < 7 && top + i < shop.count; i++) {
         u32 entry = top + i;
         bool selected = entry == cursor, cancel = entry == (u32)shop.count - 1;
         PcUiRect rect = { 796, 40 + i * 64.0f, 460, 60 };
-        // A row takes clicks only while the list is being browsed
-        bool browsing = !shop.message && !shop.choosing && !shop.asking;
-        motion = PcUi_MotionBegin();
-        PcUi_SkinControl(PC_BATTLE_MOVE, rect, selected,
-                         (PcUiAction){ browsing ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, (int)entry });
+        const PcUiMotion motion = PcUi_MotionBegin();
+        PcUi_SkinControl(PC_BATTLE_MOVE, rect, selected, (PcUiAction){ click, (int)entry });
         PcUi_RoleText(font, shop.labels[entry], rect.x + 20, rect.y + 14, rect.x + 330, rect.y + 52,
                       cancel ? PC_UI_MUTED : PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        if (cancel) {
-            EndFrom(motion, header, 1, 0);
-            continue;
+        if (!cancel) {
+            if (shop.listMode == 2)
+                PcUi_CenteredTypeBadge(PML_MoveGetType(shop.items[entry]), i, 6, rect.x + 256, rect.y, 84, rect.height);
+            SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.prices[entry]);
+            PcUi_RightLabel(font, text, rect.x + 330, rect.y + 14, rect.x + 440, rect.y + 52,
+                            shop.prices[entry] > shop.balance ? PC_UI_DANGER : PC_UI_WHITE, PC_UI_TEXT_VALUE);
         }
-        if (shop.listMode == 2)
-            PcUi_CenteredTypeBadge(PML_MoveGetType(shop.items[entry]), i, 6, rect.x + 256, rect.y, 84, rect.height);
-        SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)shop.prices[entry]);
-        PcUi_RightLabel(font, text, rect.x + 330, rect.y + 14, rect.x + 440, rect.y + 52,
-                        shop.prices[entry] > shop.balance ? PC_UI_DANGER : PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        EndFrom(motion, header, 1, 0);
+        EndFrom(motion, shown, 1, 0);
     }
     // More above and below: each mark and its click are one rectangle
     const PcUiRect more[2] = { { 796, 10, 460, 30 }, { 796, 484, 460, 30 } };
@@ -590,10 +584,11 @@ static void DrawShop(void) {
         PcUi_BoxLabel(font, "▼", more[1], 0, PC_UI_CYAN, PC_UI_TEXT_LABEL);
         PcUi_Control((PcUiShape){ .rect = more[1] }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_KEY_DOWN });
     }
+}
 
-    // What it says stands on the window's own foot, with the hints
-    PcUi_Origin(0, PcUiFrame_FooterDrop());
-    motion = PcUi_MotionBegin();
+// The window's foot: what the shop says, or else what the item under the cursor is, with its picture. Called with the
+// origin at the foot
+static void DrawShopNotice(Font *font, u32 cursor, const float bounds[4]) {
     PcMenuSkin_Add(PC_BATTLE_NOTICE, bounds[0], 570, bounds[2] - bounds[0], 150, 1);
     u32 item = shop.message ? shop.item : cursor < (u32)shop.count - 1 ? shop.items[cursor] : 0;
     float left = 30;
@@ -616,29 +611,63 @@ static void DrawShop(void) {
         GFL_MsgDataLoadRawStr(shop.info, item, info, SDL_arraysize(info));
         PcUi_RoleParagraph(font, info, left, 586, 1250, 670, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
     }
-    EndFrom(motion, foot, 0, 1);
-    if (shop.choosing) {
-        PcMenuSkin_Add(PC_BATTLE_ACTION, 848, 582, 400, 88, 1);
-        SDL_snprintf(text, sizeof(text), "x %02d", shop.amount);
-        PcUi_RoleLabel(font, text, 872, 606, 1000, 650, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
-        SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)(shop.price * shop.amount));
-        PcUi_RightLabel(font, text, 1000, 606, 1226, 650, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
-    } else if (shop.asking) {
-        static const char *const answers[] = { "Yes", "No" };
-        for (u32 i = 0; i < 2; i++) {
-            PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), answer == i ? 1 : 4,
-                             (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
-            PcUi_BoxLabel(font, answers[i], PcUi_AnswerRect(i), 22,
-                          answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        }
-    }
-    PcUi_Origin(0, 0);
-    motion = PcUi_MotionBegin();
-    float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) +
+}
+
+// How many to buy and what they cost
+static void DrawShopAmount(Font *font, const char *sign) {
+    char text[32];
+    PcMenuSkin_Add(PC_BATTLE_ACTION, 848, 582, 400, 88, 1);
+    SDL_snprintf(text, sizeof(text), "x %02d", shop.amount);
+    PcUi_RoleLabel(font, text, 872, 606, 1000, 650, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
+    SDL_snprintf(text, sizeof(text), "%s%u", sign, (unsigned)(shop.price * shop.amount));
+    PcUi_RightLabel(font, text, 1000, 606, 1226, 650, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
+}
+
+static void DrawShopHints(Font *font) {
+    float hints = PcUiFrame_DirectionHintAt(font, shop.choosing ? "Amount" : "Browse", PcUiFrame_FooterLeft(),
+                                            PcUiFrame_FooterCenter()) +
                   PC_UI_KEY_GROUP_GAP;
-    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", hints, PcUiFrame_FooterCenter()) +
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, shop.choosing ? "Buy" : "Select", hints,
+                                   PcUiFrame_FooterCenter()) +
             PC_UI_KEY_GROUP_GAP;
     PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PcUiFrame_FooterCenter());
+}
+
+static void DrawShop(void) {
+    // The game's fonts draw the dollar sign as the Pokémon dollar's
+    const char *sign = shop.currency ? "" : "$";
+    Font *font = shop.font;
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    PcMenuSkin_Add(PC_MENU_FIELD_SHADE, bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], 0);
+    // The shop's name and money come from the left, its list from the right and its foot from below
+    const float header = PcUi_Shown(&shop, 0, 0, PC_UI_MOTION_PANEL), foot = PcUi_Shown(&shop, 1, 0, PC_UI_MOTION_PANEL);
+    PcUiMotion motion = PcUi_MotionBegin();
+    DrawShopFunds(font, sign);
+    EndFrom(motion, header, -1, 0);
+
+    // The game's list keeps seven rows on screen. While its cursor is on the way, it is drawn as it will stand.
+    u32 cursor = shop.top + shop.row, top = shop.top, answer = shop.answer;
+    if (listWalk.target >= 0 && shop.asking) {
+        answer = (u32)listWalk.target;
+    } else if (listWalk.target >= 0) {
+        top = (u32)ListTop(shop.top, (int)cursor, listWalk.target, SDL_min(shop.count, 7), shop.count);
+        cursor = (u32)listWalk.target;
+    }
+    DrawShopList(font, sign, top, cursor, header);
+
+    // What it says stands on the window's own foot, with the hints
+    PcUi_Origin(0, PcUiFrame_FooterDrop());
+    motion = PcUi_MotionBegin();
+    DrawShopNotice(font, cursor, bounds);
+    EndFrom(motion, foot, 0, 1);
+    if (shop.choosing)
+        DrawShopAmount(font, sign);
+    else if (shop.asking)
+        PcOverlayUi_YesNo(font, answer, PC_UI_ACTION_ROW);
+    PcUi_Origin(0, 0);
+    motion = PcUi_MotionBegin();
+    DrawShopHints(font);
     EndFrom(motion, foot, 0, 1);
 }
 
@@ -1067,7 +1096,7 @@ static void SpeakerDiagnostic(const PcDialogueSpec *spec, const PcDialogueTail *
     PcUi_Fill(tail->tipX - 6, tail->tipY, 12, 1, -0.69f, PC_UI_DEBUG_TEXT, 1);
     PcUi_Fill(tail->tipX - 0.5f, tail->tipY - 6, 1, 12, -0.69f, PC_UI_DEBUG_TEXT, 1);
     const float speakerX = (spec->speaker.left + spec->speaker.right) / 2;
-    if (SDL_fabsf(speakerX - logged) > 0.05f) {
+    if (fabsf(speakerX - logged) > 0.05f) {
         SDL_Log("Speaker check: speaker %.1f, feet %.1f, head %.1f; tail from %.1f to %.1f, %.1f", speakerX, spec->speaker.bottom, spec->speaker.top,
                 tail->baseX, tail->tipX, tail->tipY);
         logged = speakerX;

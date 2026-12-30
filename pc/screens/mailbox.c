@@ -10,6 +10,7 @@
 #include "screens.h"
 #include "system/pms_word.h"
 #include "ui_frame.h"
+#include <math.h>
 
 enum { COLUMNS = 2, ROWS = 5, TABS = 2, GAP = PC_UI_SPACE_SM, CELL_TOP = PC_UI_TAB_HEIGHT + GAP, NO_MAIL = 0xff };
 static PcUiInput input;
@@ -93,7 +94,7 @@ static void DrawList(const MailBoxWork *work, u32 state, PcUiRect area, u32 curs
                  (PcUiAction){ other ? PC_UI_ACTION_TAB : PC_UI_ACTION_NONE, (int)page });
     }
     const PcUiRect grid = { area.x, area.y + CELL_TOP, area.width, area.height - CELL_TOP };
-    const PcUiRect cell = { grid.x, grid.y, (grid.width - GAP) / COLUMNS, SDL_floorf((grid.height - (ROWS - 1) * GAP) / ROWS) };
+    const PcUiRect cell = { grid.x, grid.y, (grid.width - GAP) / COLUMNS, floorf((grid.height - (ROWS - 1) * GAP) / ROWS) };
     for (u32 i = 0; i < MAILBOX_PAGE_SIZE; i++) {
         const PcUiRect rect = PcUi_GridRect(cell, GAP, i % COLUMNS, i / COLUMNS);
         const u32 index = view->pageMails[first + i];

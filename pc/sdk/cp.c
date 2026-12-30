@@ -1,6 +1,7 @@
 // The console's divider and square root: the game writes the operands and mode, and reads the results
 #include "nitro/host_cp.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 
 PcCpValue PcCpNumerator, PcCpDenominator, PcCpSqrtParameter;
 u16 PcCpDivMode, PcCpSqrtMode;
@@ -38,7 +39,7 @@ u32 PcCp_GetRemainder(void) {
 u32 *PcCp_GetSqrt(void) {
     static u32 result;
     const u64 value = PcCpSqrtMode == 1 ? PcCpSqrtParameter.wide : PcCpSqrtParameter.words[0];
-    u64 root = SDL_min((u64)SDL_sqrt((double)value), (u64)UINT32_MAX);
+    u64 root = SDL_min((u64)sqrt((double)value), (u64)UINT32_MAX);
     while (root * root > value)
         root--;
     while (root < UINT32_MAX && (root + 1) * (root + 1) <= value)

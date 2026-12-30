@@ -6,6 +6,7 @@
 #include "ui_frame.h"
 #include "ui_motion.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 // One row of a pocket. Fixed columns: the picture 16 in, the name 12 after it, the count ending 16 from the right
 static void Row(const PcBagView *view, u32 slot, PcUiRect rect) {
@@ -33,7 +34,7 @@ static void Row(const PcBagView *view, u32 slot, PcUiRect rect) {
 static void List(const PcBagView *view, PcUiRect column) {
     static char rows;
     const bool compact = view->rowHeight > 0;
-    const float height = compact ? view->rowHeight : SDL_floorf((column.height - 5 * PC_UI_SPACE_SM) / 6);
+    const float height = compact ? view->rowHeight : floorf((column.height - 5 * PC_UI_SPACE_SM) / 6);
     const float inset = compact ? PC_UI_SPACE_MD : 0;
     if (compact)
         PcUiFrame_SubPanel(column);

@@ -4,6 +4,7 @@
 #include "save/config.h"
 #include "settings_ui.h"
 #include <stddef.h>
+#include <stdlib.h>
 
 enum { RECORD_VERSION = 4, RECORD_USED = 128 };
 // Where the record keeps what is more than one byte: the keys, two bytes each, the pad's buttons, one each, the
@@ -694,7 +695,7 @@ void PcSettings_InputEvent(const SDL_Event *event) {
         event->type == SDL_EVENT_GAMEPAD_REMAPPED)
         controller.listed = false;
     if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
-        (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && SDL_abs(event->gaxis.value) > 16000))
+        (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && abs(event->gaxis.value) > 16000))
         usingController = true;
     else if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN)
         usingController = false;

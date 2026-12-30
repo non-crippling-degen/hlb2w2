@@ -163,6 +163,44 @@ static void CheckBoxTest(void) {
     CHECK(!PcGx.failed);
 }
 
+static u32 StackDepth(void) {
+    return (PcGxStatus & REG_G3X_GXSTAT_PV_MASK) >> REG_G3X_GXSTAT_PV_SHIFT;
+}
+
+static void WriteFifo(const u32 *words, unsigned count) {
+    for (unsigned i = 0; i < count; i++)
+        PcGx_Write(0x04000400, words[i]);
+}
+
+static void CheckPackedCommands(void) {
+    PcGx_ResetHardware();
+    // The position matrices; two pushes, a pop of one and a push: those that need no words run as soon as it is their
+    // turn, the ones before the pop at once and the one after it with the pop's word
+    const u32 stack[] = { 0x10, 2, 0x11121111, 1 };
+    WriteFifo(stack, 3);
+    CHECK(StackDepth() == 2);
+    WriteFifo(stack + 3, 1);
+    CHECK(StackDepth() == 2);
+    // A polygon half opaque, a triangle, one color; then its corners, of two words, one and one
+    const u32 triangle[] = { 0x00204029, 15u << 16, 0, 31, 0x41252423, 0x10001000, 0, 0, 0 };
+    WriteFifo(triangle, 8);
+    CHECK(PcGx.vertex_count == 0);
+    WriteFifo(triangle + 8, 1);
+    CHECK(!PcGx.failed && PcGx.vertex_count == 3);
+    CHECK(PcGx.vertices[0].clip[0] == 1 && PcGx.vertices[0].clip[1] == 1 && PcGx.vertices[1].clip[0] == 0);
+    CHECK(PcGx.vertices[2].color[0] == 1 && PcGx.vertices[2].color[1] == 0);
+    CHECK(PcGx.vertices[2].color[3] == 15.0f / 31.0f && PcGx.vertices[2].polygon == 15u << 16);
+    // A command's own register may not be left for another halfway
+    PcGx_Write(0x0400048c, 0);
+    PcGx_Write(0x04000480, 0);
+    CHECK(PcGx.failed && PcGx.vertex_count == 3);
+    // Nothing runs after a command that is not known
+    PcGx_ResetHardware();
+    PcGx_Write(0x04000400, 0x1105);
+    CHECK(PcGx.failed && StackDepth() == 0);
+    PcGx_ResetHardware();
+}
+
 static void CheckTransferTasks(void) {
     NNSGfdVramTransferTask transfers[2];
     const u16 palette[] = { 0x1234, 0x5678 };
@@ -385,6 +423,7 @@ int main(void) {
     CheckVramBanks();
     CheckWideCapture();
     CheckBoxTest();
+    CheckPackedCommands();
     CheckTransferTasks();
     CheckCryptography();
     CheckExpHeap();

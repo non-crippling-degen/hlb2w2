@@ -59,11 +59,11 @@ static struct {
     // The commands of a packed word not yet run, lowest byte next; the parameters read so far; and the command they
     // belong to when its own register is written
     u32 packed, words[32], word_count, port;
-    u32 polygon, texparam, palette, primitive;
-    // The last four vertices of the primitive, and how many it has had
-    PcGxVertex ring[4];
-    unsigned corners;
-    float position[3], texcoord[2], uv[2], color[3];
+    // The next vertex as the commands have it so far, all but its place, and the last four of the primitive with how
+    // many it has had
+    PcGxVertex next, ring[4];
+    unsigned primitive, corners;
+    float position[3], texcoord[2];
     Material material;
     Light lights[4];
     float shininess[128];
@@ -229,14 +229,14 @@ static void Direction(u32 word, float local[4], float out[4]) {
 
 static void SetColor(u32 op, const u32 *words) {
     (void)op;
-    Unpack(words[0], gx.color);
+    Unpack(words[0], gx.next.color);
 }
 
 static void Shade(const float normal[4]) {
     const Material *material = &gx.material;
-    memcpy(gx.color, material->emission, sizeof(gx.color));
+    memcpy(gx.next.color, material->emission, sizeof(float[3]));
     for (int light = 0; light < 4; light++) {
-        if (!(gx.polygon & (1u << light)))
+        if (!(gx.next.polygon & (1u << light)))
             continue;
         const Light *source = &gx.lights[light];
         float dot = 0, halfdot = 0;
@@ -249,11 +249,11 @@ static void Shade(const float normal[4]) {
         if (material->shine_table)
             shine = gx.shininess[(unsigned)fminf(127, shine * 128)];
         for (int i = 0; i < 3; i++)
-            gx.color[i] += source->color[i] * (material->ambient[i] + material->diffuse[i] * fmaxf(0, dot) +
-                                               material->specular[i] * shine);
+            gx.next.color[i] += source->color[i] * (material->ambient[i] + material->diffuse[i] * fmaxf(0, dot) +
+                                                    material->specular[i] * shine);
     }
     for (int i = 0; i < 3; i++)
-        gx.color[i] = fminf(1, gx.color[i]);
+        gx.next.color[i] = fminf(1, gx.next.color[i]);
 }
 
 static void Normal(u32 op, const u32 *words) {
@@ -261,11 +261,11 @@ static void Normal(u32 op, const u32 *words) {
     float local[4], turned[4];
     Direction(words[0], local, turned);
     Shade(turned);
-    if ((gx.texparam >> 30) == GX_TEXGEN_NORMAL) {
+    if ((gx.next.texture >> 30) == GX_TEXGEN_NORMAL) {
         float generated[4];
         Transform(local, &gx.texture.now, generated);
-        gx.uv[0] = gx.texcoord[0] + generated[0];
-        gx.uv[1] = gx.texcoord[1] + generated[1];
+        gx.next.uv[0] = gx.texcoord[0] + generated[0];
+        gx.next.uv[1] = gx.texcoord[1] + generated[1];
     }
 }
 
@@ -273,28 +273,29 @@ static void TexCoord(u32 op, const u32 *words) {
     (void)op;
     const float raw[4] = { (s16)words[0] / 16.0f, (s16)(words[0] >> 16) / 16.0f, 1.0f / 16, 1.0f / 16 };
     memcpy(gx.texcoord, raw, sizeof(gx.texcoord));
-    if ((gx.texparam >> 30) == GX_TEXGEN_TEXCOORD) {
+    if ((gx.next.texture >> 30) == GX_TEXGEN_TEXCOORD) {
         float turned[4];
         Transform(raw, &gx.texture.now, turned);
-        memcpy(gx.uv, turned, sizeof(gx.uv));
+        memcpy(gx.next.uv, turned, sizeof(gx.next.uv));
     } else {
-        memcpy(gx.uv, raw, sizeof(gx.uv));
+        memcpy(gx.next.uv, raw, sizeof(gx.next.uv));
     }
 }
 
 static void PolygonAttr(u32 op, const u32 *words) {
     (void)op;
-    gx.polygon = words[0];
+    gx.next.polygon = words[0];
+    gx.next.color[3] = ((words[0] >> 16) & 31) / 31.0f;
 }
 
 static void TexImageParam(u32 op, const u32 *words) {
     (void)op;
-    gx.texparam = words[0];
+    gx.next.texture = words[0];
 }
 
 static void PaletteBase(u32 op, const u32 *words) {
     (void)op;
-    gx.palette = words[0];
+    gx.next.palette = words[0];
 }
 
 static void DiffuseAmbient(u32 op, const u32 *words) {
@@ -302,7 +303,7 @@ static void DiffuseAmbient(u32 op, const u32 *words) {
     Unpack(words[0], gx.material.diffuse);
     Unpack(words[0] >> 16, gx.material.ambient);
     if (words[0] & 0x8000)
-        memcpy(gx.color, gx.material.diffuse, sizeof(gx.color));
+        memcpy(gx.next.color, gx.material.diffuse, sizeof(float[3]));
 }
 
 static void SpecularEmission(u32 op, const u32 *words) {
@@ -418,26 +419,22 @@ static void EmitVertex(void) {
     Transform(local, &gx.modelview.position, eye);
     if (!PcGx.vertex_count)
         memcpy(PcGx.first_projection, gx.projection.now.m, sizeof(PcGx.first_projection));
+    *v = gx.next;
+    v->palette |= PcGx.scenery_mark;
     if (PcGx.eye_capture)
         memcpy(v->clip, eye, sizeof(v->clip));
     else
         Project(eye, v->clip);
-    memcpy(v->uv, gx.uv, sizeof(v->uv));
-    if ((gx.texparam >> 30) == GX_TEXGEN_VERTEX) {
+    if ((v->texture >> 30) == GX_TEXGEN_VERTEX) {
         float generated[4];
         Transform(local, &gx.texture.now, generated);
         v->uv[0] += generated[0];
         v->uv[1] += generated[1];
     }
-    v->texture = gx.texparam;
-    v->palette = gx.palette | PcGx.scenery_mark;
-    v->polygon = gx.polygon;
     // The introduction's bands are three units from the camera (near 1, far 1024, no perspective). The boy and the girl
     // stand in front of them, one unit from it, and the pieces of the professor and her Pokémon some seventy behind.
     if (PcGx.edge_extend && v->clip[2] > v->clip[3] * (2.0f / 1023 - 1) && v->clip[2] < v->clip[3] * (18.0f / 1023 - 1))
         ReachSceneEdge(local, v);
-    memcpy(v->color, gx.color, sizeof(gx.color));
-    v->color[3] = ((gx.polygon >> 16) & 31) / 31.0f;
     Assemble(gx.corners++);
 }
 
@@ -510,7 +507,8 @@ typedef struct {
     u8 words;
 } Command;
 
-static const Command commands[] = {
+// One for each byte a packed word can hold; those that the console does not know have nothing to run
+static const Command commands[256] = {
     [0x00] = { Ignore, 0 }, // no operation
     [0x10] = { MatrixMode, 1 },
     [0x11] = { Push, 0 },
@@ -551,60 +549,80 @@ static const Command commands[] = {
     [0x72] = { Unimplemented, 1 }, // vector test
 };
 
-static const Command *Find(u32 op) {
-    if (op < sizeof(commands) / sizeof(commands[0]) && commands[op].run)
-        return &commands[op];
-    Fail("Unknown geometry command", op);
-    return NULL;
+// Most words written are the parameter of a command in the middle of a packed word. PcGx_Write does those with no stack
+// frame of its own, as long as what the others need is not inlined into it.
+#ifdef __GNUC__
+#define APART static __attribute__((noinline))
+#else
+#define APART static
+#endif
+
+// A command of no words, or one that the console does not know
+static void RunAlone(u32 op) {
+    if (op < 256 && commands[op].run)
+        commands[op].run(op, NULL);
+    else
+        Fail("Unknown geometry command", op);
 }
 
-static void Run(const Command *command, u32 op) {
-    command->run(op, gx.words);
-    gx.word_count = 0;
+// Runs the packed commands that need no words and leaves the rest, from the first that does
+APART void Unpacked(u32 packed) {
+    for (; packed && !commands[packed & 255].words && !PcGx.failed; packed >>= 8)
+        RunAlone(packed & 255);
+    gx.packed = packed;
 }
 
-// Runs the packed commands that need no more words
-static void RunPacked(void) {
-    while (gx.packed && !PcGx.failed) {
-        const u32 op = gx.packed & 255;
-        const Command *command = Find(op);
-        if (!command || command->words)
-            return;
-        Run(command, op);
-        gx.packed >>= 8;
+// Runs a packed command that has its words, and those after it that need none
+APART void RunThrough(u32 packed) {
+    commands[packed & 255].run(packed & 255, gx.words);
+    Unpacked(packed >> 8);
+}
+
+// A command's own register
+APART void WriteRegister(u32 op, u32 value) {
+    if (gx.word_count && gx.port != op) {
+        Fail("Interrupted geometry command", op);
+        return;
     }
+    const u32 needed = op < 256 ? commands[op].words : 0;
+    gx.port = op;
+    gx.words[gx.word_count++] = value;
+    if (gx.word_count < needed)
+        return;
+    gx.word_count = 0;
+    if (needed)
+        commands[op].run(op, gx.words);
+    else
+        RunAlone(op);
 }
 
 void PcGx_Write(uptr address, u32 value) {
     if (PcGx.failed)
         return;
-    if (address == 0x04000400) { // the FIFO: a word of commands, then their parameters
-        if (!gx.packed) {
-            gx.packed = value;
-            gx.word_count = 0;
-            RunPacked();
-            return;
-        }
-        gx.words[gx.word_count++] = value;
-        const u32 op = gx.packed & 255;
-        const Command *command = Find(op);
-        if (command && gx.word_count >= command->words) {
-            Run(command, op);
-            gx.packed >>= 8;
-            RunPacked();
-        }
+    if (address != 0x04000400) {
+        WriteRegister((u32)(address - 0x04000400) / 4, value);
         return;
     }
-    const u32 op = (u32)(address - 0x04000400) / 4; // a command's own register
-    if (gx.word_count && gx.port != op) {
-        Fail("Interrupted geometry command", op);
+    // The FIFO: a word of commands, then their parameters
+    const u32 packed = gx.packed, rest = packed >> 8, count = gx.word_count;
+    if (!packed) {
+        gx.word_count = 0;
+        Unpacked(value);
         return;
     }
-    gx.port = op;
-    gx.words[gx.word_count++] = value;
-    const Command *command = Find(op);
-    if (command && gx.word_count >= command->words)
-        Run(command, op);
+    const Command *command = &commands[packed & 255];
+    gx.words[count] = value;
+    if (count + 1 < command->words) {
+        gx.word_count = count + 1;
+        return;
+    }
+    gx.word_count = 0;
+    if (rest && !commands[rest & 255].words) {
+        RunThrough(packed);
+        return;
+    }
+    gx.packed = rest;
+    command->run(packed & 255, gx.words);
 }
 
 // ---- the frame and the registers read back ----
@@ -644,8 +662,8 @@ void PcGx_ResetHardware(void) {
     gx.modelview.position = gx.modelview.vector = identity;
     for (int i = 0; i < 32; i++)
         gx.stack[i] = gx.modelview;
-    gx.polygon = 0x001f00c0;
-    gx.color[0] = gx.color[1] = gx.color[2] = 1;
+    gx.next.polygon = 0x001f00c0;
+    gx.next.color[0] = gx.next.color[1] = gx.next.color[2] = gx.next.color[3] = 1;
     PcGx.vertex_count = 0;
     PcGx.failed = false;
     PcGx.error[0] = 0;

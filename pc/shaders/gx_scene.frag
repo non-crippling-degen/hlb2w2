@@ -22,6 +22,14 @@ layout(location=3) in vec3 worldPosition;
 bool redrawn = (attributes.z & 256u) != 0u;
 uint textureWord(uint at) { return texels[redrawn ? at + 131072u : at & 131071u]; }
 uint paletteWord(uint at) { return palettes[redrawn ? at + 24576u : at]; }
+// What PcGxLook_Of in pc/gx_pipelines.c gives each build
+#ifdef SOLID
+const bool SHADES = false, BLOCKS = false, DIRECT = false;
+#elif defined(CUT_OUT)
+const bool SHADES = false, BLOCKS = true, DIRECT = true;
+#else
+const bool SHADES = true, BLOCKS = true, DIRECT = true;
+#endif
 #include "gx_texture.glsl"
 
 // How far the texture moves in one pixel to the right and one down. This is asked before any pixel is left out: beside
@@ -85,8 +93,11 @@ vec4 sceneTexel(out float cover) {
         values = (uvec4(textureWord(at.x), textureWord(at.y), textureWord(at.z),
                         textureWord(at.w)) >> (bit & 31u)) & texelMask;
     }
-    vec4 each = vec4(valueAlpha(values.x), valueAlpha(values.y), valueAlpha(values.z), valueAlpha(values.w)),
-         alpha = each;
+    // And as valueAlpha does it: a texel is nothing where these bits of its value are as they are in clear
+    uint clear = format == 5u ? 3u : 0u, bits = format == 5u ? 4294836227u : format == 7u ? 32768u : texelMask;
+    vec4 each = SHADES && format == 1u ? vec4(values >> 5u) / 7.0 : SHADES && format == 6u ? vec4(values >> 3u) / 31.0 :
+                vec4(notEqual((values ^ clear) & bits, uvec4(0)));
+    vec4 alpha = each;
     uint own = (far.x ? 1u : 0u) + (far.y ? 2u : 0u), next = (beside.x ? 1u : 0u) + (beside.y ? 2u : 0u);
 #ifndef CUT_OUT
     if (format == 1u || format == 6u) {
@@ -94,7 +105,8 @@ vec4 sceneTexel(out float cover) {
         if (endY) alpha = far.y ? alpha.zwzw : alpha.xyxy;
         float most = max(max(alpha.x, alpha.y), max(alpha.z, alpha.w)),
               least = min(min(alpha.x, alpha.y), min(alpha.z, alpha.w));
-        if (most <= 0.0) return vec4(0);
+        // Nothing here comes out more opaque than the most opaque of the four
+        if (most <= 0.0 || (drawnPart == 2u && most < 0.9)) return vec4(0);
         // Within a shade only the colours can differ
         if (each == each.yzwx) {
             vec3 colour = valueColour(values[own]);

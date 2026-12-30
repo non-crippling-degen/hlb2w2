@@ -4,6 +4,7 @@
 #include "shapes.h"
 #include <SDL3/SDL.h>
 #include <math.h>
+#include <stdlib.h>
 
 typedef enum {
     PICKETS,
@@ -153,7 +154,7 @@ static void ReadPosts(Model *m) {
 }
 
 static float Length(const float way[3]) {
-    return SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    return sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
 }
 
 // The drawing of the fence's top from above: the texels across the fence that are drawn
@@ -239,6 +240,8 @@ typedef struct {
     // 0 to 31 each
     int rgb[COLOURS][3], light[COLOURS];
     bool used[COLOURS];
+    // Those the picture uses, in the palette's order
+    int list[COLOURS], count;
     int palest, darkest;
 } Colours;
 
@@ -255,6 +258,8 @@ static void ReadColours(const Model *m, Colours *c) {
         const u8 *entry = p->snapshot->palettes + (bytes + i * 2) % PC_GX_PLTT_BYTES;
         for (int channel = 0; channel < 3; channel++)
             c->rgb[i][channel] = (entry[0] | entry[1] << 8) >> channel * 5 & 31;
+        if (c->used[i])
+            c->list[c->count++] = i;
         c->light[i] = 3 * c->rgb[i][0] + 6 * c->rgb[i][1] + c->rgb[i][2];
         if (c->used[i] && (c->palest < 0 || c->light[i] > c->light[c->palest]))
             c->palest = i;
@@ -266,13 +271,13 @@ static void ReadColours(const Model *m, Colours *c) {
 // The picture's nearest colour that is darker (-1) or lighter (1), or the same one where it has none like it
 static int Shade(const Colours *c, int colour, int way) {
     int best = colour, least = 110;
-    for (int i = 0; i < COLOURS; i++) {
-        const int step = (c->light[i] - c->light[colour]) * way;
-        if (!c->used[i] || step < 9)
+    for (int at = 0; at < c->count; at++) {
+        const int i = c->list[at], step = (c->light[i] - c->light[colour]) * way;
+        if (step < 9)
             continue;
         int apart = step;
         for (int channel = 0; channel < 3; channel++)
-            apart += 5 * SDL_abs(c->rgb[i][channel] - c->rgb[colour][channel] - way * step / 10);
+            apart += 5 * abs(c->rgb[i][channel] - c->rgb[colour][channel] - way * step / 10);
         if (apart < least) {
             least = apart;
             best = i;
@@ -281,15 +286,20 @@ static int Shade(const Colours *c, int colour, int way) {
     return best;
 }
 
+// Whether a column of the picture is a post's, in any of its repeats
+static bool OnPost(const Model *m, int column) {
+    for (u32 i = 0; i < m->postCount; i++)
+        for (int turn = -1; turn <= 1; turn++)
+            if (column + 0.5f > m->posts[i].from + turn * m->period && column + 0.5f < m->posts[i].to + turn * m->period)
+                return true;
+    return false;
+}
+
 // What most of a row's drawn texels are between two columns, but for those of posts if asked; -1 where nothing is
 static int Common(const Model *m, int row, int from, int to, bool posts) {
     int counts[COLOURS] = { 0 }, best = -1;
     for (int column = from; column < to; column++) {
-        bool post = false;
-        for (u32 i = 0; i < m->postCount && !posts; i++)
-            for (int turn = -1; turn <= 1; turn++)
-                post |= column + 0.5f > m->posts[i].from + turn * m->period && column + 0.5f < m->posts[i].to + turn * m->period;
-        if (post || !PcBwPanel_Solid(&m->panel, column, row))
+        if (!PcBwPanel_Solid(&m->panel, column, row) || (!posts && OnPost(m, column)))
             continue;
         const int colour = (int)PcBwPanel_Colour(&m->panel, column, row) & (COLOURS - 1);
         if (best < 0 || ++counts[colour] > counts[best])
@@ -337,55 +347,16 @@ static int PostTexel(const Model *m, const Colours *c, int u, int v, int rows) {
     return Grain(m, c, (int)PcBwPanel_Colour(p, column, at) & (COLOURS - 1), u, v, 0);
 }
 
-static int Texel(const Model *m, const Colours *c, int strip, int u, int v) {
-    const PcBwPanel *p = &m->panel;
-    const int rows = m->strips[strip].rows;
-    if (strip == POST && m->postCount)
-        return PostTexel(m, c, u, v, rows);
-    if (strip == POST)
-        return Common(m, m->rails[0][0], 0, m->period, true);
-    if (strip >= RAIL) {
-        const int *rail = m->rails[strip - RAIL];
-        int colour = Common(m, SDL_min(rail[0] + (int)((v + 0.5f) * m->unit / p->tall), rail[1] - 1), 0, m->period, false);
-        if (colour < 0)
-            colour = Common(m, rail[0], 0, m->period, true);
-        // The nails that hold it: two in each picket
-        for (u32 i = 0; i < m->postCount && m->style->build == PICKETS; i++) {
-            const int post = (int)((m->posts[i].from + m->posts[i].to) / 2 * WIDE / (m->period * SDL_max(WIDE / m->period / 1, 1))) % m->period;
-            if (u % m->period == post && (v == rows / 2 - 2 || v == rows / 2 + 1))
-                return Shade(c, Shade(c, colour, -1), -1);
-        }
-        return Grain(m, c, colour, u, v, 10 + (u32)strip * 3);
-    }
-    if (strip == TOP) {
-        int colour;
-        if (m->overCount) {
-            const int *over = m->over[SDL_min(v * m->overCount / rows, m->overCount - 1)];
-            colour = (int)PcBwTexels_Colour(p->snapshot, p->paint->texture, over[0], over[1]) & (COLOURS - 1);
-        } else {
-            const int row = (m->railCount ? m->rails[m->railCount - 1][1] : m->top) - 1;
-            colour = Common(m, row, 0, m->period, true);
-        }
-        // The sawn end of a log has rings
-        if (m->style->build == PLANKS && !m->railCount) {
-            const int ring = SDL_max(SDL_abs(2 * v + 1 - rows), SDL_abs(2 * (u % rows) + 1 - rows)) / 2;
-            return ring % 2 || !m->overCount ? c->palest : Shade(c, c->palest, -1);
-        }
-        return Grain(m, c, colour < 0 ? c->palest : colour, u, v, 6);
-    }
-    if (m->style->build == PLANKS)
-        return c->darkest;
-    // What is between the posts: its lighter colour over its darker one, each with an edge
+// What is between the posts: its lighter colour over its darker one, each with an edge
+static void FillColours(const Model *m, const Colours *c, int fill[2]) {
     int counts[COLOURS] = { 0 }, first = -1, second = -1;
     for (int row = m->foot; row < m->top; row++) {
         bool rail = false;
         for (u32 i = 0; i < m->railCount; i++)
             rail |= row >= m->rails[i][0] && row < m->rails[i][1];
-        for (int column = 0; column < m->period && !rail; column++) {
-            const int colour = Common(m, row, column, column + 1, false);
-            if (colour >= 0)
-                counts[colour]++;
-        }
+        for (int column = 0; column < m->period && !rail; column++)
+            if (!OnPost(m, column) && PcBwPanel_Solid(&m->panel, column, row))
+                counts[PcBwPanel_Colour(&m->panel, column, row) & (COLOURS - 1)]++;
     }
     for (int i = 0; i < COLOURS; i++) {
         if (counts[i] && (first < 0 || counts[i] > counts[first])) {
@@ -399,9 +370,57 @@ static int Texel(const Model *m, const Colours *c, int strip, int u, int v) {
         first = Common(m, m->railCount ? m->rails[m->railCount - 1][0] : m->foot, 0, m->period, true);
     if (second < 0)
         second = Shade(c, first, -1);
-    const bool lit = v < rows / 2;
-    const int colour = lit == (c->light[first] > c->light[second]) ? first : second;
-    return Grain(m, c, colour, u, v, 30);
+    const bool lit = c->light[first] > c->light[second];
+    fill[0] = lit ? first : second;
+    fill[1] = lit ? second : first;
+}
+
+// The colour a row of a strip has before its grain. A post's follows from the column too (PostTexel)
+static int RowColour(const Model *m, const Colours *c, int strip, int v, const int fill[2]) {
+    const PcBwPanel *p = &m->panel;
+    const int rows = m->strips[strip].rows;
+    if (strip == POST)
+        return m->postCount ? 0 : Common(m, m->rails[0][0], 0, m->period, true);
+    if (strip == FILL)
+        return fill[v >= rows / 2];
+    if (strip == TOP && m->overCount) {
+        const int *over = m->over[SDL_min(v * m->overCount / rows, m->overCount - 1)];
+        return (int)PcBwTexels_Colour(p->snapshot, p->paint->texture, over[0], over[1]) & (COLOURS - 1);
+    }
+    if (strip == TOP) {
+        const int colour = Common(m, (m->railCount ? m->rails[m->railCount - 1][1] : m->top) - 1, 0, m->period, true);
+        return colour < 0 ? c->palest : colour;
+    }
+    const int *rail = m->rails[strip - RAIL];
+    const int colour = Common(m, SDL_min(rail[0] + (int)((v + 0.5f) * m->unit / p->tall), rail[1] - 1), 0, m->period, false);
+    return colour < 0 ? Common(m, rail[0], 0, m->period, true) : colour;
+}
+
+// Whether one of the nails that hold a rail is there: two in each picket
+static bool IsNail(const Model *m, int u, int v, int rows) {
+    if (m->style->build != PICKETS || (v != rows / 2 - 2 && v != rows / 2 + 1))
+        return false;
+    for (u32 i = 0; i < m->postCount; i++)
+        if (u % m->period == (int)((m->posts[i].from + m->posts[i].to) / 2 * WIDE / (m->period * SDL_max(WIDE / m->period / 1, 1))) % m->period)
+            return true;
+    return false;
+}
+
+static int Texel(const Model *m, const Colours *c, int strip, int colour, int u, int v) {
+    const int rows = m->strips[strip].rows;
+    if (strip == POST)
+        return m->postCount ? PostTexel(m, c, u, v, rows) : colour;
+    if (strip == FILL)
+        return m->style->build == PLANKS ? c->darkest : Grain(m, c, colour, u, v, 30);
+    if (strip == TOP) {
+        // The sawn end of a log has rings
+        if (m->style->build == PLANKS && !m->railCount) {
+            const int ring = SDL_max(abs(2 * v + 1 - rows), abs(2 * (u % rows) + 1 - rows)) / 2;
+            return ring % 2 || !m->overCount ? c->palest : Shade(c, c->palest, -1);
+        }
+        return Grain(m, c, colour, u, v, 6);
+    }
+    return IsNail(m, u, v, rows) ? Shade(c, Shade(c, colour, -1), -1) : Grain(m, c, colour, u, v, 10 + (u32)strip * 3);
 }
 
 // Where each strip lies, the same for all lengths with one picture
@@ -446,12 +465,17 @@ static u32 Sheet(Model *m) {
         SDL_memset(out, 0, bytes);
         if (colours)
             ReadColours(m, colours);
+        int fill[2] = { 0, 0 };
+        if (colours && m->style->build != PLANKS)
+            FillColours(m, colours, fill);
         for (int strip = 0; strip < STRIPS && colours; strip++)
-            for (int v = 0; v < m->strips[strip].rows; v++)
+            for (int v = 0; v < m->strips[strip].rows; v++) {
+                const int colour = RowColour(m, colours, strip, v, fill);
                 for (int u = 0; u < WIDE; u++) {
                     const u32 at = (u32)((m->strips[strip].first + v) * WIDE + u) * bits;
-                    out[at / 8] |= (u8)((u32)Texel(m, colours, strip, u, v) << at % 8);
+                    out[at / 8] |= (u8)((u32)Texel(m, colours, strip, colour, u, v) << at % 8);
                 }
+            }
         sheet = colours ? address / 8 | 1u << 16 | 4u << 20 | 3u << 23 | format << 26 : 0;
         SDL_free(colours);
     }

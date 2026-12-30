@@ -4,6 +4,7 @@
 #include "texture_detail.h"
 #include <SDL3/SDL.h>
 #include <limits.h>
+#include <stdlib.h>
 
 // A texture's place, size and format in its word, without how it repeats
 enum { TEXTURE_BITS = 0x3ff0ffff };
@@ -19,10 +20,10 @@ typedef struct {
 static Note notes[NOTES];
 static u32 noteCount;
 
-// A drawing, and the game's picture it was made from
+// A drawing, and what tells the game's picture it was made from (PcTextureDetail_Hash)
 typedef struct {
     const PcFenceKind *kind;
-    u32 from[16 * 32];
+    u64 from;
     // Its word: place, size and format
     u32 texture;
 } Drawing;
@@ -96,7 +97,7 @@ static u32 Nearest(const u16 *colors, u32 first, u16 color) {
     for (u32 i = first; i < PC_FENCE_COLORS; i++) {
         int apart = 0;
         for (int shift = 0; shift < 15; shift += 5)
-            apart += SDL_abs((colors[i] >> shift & 31) - (color >> shift & 31));
+            apart += abs((colors[i] >> shift & 31) - (color >> shift & 31));
         if (apart < least) {
             least = apart;
             best = i;
@@ -136,18 +137,18 @@ static void Store(u32 slot, const PcFenceKind *kind, const u32 *pixels) {
 
 static int FindDrawing(const PcFenceKind *kind, u32 texture, u32 palette, const u8 *textures, const u8 *palettes, bool *changed) {
     static u32 from[16 * 32], to[PC_FENCE_MOST_TEXELS];
-    const size_t bytes = (size_t)(kind->width * kind->height) * sizeof(u32);
-    PcTextureDetail_Read(texture, palette, textures, palettes, from);
+    const u64 hash = PcTextureDetail_Hash(texture, palette, textures, palettes);
     for (u32 i = 0; i < drawingCount; i++)
-        if (drawings[i].kind == kind && !SDL_memcmp(drawings[i].from, from, bytes))
+        if (drawings[i].kind == kind && drawings[i].from == hash)
             return (int)i;
     // With no room left the game's own picture stays
     if (drawingCount == PC_FIELD_FENCES_SLOTS)
         return -1;
+    PcTextureDetail_Read(texture, palette, textures, palettes, from);
     PcFenceArt_Draw(kind, from, to);
     Store(drawingCount, kind, to);
     drawings[drawingCount].kind = kind;
-    SDL_memcpy(drawings[drawingCount].from, from, bytes);
+    drawings[drawingCount].from = hash;
     *changed = true;
     return (int)drawingCount++;
 }

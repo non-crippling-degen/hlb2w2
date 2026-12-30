@@ -13,6 +13,8 @@
 #include "system/poke_icon.h"
 #include "system/str_tool.h"
 #include "text/system/pokewood_lines.h"
+#include <math.h>
+#include <stdlib.h>
 
 MsgData *PcFilm_Bank(void) {
     static MsgData *lines;
@@ -49,7 +51,7 @@ const u16 *PcFilm_Gross(s32 gross) {
     WordSet *words = PcFilm_Words();
     WordSetNumber(words, 2, gross, 4, 0, TRUE);
     WordSetNumber(words, 3, gross / 10, 3, 0, TRUE);
-    WordSetNumber(words, 4, SDL_abs(gross) % 10, 1, 2, TRUE);
+    WordSetNumber(words, 4, abs(gross) % 10, 1, 2, TRUE);
     return PcFilm_Text(PcFilm_Bank(), PokewoodLines_Text_Billion, words);
 }
 
@@ -78,7 +80,7 @@ void PcFilm_Strip(PcUiRect panel, u32 first, u32 rows, u32 count) {
 }
 
 PcUiRect PcFilm_Row(PcUiRect panel, u32 row, u32 rows) {
-    const float height = SDL_floorf((panel.height - 2 * ROW_GAP + ROW_GAP) / rows);
+    const float height = floorf((panel.height - 2 * ROW_GAP + ROW_GAP) / rows);
     return (PcUiRect){ panel.x + STRIP_EDGE, panel.y + ROW_GAP + height * row, panel.width - STRIP_BAR - 2 * STRIP_EDGE, height - ROW_GAP };
 }
 

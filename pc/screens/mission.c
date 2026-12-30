@@ -4,6 +4,7 @@
 #include "gfl/str.h"
 #include "gfl/ui.h"
 #include "menu_apps.h"
+#include "row_text.h"
 #include "system/printsys.h"
 #include "text/system/title_4.h"
 #include "ui_assets.h"
@@ -42,17 +43,10 @@ static void Sync(void) {
     PcUiInput_Sync(&input, work, state.ended);
 }
 
-static void RowText(const u16 *text, PcUiRect rect, u32 color, PcUiTextRole role, float alignment) {
-    const PcUiTextStyle *style = PcUi_Style(role);
-    const float y = PcUi_RoleLineTop(font, role, style->scale, rect.y + rect.height / 2);
-    PcUi_AlignedText(font, text, rect.x, y, rect.x + rect.width, y + 16 * style->scale + 1, color, style->scale, style->font,
-                     alignment);
-}
-
 static void BankText(u32 id, PcUiRect rect, u32 color, PcUiTextRole role, float alignment) {
     u16 text[TEXT_LENGTH];
     GFL_MsgDataLoadRawStr(work->msgData[0], id, text, SDL_arraysize(text));
-    RowText(text, rect, color, role, alignment);
+    RowText(font, text, rect, color, role, alignment);
 }
 
 static void DrawMission(PcUiRect card) {
@@ -99,7 +93,8 @@ static void DrawRows(PcUiRect column, const Row *rows, int count) {
         if (rows[i].name) {
             u16 text[NAME_LENGTH];
             GFL_StrBufStoreString(rows[i].name, text, SDL_arraysize(text));
-            RowText(text, (PcUiRect){ inside.x + 200, inside.y, 160, inside.height }, PC_UI_WHITE, PC_UI_TEXT_VALUE, 0);
+            RowText(font, text, (PcUiRect){ inside.x + 200, inside.y, 160, inside.height }, PC_UI_WHITE,
+                    PC_UI_TEXT_VALUE, 0);
         }
         if (rows[i].isNew) {
             const PcUiRect tag = { right - 216, middle - 15, 60, 30 };

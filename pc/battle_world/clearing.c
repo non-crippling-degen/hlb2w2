@@ -11,6 +11,9 @@ static const float room = 1.6f, seen = 0.4f, lens = 0.6f;
 
 void PcBwClearing_Note(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *place, u32 vertex,
                        u32 first, u32 count, PcBwTuft *placed, u32 *placedCount) {
+    // The tufts were added after all of the field's own
+    if (!snapshot->tuftCount || vertex < snapshot->tufts[0].first)
+        return;
     // The last tuft that begins at the vertex or before it
     u32 low = 0, high = snapshot->tuftCount;
     while (low < high) {
@@ -20,7 +23,7 @@ void PcBwClearing_Note(const PcBwSnapshot *snapshot, const PcBwLayout *layout, c
         else
             high = middle;
     }
-    if (!low || vertex >= snapshot->tufts[low - 1].first + snapshot->tufts[low - 1].count)
+    if (vertex >= snapshot->tufts[low - 1].first + snapshot->tufts[low - 1].count)
         return;
     float root[3];
     PcBwPlace_ToBattle(layout, place, snapshot->tufts[low - 1].root, root);
@@ -33,8 +36,10 @@ void PcBwClearing_Note(const PcBwSnapshot *snapshot, const PcBwLayout *layout, c
 
 // The run that speaks for a tuft: its leaves. The shadow under it has runs of its own, with the same root, after them
 static const PcBwTuft *Leaves(const PcBwPlaced *map, u32 tuft) {
+    const float *root = map->tufts[tuft].root;
     u32 first = 0;
-    while (SDL_memcmp(map->tufts[first].root, map->tufts[tuft].root, sizeof(map->tufts[first].root)))
+    while (map->tufts[first].root[0] != root[0] ||
+           SDL_memcmp(map->tufts[first].root, root, sizeof(map->tufts[first].root)))
         first++;
     return &map->tufts[first];
 }
@@ -43,9 +48,18 @@ static const PcBwTuft *Leaves(const PcBwPlaced *map, u32 tuft) {
 // leaves that would cross a line or reach a lens
 static bool InTheWay(const PcGxVertex *vertices, const PcBwTuft *tuft, const float spot[3], const float (*eyes)[3],
                      u32 eyeCount) {
-    float reach = 0;
-    for (u32 i = tuft->first; i < tuft->first + tuft->count; i++)
-        reach = SDL_max(reach, hypotf(vertices[i].clip[0] - tuft->root[0], vertices[i].clip[2] - tuft->root[2]));
+    // The furthest of its corners from its root, by the squares: those are exact as doubles
+    double most = -1;
+    u32 furthest = tuft->first;
+    for (u32 i = tuft->first; i < tuft->first + tuft->count; i++) {
+        const double x = vertices[i].clip[0] - tuft->root[0], z = vertices[i].clip[2] - tuft->root[2];
+        const double away = x * x + z * z;
+        if (away > most) {
+            most = away;
+            furthest = i;
+        }
+    }
+    const float *at = vertices[furthest].clip, reach = hypotf(at[0] - tuft->root[0], at[2] - tuft->root[2]);
     const float x = tuft->root[0] - spot[0], z = tuft->root[2] - spot[2];
     for (u32 eye = 0; eye < eyeCount; eye++) {
         const float wayX = eyes[eye][0] - spot[0], wayZ = eyes[eye][2] - spot[2];
@@ -145,6 +159,12 @@ static bool Sees(const PcGxVertex *vertices, const PcBwDraw *draws, u32 drawCoun
     for (u32 draw = 0; draw < drawCount; draw++) {
         for (u32 v = draws[draw].first; v + 2 < draws[draw].first + draws[draw].count; v += 3) {
             const float *a = vertices[v].clip, *b = vertices[v + 1].clip, *c = vertices[v + 2].clip;
+            // Most lie wholly to one side of it all
+            if ((a[0] > allHigh[0] && b[0] > allHigh[0] && c[0] > allHigh[0]) ||
+                (a[0] < allLow[0] && b[0] < allLow[0] && c[0] < allLow[0]) ||
+                (a[2] > allHigh[2] && b[2] > allHigh[2] && c[2] > allHigh[2]) ||
+                (a[2] < allLow[2] && b[2] < allLow[2] && c[2] < allLow[2]))
+                continue;
             float low[3], high[3];
             for (int i = 0; i < 3; i++) {
                 low[i] = SDL_min(SDL_min(a[i], b[i]), c[i]);

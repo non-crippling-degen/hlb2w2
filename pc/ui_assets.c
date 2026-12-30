@@ -16,6 +16,7 @@
 #include "ui_draw.h"
 #include "ui_layout.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 
 // A sprite's two files, its tiles and its colours, out of one of the game's archives
 typedef struct {
@@ -265,7 +266,7 @@ static void FrontPicture(u32 species, u32 form, u32 sex, bool rare, bool egg, fl
         return;
     const float width = (float)shown.w, height = (float)shown.h;
     if (!scale)
-        scale = SDL_clamp(SDL_floorf(room / SDL_max(width, height)), 2.0f, 4.0f);
+        scale = SDL_clamp(floorf(room / SDL_max(width, height)), 2.0f, 4.0f);
     PcUi_Quad(center - width * scale / 2, floor - height * scale, width * scale, height * scale, depth, 1, 1, 1, PcUi_PictureTexture(),
               (float)shown.x, (float)shown.y, width, height);
 }

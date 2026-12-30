@@ -1,6 +1,7 @@
 #include "stair_pictures.h"
 #include "types.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 
 static const struct {
     const char *name;
@@ -34,22 +35,27 @@ static const struct {
 
 float PcStairs_Count(const char name[16]) {
     for (u32 i = 0; i < SDL_arraysize(pictures); i++)
-        if (!SDL_strncmp(name, pictures[i].name, 16))
+        if (*name == *pictures[i].name && !SDL_strncmp(name, pictures[i].name, 16))
             return pictures[i].steps;
     return 0;
 }
 
 float PcStairs_Begin(const float *bright, int rows, float step, int most) {
     // Whole steps, where there is one, or the part left over would weigh in
-    const int whole = rows >= step ? (int)(SDL_floorf((float)rows / step) * step) : rows;
+    const int whole = rows >= step ? (int)(floorf((float)rows / step) * step) : rows;
     float mean = 0, best = -1e30f;
     for (int i = 0; i < whole; i++)
         mean += bright[i] / (float)whole;
+    // 1 for a row in a step's lighter half, -1 for one in its darker, by how far it is from where the first begins
+    s8 lighter[2 * PC_STAIRS_ROWS];
+    const int before = SDL_max(SDL_min((int)ceilf(step) - 1, most), 0);
+    for (int i = -before; i < whole; i++)
+        lighter[before + i] = SDL_fmodf((float)i + 0.5f + step, step) < step / 2 ? 1 : -1;
     int found = 0;
     for (int first = 0; first < step && first <= most; first++) {
         float sum = 0;
         for (int i = 0; i < whole; i++)
-            sum += (SDL_fmodf((float)(i - first) + 0.5f + step, step) < step / 2 ? 1 : -1) * (bright[i] - mean);
+            sum += (float)lighter[before + i - first] * (bright[i] - mean);
         if (sum > best + 0.5f) {
             best = sum;
             found = first;
@@ -60,9 +66,9 @@ float PcStairs_Begin(const float *bright, int rows, float step, int most) {
 
 float PcStairs_StepAt(const PcStairs_Paint *paint, float begin, float height) {
     const float way = paint->rate < 0 ? -1 : 1, step = way * paint->step;
-    const float at = (paint->zero - begin) / step, steps = SDL_fabsf(paint->rate) / paint->step;
+    const float at = (paint->zero - begin) / step, steps = fabsf(paint->rate) / paint->step;
     // Not one that begins over the slope's top or ends under its foot: the picture may show something else there
-    const float first = SDL_ceilf(at - paint->top * steps - 0.1f),
-                last = SDL_floorf(at - paint->foot * steps + 0.1f) - 1;
-    return begin + step * SDL_max(first, SDL_min(last, SDL_roundf(at - height * steps)));
+    const float first = ceilf(at - paint->top * steps - 0.1f),
+                last = floorf(at - paint->foot * steps + 0.1f) - 1;
+    return begin + step * SDL_max(first, SDL_min(last, roundf(at - height * steps)));
 }

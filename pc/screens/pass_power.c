@@ -7,6 +7,7 @@
 #include "gfl/str.h"
 #include "gfl/ui.h"
 #include "menu_apps.h"
+#include "row_text.h"
 #include "save/high_link.h"
 #include "system/wordset.h"
 #include "text/system/btl_main_title.h"
@@ -50,17 +51,10 @@ static void Sync(void) {
     PcUiInput_Sync(&input, state.param, phase);
 }
 
-static void RowText(const u16 *text, PcUiRect rect, u32 color, PcUiTextRole role, float alignment) {
-    const PcUiTextStyle *style = PcUi_Style(role);
-    const float y = PcUi_RoleLineTop(font, role, style->scale, rect.y + rect.height / 2);
-    PcUi_AlignedText(font, text, rect.x, y, rect.x + rect.width, y + 16 * style->scale + 1, color, style->scale, style->font,
-                     alignment);
-}
-
 static void BankText(MsgData *bank, u32 id, PcUiRect rect, u32 color, PcUiTextRole role, float alignment) {
     u16 text[TEXT_LENGTH];
     GFL_MsgDataLoadRawStr(bank, id, text, SDL_arraysize(text));
-    RowText(text, rect, color, role, alignment);
+    RowText(font, text, rect, color, role, alignment);
 }
 
 static void Number(int number, float right, float centerY, u32 color) {

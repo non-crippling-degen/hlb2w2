@@ -4,6 +4,7 @@
 #include "ui_space.h"
 #include "ui_theme.h"
 #include <librsvg/rsvg.h>
+#include <math.h>
 
 static const Uint32 vertexCode[] =
 #include "skin_vert.h"
@@ -402,10 +403,10 @@ static void BlitSlice(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass, c
     float left, top, right, bottom;
     PcUiSpace_ToPixels(space, (PcUiAnchor)layer->anchor, x0, layer->y, &left, &top);
     PcUiSpace_ToPixels(space, (PcUiAnchor)layer->anchor, x1, layer->y + layer->height, &right, &bottom);
-    left = SDL_roundf(left - scene.x);
-    top = SDL_roundf(top - scene.y);
-    right = SDL_roundf(right - scene.x);
-    bottom = SDL_roundf(bottom - scene.y);
+    left = roundf(left - scene.x);
+    top = roundf(top - scene.y);
+    right = roundf(right - scene.x);
+    bottom = roundf(bottom - scene.y);
     // The vertex shader's two rectangles: where in the scene, and what of the picture, each as parts of the whole
     const float rects[8] = { left / scene.width,
                              top / scene.height,

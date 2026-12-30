@@ -12,6 +12,7 @@
 #include "ui_frame.h"
 #include "ui_motion.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 // The letters to a row, and the first of the three buttons beside them as the game numbers it
 enum { LETTER_COLUMNS = 7, SEARCH_BUTTONS = 0xfc };
@@ -76,7 +77,7 @@ static void DrawCategories(const PMSInputNativeState *state, const Page *page) {
     Font *font = state->font;
     const u32 count = state->categoryMode ? PMSIInitial_GetCount() : 12;
     const u32 columns = state->categoryMode ? LETTER_COLUMNS : 3;
-    const float width = SDL_floorf((page->lw - (columns - 1) * 8) / columns);
+    const float width = floorf((page->lw - (columns - 1) * 8) / columns);
     for (u32 i = 0; i < count; i++) {
         const PcUiRect cell = { page->lx + (i % columns) * (width + 8), 322 + (i / columns) * 55, width, 46 };
         const bool enabled = PMSInput_GetNativeCategory(i, page->label);
@@ -112,7 +113,7 @@ static void DrawWords(const PMSInputNativeState *state, const Page *page) {
             phrase.wordStart = state->cursor - (WORDS_SHOWN - 2);
     }
     phrase.wordStart &= ~1u;
-    const float width = SDL_floorf((page->lw - 8) / 2);
+    const float width = floorf((page->lw - 8) / 2);
     for (u32 slot = 0; slot < WORDS_SHOWN && phrase.wordStart + slot < state->count; slot++) {
         const u32 index = phrase.wordStart + slot;
         const float x = page->lx + (slot % 2) * (width + 8), y = 310 + (slot / 2) * 48;

@@ -187,6 +187,44 @@ static float Across(const PcBwSnapshot *snapshot, u32 first, float x, float y) {
     return far > near ? far - near : 0;
 }
 
+// Whether a search kept the cheapest of all the places near the player that have no hard fault, each with its whole
+// cost, and of two that cost the same the one that comes first: by rings, then rows, then columns, then from the
+// player's facing out
+static bool KeepsCheapest(const PcBwSnapshot *snapshot, const PcBwLayout *layout, const PcBwPlacement *found) {
+    enum { KEPT = SDL_arraysize(found->tried) };
+    PcBwCandidate best[KEPT + 1];
+    PcBwPlacement first = { 0 };
+    PcBwIndex *index = PcBwIndex_Create(snapshot);
+    u32 count = 0, places = 0;
+    for (int ring = 0; ring <= PC_BW_NEAR_TILES; ring++)
+        for (int row = -ring; row <= ring; row++)
+            for (int column = -ring; column <= ring; column++)
+                for (int facing = 0; facing < 16 && SDL_max(abs(row), abs(column)) == ring; facing++) {
+                    PcBwPlacement place = { .x = snapshot->encounter.player[0] + column * PC_BW_TILE,
+                                            .z = snapshot->encounter.player[2] + row * PC_BW_TILE };
+                    place.angle = snapshot->encounter.facing + (facing + 1) / 2 * (facing & 1 ? 1 : -1) * (2 * pi / 16);
+                    if (PcBwGrid_Tile(&snapshot->grid, place.x, place.z) != PC_BW_FLOOR)
+                        continue;
+                    places++;
+                    PcBwPlace_EvaluateWith(snapshot, layout, &place, index);
+                    u32 at = count;
+                    for (; at > 0 && best[at - 1].cost > place.cost; at--)
+                        best[at] = best[at - 1];
+                    if (place.hard) {
+                        SDL_memmove(&best[at], &best[at + 1], (count - at) * sizeof(best[0]));
+                        continue;
+                    }
+                    best[at] = (PcBwCandidate){ place.x, place.z, place.angle, place.cost };
+                    first = at ? first : place;
+                    count = SDL_min(count + 1, KEPT);
+                }
+    PcBwIndex_Destroy(index);
+    return count == KEPT && found->triedCount == KEPT && found->searched == places && !found->hard &&
+           !SDL_memcmp(best, found->tried, sizeof(found->tried)) && found->cost == first.cost &&
+           found->ground == first.ground && found->foeLift == first.foeLift &&
+           !SDL_memcmp(found->parts, first.parts, sizeof(first.parts));
+}
+
 int main(void) {
     PcBwLayout layout = Single();
     PcBwPlacement place, again;
@@ -213,6 +251,29 @@ int main(void) {
     place.angle = pi / 2;
     PcBwPlace_ToMap(&layout, &place, layout.slots[1], map);
     CHECK(map[0] < place.x - 5 * PC_BW_TILE);
+
+    // What is kept is the cheapest there is: on open ground, where many places cost the same; among things and over a
+    // step; and in a passage, where few more places than are kept will do and some have a camera in a thing
+    for (int busy = 0; busy < 3; busy++) {
+        for (int thing = 0; thing < 12 && busy == 1; thing++) {
+            const float x = (middle - 9 + thing * 7 % 19) * PC_BW_TILE, z = (middle - 9 + thing * 11 % 17) * PC_BW_TILE;
+            Box(snapshot, x, z, x + 12 + thing, z + 20, 8 + thing * 5);
+        }
+        if (busy == 1)
+            Tiles(snapshot, middle + 3, 0, SIZE - 1, SIZE - 1, PC_BW_FLOOR, 6);
+        if (busy == 2) {
+            Tiles(snapshot, 0, 0, middle - 3, SIZE - 1, PC_BW_WALL, 0);
+            Tiles(snapshot, middle + 4, 0, SIZE - 1, SIZE - 1, PC_BW_WALL, 0);
+        }
+        for (u32 rule = PC_BW_SINGLE; rule <= (busy < 2 ? PC_BW_ROTATION : PC_BW_SINGLE); rule++) {
+            PcBwLayout formation;
+            PcBwLayout_For(&formation, rule, false);
+            PcBwPlace_Solve(snapshot, &formation, NULL, &place);
+            CHECK(KeepsCheapest(snapshot, &formation, &place));
+        }
+    }
+    PcBwSnapshot_Free(snapshot);
+    snapshot = Field();
 
     // A wall where the foe would stand: the battle moves or turns until every Pokémon is on the floor
     Tiles(snapshot, 0, 0, SIZE - 1, middle - 3, PC_BW_WALL, 0);
@@ -504,6 +565,22 @@ int main(void) {
         PcBwSnapshot_Free(snapshot);
     }
 
+    // Of two walls well apart, a line tells the one it comes to first, whichever way it goes
+    {
+        snapshot = Field();
+        Box(snapshot, 200, 100, 300, 110, 40);
+        Box(snapshot, 200, 400, 300, 410, 40);
+        PcBwIndex *index = PcBwIndex_Create(snapshot);
+        const float north[3] = { 240, 20, 40 }, south[3] = { 260, 20, 460 };
+        u32 hit;
+        CHECK(PcBwIndex_Crossed(index, north, south, &hit) && hit == 1);
+        CHECK(PcBwIndex_Crossed(index, south, north, &hit) && hit == 2);
+        snapshot->objects[2].flags |= PC_BW_OBJECT_HIDDEN;
+        CHECK(PcBwIndex_Crossed(index, south, north, &hit) && hit == 1);
+        PcBwIndex_Destroy(index);
+        PcBwSnapshot_Free(snapshot);
+    }
+
     // A line meets something among many triangles just where it meets one of them alone, however far it goes
     {
         enum { TRIANGLES = 60, LINES = 400 };
@@ -537,6 +614,9 @@ int main(void) {
             for (u32 i = 0; i < TRIANGLES; i++)
                 crossed |= PcBwIndex_Crossed(each[i], ends[0], ends[1], NULL);
             CHECK(PcBwIndex_Crossed(all, ends[0], ends[1], NULL) == crossed);
+            u32 hit = TRIANGLES;
+            CHECK(PcBwIndex_Crossed(all, ends[0], ends[1], &hit) == crossed);
+            CHECK(crossed ? PcBwIndex_Crossed(each[hit], ends[0], ends[1], NULL) : hit == TRIANGLES);
             met += crossed;
         }
         CHECK(met > LINES / 8 && met < LINES * 7 / 8);

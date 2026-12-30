@@ -1,6 +1,7 @@
 #include "dialogue_window.h"
 
 #include <SDL3/SDL.h>
+#include <math.h>
 
 #include "gfl/key.h"
 #include "gfl/str.h"
@@ -208,10 +209,10 @@ static void Tail(const PcDialogueSpec *spec, u32 index, float left, float width,
         return;
     const float baseWidth = shape.width, base = shape.baseX, tip = shape.tipX, rise = shape.length, tipY = line + way * rise;
     // A row is never thinner than the outline, nor than the slant's step from one row to the next: the point stays whole
-    const float thinnest = 4 * SDL_max(1.0f, SDL_fabsf(tip - base) / rise);
+    const float thinnest = 4 * SDL_max(1.0f, fabsf(tip - base) / rise);
     const float leftLean = (tip - (base - baseWidth / 2)) / rise, rightLean = (tip - (base + baseWidth / 2)) / rise;
-    const float leftBorder = BORDER * SDL_sqrtf(1 + leftLean * leftLean), rightBorder = BORDER * SDL_sqrtf(1 + rightLean * rightLean);
-    const float leftEdge = EDGE * SDL_sqrtf(1 + leftLean * leftLean), rightEdge = EDGE * SDL_sqrtf(1 + rightLean * rightLean);
+    const float leftBorder = BORDER * sqrtf(1 + leftLean * leftLean), rightBorder = BORDER * sqrtf(1 + rightLean * rightLean);
+    const float leftEdge = EDGE * sqrtf(1 + leftLean * leftLean), rightEdge = EDGE * sqrtf(1 + rightLean * rightLean);
     for (float out = 0; out < rise; out += 4) {
         float from, to;
         // The rule is written for a tail that goes up

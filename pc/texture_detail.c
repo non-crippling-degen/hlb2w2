@@ -4,6 +4,7 @@
 #include "field_stairs.h"
 #include "nnsys/g3d.h"
 #include <SDL3/SDL.h>
+#include <stdlib.h>
 
 bool PcTextureDetail_Enabled(void) {
     static int enabled = -1;
@@ -58,7 +59,7 @@ static int Channel(u32 color, int channel) {
 static int Unlike(u32 a, u32 b) {
     int red = Channel(a, 0) - Channel(b, 0), green = Channel(a, 1) - Channel(b, 1), blue = Channel(a, 2) - Channel(b, 2);
     int luma = (red * 77 + green * 150 + blue * 29) / 256;
-    return 2 * SDL_abs(luma) + SDL_abs(red - luma) / 2 + SDL_abs(blue - luma) / 2 + 2 * SDL_abs(Channel(a, 3) - Channel(b, 3));
+    return 2 * abs(luma) + abs(red - luma) / 2 + abs(blue - luma) / 2 + 2 * abs(Channel(a, 3) - Channel(b, 3));
 }
 
 static int Wrap(int at, int size, bool repeat, bool mirror) {
@@ -354,6 +355,11 @@ static u64 ContentHash(const Picture *p, u32 texture, const u8 *textures, const 
     if (p->palette < PC_GX_PLTT_BYTES)
         hash = Hash(hash, palettes + p->palette, SDL_min(used, PC_GX_PLTT_BYTES - p->palette));
     return hash ? hash : 1;
+}
+
+u64 PcTextureDetail_Hash(u32 texture, u32 palette, const u8 *textures, const u8 *palettes) {
+    const Picture picture = Read(texture, palette);
+    return ContentHash(&picture, texture, textures, palettes);
 }
 
 // Copies are laid one after another in a buffer that grows as they come; at its largest it starts afresh. Block 0 stays

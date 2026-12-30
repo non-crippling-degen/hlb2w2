@@ -16,6 +16,8 @@ typedef struct {
     PcStairs_Paint lines;
     // How wide it is along a step
     float wide;
+    // From where to where it lies, in plan
+    float low[2], high[2];
     u32 flight;
     // Whether it stays as it is
     bool stays;
@@ -35,7 +37,7 @@ static bool Read(const PcGxVertex t[3], float steps, Slope *slope) {
     n[0] = a[1] * b[2] - a[2] * b[1];
     n[1] = a[2] * b[0] - a[0] * b[2];
     n[2] = a[0] * b[1] - a[1] * b[0];
-    const float length = SDL_sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    const float length = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     if (length < 1e-3f)
         return false;
     // Upward, whichever way round the triangle is
@@ -69,6 +71,10 @@ static bool Read(const PcGxVertex t[3], float steps, Slope *slope) {
     slope->lines.zero = t[0].uv[slope->along] + slope->lines.rate * t[0].clip[1];
     slope->lines.top = fmaxf(t[0].clip[1], fmaxf(t[1].clip[1], t[2].clip[1]));
     slope->lines.foot = fminf(t[0].clip[1], fminf(t[1].clip[1], t[2].clip[1]));
+    for (int i = 0; i < 2; i++) {
+        slope->low[i] = fminf(t[0].clip[i * 2], fminf(t[1].clip[i * 2], t[2].clip[i * 2]));
+        slope->high[i] = fmaxf(t[0].clip[i * 2], fmaxf(t[1].clip[i * 2], t[2].clip[i * 2]));
+    }
     SDL_memcpy(slope->t, t, sizeof(slope->t));
     return true;
 }
@@ -78,6 +84,11 @@ static bool SameCorner(const float a[4], const float b[4]) {
 }
 
 static int SharedCorners(const Slope *one, const Slope *other) {
+    // Most are nowhere near each other: well over how far apart two corners may be that are one
+    const float apart = 0.5f;
+    if (one->low[0] > other->high[0] + apart || other->low[0] > one->high[0] + apart ||
+        one->low[1] > other->high[1] + apart || other->low[1] > one->high[1] + apart)
+        return 0;
     int shared = 0;
     for (int c = 0; c < 9; c++)
         shared += SameCorner(one->t[c / 3].clip, other->t[c % 3].clip);
@@ -144,13 +155,17 @@ static PcBwCorner Corner(const PcGxVertex *from, float y, int along, float texel
 // Whether a triangle is the top of a curb that runs down beside a flight, as high as its slope or over it, but well under where
 // its steps would come to
 static bool LowCurb(const Slope *slope, const PcGxVertex t[3], float rise) {
-    const float *n = slope->normal, flat = hypotf(n[0], n[2]);
-    float own[2] = { 1e30f, -1e30f }, its[2] = { 1e30f, -1e30f }, top = -1e30f, foot = 1e30f;
+    const float *n = slope->normal, *on = slope->t[0].clip;
     for (int c = 0; c < 3; c++) {
-        const float *at = t[c].clip, *from = slope->t[c].clip, *on = slope->t[0].clip;
+        const float *at = t[c].clip;
         const float over = (n[0] * (at[0] - on[0]) + n[1] * (at[1] - on[1]) + n[2] * (at[2] - on[2])) / n[1];
         if (over < -0.6f || over > rise - 1.5f)
             return false;
+    }
+    const float flat = hypotf(n[0], n[2]);
+    float own[2] = { 1e30f, -1e30f }, its[2] = { 1e30f, -1e30f }, top = -1e30f, foot = 1e30f;
+    for (int c = 0; c < 3; c++) {
+        const float *at = t[c].clip, *from = slope->t[c].clip;
         const float along = (at[2] * n[0] - at[0] * n[2]) / flat, mine = (from[2] * n[0] - from[0] * n[2]) / flat;
         its[0] = fminf(its[0], along);
         its[1] = fmaxf(its[1], along);
@@ -164,23 +179,45 @@ static bool LowCurb(const Slope *slope, const PcGxVertex t[3], float rise) {
     return past > 0.5f && gap > -4 && gap < 2 && fminf(top, slope->lines.top) - fmaxf(foot, slope->lines.foot) > rise;
 }
 
-static bool HasLowCurb(const PcBwSnapshot *snapshot, const Slopes *slopes, u32 flight, float rise) {
-    for (u32 part = 0; part < slopes->count; part++) {
+// Whether a flight has one, between its top and its foot
+static bool HasLowCurb(const PcBwSnapshot *snapshot, const Slopes *slopes, u32 flight, float top, float foot,
+                       float rise) {
+    // The triangles that go up beside it by more than a step, which are few, and then each part of the flight with
+    // those
+    const PcGxVertex **beside = NULL;
+    u32 count = 0, room = 0;
+    bool found = false;
+    for (u32 i = 0; i < snapshot->objectCount; i++) {
+        const PcBwObject *object = &snapshot->objects[i];
+        for (u32 v = 0; v + 2 < object->vertexCount && !(object->flags & PC_BW_OBJECT_HIDDEN); v += 3) {
+            const PcGxVertex *t = &snapshot->vertices[object->firstVertex + v];
+            const float a = t[0].clip[1], b = t[1].clip[1], c = t[2].clip[1];
+            if (fminf(fmaxf(a, fmaxf(b, c)), top) - fmaxf(fminf(a, fminf(b, c)), foot) <= rise)
+                continue;
+            if (count == room) {
+                room = SDL_max(room * 2, 256u);
+                const PcGxVertex **grown = SDL_realloc(beside, room * sizeof(*grown));
+                if (!grown) {
+                    SDL_free(beside);
+                    return false;
+                }
+                beside = grown;
+            }
+            beside[count++] = t;
+        }
+    }
+    for (u32 part = 0; part < slopes->count && !found; part++) {
         const Slope *slope = &slopes->items[part];
         if (slope->flight != flight || slope->stays)
             continue;
         // A curb may have the steps' picture too
-        for (u32 i = 0; i < slopes->count; i++)
-            if (slopes->items[i].flight != flight && LowCurb(slope, slopes->items[i].t, rise))
-                return true;
-        for (u32 i = 0; i < snapshot->objectCount; i++) {
-            const PcBwObject *object = &snapshot->objects[i];
-            for (u32 v = 0; v + 2 < object->vertexCount && !(object->flags & PC_BW_OBJECT_HIDDEN); v += 3)
-                if (LowCurb(slope, &snapshot->vertices[object->firstVertex + v], rise))
-                    return true;
-        }
+        for (u32 i = 0; i < slopes->count && !found; i++)
+            found = slopes->items[i].flight != flight && LowCurb(slope, slopes->items[i].t, rise);
+        for (u32 i = 0; i < count && !found; i++)
+            found = LowCurb(slope, beside[i], rise);
     }
-    return false;
+    SDL_free(beside);
+    return found;
 }
 
 // The steps over one triangle of a flight between top and foot. They stand on its slope or, sunk, are cut into it
@@ -282,21 +319,24 @@ static void Level(PcBwSnapshot *snapshot, const Slopes *slopes, const Slope *slo
         for (u32 i = 0; i < objects; i++) {
             const PcBwObject *object = &snapshot->objects[i];
             for (u32 v = object->firstVertex; v + 2 < object->firstVertex + object->vertexCount && !(object->flags & PC_BW_OBJECT_HIDDEN); v += 3) {
+                if (snapshot->vertices[v].texture != slope->t[0].texture)
+                    continue;
                 PcGxVertex t[3];
                 SDL_memcpy(t, &snapshot->vertices[v], sizeof(t));
-                if (t[0].texture != slope->t[0].texture)
-                    continue;
                 const float a[3] = { t[1].clip[0] - t[0].clip[0], t[1].clip[1] - t[0].clip[1], t[1].clip[2] - t[0].clip[2] };
                 const float b[3] = { t[2].clip[0] - t[0].clip[0], t[2].clip[1] - t[0].clip[1], t[2].clip[2] - t[0].clip[2] };
                 const float n[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
-                const float up = fabsf(n[1]) / SDL_max(SDL_sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1e-6f);
+                const float up = fabsf(n[1]) / SDL_max(sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1e-6f);
                 if (up > 0.9995f)
                     continue;
                 bool near = false, moved = false;
                 // Beside any part of the flight: a wide one has a curb far from each of its triangles
                 for (u32 part = 0; part < slopes->count && !near; part++)
-                    for (int c = 0; c < 9 && slopes->items[part].flight == slope->flight && !near; c++)
-                        near = hypotf(t[c / 3].clip[0] - slopes->items[part].t[c % 3].clip[0], t[c / 3].clip[2] - slopes->items[part].t[c % 3].clip[2]) < 12;
+                    for (int c = 0; c < 9 && slopes->items[part].flight == slope->flight && !near; c++) {
+                        const float *at = t[c / 3].clip, *to = slopes->items[part].t[c % 3].clip;
+                        const float x = at[0] - to[0], z = at[2] - to[2];
+                        near = fabsf(x) < 12 && fabsf(z) < 12 && hypotf(x, z) < 12;
+                    }
                 for (int c = 0; c < 3 && near; c++) {
                     const float over = t[c].clip[1] - top;
                     if (!pass && up > 0.9f && over > -0.3f && over <= highest) {
@@ -388,14 +428,22 @@ static bool SharedEdge(const Slopes *slopes, const Slope *slope, int edge) {
     return false;
 }
 
-void PcBwStairs_Stand(PcBwSnapshot *snapshot) {
-    Slopes slopes = { 0 };
+// Takes the triangles of flights out of the map, but for what only has their picture
+static void TakeOut(PcBwSnapshot *snapshot, Slopes *slopes) {
+    // Of the last picture, for a thing's faces follow one another
+    u32 texture = 0;
+    float steps = 0;
     for (u32 i = 0; i < snapshot->objectCount; i++) {
         PcBwObject *object = &snapshot->objects[i];
+        if (object->flags & PC_BW_OBJECT_HIDDEN)
+            continue;
         u32 left = 0;
-        for (u32 v = 0; v + 2 < object->vertexCount && !(object->flags & PC_BW_OBJECT_HIDDEN); v += 3) {
+        for (u32 v = 0; v + 2 < object->vertexCount; v += 3) {
             PcGxVertex *t = &snapshot->vertices[object->firstVertex + v];
-            const float steps = PcStairs_Count(PcBwSnapshot_TextureName(snapshot, t->texture));
+            if (t->texture != texture) {
+                texture = t->texture;
+                steps = PcStairs_Count(PcBwSnapshot_TextureName(snapshot, texture));
+            }
             Slope slope;
             // The landing at a flight's head has the picture too; one texel drawn out over a floor is no step
             if (steps > 0 && (fabsf(t[0].uv[0] - t[1].uv[0]) + fabsf(t[0].uv[1] - t[1].uv[1]) > 0.5f || fabsf(t[0].uv[0] - t[2].uv[0]) + fabsf(t[0].uv[1] - t[2].uv[1]) > 0.5f))
@@ -403,74 +451,85 @@ void PcBwStairs_Stand(PcBwSnapshot *snapshot) {
             const bool sloped = steps > 0 && Read(t, steps, &slope);
             // A rail beside the steps has a texel or two of the picture
             bool goes = sloped && (slope.lines.top - slope.lines.foot) * fabsf(slope.lines.rate) > slope.lines.step * 0.75f;
-            if (goes && slopes.count == slopes.room) {
-                Slope *grown = SDL_realloc(slopes.items, (slopes.room ? slopes.room * 2 : 64) * sizeof(*grown));
+            if (goes && slopes->count == slopes->room) {
+                const u32 room = slopes->room ? slopes->room * 2 : 64;
+                Slope *grown = SDL_realloc(slopes->items, room * sizeof(*grown));
                 if (grown) {
-                    slopes.items = grown;
-                    slopes.room = slopes.room ? slopes.room * 2 : 64;
+                    slopes->items = grown;
+                    slopes->room = room;
                 } else {
                     goes = false;
                 }
             }
             if (goes) {
-                slopes.items[slopes.count++] = slope;
-            } else {
-                SDL_memmove(&snapshot->vertices[object->firstVertex + left], t, 3 * sizeof(*t));
-                left += 3;
+                slopes->items[slopes->count++] = slope;
+                continue;
             }
+            if (left != v)
+                SDL_memmove(&snapshot->vertices[object->firstVertex + left], t, 3 * sizeof(*t));
+            left += 3;
         }
-        if (!(object->flags & PC_BW_OBJECT_HIDDEN))
-            object->vertexCount = left;
+        object->vertexCount = left;
     }
+}
+
+// Gives one flight its steps. Returns whether it is one, and whether they are cut into its slope
+static bool Stand(PcBwSnapshot *snapshot, const Slopes *slopes, u32 flight, bool *sunk) {
+    // The largest part says how high the steps are
+    const Slope *main = NULL;
+    float top = -1e30f, foot = 1e30f, largest = 0;
+    for (u32 i = 0; i < slopes->count; i++) {
+        const Slope *slope = &slopes->items[i];
+        const float size = slope->wide * (slope->lines.top - slope->lines.foot);
+        if (slope->flight == flight && !slope->stays && size > largest) {
+            largest = size;
+            main = slope;
+        }
+    }
+    const float rate = main ? fabsf(main->lines.rate) / main->lines.step : 0;
+    for (u32 i = 0; i < slopes->count; i++) {
+        Slope *slope = &slopes->items[i];
+        if (slope->flight != flight)
+            continue;
+        // One as narrow as this is a rail beside the steps, and so is a part with next to nothing painted across it
+        slope->stays |= !main || main->wide < 3 || fabsf(slope->lines.rate) / slope->lines.step * 1.5f < rate;
+        if (slope->stays) {
+            PcBwSnapshot_AddVertices(snapshot, slope->t, 3);
+            continue;
+        }
+        top = fmaxf(top, slope->lines.top);
+        foot = fminf(foot, slope->lines.foot);
+    }
+    if (top < foot)
+        return false;
+    Level(snapshot, slopes, main, top, foot);
+    const u32 count = SDL_clamp((u32)((top - foot) * rate + 0.5f), 1u, 400u);
+    const float start = Begin(snapshot, main);
+    *sunk = HasLowCurb(snapshot, slopes, flight, top, foot, (top - foot) / count);
+    for (u32 i = 0; i < slopes->count; i++) {
+        const Slope *slope = &slopes->items[i];
+        if (slope->flight != flight || slope->stays)
+            continue;
+        // A part may have the picture the other way up
+        const float begin = (slope->lines.rate < 0) == (main->lines.rate < 0) ? start : Begin(snapshot, slope);
+        Steps(snapshot, slope, top, foot, count, begin, *sunk);
+        for (int edge = 0; edge < 3; edge++)
+            if (!SharedEdge(slopes, slope, edge))
+                Side(snapshot, slope, edge, top, foot, count, begin, *sunk);
+    }
+    return true;
+}
+
+void PcBwStairs_Stand(PcBwSnapshot *snapshot) {
+    Slopes slopes = { 0 };
+    TakeOut(snapshot, &slopes);
     Join(&slopes);
     const u32 first = snapshot->vertexCount;
     u32 flights = 0, cut = 0;
     for (u32 flight = 0; flight < slopes.count; flight++) {
-        // The largest part says how high the steps are
-        const Slope *main = NULL;
-        float top = -1e30f, foot = 1e30f, largest = 0;
-        for (u32 i = 0; i < slopes.count; i++) {
-            const Slope *slope = &slopes.items[i];
-            const float size = slope->wide * (slope->lines.top - slope->lines.foot);
-            if (slope->flight == flight && !slope->stays && size > largest) {
-                largest = size;
-                main = slope;
-            }
-        }
-        const float rate = main ? fabsf(main->lines.rate) / main->lines.step : 0;
-        for (u32 i = 0; i < slopes.count; i++) {
-            Slope *slope = &slopes.items[i];
-            if (slope->flight != flight)
-                continue;
-            // One as narrow as this is a rail beside the steps, and so is a part with next to nothing painted across it
-            slope->stays |= !main || main->wide < 3 || fabsf(slope->lines.rate) / slope->lines.step * 1.5f < rate;
-            if (slope->stays) {
-                PcBwSnapshot_AddVertices(snapshot, slope->t, 3);
-                continue;
-            }
-            top = fmaxf(top, slope->lines.top);
-            foot = fminf(foot, slope->lines.foot);
-        }
-        if (top < foot)
-            continue;
-        flights++;
-        Level(snapshot, &slopes, main, top, foot);
-        const u32 count = SDL_clamp((u32)((top - foot) * rate + 0.5f), 1u, 400u);
-        const float start = Begin(snapshot, main);
-        const bool sunk = HasLowCurb(snapshot, &slopes, flight, (top - foot) / count);
+        bool sunk = false;
+        flights += Stand(snapshot, &slopes, flight, &sunk);
         cut += sunk;
-        for (u32 i = 0; i < slopes.count; i++) {
-            const Slope *slope = &slopes.items[i];
-            if (slope->flight != flight || slope->stays)
-                continue;
-            // A part may have the picture the other way up
-            const float begin = (slope->lines.rate < 0) == (main->lines.rate < 0) ? start : Begin(snapshot, slope);
-            Steps(snapshot, slope, top, foot, count, begin, sunk);
-            for (int edge = 0; edge < 3; edge++) {
-                if (!SharedEdge(&slopes, slope, edge))
-                    Side(snapshot, slope, edge, top, foot, count, begin, sunk);
-            }
-        }
     }
     SDL_free(slopes.items);
     // Nothing else adds to the list meanwhile, so what was added is its end

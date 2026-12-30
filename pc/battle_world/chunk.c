@@ -9,7 +9,7 @@
 
 typedef struct {
     float min[3], max[3];
-    u32 triangles, group;
+    u32 group;
     bool stands;
 } Piece;
 
@@ -93,80 +93,77 @@ static void StandBoard(PcBwSnapshot *snapshot, PcBwObject *object) {
     object->max[2] = high;
 }
 
-u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex) {
-    // How tall a piece must stand, how wide it may be, and how far over the ground it may begin
-    const float tall = 10, widest = 6 * PC_BW_TILE, lifted = 2 * PC_BW_TILE;
-    PcBwObject terrain = snapshot->objects[objectIndex];
-    u32 triangles = terrain.vertexCount / 3, made = 0;
-    if (triangles < 2)
-        return 0;
-    PcGxVertex *vertices = snapshot->vertices + terrain.firstVertex;
+// How tall a piece must stand, how wide it may be, and how far over the ground it may begin
+static const float tall = 10, widest = 6 * PC_BW_TILE, lifted = 2 * PC_BW_TILE;
+
+static void KeyOf(const PcGxVertex *vertex, int key[3]) {
+    for (int axis = 0; axis < 3; axis++)
+        key[axis] = (int)floorf(vertex->clip[axis] * 4 + 0.5f);
+}
+
+// Triangles that share a corner, to a quarter of a unit, are one piece: gives each triangle the number of its own.
+// Returns how many there are, 0 without memory
+static u32 JoinTriangles(const PcGxVertex *vertices, u32 triangles, u32 *pieceOf) {
     u32 tableSize = 1;
     while (tableSize < triangles * 6)
         tableSize <<= 1;
     u32 *parent = SDL_malloc(triangles * sizeof(u32)), *table = SDL_malloc(tableSize * sizeof(u32));
-    u32 *pieceOf = SDL_malloc(triangles * sizeof(u32));
-    Piece *pieces = NULL;
-    PcGxVertex *sorted = NULL;
-    if (!parent || !table || !pieceOf)
-        goto done;
-    SDL_memset(table, 0xff, tableSize * sizeof(u32));
-    for (u32 i = 0; i < triangles; i++)
-        parent[i] = i;
-    // Triangles that share a corner, to a quarter of a unit, are one piece
+    u32 count = 0;
+    if (parent && table) {
+        SDL_memset(table, 0xff, tableSize * sizeof(u32));
+        for (u32 i = 0; i < triangles; i++)
+            parent[i] = i;
+        for (u32 i = 0; i < triangles * 3; i++) {
+            int key[3], other[3];
+            KeyOf(&vertices[i], key);
+            u32 hash = ((u32)key[0] * 73856093u) ^ ((u32)key[1] * 19349663u) ^ ((u32)key[2] * 83492791u);
+            for (u32 slot = hash & (tableSize - 1);; slot = (slot + 1) & (tableSize - 1)) {
+                if (table[slot] == 0xffffffff) {
+                    table[slot] = i;
+                    break;
+                }
+                KeyOf(&vertices[table[slot]], other);
+                if (other[0] == key[0] && other[1] == key[1] && other[2] == key[2]) {
+                    parent[Root(parent, i / 3)] = Root(parent, table[slot] / 3);
+                    break;
+                }
+            }
+        }
+        for (u32 i = 0; i < triangles; i++)
+            if (parent[i] == i)
+                pieceOf[i] = count++;
+        for (u32 i = 0; i < triangles; i++)
+            pieceOf[i] = pieceOf[Root(parent, i)];
+    }
+    SDL_free(parent);
+    SDL_free(table);
+    return count;
+}
+
+static void MeasurePieces(const PcGxVertex *vertices, u32 triangles, const u32 *pieceOf, Piece *pieces,
+                          u32 pieceCount) {
+    for (u32 i = 0; i < pieceCount; i++)
+        pieces[i] = (Piece){ .min = { 1e30f, 1e30f, 1e30f }, .max = { -1e30f, -1e30f, -1e30f }, .group = i };
     for (u32 i = 0; i < triangles * 3; i++) {
-        int key[3];
-        for (int axis = 0; axis < 3; axis++)
-            key[axis] = (int)floorf(vertices[i].clip[axis] * 4 + 0.5f);
-        u32 hash = ((u32)key[0] * 73856093u) ^ ((u32)key[1] * 19349663u) ^ ((u32)key[2] * 83492791u);
-        for (u32 slot = hash & (tableSize - 1);; slot = (slot + 1) & (tableSize - 1)) {
-            if (table[slot] == 0xffffffff) {
-                table[slot] = i;
-                break;
-            }
-            const float *other = vertices[table[slot]].clip;
-            if ((int)floorf(other[0] * 4 + 0.5f) == key[0] && (int)floorf(other[1] * 4 + 0.5f) == key[1] &&
-                (int)floorf(other[2] * 4 + 0.5f) == key[2]) {
-                u32 a = Root(parent, i / 3), b = Root(parent, table[slot] / 3);
-                if (a != b)
-                    parent[a] = b;
-                break;
-            }
-        }
-    }
-    u32 pieceCount = 0;
-    for (u32 i = 0; i < triangles; i++)
-        if (Root(parent, i) == i)
-            pieceOf[i] = pieceCount++;
-    pieces = SDL_calloc(pieceCount, sizeof(Piece));
-    sorted = SDL_malloc(terrain.vertexCount * sizeof(PcGxVertex));
-    if (!pieces || !sorted)
-        goto done;
-    for (u32 i = 0; i < pieceCount; i++) {
+        Piece *piece = &pieces[pieceOf[i / 3]];
         for (int axis = 0; axis < 3; axis++) {
-            pieces[i].min[axis] = 1e30f;
-            pieces[i].max[axis] = -1e30f;
+            piece->min[axis] = fminf(piece->min[axis], vertices[i].clip[axis]);
+            piece->max[axis] = fmaxf(piece->max[axis], vertices[i].clip[axis]);
         }
-        pieces[i].group = i;
     }
-    u32 largest = 0;
-    for (u32 i = 0; i < triangles; i++) {
-        Piece *piece = &pieces[pieceOf[Root(parent, i)]];
-        piece->triangles++;
-        for (u32 corner = 0; corner < 3; corner++)
-            for (int axis = 0; axis < 3; axis++) {
-                piece->min[axis] = fminf(piece->min[axis], vertices[i * 3 + corner].clip[axis]);
-                piece->max[axis] = fmaxf(piece->max[axis], vertices[i * 3 + corner].clip[axis]);
-            }
-    }
+}
+
+// Finds the pieces that stand up from the ground, and which of them are one thing
+static void GroupPieces(const PcBwGrid *grid, Piece *pieces, u32 pieceCount) {
     // The ground is the piece that covers the most of the chunk
+    u32 largest = 0;
     for (u32 i = 1; i < pieceCount; i++)
         if (Footprint(&pieces[i]) > Footprint(&pieces[largest]))
             largest = i;
     for (u32 i = 0; i < pieceCount; i++) {
         Piece *piece = &pieces[i];
-        float ground = PcBwGrid_Height(&snapshot->grid, (piece->min[0] + piece->max[0]) / 2,
-                                       (piece->min[2] + piece->max[2]) / 2, piece->min[1]);
+        float ground = PcBwGrid_Height(grid, (piece->min[0] + piece->max[0]) / 2, (piece->min[2] + piece->max[2]) / 2,
+                                       piece->min[1]);
         float width = fmaxf(piece->max[0] - piece->min[0], piece->max[2] - piece->min[2]);
         piece->stands = i != largest && width <= widest && piece->max[1] - ground >= tall &&
                         piece->min[1] - ground <= lifted && piece->max[1] - piece->min[1] >= tall / 2;
@@ -201,58 +198,92 @@ u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex) {
             }
         }
     }
-    // The ground first, then each object's triangles together
-    u32 count = 0;
-    for (u32 i = 0; i < triangles; i++)
-        if (!pieces[pieceOf[Root(parent, i)]].stands) {
-            SDL_memcpy(sorted + count, vertices + i * 3, 3 * sizeof(PcGxVertex));
-            count += 3;
-        }
-    snapshot->objects[objectIndex].vertexCount = count;
-    for (u32 group = 0; group < pieceCount; group++) {
-        u32 first = count;
-        for (u32 i = 0; i < triangles; i++) {
-            const Piece *piece = &pieces[pieceOf[Root(parent, i)]];
-            if (piece->stands && piece->group == group) {
-                SDL_memcpy(sorted + count, vertices + i * 3, 3 * sizeof(PcGxVertex));
-                count += 3;
-            }
-        }
-        if (count == first)
-            continue;
-        PcBwObject *object = PcBwSnapshot_AddObject(snapshot, PC_BW_BUILDING, PC_BW_PIECE + (objectIndex << 8) + made);
-        if (!object)
-            break;
-        made++;
-        object->firstVertex = terrain.firstVertex + first;
-        object->vertexCount = count - first;
-        SDL_strlcpy(object->name, PcBwSnapshot_TextureName(snapshot, MainTexture(sorted + first, count - first)),
-                    sizeof(object->name));
-        for (int axis = 0; axis < 3; axis++) {
-            object->min[axis] = 1e30f;
-            object->max[axis] = -1e30f;
-        }
-        for (u32 i = first; i < count; i++)
-            for (int axis = 0; axis < 3; axis++) {
-                object->min[axis] = fminf(object->min[axis], sorted[i].clip[axis]);
-                object->max[axis] = fmaxf(object->max[axis], sorted[i].clip[axis]);
-            }
+}
+
+// Lays the triangles out anew: the ground's first, then those of each group together, all in their own order. Group i's
+// then begin at vertex starts[i], and end where the next one's do
+static void SortTriangles(const PcGxVertex *vertices, u32 triangles, const u32 *pieceOf, Piece *pieces, u32 pieceCount,
+                          u32 *starts, PcGxVertex *sorted) {
+    SDL_memset(starts, 0, (pieceCount + 1) * sizeof(u32));
+    u32 ground = 0;
+    for (u32 i = 0; i < triangles; i++) {
+        const Piece *piece = &pieces[pieceOf[i]];
+        if (piece->stands)
+            starts[piece->group] += 3;
+        else
+            ground += 3;
     }
-    // Where one of the objects could not be recorded, all of it stays the ground
-    if (count == terrain.vertexCount) {
-        SDL_memcpy(vertices, sorted, count * sizeof(PcGxVertex));
-        for (u32 i = snapshot->objectCount - made; i < snapshot->objectCount; i++)
-            StandBoard(snapshot, &snapshot->objects[i]);
-    } else {
-        snapshot->objects[objectIndex].vertexCount = terrain.vertexCount;
-        snapshot->objectCount -= made;
-        made = 0;
+    u32 at = ground;
+    for (u32 group = 0; group <= pieceCount; group++) {
+        const u32 count = starts[group];
+        starts[group] = at;
+        at += count;
     }
-done:
-    SDL_free(parent);
-    SDL_free(table);
+    ground = 0;
+    for (u32 i = 0; i < triangles; i++) {
+        const Piece *piece = &pieces[pieceOf[i]];
+        u32 *to = piece->stands ? &starts[piece->group] : &ground;
+        SDL_memcpy(sorted + *to, vertices + i * 3, 3 * sizeof(PcGxVertex));
+        *to += 3;
+    }
+    // Filling moved each start to its end: move them back
+    for (u32 group = pieceCount; group > 0; group--)
+        starts[group] = starts[group - 1];
+    starts[0] = ground;
+}
+
+static bool AddThing(PcBwSnapshot *snapshot, u32 model, const PcGxVertex *vertices, u32 first, u32 count) {
+    PcBwObject *object = PcBwSnapshot_AddObject(snapshot, PC_BW_BUILDING, model);
+    if (!object)
+        return false;
+    object->firstVertex = first;
+    object->vertexCount = count;
+    SDL_strlcpy(object->name, PcBwSnapshot_TextureName(snapshot, MainTexture(vertices, count)), sizeof(object->name));
+    for (int axis = 0; axis < 3; axis++) {
+        object->min[axis] = 1e30f;
+        object->max[axis] = -1e30f;
+        for (u32 i = 0; i < count; i++) {
+            object->min[axis] = fminf(object->min[axis], vertices[i].clip[axis]);
+            object->max[axis] = fmaxf(object->max[axis], vertices[i].clip[axis]);
+        }
+    }
+    return true;
+}
+
+u32 PcBwChunk_Split(PcBwSnapshot *snapshot, u32 objectIndex) {
+    const PcBwObject terrain = snapshot->objects[objectIndex];
+    const u32 triangles = terrain.vertexCount / 3, before = snapshot->objectCount;
+    if (triangles < 2)
+        return 0;
+    PcGxVertex *vertices = snapshot->vertices + terrain.firstVertex;
+    PcGxVertex *sorted = SDL_malloc(terrain.vertexCount * sizeof(PcGxVertex));
+    u32 *pieceOf = SDL_malloc(triangles * sizeof(u32));
+    const u32 pieceCount = pieceOf ? JoinTriangles(vertices, triangles, pieceOf) : 0;
+    Piece *pieces = SDL_malloc((pieceCount + 1) * sizeof(Piece));
+    u32 *starts = SDL_malloc((pieceCount + 1) * sizeof(u32));
+    if (pieceCount && sorted && pieces && starts) {
+        MeasurePieces(vertices, triangles, pieceOf, pieces, pieceCount);
+        GroupPieces(&snapshot->grid, pieces, pieceCount);
+        SortTriangles(vertices, triangles, pieceOf, pieces, pieceCount, starts, sorted);
+        bool whole = true;
+        for (u32 group = 0; group < pieceCount && whole; group++) {
+            const u32 first = starts[group], count = starts[group + 1] - first;
+            const u32 model = PC_BW_PIECE + (objectIndex << 8) + (snapshot->objectCount - before);
+            whole = !count || AddThing(snapshot, model, sorted + first, terrain.firstVertex + first, count);
+        }
+        if (whole) {
+            snapshot->objects[objectIndex].vertexCount = starts[0];
+            SDL_memcpy(vertices, sorted, triangles * 3 * sizeof(PcGxVertex));
+            for (u32 i = before; i < snapshot->objectCount; i++)
+                StandBoard(snapshot, &snapshot->objects[i]);
+        } else {
+            // Where one of the objects could not be recorded, all of it stays the ground
+            snapshot->objectCount = before;
+        }
+    }
+    SDL_free(sorted);
     SDL_free(pieceOf);
     SDL_free(pieces);
-    SDL_free(sorted);
-    return made;
+    SDL_free(starts);
+    return snapshot->objectCount - before;
 }

@@ -4,6 +4,7 @@
 #include "ui_draw.h"
 #include "ui_space.h"
 #include "ui_theme.h"
+#include <math.h>
 
 // The fill goes from the picture to the scene's edges, whatever the window's shape: at its sides from the top to the
 // bottom, and above and below it. SHARDS facets to 160 of the port's pixels across.
@@ -26,16 +27,17 @@ static u32 Faded(u32 color) {
 }
 
 // A facet with four corners, cut in steps as the port's panels are, lighter along its upper left edge
-static void Shard(float centerX, float centerY, float halfWidth, float halfHeight, const float part[4], u32 color, float alpha) {
+static void Shard(float centerX, float centerY, float halfWidth, float halfHeight, const float part[4], u32 color,
+                  u32 edge, float alpha) {
     for (float y = -halfHeight; y < halfHeight; y += STEP) {
-        float half = halfWidth * (1 - SDL_fabsf(y + STEP / 2.0f) / halfHeight);
+        float half = halfWidth * (1 - fabsf(y + STEP / 2.0f) / halfHeight);
         float x0 = SDL_max(centerX - half, part[0]), x1 = SDL_min(centerX + half, part[2]);
         float y0 = SDL_max(centerY + y, part[1]), y1 = SDL_min(centerY + y + STEP, part[3]);
         if (x1 - x0 < 1 || y1 <= y0)
             continue;
-        PcUi_Fill(x0, y0, x1 - x0, y1 - y0, -0.12f, Faded(color), alpha);
+        PcUi_Fill(x0, y0, x1 - x0, y1 - y0, -0.12f, color, alpha);
         if (y < 0 && centerX - half >= part[0])
-            PcUi_Fill(x0, y0, SDL_min(3.0f, x1 - x0), y1 - y0, -0.13f, Faded(PC_UI_ACCENT_DEEP), alpha * 0.8f);
+            PcUi_Fill(x0, y0, SDL_min(3.0f, x1 - x0), y1 - y0, -0.13f, edge, alpha * 0.8f);
     }
 }
 
@@ -51,13 +53,14 @@ void PcSideFill_Draw(Uint64 tick, float across, float down) {
     const float top = bounds[1], height = bounds[3] - bounds[1];
     // The same facets every time: where each stands comes from its number alone
     float drift = PcSettings_Get()->reducedMotion ? 0 : (float)(tick % 14400) / 14400;
+    const u32 edge = Faded(PC_UI_ACCENT_DEEP);
     for (unsigned side = 0; side < 4; side++) {
         const float *part = parts[side], left = part[0], width = part[2] - left;
         if (width < 2 || part[3] - part[1] < 2 || (!PcUi_Started() && !PcUi_Begin()))
             continue;
         // Darker toward the top and the bottom
         for (int band = 0; band < 12; band++) {
-            float middle = 1 - SDL_fabsf(band - 5.5f) / 6;
+            float middle = 1 - fabsf(band - 5.5f) / 6;
             u32 shade = (u32)(6 + 6 * middle), color = (shade << 16) | ((shade + 3) << 8) | (shade + 9);
             float y0 = SDL_max(top + band * height / 12, part[1]), y1 = SDL_min(top + (band + 1) * height / 12, part[3]);
             PcUi_Fill(left, y0, width, y1 - y0, -0.10f, Faded(color), 1);
@@ -71,7 +74,7 @@ void PcSideFill_Draw(Uint64 tick, float across, float down) {
             float speed = 1 + (float)(i % 3), way = height + 180;
             float y = top + SDL_fmodf((float)((seed >> 4) % 1000) / 1000 * way + (3 - drift * speed) * way, way) - 90;
             u32 tone = PcUi_Mix(PC_UI_PANEL, PC_UI_ACCENT_DARK, 0.25f + (i % 3) * 0.12f);
-            Shard(x, y, halfWidth, halfHeight, part, tone, 0.4f);
+            Shard(x, y, halfWidth, halfHeight, part, Faded(tone), edge, 0.4f);
         }
         // Black against the picture, so that its edge is the only edge there
         const float step = SDL_min(5.0f, (side < 2 ? width : part[3] - part[1]) / 12);

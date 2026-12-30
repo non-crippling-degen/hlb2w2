@@ -25,6 +25,7 @@
 #include "text/system/wifi_note.h"
 #include "ui_frame.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 enum {
     TAB_ROSTER,
@@ -204,7 +205,7 @@ static void DrawRoster(PcUiRect area) {
     const int page = Page(), cursor = Cursor();
     const bool free = pad.phase == WIFI_NOTE_NATIVE_INPUT;
     const float cellWidth = (area.width - PC_UI_SPACE_MD) / 2;
-    const float cellHeight = SDL_floorf((area.height - PAGE_HEIGHT - PAGE_ROWS * PC_UI_SPACE_MD) / PAGE_ROWS);
+    const float cellHeight = floorf((area.height - PAGE_HEIGHT - PAGE_ROWS * PC_UI_SPACE_MD) / PAGE_ROWS);
     for (int i = 0; i < PAGE_SIZE; i++) {
         const int position = page * PAGE_SIZE + i, friend = Friend(position);
         const PcUiRect cell = { area.x + (i / PAGE_ROWS) * (cellWidth + PC_UI_SPACE_MD), area.y + (i % PAGE_ROWS) * (cellHeight + PC_UI_SPACE_MD),

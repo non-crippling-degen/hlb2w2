@@ -1,5 +1,6 @@
 #include "ui_widgets.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 
 // A role's style in the colour asked for: PC_UI_DEFAULT_COLOR keeps the role's own
 static PcUiTextStyle Styled(PcUiTextRole role, u32 color) {
@@ -80,7 +81,7 @@ void PcUi_LineCenteredLabel(Font *font, const char *text, float x, float y, floa
     PcUi_RoleCenteredLabel(font, text, x, y, right, y + PcUi_Style(role)->scale * PC_UI_FONT_CELL, color, role);
 }
 float PcUi_RoleLineTop(Font *font, PcUiTextRole role, float scale, float centerY) {
-    return SDL_roundf(centerY - PcUi_CapitalMiddle(font, PcUi_Style(role)->font) * scale);
+    return roundf(centerY - PcUi_CapitalMiddle(font, PcUi_Style(role)->font) * scale);
 }
 
 // Where a box's text goes: the scale it takes, made to fit, and the top and bottom of its line

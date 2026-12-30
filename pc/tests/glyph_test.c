@@ -3,6 +3,7 @@
 #include "check.h"
 #include "system/gf_font.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <string.h>
 
 // The glyph layer without the game: two made-up fonts whose glyphs have a letter and a shadow, and a record of the
@@ -135,7 +136,7 @@ int main(void) {
         CHECK(shadow->x == at && letter->x == at && shadow->y == 50 && letter->y == 50);
         CHECK(letter->depth < shadow->depth);
         CHECK(shadow->v == letter->v + PC_UI_DIALOGUE_SIDE / 2 && shadow->u == letter->u);
-        CHECK(SDL_fabsf(letter->red - 0x20 / 255.0f) < 1e-6f && SDL_fabsf(shadow->red - 0xa0 / 255.0f) < 1e-6f);
+        CHECK(fabsf(letter->red - 0x20 / 255.0f) < 1e-6f && fabsf(shadow->red - 0xa0 / 255.0f) < 1e-6f);
         // The cell's two masks are the glyph's letter and its shadow, pixel for pixel
         PcGlyph_Extract(a, word[i], &glyph);
         for (unsigned y = 0; y < 16; y++)

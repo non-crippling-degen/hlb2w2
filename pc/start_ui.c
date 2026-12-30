@@ -12,6 +12,7 @@
 #include "gx_backend.h"
 #include "menu_skin.h"
 #include "nitro/host_card.h"
+#include "overlay_ui.h"
 #include "save.h"
 #include "ui_assets.h"
 #include "pml/poke_party.h"
@@ -52,6 +53,8 @@ static int exitAnswer;
 static PcUiInput input;
 static PcUiWalk walk = { .target = -1 };
 static Uint64 menuOpened;
+// How long up or down has been held in the menu
+static unsigned menuHeld;
 // How long the menu's parts wait for the title's white, which they come out of
 static unsigned menuWait;
 // The saves and the kept copies of the one being played: the row the cursor is on, the profiles first, and the copy
@@ -78,10 +81,6 @@ static SDL_Window *window;
 // The entry of the list that was left for the saved game's card, which the way back returns to. The list's entries are
 // counted as the game counts its own, from the card, with the port's after them.
 static u32 leftAt = 1;
-
-static bool ReducedMotion(void) {
-    return PcUi_ReducedMotion();
-}
 
 Font *PcStartUi_HostFont(void) {
     if (!titleFont)
@@ -114,11 +113,8 @@ bool PcTitleUi_HandleEvent(const SDL_Event *event) {
 }
 
 Uint16 PcTitleUi_FilterKeys(Uint16 keys) {
-    if (!PcTitleUi_IsActive()) {
-        titlePress = 0;
-        return keys;
-    }
-    keys |= titlePress;
+    if (PcTitleUi_IsActive())
+        keys |= titlePress;
     titlePress = 0;
     return keys;
 }
@@ -133,7 +129,7 @@ static float Pulse(unsigned period) {
 // size, fixed by its number, so nothing is kept from frame to frame.
 static void Motes(float alpha) {
     const unsigned count = 14;
-    Uint64 now = ReducedMotion() ? 0 : SDL_GetTicks();
+    Uint64 now = PcUi_ReducedMotion() ? 0 : SDL_GetTicks();
     for (unsigned i = 0; i < count; i++) {
         unsigned seed = i * 2654435761u;
         float x = 40 + (float)(seed % 1200);
@@ -174,7 +170,7 @@ bool PcTitleUi_Draw(void) {
     // The prompt breathes between the accent and white, on a strip dark enough to read it against the ice
     const PcUiRect strip = { 400, 592, 480, 52 };
     PcUi_CutPanel(strip.x, strip.y, strip.width, strip.height, PC_UI_CUT, PC_UI_PANEL, 0.72f, PC_UI_ACCENT, 2, -0.41f);
-    float glow = ReducedMotion() ? 1 : Pulse(1600);
+    float glow = PcUi_ReducedMotion() ? 1 : Pulse(1600);
     PcUi_BoxLabel(titleFont, "PRESS ANY BUTTON", strip, 16, PcUi_Mix(PC_UI_ACCENT, PC_UI_PURE_WHITE, glow), PC_UI_TEXT_CARD_TITLE);
     return true;
 }
@@ -318,10 +314,16 @@ static void ReadListing(void) {
 }
 
 // The rows of the saves' screen: one for each save, then one for each kept copy of the save being played
-static unsigned SaveRows(unsigned *profiles, unsigned copies[PC_CARD_BACKUPS]) {
-    *profiles = listing.profiles;
-    SDL_memcpy(copies, listing.copies, sizeof(listing.copies));
+static unsigned SaveRows(void) {
     return listing.profiles + listing.copyCount;
+}
+// The save being played
+static unsigned PlayedSave(void) {
+    return PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
+}
+// A question before something in a save's place is changed
+static bool Asked(void) {
+    return saves.asking || saves.replacing || saves.deleting;
 }
 
 // What the last thing asked for came to, which is heard as well
@@ -407,37 +409,153 @@ static void NameKeys(PcUiAction action) {
         SDL_StopTextInput(window);
 }
 
+// The game starts again with what was chosen: another save, or the kept copy of this number
+static void Restart(unsigned copy) {
+    saves.restore = copy;
+    saves.restart = true;
+}
+
+// Each changes what is in a save's place, so it is asked first, and the answer starts on No
+static void AnswerKeys(Uint16 pressed, PcUiAction action) {
+    if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT)) {
+        saves.answer ^= 1;
+        PcUi_Sound(PC_UI_SOUND_MOVE);
+    }
+    bool yes = (action.kind == PC_UI_ACTION_MENU && action.value == 1) || ((pressed & PAD_BUTTON_A) && saves.answer);
+    if (!yes && !(pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) && action.kind == PC_UI_ACTION_NONE)
+        return;
+    // What it then comes to may be heard instead
+    PcUi_Sound(yes ? PC_UI_SOUND_CHOOSE : PC_UI_SOUND_CLOSE);
+    if (yes && saves.replacing)
+        CopyTo(saves.replacing - 1);
+    else if (yes && saves.deleting)
+        Delete(saves.deleting - 1);
+    else if (yes && PcSave_Path(saves.save, sizeof(saves.save)))
+        Restart(saves.asking);
+    else if (yes)
+        Note(true, "The copy could not be put back: the save's place was not found.");
+    saves.asking = saves.replacing = saves.deleting = 0;
+}
+
+// B gives up the copy in hand, or closes the screen
+static void SavesBack(void) {
+    if (saves.copying) {
+        saves.copying = 0;
+        PcUi_Sound(PC_UI_SOUND_BACK);
+        return;
+    }
+    saves.open = false;
+    input.carried = PC_UI_KEYS_CARRIED;
+    menuWait = 0;
+    PcUi_Sound(PC_UI_SOUND_CLOSE);
+}
+
+// Two columns: the saves, and the kept copies of the one in use, which are no place to copy a save to
+static void SavesMove(Uint16 pressed, Uint16 steps, bool clicked) {
+    const unsigned profiles = listing.profiles, rows = SaveRows();
+    saves.row = SDL_min(saves.row, rows - 1);
+    const unsigned was = clicked ? ~0u : saves.row;
+    bool right = saves.row >= profiles;
+    if ((pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT)) && rows > profiles && !saves.copying) {
+        saves.row = right ? SDL_min(saves.row - profiles, profiles - 1)
+                          : profiles + SDL_min(saves.row, rows - profiles - 1);
+        right = !right;
+    }
+    const unsigned first = right ? profiles : 0, count = right ? rows - profiles : profiles;
+    if (steps & PAD_KEY_DOWN)
+        saves.row = first + (saves.row - first + 1) % count;
+    if (steps & PAD_KEY_UP)
+        saves.row = first + (saves.row - first + count - 1) % count;
+    // A click is heard for what it does
+    if (was != ~0u && saves.row != was)
+        PcUi_Sound(PC_UI_SOUND_MOVE);
+}
+
+// Where the save in hand is to go. A kept copy can be clicked while a place is chosen, and is none.
+static void PlaceCopy(void) {
+    if (saves.row >= listing.profiles)
+        Note(true, "Choose one of the saves to copy it to.");
+    else if (saves.row == saves.copying - 1)
+        Note(true, "Choose another save to copy it to.");
+    else if (saves.row == PlayedSave())
+        Note(true, "The save in use cannot be replaced. Play another one first.");
+    else if (listing.exists[saves.row] || listing.unusable[saves.row]) {
+        saves.replacing = saves.row + 1;
+        saves.answer = 0;
+    } else
+        CopyTo(saves.row);
+}
+
+static void StartCopy(void) {
+    if (!listing.exists[saves.row])
+        Note(true, "There is nothing in this save to copy.");
+    else if (listing.profiles < 2)
+        Note(true, "There is no other save to copy it to.");
+    else {
+        saves.copying = saves.row + 1;
+        PcUi_Sound(PC_UI_SOUND_CHOOSE);
+    }
+}
+
+static void AskDelete(void) {
+    if (!listing.exists[saves.row])
+        Note(true, "There is nothing in this save to delete.");
+    else if (saves.row == PlayedSave())
+        Note(true, "The save in use cannot be deleted. Play another one first.");
+    else {
+        saves.deleting = saves.row + 1;
+        saves.answer = 0;
+    }
+}
+
+static void StartNaming(void) {
+    saves.naming = saves.row + 1;
+    SDL_strlcpy(saves.name, listing.names[saves.row], sizeof(saves.name));
+    saves.typing = false;
+    saves.nameKeys = 0;
+    saves.namePad = PC_UI_KEYS_CARRIED;
+    saves.held = 0;
+    if (window)
+        SDL_StartTextInput(window);
+}
+
+// A on a kept copy asks to put it back; one the game could not load is shown and not offered
+static void ChooseCopy(unsigned at) {
+    if (!listing.damaged[at])
+        saves.asking = listing.copies[at];
+    else
+        PcUi_Sound(PC_UI_SOUND_REFUSE);
+    saves.answer = 0;
+}
+
+// Another save: nothing of this one changes, the game starts again with that one
+static void ChooseSave(void) {
+    if (!PcSave_HasProfiles() || saves.row == PlayedSave() || listing.unusable[saves.row]) {
+        PcUi_Sound(PC_UI_SOUND_REFUSE);
+        return;
+    }
+    PcSettings chosen = *PcSettings_Get();
+    chosen.profile = (Uint8)saves.row;
+    if (PcSettings_Save(&chosen)) {
+        saves.save[0] = 0;
+        Restart(0);
+        PcUi_Sound(PC_UI_SOUND_CHOOSE);
+    } else {
+        char text[sizeof(saves.note)];
+        SDL_snprintf(text, sizeof(text), "Save %u could not be chosen: %s", saves.row + 1, SDL_GetError());
+        Note(true, text);
+    }
+}
+
 static void SavesKeys(Uint16 keys, Uint16 pressed, PcUiAction action) {
     static PcUiRepeat repeat;
     const Uint16 steps = PcUiRepeat_Read(&repeat, keys);
-    unsigned profiles, copies[PC_CARD_BACKUPS];
-    unsigned rows = SaveRows(&profiles, copies);
     if (saves.naming) {
         NameKeys(action);
         return;
     }
-    if (saves.asking || saves.replacing || saves.deleting) {
-        // Each changes what is in a save's place, so it is asked first, and the answer starts on No
-        if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT)) {
-            saves.answer ^= 1;
-            PcUi_Sound(PC_UI_SOUND_MOVE);
-        }
-        bool yes = (action.kind == PC_UI_ACTION_MENU && action.value == 1) || ((pressed & PAD_BUTTON_A) && saves.answer);
-        bool answered = yes || (pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) || action.kind != PC_UI_ACTION_NONE;
-        // What it then comes to may be heard instead
-        if (answered)
-            PcUi_Sound(yes ? PC_UI_SOUND_CHOOSE : PC_UI_SOUND_CLOSE);
-        if (yes && saves.replacing)
-            CopyTo(saves.replacing - 1);
-        else if (yes && saves.deleting)
-            Delete(saves.deleting - 1);
-        else if (yes && PcSave_Path(saves.save, sizeof(saves.save))) {
-            saves.restore = saves.asking;
-            saves.restart = true;
-        } else if (yes)
-            Note(true, "The copy could not be put back: the save's place was not found.");
-        if (answered)
-            saves.asking = saves.replacing = saves.deleting = 0;
+    if (Asked()) {
+        AnswerKeys(pressed, action);
         return;
     }
     if (action.kind == PC_UI_ACTION_ROW) {
@@ -448,109 +566,27 @@ static void SavesKeys(Uint16 keys, Uint16 pressed, PcUiAction action) {
     if (pressed)
         saves.note[0] = 0;
     if (pressed & PAD_BUTTON_B) {
-        if (saves.copying) {
-            saves.copying = 0;
-            PcUi_Sound(PC_UI_SOUND_BACK);
-        } else {
-            saves.open = false;
-            input.carried = PC_UI_KEYS_CARRIED;
-            menuWait = 0;
-            PcUi_Sound(PC_UI_SOUND_CLOSE);
-        }
+        SavesBack();
         return;
     }
-    // Two columns: the saves, and the kept copies of the one in use, which are no place to copy a save to
-    saves.row = SDL_min(saves.row, rows - 1);
-    const unsigned was = action.kind == PC_UI_ACTION_ROW ? ~0u : saves.row;
-    bool right = saves.row >= profiles;
-    if ((pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT)) && rows > profiles && !saves.copying) {
-        saves.row = right ? SDL_min(saves.row - profiles, profiles - 1) : profiles + SDL_min(saves.row, rows - profiles - 1);
-        right = !right;
-    }
-    const unsigned first = right ? profiles : 0, count = right ? rows - profiles : profiles;
-    if (steps & PAD_KEY_DOWN)
-        saves.row = first + (saves.row - first + 1) % count;
-    if (steps & PAD_KEY_UP)
-        saves.row = first + (saves.row - first + count - 1) % count;
-    // A click is heard for what it does, below
-    if (was != ~0u && saves.row != was)
-        PcUi_Sound(PC_UI_SOUND_MOVE);
-    const unsigned played = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
+    SavesMove(pressed, steps, action.kind == PC_UI_ACTION_ROW);
+    // Only a save has something to copy, delete or name
+    const bool right = saves.row >= listing.profiles;
     if (saves.copying) {
-        if (!(pressed & PAD_BUTTON_A))
-            return;
-        // A kept copy can be clicked while a place is chosen, and is none
-        if (right)
-            Note(true, "Choose one of the saves to copy it to.");
-        else if (saves.row == saves.copying - 1)
-            Note(true, "Choose another save to copy it to.");
-        else if (saves.row == played)
-            Note(true, "The save in use cannot be replaced. Play another one first.");
-        else if (listing.exists[saves.row] || listing.unusable[saves.row]) {
-            saves.replacing = saves.row + 1;
-            saves.answer = 0;
-        } else
-            CopyTo(saves.row);
+        if (pressed & PAD_BUTTON_A)
+            PlaceCopy();
+    } else if ((pressed & PAD_BUTTON_X) && !right)
+        StartCopy();
+    else if ((pressed & PAD_BUTTON_SELECT) && !right)
+        AskDelete();
+    else if ((pressed & PAD_BUTTON_Y) && !right)
+        StartNaming();
+    else if (!(pressed & PAD_BUTTON_A))
         return;
-    }
-    if ((pressed & PAD_BUTTON_X) && !right) {
-        if (!listing.exists[saves.row])
-            Note(true, "There is nothing in this save to copy.");
-        else if (profiles < 2)
-            Note(true, "There is no other save to copy it to.");
-        else {
-            saves.copying = saves.row + 1;
-            PcUi_Sound(PC_UI_SOUND_CHOOSE);
-        }
-        return;
-    }
-    if ((pressed & PAD_BUTTON_SELECT) && !right) {
-        if (!listing.exists[saves.row])
-            Note(true, "There is nothing in this save to delete.");
-        else if (saves.row == played)
-            Note(true, "The save in use cannot be deleted. Play another one first.");
-        else {
-            saves.deleting = saves.row + 1;
-            saves.answer = 0;
-        }
-        return;
-    }
-    if ((pressed & PAD_BUTTON_Y) && !right) {
-        saves.naming = saves.row + 1;
-        SDL_strlcpy(saves.name, listing.names[saves.row], sizeof(saves.name));
-        saves.typing = false;
-        saves.nameKeys = 0;
-        saves.namePad = PC_UI_KEYS_CARRIED;
-        saves.held = 0;
-        if (window)
-            SDL_StartTextInput(window);
-        return;
-    }
-    if (!(pressed & PAD_BUTTON_A))
-        return;
-    if (right) {
-        // A copy the game could not load is shown and not offered
-        if (!listing.damaged[saves.row - profiles])
-            saves.asking = copies[saves.row - profiles];
-        else
-            PcUi_Sound(PC_UI_SOUND_REFUSE);
-        saves.answer = 0;
-    } else if (PcSave_HasProfiles() && saves.row != played && !listing.unusable[saves.row]) {
-        // Another save: nothing of this one changes, the game starts again with that one
-        PcSettings chosen = *PcSettings_Get();
-        chosen.profile = (Uint8)saves.row;
-        if (PcSettings_Save(&chosen)) {
-            saves.restore = 0;
-            saves.save[0] = 0;
-            saves.restart = true;
-            PcUi_Sound(PC_UI_SOUND_CHOOSE);
-        } else {
-            char text[sizeof(saves.note)];
-            SDL_snprintf(text, sizeof(text), "Save %u could not be chosen: %s", saves.row + 1, SDL_GetError());
-            Note(true, text);
-        }
-    } else
-        PcUi_Sound(PC_UI_SOUND_REFUSE);
+    else if (right)
+        ChooseCopy(saves.row - listing.profiles);
+    else
+        ChooseSave();
 }
 
 static void Row(Font *font, const char *label, const char *detail, PcUiRect rect, float split, bool selected, bool marked,
@@ -567,24 +603,18 @@ static void Row(Font *font, const char *label, const char *detail, PcUiRect rect
                    PC_UI_TEXT_BODY);
 }
 
-static void DrawSaves(Font *font) {
-    enum { LEFT = 84, SAVES_WIDTH = 700, COPIES_LEFT = 808, COPIES_WIDTH = 388, TOP = 204, PITCH = 52, HEIGHT = 46 };
-    unsigned profiles, copies[PC_CARD_BACKUPS];
-    unsigned rows = SaveRows(&profiles, copies);
+enum { LEFT = 84, SAVES_WIDTH = 700, COPIES_LEFT = 808, COPIES_WIDTH = 388, TOP = 204, PITCH = 52, HEIGHT = 46 };
+
+// The two lists: the saves, and the kept copies of the one in use
+static void DrawSaveRows(Font *font) {
     char label[48], detail[160];
-    saves.row = SDL_min(saves.row, rows - 1);
-    // A question stands alone: the rows' text would show through its panel
-    const bool alone = saves.asking || saves.replacing || saves.deleting || saves.naming;
-    const float in = PcUi_Shown(&saves, 0, 0, PC_UI_MOTION_PANEL);
-    const PcUiMotion panel = PcUi_MotionBegin();
-    PcUi_CutPanel(50, 90, 1180, 578, PC_UI_CUT + 4, PC_UI_PANEL, 0.97f, PC_UI_ACCENT, 3, -0.40f);
-    PcUi_RoleLabel(font, "SAVE DATA", LEFT, 112, 700, 156, PC_UI_WHITE, PC_UI_TEXT_SCREEN_TITLE);
-    PcUi_LineLabel(font, "SAVES", LEFT, 176, 600, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-    PcUi_LineLabel(font, "KEPT COPIES OF THE SAVE IN USE", COPIES_LEFT, 176, COPIES_LEFT + COPIES_WIDTH, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-    const unsigned played = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
-    for (unsigned i = 0; i < profiles && !alone; i++) {
+    const unsigned profiles = listing.profiles, played = PlayedSave();
+    for (unsigned i = 0; i < profiles; i++) {
         SDL_snprintf(label, sizeof(label), listing.names[i][0] ? "%u  %s" : "SAVE %u", i + 1, listing.names[i]);
-        const char *state = listing.unusable[i] ? "Not a save file" : !listing.exists[i] ? "Empty" : listing.details[i][0] ? listing.details[i] : "Saved game";
+        const char *state = listing.unusable[i]      ? "Not a save file"
+                            : !listing.exists[i]     ? "Empty"
+                            : listing.details[i][0]  ? listing.details[i]
+                                                     : "Saved game";
         if (i == played)
             SDL_snprintf(detail, sizeof(detail), "%s   In use", listing.exists[i] ? state : "New");
         else
@@ -592,21 +622,31 @@ static void DrawSaves(Font *font) {
         Row(font, label, detail, (PcUiRect){ LEFT, TOP + (float)i * PITCH, SAVES_WIDTH, HEIGHT }, 290, saves.row == i,
             i == played || i + 1 == saves.copying, (PcUiAction){ PC_UI_ACTION_ROW, (int)i });
     }
-    if (rows == profiles && !alone)
-        PcUi_LineLabel(font, "None yet", COPIES_LEFT, TOP + 8, COPIES_LEFT + COPIES_WIDTH, PC_UI_MUTED, PC_UI_TEXT_LABEL);
-    for (unsigned i = 0; i < rows - profiles && !alone; i++) {
-        SDL_snprintf(label, sizeof(label), "COPY %u", copies[i]);
+    if (!listing.copyCount)
+        PcUi_LineLabel(font, "None yet", COPIES_LEFT, TOP + 8, COPIES_LEFT + COPIES_WIDTH, PC_UI_MUTED,
+                       PC_UI_TEXT_LABEL);
+    for (unsigned i = 0; i < listing.copyCount; i++) {
+        SDL_snprintf(label, sizeof(label), "COPY %u", listing.copies[i]);
         SDL_snprintf(detail, sizeof(detail), "%s", listing.damaged[i] ? "Damaged" : listing.copyDates[i]);
         Row(font, label, detail, (PcUiRect){ COPIES_LEFT, TOP + (float)i * PITCH, COPIES_WIDTH, HEIGHT }, 150,
             saves.row == profiles + i, false, (PcUiAction){ PC_UI_ACTION_ROW, (int)(profiles + i) });
     }
-    if (saves.note[0] && !alone)
+}
+
+// What the last thing asked for came to, or what is being asked for
+static void DrawNote(Font *font) {
+    if (saves.note[0])
         PcUi_LineLabel(font, saves.note, LEFT, 632, 1196, saves.failed ? PC_UI_WARNING : PC_UI_WHITE, PC_UI_TEXT_LABEL);
-    else if (saves.copying && !alone) {
-        SDL_snprintf(detail, sizeof(detail), "Copy save %u to which save?", saves.copying);
-        PcUi_LineLabel(font, detail, LEFT, 632, 1196, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    else if (saves.copying) {
+        char text[48];
+        SDL_snprintf(text, sizeof(text), "Copy save %u to which save?", saves.copying);
+        PcUi_LineLabel(font, text, LEFT, 632, 1196, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
     }
-    PcUi_MotionEnd(panel, 0, (1 - in) * PC_UI_MOTION_TRAVEL);
+}
+
+// The question that is up, or the name being given
+static void DrawSaveModal(Font *font) {
+    char label[48], detail[160];
     PcUiModalSpec spec = { .lineCount = 2,
                            .actions = { { PC_UI_ACTION_MENU, 0 }, { PC_UI_ACTION_MENU, 1 } },
                            .answerCount = 2,
@@ -623,15 +663,18 @@ static void DrawSaves(Font *font) {
     } else if (saves.replacing) {
         SDL_snprintf(label, sizeof(label), "Copy save %u over save %u?", saves.copying, saves.replacing);
         spec.title = label;
-        spec.lines[0] = listing.unusable[saves.replacing - 1] ? "The file there is not a save. It is kept beside it under another name."
-                                                             : "What is in that save now is kept as its newest copy.";
+        spec.lines[0] = listing.unusable[saves.replacing - 1]
+                            ? "The file there is not a save. It is kept beside it under another name."
+                            : "What is in that save now is kept as its newest copy.";
         spec.lineCount = 1;
         spec.answers[0] = "KEEP AS IT IS";
         spec.answers[1] = "COPY OVER IT";
     } else if (saves.deleting) {
         const unsigned i = saves.deleting - 1;
-        SDL_snprintf(label, sizeof(label), listing.names[i][0] ? "Delete save %u, %s?" : "Delete save %u?", i + 1, listing.names[i]);
-        SDL_snprintf(detail, sizeof(detail), "%s   %.10s", listing.details[i][0] ? listing.details[i] : "Saved game", listing.dates[i]);
+        SDL_snprintf(label, sizeof(label), listing.names[i][0] ? "Delete save %u, %s?" : "Delete save %u?", i + 1,
+                     listing.names[i]);
+        SDL_snprintf(detail, sizeof(detail), "%s   %.10s", listing.details[i][0] ? listing.details[i] : "Saved game",
+                     listing.dates[i]);
         spec.title = label;
         spec.lines[0] = detail;
         spec.lines[1] = "Deletes this save and its kept copies.";
@@ -640,19 +683,58 @@ static void DrawSaves(Font *font) {
         spec.answers[0] = "CANCEL";
         spec.answers[1] = "DELETE";
         spec.danger = true;
-    } else if (saves.naming) {
+    } else {
         SDL_snprintf(label, sizeof(label), "Name save %u", saves.naming);
         SDL_snprintf(detail, sizeof(detail), "%s_", saves.name);
         spec.title = label;
         spec.lines[0] = detail;
-        spec.lines[1] = PcSettings_UsingController() ? "Up and down: letter. Right: add. Left: remove." : "Type a name. Enter keeps it.";
+        spec.lines[1] = PcSettings_UsingController() ? "Up and down: letter. Right: add. Left: remove."
+                                                     : "Type a name. Enter keeps it.";
         spec.answers[0] = "CANCEL";
         spec.answers[1] = "KEEP NAME";
         spec.chosen = 1;
         spec.warning = false;
     }
+    PcUi_Modal(font, &spec);
+}
+
+static void DrawSaves(Font *font) {
+    saves.row = SDL_min(saves.row, SaveRows() - 1);
+    // A question stands alone: the rows' text would show through its panel
+    const bool alone = Asked() || saves.naming;
+    const float in = PcUi_Shown(&saves, 0, 0, PC_UI_MOTION_PANEL);
+    const PcUiMotion panel = PcUi_MotionBegin();
+    PcUi_CutPanel(50, 90, 1180, 578, PC_UI_CUT + 4, PC_UI_PANEL, 0.97f, PC_UI_ACCENT, 3, -0.40f);
+    PcUi_RoleLabel(font, "SAVE DATA", LEFT, 112, 700, 156, PC_UI_WHITE, PC_UI_TEXT_SCREEN_TITLE);
+    PcUi_LineLabel(font, "SAVES", LEFT, 176, 600, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+    PcUi_LineLabel(font, "KEPT COPIES OF THE SAVE IN USE", COPIES_LEFT, 176, COPIES_LEFT + COPIES_WIDTH, PC_UI_ACCENT,
+                   PC_UI_TEXT_LABEL);
+    if (!alone) {
+        DrawSaveRows(font);
+        DrawNote(font);
+    }
+    PcUi_MotionEnd(panel, 0, (1 - in) * PC_UI_MOTION_TRAVEL);
     if (alone)
-        PcUi_Modal(font, &spec);
+        DrawSaveModal(font);
+}
+
+// The saves' screen and the keys it takes
+static void DrawSaveScreen(Font *font) {
+    DrawSaves(font);
+    float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) +
+                  PC_UI_KEY_GROUP_GAP;
+    hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+    const bool asked = Asked() || saves.naming;
+    if (!saves.copying && !asked && saves.row < listing.profiles) {
+        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_X, "Copy", hints, PcUiFrame_FooterCenter()) +
+                PC_UI_KEY_GROUP_GAP;
+        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_Y, "Name", hints, PcUiFrame_FooterCenter()) +
+                PC_UI_KEY_GROUP_GAP;
+        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_SELECT, "Delete", hints, PcUiFrame_FooterCenter()) +
+                PC_UI_KEY_GROUP_GAP;
+    }
+    PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, saves.copying || asked ? "Cancel" : "Back", hints,
+                           PcUiFrame_FooterCenter());
 }
 
 bool PcStartUi_SavesOpen(void) {
@@ -677,63 +759,81 @@ static void MoveTo(const StartMenuNativeState *menu, u32 entry) {
         walk = (PcUiWalk){ .target = (int)entry, .stay = true };
 }
 
-Uint16 PcStartUi_FilterKeys(Uint16 keys) {
-    static unsigned held;
-    StartMenuNativeState menu;
-    keys = PcTitleUi_FilterKeys(keys);
-    if (!StartMenu_GetNativeState(&menu)) {
-        hostFocus = -1;
-        confirmExit = false;
+// The menu is gone: the next one starts afresh
+static void ForgetMenu(void) {
+    hostFocus = -1;
+    confirmExit = false;
+    walk.target = -1;
+    menuOpened = 0;
+    portraitSex = -1;
+    if (saves.naming && window)
+        SDL_StopTextInput(window);
+    saves.open = false;
+    saves.naming = 0;
+    leftAt = 1;
+    menuHeld = 0;
+}
+
+// The game's own notice or question: a click on an answer walks to it, anything else is the game's to read
+static Uint16 CoveredKeys(const StartMenuNativeState *menu, Uint16 keys, PcUiAction action) {
+    hostFocus = -1;
+    confirmExit = false;
+    if (action.kind == PC_UI_ACTION_MENU && menu->asking)
+        walk = (PcUiWalk){ .target = action.value };
+    else if (action.kind == PC_UI_ACTION_KEY)
+        keys |= (Uint16)action.value;
+    if (!menu->asking)
         walk.target = -1;
-        menuOpened = 0;
-        portraitSex = -1;
-        if (saves.naming && window)
-            SDL_StopTextInput(window);
-        saves.open = false;
-        saves.naming = 0;
-        leftAt = 1;
-        held = 0;
-        return keys;
+    return PcUiWalk_Keys(&walk, menu->answer, keys, PAD_KEY_UP, PAD_KEY_DOWN);
+}
+
+static void ExitKeys(Uint16 pressed, PcUiAction action) {
+    if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT | PAD_KEY_UP | PAD_KEY_DOWN)) {
+        exitAnswer ^= 1;
+        PcUi_Sound(PC_UI_SOUND_MOVE);
     }
-    if (PcSettingsUi_HostOpen()) {
-        PcSettingsUi_FilterKeys(keys);
-        return 0;
-    }
-    Uint16 pressed;
-    PcUiAction action;
-    PcUiInput_Sync(&input, &menuOpened, saves.open ? OWNER_SAVES : OWNER_MENU);
-    keys = PcUiInput_Read(&input, keys, &pressed, &action);
-    if (saves.open) {
-        SavesKeys(keys, pressed, action);
-        return 0;
-    }
-    if (Covered(&menu)) {
-        // The game's own notice or question: a click on an answer walks to it, anything else is the game's to read
-        hostFocus = -1;
+    if (((pressed & PAD_BUTTON_A) && exitAnswer == 0) ||
+        (action.kind == PC_UI_ACTION_CUSTOM && action.value == HOST_EXIT))
+        exitRequested = true;
+    if ((pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) || action.kind != PC_UI_ACTION_NONE) {
         confirmExit = false;
-        if (action.kind == PC_UI_ACTION_MENU && menu.asking)
-            walk = (PcUiWalk){ .target = action.value };
-        else if (action.kind == PC_UI_ACTION_KEY)
-            keys |= (Uint16)action.value;
-        if (!menu.asking)
-            walk.target = -1;
-        return PcUiWalk_Keys(&walk, menu.answer, keys, PAD_KEY_UP, PAD_KEY_DOWN);
+        if (!exitRequested)
+            PcUi_Sound(PC_UI_SOUND_CLOSE);
     }
-    if (confirmExit) {
-        if (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT | PAD_KEY_UP | PAD_KEY_DOWN)) {
-            exitAnswer ^= 1;
-            PcUi_Sound(PC_UI_SOUND_MOVE);
-        }
-        if (((pressed & PAD_BUTTON_A) && exitAnswer == 0) ||
-            (action.kind == PC_UI_ACTION_CUSTOM && action.value == HOST_EXIT))
-            exitRequested = true;
-        if ((pressed & (PAD_BUTTON_A | PAD_BUTTON_B)) || action.kind != PC_UI_ACTION_NONE) {
-            confirmExit = false;
-            if (!exitRequested)
-                PcUi_Sound(PC_UI_SOUND_CLOSE);
-        }
-        return 0;
-    }
+}
+
+static void OpenSaves(void) {
+    saves.open = true;
+    // The pad is read another way here (PcStartUi_SavesOpen): a button still held is no new one
+    input.carried = PC_UI_KEYS_CARRIED;
+    ReadListing();
+    saves.row = PlayedSave();
+    saves.asking = saves.copying = saves.replacing = saves.deleting = saves.naming = 0;
+    saves.note[0] = 0;
+    PcUi_Sound(PC_UI_SOUND_OPEN);
+}
+
+// One of the port's own entries was chosen
+static void ChooseHost(const StartMenuNativeState *menu) {
+    if (hostFocus == HOST_SAVES)
+        OpenSaves();
+    else if (hostFocus == HOST_SETTINGS) {
+        // The button that closes Settings is no press here while it is still held
+        input.carried = PC_UI_KEYS_CARRIED;
+        PcSettingsUi_OpenHost(menu->font);
+        menuWait = 0;
+        PcUi_Sound(PC_UI_SOUND_OPEN);
+    } else if (PcSettings_Get()->quitConfirm) {
+        confirmExit = true;
+        exitAnswer = 1;
+        menuWait = 0;
+    } else
+        exitRequested = true;
+}
+
+// Two columns: the saved game's card, and the list, which goes round by itself. Left and right change between them.
+// The game sees none of it but where its own cursor is to go.
+static Uint16 MenuKeys(const StartMenuNativeState *menu, Uint16 keys, Uint16 pressed, PcUiAction action) {
     if (action.kind == PC_UI_ACTION_ROW) {
         hostFocus = -1;
         walk = (PcUiWalk){ .target = action.value };
@@ -747,52 +847,56 @@ Uint16 PcStartUi_FilterKeys(Uint16 keys) {
     }
     const Uint16 directions = PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT;
     const Uint16 vertical = keys & (PAD_KEY_UP | PAD_KEY_DOWN);
-    held = vertical && !(pressed & vertical) ? held + 1 : 0;
-    if (held && PcUi_RepeatHeld(held))
+    menuHeld = vertical && !(pressed & vertical) ? menuHeld + 1 : 0;
+    if (menuHeld && PcUi_RepeatHeld(menuHeld))
         pressed |= vertical;
     if (walk.target >= 0 && !walk.stay)
-        return PcUiWalk_Keys(&walk, menu.cursor, keys, PAD_KEY_UP, PAD_KEY_DOWN);
-    // Two columns: the saved game's card, and the list, which goes round by itself. Left and right change between them.
-    // The game sees none of it but where its own cursor is to go.
-    const u32 first = HasContinue(&menu) ? 1 : 0, entries = menu.count + HOST_ITEMS;
-    const u32 entry = hostFocus >= 0 ? menu.count + (u32)hostFocus : walk.target >= 0 ? (u32)walk.target : menu.cursor;
+        return PcUiWalk_Keys(&walk, menu->cursor, keys, PAD_KEY_UP, PAD_KEY_DOWN);
+    const u32 first = HasContinue(menu) ? 1 : 0, entries = menu->count + HOST_ITEMS;
+    const u32 entry = hostFocus >= 0    ? menu->count + (u32)hostFocus
+                      : walk.target >= 0 ? (u32)walk.target
+                                         : menu->cursor;
     if (first && (pressed & (PAD_KEY_LEFT | PAD_KEY_RIGHT))) {
         if (entry)
             leftAt = entry;
-        MoveTo(&menu, entry ? 0 : leftAt);
+        MoveTo(menu, entry ? 0 : leftAt);
     } else if (entry >= first && (pressed & PAD_KEY_DOWN))
-        MoveTo(&menu, entry + 1 < entries ? entry + 1 : first);
+        MoveTo(menu, entry + 1 < entries ? entry + 1 : first);
     else if (entry >= first && (pressed & PAD_KEY_UP))
-        MoveTo(&menu, entry > first ? entry - 1 : entries - 1);
+        MoveTo(menu, entry > first ? entry - 1 : entries - 1);
     else if (hostFocus < 0 && walk.target >= 0 && (pressed & PAD_BUTTON_A))
         walk.stay = false;
-    else if (hostFocus >= 0 && (pressed & PAD_BUTTON_A)) {
-        if (hostFocus == HOST_SAVES) {
-            saves.open = true;
-            // The pad is read another way here (PcStartUi_SavesOpen): a button still held is no new one
-            input.carried = PC_UI_KEYS_CARRIED;
-            ReadListing();
-            saves.row = PcSave_HasProfiles() ? PcSettings_Get()->profile : 0;
-            saves.asking = saves.copying = saves.replacing = saves.deleting = saves.naming = 0;
-            saves.note[0] = 0;
-            PcUi_Sound(PC_UI_SOUND_OPEN);
-        } else if (hostFocus == HOST_SETTINGS) {
-            // The button that closes Settings is no press here while it is still held
-            input.carried = PC_UI_KEYS_CARRIED;
-            PcSettingsUi_OpenHost(menu.font);
-            menuWait = 0;
-            PcUi_Sound(PC_UI_SOUND_OPEN);
-        } else if (PcSettings_Get()->quitConfirm) {
-            confirmExit = true;
-            exitAnswer = 1;
-            menuWait = 0;
-        }
-        else
-            exitRequested = true;
-    }
+    else if (hostFocus >= 0 && (pressed & PAD_BUTTON_A))
+        ChooseHost(menu);
     if (hostFocus >= 0)
         return 0;
-    return PcUiWalk_Keys(&walk, menu.cursor, keys & ~directions, PAD_KEY_UP, PAD_KEY_DOWN);
+    return PcUiWalk_Keys(&walk, menu->cursor, keys & ~directions, PAD_KEY_UP, PAD_KEY_DOWN);
+}
+
+Uint16 PcStartUi_FilterKeys(Uint16 keys) {
+    StartMenuNativeState menu;
+    keys = PcTitleUi_FilterKeys(keys);
+    if (!StartMenu_GetNativeState(&menu)) {
+        ForgetMenu();
+        return keys;
+    }
+    if (PcSettingsUi_HostOpen()) {
+        PcSettingsUi_FilterKeys(keys);
+        return 0;
+    }
+    Uint16 pressed;
+    PcUiAction action;
+    PcUiInput_Sync(&input, &menuOpened, saves.open ? OWNER_SAVES : OWNER_MENU);
+    keys = PcUiInput_Read(&input, keys, &pressed, &action);
+    if (saves.open)
+        SavesKeys(keys, pressed, action);
+    else if (Covered(&menu))
+        return CoveredKeys(&menu, keys, action);
+    else if (confirmExit)
+        ExitKeys(pressed, action);
+    else
+        return MenuKeys(&menu, keys, pressed, action);
+    return 0;
 }
 
 // The mark beside the selected control: a pointer cut in steps, as the panels' corners are
@@ -973,6 +1077,102 @@ static void Card(const StartMenuNativeState *menu, bool selected) {
     }
 }
 
+// The version's heading, in the space above the card
+static void DrawHeading(Font *font) {
+#ifdef WHITE2
+    static const char version[] = "WHITE VERSION 2";
+#else
+    static const char version[] = "BLACK VERSION 2";
+#endif
+    PcUi_Fill(CARD_LEFT, 152, 8, 40, -0.40f, PC_UI_ACCENT, 1);
+    float headingScale = PcUi_Style(PC_UI_TEXT_SCREEN_TITLE)->scale;
+    float headingTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SCREEN_TITLE, headingScale, 172);
+    PcUi_RoleLabel(font, version, CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
+                   PC_UI_TEXT_SCREEN_TITLE);
+    float sectionScale = PcUi_Style(PC_UI_TEXT_LABEL)->scale;
+    float sectionTop = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, sectionScale, 196);
+    PcUi_RoleLabel(font, "MAIN MENU", COLUMN_LEFT, sectionTop, COLUMN_LEFT + COLUMN_WIDTH,
+                   sectionTop + 16 * sectionScale + 1, PC_UI_ACCENT, PC_UI_TEXT_LABEL);
+}
+
+// Section 17: the card comes from the left and the commands from the right, all at once
+static void DrawColumns(const StartMenuNativeState *menu, float shown) {
+    bool covered = Covered(menu);
+    bool card = HasContinue(menu);
+    // Where the cursor is going, and not where the game's has got to on its way there
+    const u32 cursor = walk.target >= 0 && !covered ? (u32)walk.target : menu->cursor;
+    // A notice or the question before leaving stands alone: the menu's text would show through its panel
+    if (menu->notice || confirmExit)
+        return;
+    PcUiMotion motion = PcUi_MotionBegin();
+    Card(menu, card && hostFocus < 0 && cursor == 0 && !covered);
+    PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0);
+    motion = PcUi_MotionBegin();
+    // The column fits whatever the game offers: N commands share its 400 with gaps of 8
+    u32 entries = menu->count - (card ? 1 : 0) + HOST_ITEMS, at = 0;
+    for (u32 i = card ? 1 : 0; i < menu->count; i++, at++) {
+        u16 name[64];
+        GFL_MsgDataLoadRawStr(menu->msgData, menu->names[i], name, SDL_arraysize(name));
+        Command(menu->font, name, NULL, CommandRect(at, entries), hostFocus < 0 && i == cursor && !covered,
+                (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
+    }
+    for (int i = 0; i < HOST_ITEMS; i++, at++)
+        Command(menu->font, NULL, hostNames[i], CommandRect(at, entries), hostFocus == i && !covered,
+                (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_CUSTOM, i });
+    PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0);
+}
+
+// The game's warnings before a new game or about the C-Gear, over the whole menu
+static void DrawNotice(const StartMenuNativeState *menu) {
+    bool newGame = menu->notice == START_MENU_NOTICE_NEW_GAME;
+    if (!newGame && menu->notice != START_MENU_NOTICE_CGEAR)
+        return;
+    const u32 color = newGame ? PC_UI_DANGER : PC_UI_WARNING;
+    PcUi_CutPanel(160, 140, 960, newGame ? 450 : 290, PC_UI_CUT + 4, PC_UI_PANEL, 1, color, 4, -0.40f);
+    Message(menu, newGame ? StartmenuFieldmapCtrlHybrid_Text_Warning_2 : StartmenuFieldmapCtrlHybrid_Text_Warning, 200,
+            166, 1080, 206, color, PC_UI_TEXT_CARD_TITLE);
+    Message(menu,
+            newGame ? StartmenuFieldmapCtrlHybrid_Text_TheresAlreadySavedGame
+                    : StartmenuFieldmapCtrlHybrid_Text_CanEnjoyGameIts,
+            200, 222, 1080, newGame ? 460 : 414, PC_UI_WHITE, PC_UI_TEXT_VALUE);
+    if (newGame) {
+        Message(menu, StartmenuFieldmapCtrlHybrid_Text_ButtonBeginAdventure, 200, 476, 1080, 514, PC_UI_ACCENT,
+                PC_UI_TEXT_BODY);
+        Message(menu, StartmenuFieldmapCtrlHybrid_Text_BButtonReturnMenu, 200, 518, 1080, 556, PC_UI_ACCENT,
+                PC_UI_TEXT_BODY);
+    }
+}
+
+// What the game says and asks at the foot of the menu, and the port's question before leaving
+static void DrawQuestions(const StartMenuNativeState *menu) {
+    Font *font = menu->font;
+    if (menu->message) {
+        PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 1);
+        PcUi_RoleParagraph(font, menu->message, 30, 592, 820, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
+    }
+    if (menu->asking)
+        PcOverlayUi_YesNo(font, menu->answer, PC_UI_ACTION_MENU);
+    if (confirmExit) {
+        PcUi_Modal(font, &(PcUiModalSpec){ .title = "Exit the game?",
+                                           .answers = { "EXIT", "STAY" },
+                                           .actions = { { PC_UI_ACTION_CUSTOM, HOST_EXIT },
+                                                        { PC_UI_ACTION_KEY, PAD_BUTTON_B } },
+                                           .answerCount = 2,
+                                           .chosen = exitAnswer,
+                                           .depth = -0.40f });
+    }
+}
+
+// The title leaves through white, and the menu comes in from it
+static void DrawWhite(void) {
+    float bounds[4];
+    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
+    Uint64 since = SDL_GetTicks() - menuOpened;
+    if (!PcUi_ReducedMotion() && since < 2 * PC_UI_TRANSITION_MS)
+        PcUi_Solid(bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], PC_UI_PURE_WHITE,
+                   1 - (float)since / (2 * PC_UI_TRANSITION_MS));
+}
+
 bool PcStartUi_Draw(void) {
     StartMenuNativeState menu;
     if (PcTitleUi_IsActive())
@@ -992,110 +1192,21 @@ bool PcStartUi_Draw(void) {
     PcMenuSkin_Add(PC_MENU_START, 0, 0, PC_UI_WIDTH, PC_UI_HEIGHT, 0);
     PcUiFrame_FooterStrip();
     if (saves.open) {
-        DrawSaves(font);
-        float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
-        hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
-        const bool asked = saves.asking || saves.replacing || saves.deleting || saves.naming;
-        if (!saves.copying && !asked && saves.row < listing.profiles) {
-            hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_X, "Copy", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
-            hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_Y, "Name", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
-            hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_SELECT, "Delete", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
-        }
-        PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, saves.copying || asked ? "Cancel" : "Back", hints, PcUiFrame_FooterCenter());
+        DrawSaveScreen(font);
         return true;
     }
-    // Section 17: the card comes from the left and the commands from the right, all at once
     const float shown = PcUi_Shown(&menuWait, 0, menuWait, PC_UI_MOTION_PANEL);
-    PcUiMotion motion = PcUi_MotionBegin();
-    // The version's heading, in the space above the card, which a notice takes for itself
-    if (!menu.notice) {
-        PcUi_Fill(CARD_LEFT, 152, 8, 40, -0.40f, PC_UI_ACCENT, 1);
-        float headingScale = PcUi_Style(PC_UI_TEXT_SCREEN_TITLE)->scale;
-        float headingTop = PcUi_RoleLineTop(font, PC_UI_TEXT_SCREEN_TITLE, headingScale, 172);
-#ifdef WHITE2
-        PcUi_RoleLabel(font, "WHITE VERSION 2", CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
-                       PC_UI_TEXT_SCREEN_TITLE);
-#else
-        PcUi_RoleLabel(font, "BLACK VERSION 2", CARD_LEFT + 24, headingTop, 640, headingTop + 16 * headingScale + 1, PC_UI_WHITE,
-                       PC_UI_TEXT_SCREEN_TITLE);
-#endif
-        float sectionScale = PcUi_Style(PC_UI_TEXT_LABEL)->scale;
-        float sectionTop = PcUi_RoleLineTop(font, PC_UI_TEXT_LABEL, sectionScale, 196);
-        PcUi_RoleLabel(font, "MAIN MENU", COLUMN_LEFT, sectionTop, COLUMN_LEFT + COLUMN_WIDTH, sectionTop + 16 * sectionScale + 1,
-                       PC_UI_ACCENT, PC_UI_TEXT_LABEL);
-    }
-
-    bool covered = Covered(&menu);
-    bool card = HasContinue(&menu);
-    // Where the cursor is going, and not where the game's has got to on its way there
-    const u32 cursor = walk.target >= 0 && !covered ? (u32)walk.target : menu.cursor;
-    // A notice or the question before leaving stands alone: the menu's text would show through its panel
-    bool alone = menu.notice || confirmExit;
-    motion = PcUi_MotionBegin();
-    if (!alone)
-        Card(&menu, card && hostFocus < 0 && cursor == 0 && !covered);
-    PcUi_MotionEnd(motion, (shown - 1) * PC_UI_MOTION_TRAVEL, 0);
-    motion = PcUi_MotionBegin();
-    // The column fits whatever the game offers: N commands share its 400 with gaps of 8
-    u32 entries = menu.count - (card ? 1 : 0) + HOST_ITEMS, at = 0;
-    for (u32 i = card ? 1 : 0; i < menu.count && !alone; i++, at++) {
-        u16 name[64];
-        GFL_MsgDataLoadRawStr(menu.msgData, menu.names[i], name, SDL_arraysize(name));
-        Command(font, name, NULL, CommandRect(at, entries), hostFocus < 0 && i == cursor && !covered,
-                (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_ROW, (int)i });
-    }
-    for (int i = 0; i < HOST_ITEMS && !alone; i++, at++)
-        Command(font, NULL, hostNames[i], CommandRect(at, entries), hostFocus == i && !covered,
-                (PcUiAction){ covered ? PC_UI_ACTION_NONE : PC_UI_ACTION_CUSTOM, i });
-    PcUi_MotionEnd(motion, (1 - shown) * PC_UI_MOTION_TRAVEL, 0);
-
-    if (menu.notice == START_MENU_NOTICE_NEW_GAME || menu.notice == START_MENU_NOTICE_CGEAR) {
-        bool newGame = menu.notice == START_MENU_NOTICE_NEW_GAME;
-        PcUi_CutPanel(160, 140, 960, newGame ? 450 : 290, PC_UI_CUT + 4, PC_UI_PANEL, 1,
-                      newGame ? PC_UI_DANGER : PC_UI_WARNING, 4, -0.40f);
-        Message(&menu, newGame ? StartmenuFieldmapCtrlHybrid_Text_Warning_2 : StartmenuFieldmapCtrlHybrid_Text_Warning,
-                200, 166, 1080, 206, newGame ? PC_UI_DANGER : PC_UI_WARNING, PC_UI_TEXT_CARD_TITLE);
-        Message(&menu,
-                newGame ? StartmenuFieldmapCtrlHybrid_Text_TheresAlreadySavedGame
-                        : StartmenuFieldmapCtrlHybrid_Text_CanEnjoyGameIts,
-                200, 222, 1080, newGame ? 460 : 414, PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        if (newGame) {
-            Message(&menu, StartmenuFieldmapCtrlHybrid_Text_ButtonBeginAdventure, 200, 476, 1080, 514, PC_UI_ACCENT,
-                    PC_UI_TEXT_BODY);
-            Message(&menu, StartmenuFieldmapCtrlHybrid_Text_BButtonReturnMenu, 200, 518, 1080, 556, PC_UI_ACCENT,
-                    PC_UI_TEXT_BODY);
-        }
-    }
-    if (menu.message) {
-        PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 1);
-        PcUi_RoleParagraph(font, menu.message, 30, 592, 820, 664, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
-    }
-    if (menu.asking) {
-        static const char *const answers[] = { "Yes", "No" };
-        for (u32 i = 0; i < 2; i++) {
-            PcUi_SkinControl(PC_BATTLE_ACTION, PcUi_AnswerRect(i), menu.answer == i ? 1 : 4,
-                             (PcUiAction){ PC_UI_ACTION_MENU, (int)i });
-            PcUi_BoxLabel(font, answers[i], PcUi_AnswerRect(i), 22,
-                          menu.answer == i ? PC_UI_INK : PC_UI_WHITE, PC_UI_TEXT_VALUE);
-        }
-    }
-    if (confirmExit) {
-        PcUi_Modal(font, &(PcUiModalSpec){ .title = "Exit the game?",
-                                           .answers = { "EXIT", "STAY" },
-                                           .actions = { { PC_UI_ACTION_CUSTOM, HOST_EXIT }, { PC_UI_ACTION_KEY, PAD_BUTTON_B } },
-                                           .answerCount = 2,
-                                           .chosen = exitAnswer,
-                                           .depth = -0.40f });
-    }
+    // A notice takes the heading's space for itself
+    if (!menu.notice)
+        DrawHeading(font);
+    DrawColumns(&menu, shown);
+    DrawNotice(&menu);
+    DrawQuestions(&menu);
     // The game reads these keys itself, so the hints name the ones the player bound
-    float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
+    float hints = PcUiFrame_DirectionHintAt(font, "Move", PcUiFrame_FooterLeft(), PcUiFrame_FooterCenter()) +
+                  PC_UI_KEY_GROUP_GAP;
     hints = PcUiFrame_ButtonHintAt(font, PAD_BUTTON_A, "Select", hints, PcUiFrame_FooterCenter()) + PC_UI_KEY_GROUP_GAP;
     PcUiFrame_ButtonHintAt(font, PAD_BUTTON_B, "Back", hints, PcUiFrame_FooterCenter());
-    // The title leaves through white, and the menu comes in from it
-    float bounds[4];
-    PcUiSpace_Visible(PcUiSpace_Get(), PC_UI_ANCHOR_FRAME, bounds);
-    Uint64 since = SDL_GetTicks() - menuOpened;
-    if (!ReducedMotion() && since < 2 * PC_UI_TRANSITION_MS)
-        PcUi_Solid(bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1], PC_UI_PURE_WHITE, 1 - (float)since / (2 * PC_UI_TRANSITION_MS));
+    DrawWhite();
     return true;
 }

@@ -1172,14 +1172,32 @@ static bool Present(Host *host, bool ticked, Uint64 frameStart) {
     return true;
 }
 
+// Returns at the time given and no later than can be helped
+static void SleepUntil(Uint64 due) {
+#ifdef SDL_PLATFORM_APPLE
+    // macOS lets a sleep last up to a quarter longer than asked, however long it is. SDL_DelayPrecise sleeps by the
+    // millisecond for that, and wakes ten times a frame. Two thirds of what is left never overshoot, and four such
+    // sleeps get as near; the rest is waited out awake.
+    enum { AWAKE_NS = 50000 };
+    for (Uint64 now = SDL_GetTicksNS(); now < due; now = SDL_GetTicksNS()) {
+        if (due - now > AWAKE_NS)
+            SDL_DelayNS((due - now) * 2 / 3);
+        else
+            SDL_CPUPauseInstruction();
+    }
+#else
+    const Uint64 now = SDL_GetTicksNS();
+    if (due > now)
+        SDL_DelayPrecise(due - now);
+#endif
+}
+
 // Sleeps until there is something to do again
 static void Wait(Host *host, Uint64 frameStart) {
     // Test runs present at no more than 60 frames a second, so they load the machine like normal play.
     const Uint64 due = host->aids.turbo ? frameStart + SDL_NS_PER_SECOND / 60
                                         : SDL_max(PcGameClock_Due(&host->clock), host->nextPicture);
-    const Uint64 now = SDL_GetTicksNS();
-    if (due > now)
-        SDL_DelayPrecise(due - now);
+    SleepUntil(due);
     if (!host->aids.turbo)
         host->nextPicture = host->pictureTime ? SDL_max(host->nextPicture + host->pictureTime, SDL_GetTicksNS()) : 0;
 }

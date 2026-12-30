@@ -28,6 +28,9 @@ void PcTextureDetail_Destroy(SDL_GPUDevice *device);
 
 // A texture's texels as the console would show them, 8 bits a channel, red lowest, rows from the top
 void PcTextureDetail_Read(u32 texture, u32 palette, const u8 *textures, const u8 *palettes, u32 *out);
+// A number for all that those texels and the way they repeat come from, wherever it lies, or 0 for a texture that runs
+// past the memory. What was made of a texture is good for as long as this stays the same
+u64 PcTextureDetail_Hash(u32 texture, u32 palette, const u8 *textures, const u8 *palettes);
 
 // A picture of w x h texels, 8 bits a channel, made twice as wide and tall. repeat and mirror are per axis.
 void PcTextureDetail_Double(const u32 *from, int w, int h, const bool repeat[2], const bool mirror[2], u32 *to);

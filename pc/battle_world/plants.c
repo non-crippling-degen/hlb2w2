@@ -40,7 +40,7 @@ static float Chance(Plant *plant, float from, float to) {
 // A length of stalk, leaf or flower, thinner or wider toward its end. Each side has one colour, a texel of the picture
 static void Limb(Plant *plant, const float a[3], const float b[3], float wideA, float wideB, u32 sides, bool flower) {
     float way[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, turn = Chance(plant, 0, 2 * SDL_PI_F);
-    const float length = SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), flat = hypotf(way[0], way[2]);
+    const float length = sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), flat = hypotf(way[0], way[2]);
     if (length < 0.01f)
         return;
     // Two ways across it
@@ -93,7 +93,7 @@ static void Lavender(Plant *plant) {
         Limb(plant, root, from, 0.34f, 0.28f, 3, false);
         // The flower: rings of blossom one over the other, each wider at its foot
         for (u32 whorl = 0; whorl < whorls; whorl++) {
-            const float part = (whorl + 1.0f) / whorls, wide = 1.05f * SDL_sqrtf(1.12f - part);
+            const float part = (whorl + 1.0f) / whorls, wide = 1.05f * sqrtf(1.12f - part);
             Along(root, yaw, lean, high * grown * (0.55f + 0.45f * part), to);
             Limb(plant, from, to, wide, wide * 0.62f, 4, true);
             SDL_memcpy(from, to, sizeof(from));
@@ -164,7 +164,7 @@ static void Raise(Plant *plant, const Part *part, const float shares[][2], u32 r
                 const int j = (i + 1) % 3, k = (i + 2) % 3;
                 normal[i] = (b[j] - a[j]) * (c[k] - a[k]) - (b[k] - a[k]) * (c[j] - a[j]);
             }
-            const float length = SDL_sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+            const float length = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
             for (int i = 0; i < 3 && length > 0; i++)
                 normal[i] /= normal[1] < 0 ? -length : length;
             for (int corner = 0; corner < 4; corner++)
@@ -199,7 +199,7 @@ static void Snow(Plant *plant, const Part *part) {
 static void Blades(Plant *plant, u32 count, float length, float wide, float low) {
     const float turn = Chance(plant, 0, 2 * SDL_PI_F);
     for (u32 i = 0; i < count; i++) {
-        const float yaw = turn + 2.39996f * i, out = SDL_sqrtf((i + 0.5f) / count), lean = low + out * Chance(plant, 0.35f, 0.65f);
+        const float yaw = turn + 2.39996f * i, out = sqrtf((i + 0.5f) / count), lean = low + out * Chance(plant, 0.35f, 0.65f);
         const float grown = length * (1.1f - 0.35f * out) * Chance(plant, 0.8f, 1.15f);
         float root[3], middle[3], tip[3];
         Along(plant->foot, yaw, SDL_PI_F / 2, out * length * 0.18f, root);
@@ -468,20 +468,47 @@ static bool Level(const PcGxVertex t[3]) {
     return fmaxf(fabsf(t[0].clip[1] - t[1].clip[1]), fabsf(t[0].clip[1] - t[2].clip[1])) < 0.5f;
 }
 
+// The kind of each of the map's textures, SDL_arraysize(kinds) for none; false where no texture is of any
+static bool ReadKinds(const PcBwSnapshot *snapshot, u8 *of) {
+    bool any = false;
+    for (u32 i = 0; i < snapshot->textureNameCount; i++) {
+        const char *name = snapshot->textureNames[i].name;
+        of[i] = 0;
+        while (of[i] < SDL_arraysize(kinds) && (*kinds[of[i]].name != *name || SDL_strcmp(kinds[of[i]].name, name)))
+            of[i]++;
+        any |= of[i] < SDL_arraysize(kinds);
+    }
+    return any;
+}
+
+static u32 KindOf(const PcBwSnapshot *snapshot, const u8 *of, u32 texture) {
+    for (u32 i = 0; i < snapshot->textureNameCount; i++)
+        if (snapshot->textureNames[i].texture == (texture & PC_BW_TEXTURE_BITS))
+            return of[i];
+    return SDL_arraysize(kinds);
+}
+
 void PcBwPlants_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place) {
     Spots spots = { 0 };
+    u8 of[PC_BW_TEXTURE_NAMES];
+    // Most maps have none
+    if (!ReadKinds(snapshot, of))
+        return;
+    u32 texture = 0, kind = KindOf(snapshot, of, texture);
     for (u32 i = 0; i < snapshot->objectCount; i++) {
         PcBwObject *object = &snapshot->objects[i];
         u32 left = 0;
-        if (object->flags & PC_BW_OBJECT_HIDDEN)
+        // A tree is all leaves
+        if (object->flags & (PC_BW_OBJECT_HIDDEN | PC_BW_OBJECT_TREE))
             continue;
         for (u32 v = 0; v < object->vertexCount;) {
             PcGxVertex *t = &snapshot->vertices[object->firstVertex + v];
             const u32 size = SDL_min(object->vertexCount - v, 6u);
-            const char *name = PcBwSnapshot_TextureName(snapshot, t->texture);
-            u32 kind = 0, taken = 0;
-            while (kind < SDL_arraysize(kinds) && SDL_strcmp(kinds[kind].name, name))
-                kind++;
+            u32 taken = 0;
+            if (t->texture != texture) {
+                texture = t->texture;
+                kind = KindOf(snapshot, of, texture);
+            }
             PcBwCard card;
             // A picture is two triangles, whose first has three of its corners
             if (kind < SDL_arraysize(kinds) && size == 6 && t[3].texture == t->texture && Readable(t->texture) && PcBwCard_Read(t, &card) &&
@@ -489,7 +516,8 @@ void PcBwPlants_Stand(PcBwSnapshot *snapshot, const PcBwPlacement *place) {
                 hypotf(t->clip[0] - place->x, t->clip[2] - place->z) < reach && Add(&spots, t, &card, kind))
                 taken = 6;
             const u32 stays = taken ? 0 : SDL_min(size, 3u);
-            SDL_memmove(&snapshot->vertices[object->firstVertex + left], t, stays * sizeof(*t));
+            if (left != v)
+                SDL_memmove(&snapshot->vertices[object->firstVertex + left], t, stays * sizeof(*t));
             left += stays;
             v += taken ? taken : stays;
         }

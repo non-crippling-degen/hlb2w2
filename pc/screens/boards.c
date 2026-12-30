@@ -7,6 +7,7 @@
 #include "gfl/key.h"
 #include "picture.h"
 #include "screens.h"
+#include <math.h>
 
 static PcUiInput input;
 // The page of the Marine Tube's message in the game's window, which stays there once the message has ended: its words,
@@ -41,7 +42,7 @@ static void StationWall(PcUiRect room) {
             right = SDL_min(right, room.x + room.width);
             if (right <= x)
                 continue;
-            const float away = SDL_max(SDL_fabsf((x + right) / 2 - middleX) / 1000, SDL_fabsf(y - lampY) / 900);
+            const float away = SDL_max(fabsf((x + right) / 2 - middleX) / 1000, fabsf(y - lampY) / 900);
             const float lit = 0.62f - 0.5f * SDL_min(away, 1.0f);
             const u32 tile = PcUi_Mix(PC_UI_SURFACE, band ? PC_UI_BOX : PC_UI_SECONDARY, band ? lit * 0.6f : lit);
             PcUi_Fill(x, y, right - x, height, -0.21f, tile, 1);

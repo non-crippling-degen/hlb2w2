@@ -31,6 +31,7 @@
 #include "ui_frame.h"
 #include "ui_motion.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 // The script variable that says the player has the Pokédex
 enum { FLAG_HAS_POKEDEX = 0x962 };
@@ -120,7 +121,7 @@ static void Sidebar(GameData *game, PcUiRect r) {
     PcUi_LineLabel(font, "POKÉMON PARTY", left, r.y + 236, right, PcUi_Category()->accent, PC_UI_TEXT_STAT_LABEL);
     // Six equal places, three to a row, with gutters of 8
     PokeParty *party = GameData_GetParty(game);
-    const float cellWidth = SDL_floorf((right - left - 2 * PC_UI_SPACE_SM) / 3), cellHeight = 120;
+    const float cellWidth = floorf((right - left - 2 * PC_UI_SPACE_SM) / 3), cellHeight = 120;
     for (int i = 0; i < PARTY_SIZE; i++)
         PartyCell(party, i,
                   (PcUiRect){ left + (i % 3) * (cellWidth + PC_UI_SPACE_SM),
@@ -146,7 +147,7 @@ static void LastSaved(GameData *game, bool saved, float x, float y, float right)
 
 // The left column's upper panel: how far the adventure has come
 static void Summary(GameData *game, bool saved, PcUiRect r) {
-    const float left = r.x + PC_UI_SPACE_LG, half = SDL_floorf((r.width - 2 * PC_UI_SPACE_LG - PC_UI_SPACE_LG) / 2);
+    const float left = r.x + PC_UI_SPACE_LG, half = floorf((r.width - 2 * PC_UI_SPACE_LG - PC_UI_SPACE_LG) / 2);
     const float second = left + half + PC_UI_SPACE_LG, right = r.x + r.width - PC_UI_SPACE_LG;
     PcUiFrame_SubPanel(r);
     PcUi_LineLabel(font, "PROGRESS SUMMARY", left, r.y + 14, right, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_SECTION);
@@ -207,7 +208,7 @@ static void DrawWriting(const ReportNativeState *state, const ActionPanel *panel
     Line("Please wait until saving is complete.", panel, 0);
     // Ten marks of the writing's progress, the same size and gap, lit as it goes
     const float progress = PcUi_Glide(&details.lastSaved, 0, (float)Report_GetNativeProgress(), PC_UI_MOTION_VALUE);
-    const float markWidth = SDL_floorf((panel->right - panel->left - 9 * PC_UI_SPACE_SM) / 10);
+    const float markWidth = floorf((panel->right - panel->left - 9 * PC_UI_SPACE_SM) / 10);
     for (u32 i = 0; i < 10; i++) {
         const float done = SDL_clamp(progress - i, 0.0f, 1.0f);
         PcUi_CutPanel(panel->left + i * (markWidth + PC_UI_SPACE_SM), panel->buttonTop + 10, markWidth, 16, 4,
@@ -246,7 +247,7 @@ static void Action(const ReportNativeState *state, PcUiRect r) {
                           .right = r.x + r.width - PC_UI_SPACE_LG,
                           .text = r.y + 62,
                           .buttonTop = r.y + r.height - PC_UI_SPACE_LG - 36 };
-    panel.buttonWidth = SDL_floorf((panel.right - panel.left - PC_UI_SPACE_SM) / 2);
+    panel.buttonWidth = floorf((panel.right - panel.left - PC_UI_SPACE_SM) / 2);
     PcUi_LineLabel(font, phases[state->phase].heading, panel.left, r.y + 14, panel.right,
                    phases[state->phase].failed ? PC_UI_DANGER : PcUi_Category()->accent, PC_UI_TEXT_SECTION);
     phases[state->phase].draw(state, &panel);

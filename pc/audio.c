@@ -16,7 +16,6 @@
 #include "ui_motion.h"
 #include <SDL3/SDL.h>
 #include <limits.h>
-#include <math.h>
 
 // The host side of the game's sound: the archive it is played from, the SDL streams it goes out on, and the GFL and
 // NNS calls the game makes. Notes are sequence.c's; the background music's fades and stack are bgm.c's.
@@ -31,12 +30,17 @@ static MATHRandContext32 random_context;
 
 // Every stream has a device of its own, whose gain holds the game's master volume and the host's
 static SDL_AudioStream *sequence_output;
-// The title's recorded music, decoded whole. Positions and lengths are in samples of one channel.
+// The title's recorded music, decoded from the archive a chunk at a time as it is played. Positions and lengths are in
+// samples of one channel.
+enum { TITLE_CHUNK = 4096 };
 static struct NNSSndStrmPlayer {
     SDL_AudioStream *output;
-    s16 *samples;
+    const u8 *blocks;
+    // The blocks before the last, and what each of them has for one channel
+    u32 full_blocks, block_bytes, block_samples, last_bytes;
     u32 count, loop_start, rate, position;
     u32 fade_left, fade_length; // In ticks
+    int format;
     unsigned channels;
     float volume;
     bool loop, playing;
@@ -181,7 +185,6 @@ bool PcAudio_Init(const char *root) {
 static void FreeTitle(void) {
     if (title.output)
         SDL_DestroyAudioStream(title.output);
-    SDL_free(title.samples);
     SDL_zero(title);
 }
 static void StopTitle(void) {
@@ -216,8 +219,10 @@ void PcAudio_Shutdown(void) {
     SDL_zero(archive);
 }
 
-// IMA ADPCM, the same predictor and index bounds used by the recovered NNS stream decoder.
-static int16_t DecodeAdpcm(int nibble, int *sample, int *index) {
+PcAdpcm PcAudio_AdpcmStart(const uint8_t *data) {
+    return (PcAdpcm){ (s16)PcSound_Read16(data), SDL_min(data[2] & 127, 88) };
+}
+static void DecodeAdpcm(const uint8_t *nibbles, size_t from, size_t end, int16_t *out, PcAdpcm *state) {
     static const s16 steps[] = { 7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,
                                  23,    25,    28,    31,    34,    37,    41,    45,    50,    55,    60,    66,
                                  73,    80,    88,    97,    107,   118,   130,   143,   157,   173,   190,   209,
@@ -226,79 +231,96 @@ static int16_t DecodeAdpcm(int nibble, int *sample, int *index) {
                                  2272,  2499,  2749,  3024,  3327,  3660,  4026,  4428,  4871,  5358,  5894,  6484,
                                  7132,  7845,  8630,  9493,  10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350,
                                  22385, 24623, 27086, 29794, 32767 };
-    static const int changes[] = { -1, -1, -1, -1, 2, 4, 6, 8 };
-    // The nibble's low three bits are quarters of the step on top of an eighth; the fourth is the sign
-    int step = steps[*index], delta = step >> 3;
-    for (int bit = 0; bit < 3; bit++)
-        if (nibble & (4 >> bit))
-            delta += step >> bit;
-    *sample = SDL_clamp(*sample + ((nibble & 8) ? -delta : delta), -32768, 32767);
-    *index = SDL_clamp(*index + changes[nibble & 7], 0, 88);
-    return (s16)*sample;
+    static const s8 changes[] = { -1, -1, -1, -1, 2, 4, 6, 8 };
+    int sample = state->sample, index = state->index;
+    for (size_t i = from; i < end; i++) {
+        const int nibble = nibbles[i / 2] >> ((i & 1) * 4), step = steps[index];
+        // The low three bits are quarters of the step on top of an eighth, each rounded down by itself; the fourth is
+        // the sign. Sound has no pattern a processor could guess these bits by, so none of them is a branch.
+        const int delta = (step >> 3) + (step & -(nibble >> 2 & 1)) + (step >> 1 & -(nibble >> 1 & 1)) +
+                          (step >> 2 & -(nibble & 1));
+        sample = SDL_clamp(sample + (nibble & 8 ? -delta : delta), -32768, 32767);
+        index = SDL_clamp(index + changes[nibble & 7], 0, 88);
+        out[i - from] = (s16)sample;
+    }
+    *state = (PcAdpcm){ sample, index };
 }
-int16_t PcAudio_WaveSample(const uint8_t *data, int format, size_t i, int *sample, int *index) {
-    if (format == 0)
-        return (s16)((s8)data[i] * 256);
-    if (format == 1)
-        return (s16)PcSound_Read16(data + i * 2);
-    return DecodeAdpcm((data[4 + i / 2] >> ((i & 1) * 4)) & 15, sample, index);
+void PcAudio_DecodeWave(const uint8_t *data, int format, size_t from, size_t end, int16_t *out, PcAdpcm *state) {
+    if (format == 2)
+        DecodeAdpcm(data + 4, from, end, out, state);
+    else if (format == 1)
+        for (size_t i = from; i < end; i++)
+            out[i - from] = (s16)PcSound_Read16(data + i * 2);
+    else
+        for (size_t i = from; i < end; i++)
+            out[i - from] = (s16)((s8)data[i] * 256);
 }
 
-// A STRM file's blocks, in which each channel has a run of its own of the same length; the last block is shorter
-static bool DecodeStream(const u8 *data, u32 size, s16 *out, u32 count, unsigned channels) {
-    unsigned format = data[24];
-    u32 blocks = PcSound_Read32(data + 44), block_size = PcSound_Read32(data + 48), written = 0;
-    for (u32 block = 0; block < blocks; block++) {
-        bool last = block + 1 == blocks;
-        u32 bytes = PcSound_Read32(data + (last ? 56 : 48));
-        u32 samples = PcSound_Read32(data + (last ? 60 : 52));
-        u64 start = PcSound_Read32(data + 40) + (u64)block * block_size * channels;
-        u64 needed = format == 0 ? samples : format == 1 ? (u64)samples * 2 : 4 + ((u64)samples + 1) / 2;
-        if (written > count || samples > count - written || needed > bytes || start > size ||
-            (u64)bytes * channels > size - start)
-            return SDL_SetError("Invalid STRM block");
-        for (unsigned channel = 0; channel < channels; channel++) {
-            const u8 *source = data + start + channel * bytes;
-            int sample = format == 2 ? (s16)PcSound_Read16(source) : 0;
-            int index = format == 2 ? source[2] : 0;
-            if (index > 88)
-                return SDL_SetError("Invalid STRM ADPCM predictor");
-            for (u32 i = 0; i < samples; i++)
-                out[(written + i) * channels + channel] = PcAudio_WaveSample(source, (int)format, i, &sample, &index);
-        }
-        written += samples;
-    }
-    return written == count || SDL_SetError("STRM sample count mismatch");
+// Whether a block of so many bytes for each channel holds its samples
+static bool HoldsSamples(int format, u32 bytes, u32 samples) {
+    return (format == 0 ? samples : format == 1 ? (u64)samples * 2 : 4 + ((u64)samples + 1) / 2) <= bytes;
 }
-// offset is where to start, in milliseconds
+// Opens a STRM file at offset, in milliseconds. In its blocks each channel has a run of its own of the same length; the
+// last block is shorter.
 static bool LoadTitle(int number, u32 offset) {
     const NNSSndArcStrmInfo *info = NNS_SndArcGetStrmInfo(number);
     if (!info)
         return SDL_SetError("Missing sound stream %d", number);
     const u8 *data = NNS_SndArcGetFileAddress(info->fileId);
-    u32 size = NNS_SndArcGetFileSize(info->fileId);
-    if (!data || size < 64 || SDL_memcmp(data, "STRM", 4) != 0)
+    const PcSoundResource file = { data, NNS_SndArcGetFileSize(info->fileId) };
+    if (!PcSound_Contains(file, 0, 64) || SDL_memcmp(data, "STRM", 4) != 0)
         return SDL_SetError("Invalid STRM header");
-    unsigned channels = data[26];
-    u32 count = PcSound_Read32(data + 36);
-    if (data[24] > 2 || channels == 0 || channels > 2 || !PcSound_Read16(data + 28) || !count ||
-        !PcSound_Read32(data + 44) || count > INT_MAX / (channels * sizeof(s16)))
-        return SDL_SetError("Unsupported STRM dimensions");
-    title.samples = SDL_malloc((size_t)count * channels * sizeof(s16));
-    if (!title.samples || !DecodeStream(data, size, title.samples, count, channels))
-        return false;
-    title.rate = PcSound_Read16(data + 28);
-    title.channels = channels;
-    title.count = count;
-    title.loop_start = PcSound_Read32(data + 32);
+    title.format = data[24];
     title.loop = data[25] != 0;
+    title.channels = data[26];
+    title.rate = PcSound_Read16(data + 28);
+    title.loop_start = PcSound_Read32(data + 32);
+    title.count = PcSound_Read32(data + 36);
+    title.blocks = data + PcSound_Read32(data + 40);
+    title.full_blocks = PcSound_Read32(data + 44) - 1;
+    title.block_bytes = PcSound_Read32(data + 48);
+    title.block_samples = PcSound_Read32(data + 52);
+    title.last_bytes = PcSound_Read32(data + 56);
+    const u32 last_samples = PcSound_Read32(data + 60);
+    if (title.format > 2 || title.channels == 0 || title.channels > 2 || !title.rate || !title.count ||
+        title.full_blocks == UINT32_MAX)
+        return SDL_SetError("Unsupported STRM dimensions");
+    if ((u64)title.full_blocks * title.block_samples + last_samples != title.count)
+        return SDL_SetError("STRM sample count mismatch");
+    if ((title.full_blocks && !HoldsSamples(title.format, title.block_bytes, title.block_samples)) ||
+        !HoldsSamples(title.format, title.last_bytes, last_samples) ||
+        !PcSound_Contains(file, PcSound_Read32(data + 40),
+                          ((u64)title.full_blocks * title.block_bytes + title.last_bytes) * title.channels))
+        return SDL_SetError("Invalid STRM block");
     title.position = (u64)offset * title.rate / 1000;
-    if (title.position >= count || (title.loop && title.loop_start >= count))
+    if (title.position >= title.count || (title.loop && title.loop_start >= title.count))
         return SDL_SetError("Invalid STRM loop or start position");
     title.volume = info->volume / 127.0f;
-    title.output = OpenOutput(SDL_AUDIO_S16, (int)channels, (int)title.rate);
+    title.output = OpenOutput(SDL_AUDIO_S16, (int)title.channels, (int)title.rate);
     ApplyGains();
     return title.output && SDL_SetAudioStreamGain(title.output, title.volume);
+}
+// The next samples of each channel, at most TITLE_CHUNK and as many as the block still has; how many they are
+static u32 ReadTitle(s16 parts[2][TITLE_CHUNK], u32 most) {
+    const u32 before_last = title.full_blocks * title.block_samples;
+    const u32 block = title.position < before_last ? title.position / title.block_samples : title.full_blocks;
+    const bool last = block == title.full_blocks;
+    const u32 first = block * title.block_samples, from = title.position - first;
+    const u32 count = SDL_min(most, (last ? title.count : first + title.block_samples) - title.position);
+    const u32 bytes = last ? title.last_bytes : title.block_bytes;
+    const u8 *start = title.blocks + (size_t)block * title.block_bytes * title.channels;
+    for (unsigned channel = 0; channel < title.channels; channel++) {
+        const u8 *source = start + (size_t)channel * bytes;
+        PcAdpcm state = { 0 };
+        if (title.format == 2) {
+            // A block is decoded from its beginning, again if the last chunk ended inside it
+            state = PcAudio_AdpcmStart(source);
+            for (u32 at = 0; at < from; at += TITLE_CHUNK)
+                PcAudio_DecodeWave(source, 2, at, SDL_min(from, at + TITLE_CHUNK), parts[channel], &state);
+        }
+        PcAudio_DecodeWave(source, title.format, from, from + count, parts[channel], &state);
+    }
+    return count;
 }
 
 // Music and sound effects are measured apart, so that working effects cannot hide silent music.
@@ -342,13 +364,21 @@ void PcAudio_SetSpeed(unsigned speed) {
 
 // At most SEQUENCE_BLOCK frames
 static void QueueBlock(unsigned frames) {
+    // Without its sign a number's bits are in the order of its size, and the largest of whole numbers is found several
+    // at a time
+    Sint32 loudest = 0, bits;
     float samples[SEQUENCE_BLOCK * 2];
     PcSequence_Render(samples, frames);
     if (mono_output)
         for (unsigned i = 0; i < frames; i++)
             samples[i * 2] = samples[i * 2 + 1] = (samples[i * 2] + samples[i * 2 + 1]) * 0.5f;
-    for (unsigned i = 0; i < frames * 2; i++)
-        sequence_peak = SDL_max(sequence_peak, fabsf(samples[i]));
+    for (unsigned i = 0; i < frames * 2; i++) {
+        SDL_memcpy(&bits, &samples[i], sizeof(bits));
+        loudest = SDL_max(loudest, bits & SDL_MAX_SINT32);
+    }
+    float peak;
+    SDL_memcpy(&peak, &loudest, sizeof(peak));
+    sequence_peak = SDL_max(sequence_peak, peak);
     // Bounded fast-forward tests still advance the sequence clock without building an unlimited audio queue.
     if (SDL_GetAudioStreamQueued(sequence_output) < 48000 * 2 * (int)sizeof(float) / 4 &&
         !SDL_PutAudioStreamData(sequence_output, samples, (int)(frames * 2 * sizeof(float))))
@@ -373,7 +403,6 @@ static void FeedSequences(void) {
 }
 // One tick of the title music: its fade, and more of it for the stream
 static void FeedTitle(void) {
-    enum { CHUNK = 4096 };
     if (!title.playing)
         return;
     if (title.fade_left) {
@@ -385,7 +414,7 @@ static void FeedTitle(void) {
         }
     }
     // Topped up while under a chunk is left: a frame that runs long must not find it empty.
-    if (SDL_GetAudioStreamQueued(title.output) >= CHUNK * (int)(title.channels * sizeof(s16)))
+    if (SDL_GetAudioStreamQueued(title.output) >= TITLE_CHUNK * (int)(title.channels * sizeof(s16)))
         return;
     if (title.position == title.count) {
         if (!title.loop) {
@@ -395,20 +424,25 @@ static void FeedTitle(void) {
         }
         title.position = title.loop_start;
     }
-    u32 samples = SDL_min((u32)CHUNK, title.count - title.position);
-    const s16 *source = title.samples + title.position * title.channels;
-    s16 mono[CHUNK * 2];
-    if (mono_output && title.channels == 2) {
-        for (u32 i = 0; i < samples; i++)
-            mono[i * 2] = mono[i * 2 + 1] = (source[i * 2] + source[i * 2 + 1]) / 2;
-        source = mono;
+    for (u32 left = SDL_min((u32)TITLE_CHUNK, title.count - title.position), samples; left; left -= samples) {
+        s16 parts[2][TITLE_CHUNK], both[TITLE_CHUNK * 2];
+        samples = ReadTitle(parts, left);
+        const s16 *source = parts[0];
+        if (title.channels == 2) {
+            for (u32 i = 0; i < samples; i++) {
+                const s16 one = parts[0][i], other = parts[1][i];
+                both[i * 2] = mono_output ? (one + other) / 2 : one;
+                both[i * 2 + 1] = mono_output ? (one + other) / 2 : other;
+            }
+            source = both;
+        }
+        if (!SDL_PutAudioStreamData(title.output, source, samples * title.channels * sizeof(s16))) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Stream playback: %s", SDL_GetError());
+            title.playing = false;
+            return;
+        }
+        title.position += samples;
     }
-    if (!SDL_PutAudioStreamData(title.output, source, samples * title.channels * sizeof(s16))) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Stream playback: %s", SDL_GetError());
-        title.playing = false;
-        return;
-    }
-    title.position += samples;
     if (title.position == title.count)
         SDL_FlushAudioStream(title.output);
 }

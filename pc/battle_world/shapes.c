@@ -21,21 +21,23 @@ float PcBwShape_Light(const float normal[3]) {
     return 0.88f + (facing > 0 ? 0.22f : 0.20f) * facing;
 }
 
+static PcGxVertex Painted(const PcGxVertex *paint, const PcBwCorner *corner) {
+    PcGxVertex v = { { corner->at[0], corner->at[1], corner->at[2], 1 }, { corner->uv[0], corner->uv[1] }, { 0, 0, 0, paint->color[3] },
+                     paint->texture, paint->palette, paint->polygon | 0xc0 };
+    for (int channel = 0; channel < 3; channel++)
+        v.color[channel] = SDL_min(paint->color[channel] * corner->light, 1.0f);
+    return v;
+}
+
 bool PcBwShape_Face(PcBwSnapshot *snapshot, const PcGxVertex *paint, const PcBwCorner *corners, u32 count) {
-    for (u32 i = 1; i + 1 < count; i++) {
-        const PcBwCorner *of[3] = { &corners[0], &corners[i], &corners[i + 1] };
-        PcGxVertex triangle[3];
-        for (int c = 0; c < 3; c++) {
-            triangle[c] = *paint;
-            SDL_memcpy(triangle[c].clip, of[c]->at, sizeof(of[c]->at));
-            SDL_memcpy(triangle[c].uv, of[c]->uv, sizeof(of[c]->uv));
-            triangle[c].clip[3] = 1;
-            triangle[c].polygon |= 0xc0;
-            for (int channel = 0; channel < 3; channel++)
-                triangle[c].color[channel] = SDL_min(paint->color[channel] * of[c]->light, 1.0f);
-        }
+    if (count < 3)
+        return true;
+    PcGxVertex triangle[3] = { Painted(paint, &corners[0]), Painted(paint, &corners[1]) };
+    for (u32 i = 2; i < count; i++) {
+        triangle[2] = Painted(paint, &corners[i]);
         if (!PcBwSnapshot_AddVertices(snapshot, triangle, 3))
             return false;
+        triangle[1] = triangle[2];
     }
     return true;
 }
@@ -250,7 +252,7 @@ static void Part(Panel *p, const float (*outline)[2], u32 count, float depth, fl
         float uv[4][2];
         if (fabsf(right) > 0.01f) {
             // A slope is longer than it is high, and its picture goes on down
-            const float high = fmaxf(a[1], b[1]), over = rise > 0.1f ? SDL_min(high, top) - high : 0, rows = SDL_sqrtf(right * right + rise * rise) / p->tall;
+            const float high = fmaxf(a[1], b[1]), over = rise > 0.1f ? SDL_min(high, top) - high : 0, rows = sqrtf(right * right + rise * rise) / p->tall;
             const float ends[2] = { high + over - (a[1] < b[1] ? rows : 0), high + over - (a[1] < b[1] ? 0 : rows) };
             for (int c = 0; c < 4; c++) {
                 uv[c][0] = first + (c == 0 || c == 1 ? 0 : columns);
@@ -359,11 +361,11 @@ bool PcBwPanel_Read(Panel *p, PcBwSnapshot *snapshot, const PcGxVertex *paint, c
     const float *a = card->across, *d = card->down;
     p->up = fabsf(d[1]) > fabsf(a[1]);
     p->turned = (p->up ? d : a)[1] < 0;
-    const float sizes[2] = { SDL_sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), SDL_sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) };
+    const float sizes[2] = { sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) };
     p->wide = sizes[!p->up];
     p->tall = sizes[p->up];
     const float normal[3] = { a[1] * d[2] - a[2] * d[1], a[2] * d[0] - a[0] * d[2], a[0] * d[1] - a[1] * d[0] };
-    const float length = SDL_sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+    const float length = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
     if (length < 1e-6f)
         return false;
     for (int i = 0; i < 3; i++)

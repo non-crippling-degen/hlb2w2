@@ -6,6 +6,7 @@
 #include "ui_components.h"
 #include "ui_frame.h"
 #include "ui_motion.h"
+#include <math.h>
 
 enum {
     CATEGORY_GAME,
@@ -688,7 +689,7 @@ static void DrawSettingRow(Font *font, unsigned row) {
                                      : 50 };
     PcUi_SkinControl(PC_MENU_LIGHT_ROW, rect, !ui.sidebar && ui.row == row, (PcUiAction){ PC_UI_ACTION_ROW, row });
     const bool held = Held(id);
-    PcUi_RoleLabel(font, Label(row), rect.x + 16, rect.y + SDL_floorf((rect.height - 22) / 2), 592,
+    PcUi_RoleLabel(font, Label(row), rect.x + 16, rect.y + floorf((rect.height - 22) / 2), 592,
                    rect.y + rect.height, held ? PC_UI_DISABLED : PC_UI_INK, PC_UI_TEXT_LABEL);
     const float height = graphics ? 28 : 36;
     const PcUiRect plate = { 610, rect.y + (rect.height - height) / 2, 204, height };

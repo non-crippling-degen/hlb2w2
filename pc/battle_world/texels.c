@@ -1,6 +1,7 @@
 // The pictures in a battle's copy of the texture memory, read as the renderer reads them (shaders/gx_texture.glsl).
 #include "shapes.h"
 #include <SDL3/SDL.h>
+#include <stdlib.h>
 
 u32 PcBwTexels_Bits(u32 texture) {
     static const u8 bits[8] = { 0, 8, 2, 4, 8, 2, 8, 16 };
@@ -94,7 +95,7 @@ u32 PcBwTexels_CutOut(PcBwSnapshot *snapshot, u32 texture, u32 palette) {
         u32 a = entry[0] | entry[1] << 8, b = entry[i * 2] | entry[i * 2 + 1] << 8;
         int apart = 0;
         for (int shift = 0; shift < 15; shift += 5)
-            apart += SDL_abs((int)((a >> shift) & 31) - (int)((b >> shift) & 31));
+            apart += abs((int)((a >> shift) & 31) - (int)((b >> shift) & 31));
         if (apart < least) {
             least = apart;
             instead = i;

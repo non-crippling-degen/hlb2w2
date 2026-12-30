@@ -3,9 +3,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-// Sample i of a wave's data: format 0 is 8-bit, 1 is 16-bit and 2 is IMA ADPCM, whose data opens with four bytes of
-// header. ADPCM is decoded in order, from the sample and step index the header gives, kept by the caller.
-int16_t PcAudio_WaveSample(const uint8_t *data, int format, size_t i, int *sample, int *index);
+// Where the decoding of an IMA ADPCM wave has got to: its last sample and its place in the table of steps
+typedef struct {
+    int sample, index;
+} PcAdpcm;
+// The state that the four bytes of header give, with which such a wave's data opens
+PcAdpcm PcAudio_AdpcmStart(const uint8_t *data);
+// Samples from up to end of a wave's data into out, whose first is sample from. Format 0 is 8-bit, 1 is 16-bit and 2 is
+// ADPCM, which has to be decoded in order: only there is the state read and moved on.
+void PcAudio_DecodeWave(const uint8_t *data, int format, size_t from, size_t end, int16_t *out, PcAdpcm *state);
 bool PcAudio_Init(const char *root);
 void PcAudio_Update(void);
 // How many game ticks run for each sixtieth of a second: 1, or more while fast-forwarding.

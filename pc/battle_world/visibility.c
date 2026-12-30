@@ -4,6 +4,7 @@
 // The ground never goes; the placement search has already paid dearly for a place where the ground is in the way.
 #include "world.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 
 static bool Inside(const PcBwObject *object, const float at[3], float margin) {
     return at[0] > object->min[0] - margin && at[0] < object->max[0] + margin && at[1] > object->min[1] - margin &&
@@ -18,8 +19,8 @@ static bool Fills(const PcBwObject *tree, const PcBwView *view) {
     const float x = (tree->min[0] + tree->max[0]) / 2 - view->from[0], z = (tree->min[2] + tree->max[2]) / 2 - view->from[2];
     const float half = (tree->max[0] - tree->min[0] + tree->max[2] - tree->min[2]) / 4;
     const float wayX = view->target[0] - view->from[0], wayZ = view->target[2] - view->from[2];
-    const float length = SDL_max(SDL_sqrtf(wayX * wayX + wayZ * wayZ), 0.01f);
-    const float ahead = (x * wayX + z * wayZ) / length, across = SDL_fabsf(x * wayZ - z * wayX) / length;
+    const float length = SDL_max(sqrtf(wayX * wayX + wayZ * wayZ), 0.01f);
+    const float ahead = (x * wayX + z * wayZ) / length, across = fabsf(x * wayZ - z * wayX) / length;
     // Whole, it would be nearly half as wide as the picture, and at least a tenth of the picture is covered. From further off
     // it stays, or a row would have gaps
     return ahead > 0 && ahead < 4.5f * half && (across - half) / ahead < side - 0.1f;
@@ -41,10 +42,10 @@ static u32 ClearLooming(PcBwSnapshot *snapshot, PcBwIndex *index, const PcBwLayo
     PcBwPlace_BodyPoint(layout, place, 0, 0, lead);
     for (int i = 0; i < 3; i++)
         forward[i] = view.target[i] - view.from[i], length += forward[i] * forward[i];
-    length = SDL_sqrtf(length);
+    length = sqrtf(length);
     for (int i = 0; i < 3; i++)
         forward[i] /= length, toLead += forward[i] * (lead[i] - view.from[i]);
-    const float flat = SDL_max(SDL_sqrtf(forward[0] * forward[0] + forward[2] * forward[2]), 0.01f);
+    const float flat = SDL_max(sqrtf(forward[0] * forward[0] + forward[2] * forward[2]), 0.01f);
     const float side[3] = { forward[2] / flat, 0, -forward[0] / flat };
     const float rise[3] = { -forward[1] * forward[0] / flat, flat, -forward[1] * forward[2] / flat };
     for (int line = 0; line < LINES; line++) {

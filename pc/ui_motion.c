@@ -4,6 +4,7 @@
 #include "ui_space.h"
 #include "constants/sound.h"
 #include "gfl/sound.h"
+#include <math.h>
 
 // A thing not drawn for this many ticks has gone. Ticks and not time, so that a slow one starts nothing over
 enum { FORGOTTEN_TICKS = 6 };
@@ -63,7 +64,7 @@ float PcUi_Glide(const void *key, unsigned part, float target, unsigned millisec
     else
         // The same share of what is left in each millisecond, so that a target that itself moves is followed
         track->value += (target - track->value) * (1 - SDL_expf(-5.0f * (now - track->seen) / milliseconds));
-    if (SDL_fabsf(target - track->value) < 0.002f)
+    if (fabsf(target - track->value) < 0.002f)
         track->value = target;
     track->seen = now;
     track->drawn = tick;

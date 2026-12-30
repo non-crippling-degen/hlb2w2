@@ -1,5 +1,7 @@
 #ifndef POKEBW2_PC_OVERLAY_UI_H
 #define POKEBW2_PC_OVERLAY_UI_H
+#include "struct_decls.h"
+#include "ui_layout.h"
 #include "video.h"
 // What the DS drew on its lower screen beside a scene that stays in view: the field's menu, the question of the naming
 // screen and the text and answers of the first Pokémon's choice, drawn over that scene instead.
@@ -7,6 +9,8 @@ bool PcOverlayUi_CGearRunning(void);
 bool PcOverlayUi_IsActive(void);
 bool PcOverlayUi_HasStarterPrompt(void);
 bool PcOverlayUi_ShopOpen(void);
+// The console's yes and no beside what asks, the one at answer lit; a click gives a kind action with its place
+void PcOverlayUi_YesNo(Font *font, u32 answer, PcUiActionKind kind);
 // Before the console's layers are drawn: takes the windows the port draws itself off them
 void PcOverlayUi_Prepare(void);
 bool PcOverlayUi_Draw(void);

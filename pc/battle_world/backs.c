@@ -26,6 +26,8 @@ static const float shade = 0.85f, underShade = 0.6f;
 
 typedef struct {
     float at[3][3], normal[3], low, high;
+    // How far past its corners a look may still be taken to meet it (MeetsAny)
+    float past;
     u32 corners[3];
     // Its first vertex among the thing's, or NONE for one made here
     u32 vertex, part;
@@ -56,6 +58,8 @@ typedef struct {
     u32 ledgeCount, ledgeRoom;
     // The parts that were made round, which get no walls, and those that were found not to be
     u32 round[16], roundCount, square[32], squareCount;
+    // The faces that the looks of one question may meet (Missing), in their order
+    u32 *near, nearRoom;
     // How low the thing goes
     float foot;
     // It is thin and has nothing close under it
@@ -90,6 +94,12 @@ static void SetFace(Face *face) {
         face->normal[i] /= length;
     face->low = fminf(face->at[0][1], fminf(face->at[1][1], face->at[2][1]));
     face->high = fmaxf(face->at[0][1], fmaxf(face->at[1][1], face->at[2][1]));
+    // MeetsAny lets each of a point's three shares of the face be under 0 by 1e-4 / length: that is so much of the
+    // face's own size, and a little for the rounding
+    float size = 0;
+    for (int i = 0; i < 3; i++)
+        size = fmaxf(size, fmaxf(fabsf(e1[i]), fmaxf(fabsf(e2[i]), fabsf(e2[i] - e1[i]))));
+    face->past = 0.05f + (face->flat ? 0 : 4e-4f * size / length);
 }
 
 // Whether a face lets what is behind it show: glass, light and shadow, or a picture that is more holes than not where
@@ -127,6 +137,64 @@ static void Free(Thing *thing) {
     SDL_free(thing->open);
     SDL_free(thing->made);
     SDL_free(thing->ledges);
+    SDL_free(thing->near);
+}
+
+// An edge that is looked for among a thing's
+typedef struct {
+    // Its two corners, how many faces use it, and the last of them
+    u32 low, high, face, uses;
+} Side;
+// The edges that one face alone uses. sides has size entries, all empty, and size is a power of two
+static void FindOpen(Thing *thing, Side *sides, u32 size) {
+    for (u32 f = 0; f < thing->faceCount; f++) {
+        const Face *face = &thing->faces[f];
+        for (u32 c = 0; c < 3; c++) {
+            const u32 a = face->corners[c], b = face->corners[(c + 1) % 3], low = SDL_min(a, b), high = SDL_max(a, b);
+            if (a == b)
+                continue;
+            u32 slot = (low * 73856093u ^ high * 19349663u) & (size - 1);
+            while (sides[slot].uses && (sides[slot].low != low || sides[slot].high != high))
+                slot = (slot + 1) & (size - 1);
+            sides[slot] = (Side){ low, high, f, sides[slot].uses + 1 };
+        }
+    }
+    for (u32 slot = 0; slot < size; slot++) {
+        if (sides[slot].uses != 1)
+            continue;
+        const Face *face = &thing->faces[sides[slot].face];
+        for (u32 c = 0; c < 3; c++) {
+            const u32 a = face->corners[c], b = face->corners[(c + 1) % 3];
+            if (SDL_min(a, b) == sides[slot].low && SDL_max(a, b) == sides[slot].high)
+                thing->open[thing->openCount++] = (Edge){ a, b, sides[slot].face };
+        }
+    }
+}
+
+// Finds the parts that lie in one plane. leads has room for a number for each corner
+static void FindPictures(Thing *thing, u32 *leads) {
+    // A part by its first face, until a face of it lies another way
+    const u32 bent = NONE - 1;
+    for (u32 c = 0; c < thing->cornerCount; c++)
+        leads[c] = NONE;
+    for (u32 f = 0; f < thing->faceCount; f++) {
+        const Face *face = &thing->faces[f];
+        const u32 first = leads[face->part];
+        if (first == NONE) {
+            leads[face->part] = f;
+        } else if (first != bent && !face->flat) {
+            const Face *lead = &thing->faces[first];
+            const float off[3] = { face->at[0][0] - lead->at[0][0], face->at[0][1] - lead->at[0][1],
+                                   face->at[0][2] - lead->at[0][2] };
+            if (lead->flat || fabsf(Dot(face->normal, lead->normal)) < 0.98f || fabsf(Dot(off, lead->normal)) > 0.3f)
+                leads[face->part] = bent;
+        }
+    }
+    for (u32 f = 0; f < thing->faceCount; f++) {
+        Face *face = &thing->faces[f];
+        face->picture = leads[face->part] != bent;
+        face->clear |= face->picture;
+    }
 }
 
 // Welds a run of triangles: its faces, their corners, the parts that hang together and the edges that are open
@@ -141,10 +209,7 @@ static bool Weld(Thing *thing, const PcBwSnapshot *snapshot, const PcGxVertex *v
     thing->open = SDL_malloc(faces * 3 * sizeof(*thing->open));
     u32 *table = SDL_malloc(size * sizeof(*table)), *parent = SDL_malloc(faces * 3 * sizeof(*parent));
     int(*keys)[3] = SDL_malloc(faces * 3 * sizeof(*keys));
-    // An edge by its two corners: how many faces use it, and the last of them
-    struct Side {
-        u32 low, high, faces[1], uses;
-    } *sides = SDL_calloc(size, sizeof(*sides));
+    Side *sides = SDL_calloc(size, sizeof(*sides));
     const bool okay = thing->faces && thing->corners && thing->open && table && parent && keys && sides;
     if (okay) {
         SDL_memset(table, 0xff, size * sizeof(*table));
@@ -179,53 +244,10 @@ static bool Weld(Thing *thing, const PcBwSnapshot *snapshot, const PcGxVertex *v
             Face *face = &thing->faces[f];
             face->part = Root(parent, face->corners[0]);
             thing->foot = fminf(thing->foot, face->low);
-            for (u32 c = 0; c < 3; c++) {
-                const u32 a = face->corners[c], b = face->corners[(c + 1) % 3], low = SDL_min(a, b),
-                          high = SDL_max(a, b);
-                if (a == b)
-                    continue;
-                u32 slot = (low * 73856093u ^ high * 19349663u) & (size - 1);
-                while (sides[slot].uses && (sides[slot].low != low || sides[slot].high != high))
-                    slot = (slot + 1) & (size - 1);
-                sides[slot].low = low;
-                sides[slot].high = high;
-                sides[slot].faces[0] = f;
-                sides[slot].uses++;
-            }
         }
-        for (u32 slot = 0; slot < size; slot++) {
-            if (sides[slot].uses != 1)
-                continue;
-            const Face *face = &thing->faces[sides[slot].faces[0]];
-            for (u32 c = 0; c < 3; c++) {
-                const u32 a = face->corners[c], b = face->corners[(c + 1) % 3];
-                if (SDL_min(a, b) == sides[slot].low && SDL_max(a, b) == sides[slot].high)
-                    thing->open[thing->openCount++] = (Edge){ a, b, sides[slot].faces[0] };
-            }
-        }
+        FindOpen(thing, sides, size);
+        FindPictures(thing, table);
     }
-    // A part by its first face, until a face of it lies another way
-    const u32 bent = NONE - 1;
-    for (u32 c = 0; okay && c < thing->cornerCount; c++)
-        table[c] = NONE;
-    for (int pass = 0; okay && pass < 2; pass++)
-        for (u32 f = 0; f < faces; f++) {
-            Face *face = &thing->faces[f];
-            const u32 first = table[face->part];
-            if (pass) {
-                face->picture = first != bent;
-                face->clear |= face->picture;
-            } else if (first == NONE) {
-                table[face->part] = f;
-            } else if (first != bent && !face->flat) {
-                const Face *lead = &thing->faces[first];
-                const float off[3] = { face->at[0][0] - lead->at[0][0], face->at[0][1] - lead->at[0][1],
-                                       face->at[0][2] - lead->at[0][2] };
-                if (lead->flat || fabsf(Dot(face->normal, lead->normal)) < 0.98f ||
-                    fabsf(Dot(off, lead->normal)) > 0.3f)
-                    table[face->part] = bent;
-            }
-        }
     SDL_free(table);
     SDL_free(parent);
     SDL_free(keys);
@@ -234,14 +256,19 @@ static bool Weld(Thing *thing, const PcBwSnapshot *snapshot, const PcGxVertex *v
 }
 
 // What a ray meets first of the thing's faces, from a little way along it up to most: how far, and whether it comes at
-// the face from behind. way is one unit long
-static bool MeetsAny(const Thing *thing, const float from[3], const float way[3], float most, bool pictures, float *along,
-                     bool *behind) {
+// the face from behind. way is one unit long. Of all the faces, or of some
+typedef struct {
+    const u32 *faces;
+    u32 count;
+} Some;
+static bool MeetsAny(const Thing *thing, const Some *some, const float from[3], const float way[3], float most,
+                     bool pictures, float *along, bool *behind) {
     // Not the face it starts from
     const float least = 0.03f;
     bool met = false;
-    for (u32 f = 0; f < thing->faceCount; f++) {
-        const Face *face = &thing->faces[f];
+    const u32 count = some ? some->count : thing->faceCount;
+    for (u32 i = 0; i < count; i++) {
+        const Face *face = &thing->faces[some ? some->faces[i] : i];
         if (face->flat || (face->picture && !pictures) || (way[1] == 0 && (from[1] < face->low || from[1] > face->high)))
             continue;
         const float facing = Dot(way, face->normal);
@@ -273,7 +300,7 @@ static bool MeetsAny(const Thing *thing, const float from[3], const float way[3]
 }
 
 static bool Meets(const Thing *thing, const float from[3], const float way[3], float most, float *along, bool *behind) {
-    return MeetsAny(thing, from, way, most, false, along, behind);
+    return MeetsAny(thing, NULL, from, way, most, false, along, behind);
 }
 
 static PcGxVertex *Room(Thing *thing, u32 count) {
@@ -540,11 +567,56 @@ static bool Outward(const float d[3], const float u[3], float out[3]) {
     return true;
 }
 
+// The faces that a level look along a way, or back, may meet if it starts between four corners: as high as those, and
+// not aside of them. All the looks of one wall are asked of these alone. False without the memory
+static bool Near(Thing *thing, const float *const corners[4], const float way[3], Some *near) {
+    if (thing->nearRoom < thing->faceCount) {
+        SDL_free(thing->near);
+        thing->near = SDL_malloc(thing->faceRoom * sizeof(*thing->near));
+        thing->nearRoom = thing->near ? thing->faceRoom : 0;
+        if (!thing->near)
+            return false;
+    }
+    float low = 1e30f, high = -1e30f, left = 1e30f, right = -1e30f;
+    for (int c = 0; c < 4; c++) {
+        const float aside = (corners[c][0] - corners[0][0]) * way[2] - (corners[c][2] - corners[0][2]) * way[0];
+        low = fminf(low, corners[c][1]);
+        high = fmaxf(high, corners[c][1]);
+        left = fminf(left, aside);
+        right = fmaxf(right, aside);
+    }
+    u32 count = 0;
+    for (u32 f = 0; f < thing->faceCount; f++) {
+        const Face *face = &thing->faces[f];
+        if (face->high < low - 0.05f || face->low > high + 0.05f)
+            continue;
+        float from = 1e30f, to = -1e30f;
+        for (int c = 0; c < 3; c++) {
+            const float aside = (face->at[c][0] - corners[0][0]) * way[2] - (face->at[c][2] - corners[0][2]) * way[0];
+            from = fminf(from, aside);
+            to = fmaxf(to, aside);
+        }
+        if (!face->flat && to >= left - 2 * face->past && from <= right + 2 * face->past)
+            thing->near[count++] = f;
+    }
+    *near = (Some){ thing->near, count };
+    return true;
+}
+
+// Where one of the looks through a wall starts: three heights at three places, or three places along a line
+static void LookFrom(const float d0[3], const float d1[3], const float u1[3], const float u0[3], int look, bool just,
+                     float from[3]) {
+    float low[3], high[3];
+    Along(d0, u0, 0.2f + 0.3f * (look % 3), low);
+    Along(d1, u1, 0.2f + 0.3f * (look % 3), high);
+    Along(low, high, just ? 0 : 0.2f + 0.3f * (look / 3), from);
+}
+
 // Whether a wall is missing, by its two feet and its two tops: level looks through all of it from outside meet the
 // inside of the thing first. Not where they meet nothing (an arch to walk through, the air under a parasol) or a front
 // (the eaves over a porch), nor where the thing's own faces lie in the wall's place already (a single picture), nor
 // where a face shuts it right outside. just is for a first look, along a line under an edge: any inside there will do
-static bool Missing(const Thing *thing, const float d0[3], const float d1[3], const float u1[3], const float u0[3],
+static bool Missing(Thing *thing, const float d0[3], const float d1[3], const float u1[3], const float u0[3],
                     bool just) {
     float out[3], along;
     bool behind;
@@ -552,28 +624,39 @@ static bool Missing(const Thing *thing, const float d0[3], const float d1[3], co
     if (!Outward(wider ? d0 : d1, wider ? u0 : u1, out))
         return false;
     const float in[3] = { -out[0], 0, -out[2] };
+    const float *corners[4] = { d0, d1, u1, u0 };
+    Some near;
+    const Some *some = Near(thing, corners, out, &near) ? &near : NULL;
+    const int looks = just ? 3 : 9;
     int inside = 0, front = 0, there = 0, covered = 0;
-    for (int look = 0; look < (just ? 3 : 9); look++) {
-        float low[3], high[3], from[3];
-        Along(d0, u0, 0.2f + 0.3f * (look % 3), low);
-        Along(d1, u1, 0.2f + 0.3f * (look % 3), high);
-        Along(low, high, just ? 0 : 0.2f + 0.3f * (look / 3), from);
-        const float before[3] = { from[0] + out[0] * 0.05f, from[1], from[2] + out[2] * 0.05f };
-        there += Meets(thing, before, in, 0.1f, &along, &behind);
-        // A panel of its own that fills the place; a window or a sign on it does not
-        covered += MeetsAny(thing, before, in, 0.1f, true, &along, &behind);
-        if (Meets(thing, from, in, 1e30f, &along, &behind))
-            behind ? inside++ : front++;
-    }
     // A slab that hangs may lack the sides across from each other too, so that a look through it meets nothing
-    const bool open = thing->hangs || (just ? inside && inside >= front : inside >= 6);
-    if (!open || there > 1 || (!just && covered > 5))
+    for (int look = 0; look < looks && !thing->hangs; look++) {
+        float from[3];
+        LookFrom(d0, d1, u1, u0, look, just, from);
+        if (MeetsAny(thing, some, from, in, 1e30f, false, &along, &behind))
+            behind ? inside++ : front++;
+        if (!just && inside + looks - 1 - look < 6)
+            return false;
+    }
+    if (just && !thing->hangs && (!inside || inside < front))
         return false;
+    for (int look = 0; look < looks; look++) {
+        float from[3];
+        LookFrom(d0, d1, u1, u0, look, just, from);
+        const float before[3] = { from[0] + out[0] * 0.05f, from[1], from[2] + out[2] * 0.05f };
+        // A panel of its own that fills the place; a window or a sign on it does not
+        if (!MeetsAny(thing, some, before, in, 0.1f, true, &along, &behind))
+            continue;
+        covered++;
+        there += MeetsAny(thing, some, before, in, 0.1f, false, &along, &behind);
+        if (there > 1 || (!just && covered > 5))
+            return false;
+    }
     float low[3], high[3], from[3];
     Along(d0, u0, 0.5f, low);
     Along(d1, u1, 0.5f, high);
     Along(low, high, 0.5f, from);
-    return !(Meets(thing, from, out, 1, &along, &behind) && !behind);
+    return !(MeetsAny(thing, some, from, out, 1, false, &along, &behind) && !behind);
 }
 
 static int SDLCALL Rising(const void *a, const void *b) {
@@ -610,7 +693,8 @@ static bool On(const Face *face, const float at[3], float within) {
                     spot[3] = { at[0] - a[0], at[1] - a[1], at[2] - a[2] };
         float turn[3];
         Cross(edge, spot, turn);
-        if (Dot(turn, face->normal) < -within * sqrtf(Dot(edge, edge)))
+        const float inside = Dot(turn, face->normal);
+        if (inside < 0 && inside < -within * sqrtf(Dot(edge, edge)))
             return false;
     }
     return true;
@@ -622,10 +706,12 @@ static bool Shut(const Thing *thing, const Edge *edge) {
     const float middle[3] = { (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 };
     for (u32 f = 0; f < thing->faceCount; f++) {
         const Face *face = &thing->faces[f];
+        if (!On(face, middle, 0.15f))
+            continue;
         bool shares = f == edge->face;
         for (int c = 0; c < 3; c++)
             shares |= face->corners[c] == edge->from || face->corners[c] == edge->to;
-        if (!shares && On(face, middle, 0.15f))
+        if (!shares)
             return true;
     }
     return false;
@@ -698,9 +784,14 @@ static float Ground(const PcBwSnapshot *snapshot, const float at[3]) {
             const float area = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
             if (fabsf(area) < 1e-6f)
                 continue;
-            const float s = ((at[0] - a[0]) * (c[2] - a[2]) - (at[2] - a[2]) * (c[0] - a[0])) / area;
-            const float t = ((b[0] - a[0]) * (at[2] - a[2]) - (b[2] - a[2]) * (at[0] - a[0])) / area;
-            if (s < 0 || t < 0 || s + t > 1)
+            const float overS = (at[0] - a[0]) * (c[2] - a[2]) - (at[2] - a[2]) * (c[0] - a[0]);
+            const float overT = (b[0] - a[0]) * (at[2] - a[2]) - (b[2] - a[2]) * (at[0] - a[0]);
+            // Most triangles are elsewhere, which their signs tell without a division
+            const float sign = area < 0 ? -1 : 1;
+            if ((overS * sign < 0) | (overT * sign < 0))
+                continue;
+            const float s = overS / area, t = overT / area;
+            if (s + t > 1)
                 continue;
             const float height = a[1] + s * (b[1] - a[1]) + t * (c[1] - a[1]);
             if (height < at[1])
@@ -724,25 +815,36 @@ static void Turn(const Line *line, const float at[3], float out[3]) {
     }
 }
 
-// Makes a part round that is round but for its back: the faces that lie along a line all look away from it, are narrow
-// for how far from it they are, and turn about it by small steps over a third of the way round or more, as a tank's and
-// a pipe's do and a crate's or a house's do not. Each face is made once more, turned half about the line, where the
-// part is not there already. The line goes the way given, through where the part is widest; the back is open between
-// two places along it, and there the faces are looked at
-static bool Round(Thing *thing, u32 part, const float axis[3], float from, float to) {
-    enum { SIDES = 256 };
-    float angles[SIDES], mean[3] = { 0, 0, 0 }, across[3], ends[2] = { 1e30f, -1e30f };
+// A part that may be round: the way its line goes, the way its faces look, on the whole, and the way across both; where
+// it begins and ends along the line; and the line
+typedef struct {
+    u32 part;
+    float axis[3], mean[3], across[3], ends[2], radius;
+    Line line;
+} Bend;
+
+// Whether a face goes along the line, and has a side to it
+static bool GoesAlong(const Bend *bend, const Face *face) {
+    return face->part == bend->part && !face->flat && !face->clear && !(fabsf(Dot(face->normal, bend->axis)) > 0.5f);
+}
+
+// Finds the line, which goes through where the part is widest across the way its faces look, at its one end and at its
+// other: between the two open rims of half a round, and further to the front the more of the round there is
+static bool FindLine(const Thing *thing, Bend *bend) {
+    const float *axis = bend->axis;
+    float *mean = bend->mean, *ends = bend->ends;
     u32 sides = 0;
-    const u32 faces = thing->faceCount;
-    for (u32 f = 0; f < faces; f++) {
+    ends[0] = 1e30f;
+    ends[1] = -1e30f;
+    for (u32 f = 0; f < thing->faceCount; f++) {
         const Face *face = &thing->faces[f];
-        if (face->part != part || face->flat)
+        if (face->part != bend->part || face->flat)
             continue;
         for (int c = 0; c < 3; c++) {
             ends[0] = fminf(ends[0], Dot(face->at[c], axis));
             ends[1] = fmaxf(ends[1], Dot(face->at[c], axis));
         }
-        if (face->clear || fabsf(Dot(face->normal, axis)) > 0.5f)
+        if (!GoesAlong(bend, face))
             continue;
         sides++;
         for (int i = 0; i < 3; i++)
@@ -754,20 +856,19 @@ static bool Round(Thing *thing, u32 part, const float axis[3], float from, float
         return false;
     for (int i = 0; i < 3; i++)
         mean[i] /= length;
-    Cross(axis, mean, across);
-    // The line goes through where the part is widest across the way its faces look, at its one end and at its other:
-    // between the two open rims of half a round, and further to the front the more of the round there is
-    Line line = { .along = { ends[0] + run / 8, ends[1] - run / 8 } };
-    SDL_memcpy(line.way, axis, sizeof(line.way));
-    float radius = 0;
+    Cross(axis, mean, bend->across);
+    Line *line = &bend->line;
+    line->along[0] = ends[0] + run / 8;
+    line->along[1] = ends[1] - run / 8;
+    SDL_memcpy(line->way, axis, sizeof(line->way));
     for (int end = 0; end < 2; end++) {
         float reach[2] = { 1e30f, -1e30f }, depth = 0;
         u32 reached = 0;
         for (int pass = 0; pass < 2; pass++)
-            for (u32 f = 0; f < faces; f++)
-                for (int c = 0; c < 3 && thing->faces[f].part == part; c++) {
-                    const float *corner = thing->faces[f].at[c], at = Dot(corner, across);
-                    if (fabsf(Dot(corner, axis) - line.along[end]) > run / 8) {
+            for (u32 f = 0; f < thing->faceCount; f++)
+                for (int c = 0; c < 3 && thing->faces[f].part == bend->part; c++) {
+                    const float *corner = thing->faces[f].at[c], at = Dot(corner, bend->across);
+                    if (fabsf(Dot(corner, axis) - line->along[end]) > run / 8) {
                         continue;
                     } else if (!pass) {
                         reach[0] = fminf(reach[0], at);
@@ -779,34 +880,42 @@ static bool Round(Thing *thing, u32 part, const float axis[3], float from, float
                 }
         if (!reached || reach[1] - reach[0] < 1)
             return false;
-        radius = fmaxf(radius, (reach[1] - reach[0]) / 2);
+        bend->radius = fmaxf(bend->radius, (reach[1] - reach[0]) / 2);
         for (int i = 0; i < 3; i++)
-            line.at[end][i] = across[i] * (reach[0] + reach[1]) / 2 + mean[i] * depth / reached;
+            line->at[end][i] = bend->across[i] * (reach[0] + reach[1]) / 2 + mean[i] * depth / reached;
     }
-    // The faces that look away from the line (a can has an inner wall too): how wide each is, and which way it looks
-    sides = 0;
-    for (u32 f = 0; f < faces; f++) {
+    return true;
+}
+
+// Whether the faces that look away from the line (a can has an inner wall too) are narrow for how far from it they are,
+// and turn about it by small steps over a third of the way round or more. They are looked at between two places along
+// it
+static bool Steady(const Thing *thing, const Bend *bend, float from, float to) {
+    enum { SIDES = 256 };
+    float angles[SIDES];
+    u32 sides = 0;
+    for (u32 f = 0; f < thing->faceCount; f++) {
         const Face *face = &thing->faces[f];
-        if (face->part != part || face->flat || face->clear || fabsf(Dot(face->normal, axis)) > 0.5f)
+        if (!GoesAlong(bend, face))
             continue;
         float middle[3], turned[3], off[3];
         for (int i = 0; i < 3; i++)
             middle[i] = (face->at[0][i] + face->at[1][i] + face->at[2][i]) / 3;
-        Turn(&line, middle, turned);
+        Turn(&bend->line, middle, turned);
         for (int i = 0; i < 3; i++)
             off[i] = (middle[i] - turned[i]) / 2;
-        const float away = Dot(off, face->normal), along = Dot(middle, axis);
+        const float away = Dot(off, face->normal), along = Dot(middle, bend->axis);
         if (away < 0.1f * sqrtf(Dot(off, off)) || along < from || along > to)
             continue;
         float wide[3], width[2] = { 1e30f, -1e30f };
-        Cross(axis, face->normal, wide);
+        Cross(bend->axis, face->normal, wide);
         for (int c = 0; c < 3; c++) {
             width[0] = fminf(width[0], Dot(face->at[c], wide));
             width[1] = fmaxf(width[1], Dot(face->at[c], wide));
         }
         if (width[1] - width[0] > 1.3f * away || sides == SIDES)
             return false;
-        angles[sides++] = SDL_atan2f(Dot(face->normal, across), Dot(face->normal, mean));
+        angles[sides++] = SDL_atan2f(Dot(face->normal, bend->across), Dot(face->normal, bend->mean));
     }
     if (sides < 3)
         return false;
@@ -823,38 +932,61 @@ static bool Round(Thing *thing, u32 part, const float axis[3], float from, float
             next = gap;
         }
     }
-    if (next > step || 2 * pi - widest < least || widest < step * 1.2f)
-        return false;
-    // The line is the right one if the part's open rims, turned about it, lie on the part again
+    return !(next > step || 2 * pi - widest < least || widest < step * 1.2f);
+}
+
+// Whether a point lies on the part
+static bool OnPart(const Thing *thing, u32 faces, u32 part, const float at[3], float within) {
+    for (u32 f = 0; f < faces; f++)
+        if (thing->faces[f].part == part && On(&thing->faces[f], at, within))
+            return true;
+    return false;
+}
+
+// Whether there is room for the other half where the line is: the part's open rims, turned about it, lie on the part
+// again, and a pipe that lies has open air under it
+static bool Fits(const Thing *thing, const Bend *bend) {
+    const Line *line = &bend->line;
+    const float *axis = bend->axis;
     for (u32 i = 0; i < thing->openCount; i++) {
         const Edge *edge = &thing->open[i];
         const float *a = thing->corners[edge->from], *b = thing->corners[edge->to];
         const float rim[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] },
                     middle[3] = { (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 };
-        if (thing->faces[edge->face].part != part || fabsf(Dot(rim, axis)) < 0.9f * sqrtf(Dot(rim, rim)))
+        if (thing->faces[edge->face].part != bend->part || fabsf(Dot(rim, axis)) < 0.9f * sqrtf(Dot(rim, rim)))
             continue;
         float turned[3];
-        Turn(&line, middle, turned);
-        bool lies = false;
-        for (u32 f = 0; f < faces && !lies; f++)
-            lies = thing->faces[f].part == part && On(&thing->faces[f], turned, 0.3f);
-        if (!lies)
+        Turn(line, middle, turned);
+        if (!OnPart(thing, thing->faceCount, bend->part, turned, 0.3f))
             return false;
     }
-    // A pipe that lies has open air under it: nothing of the thing, and no ground that its other half would go into
+    // Nothing of the thing, and no ground that its other half would go into
+    const float run = bend->ends[1] - bend->ends[0];
     for (int look = 0; look < 3 && axis[1] == 0; look++) {
-        const float along = ends[0] + run * (0.2f + 0.3f * look), back[3] = { -mean[0], -mean[1], -mean[2] };
+        const float along = bend->ends[0] + run * (0.2f + 0.3f * look),
+                    back[3] = { -bend->mean[0], -bend->mean[1], -bend->mean[2] };
         float under[3], far;
         bool behind;
         for (int i = 0; i < 3; i++)
-            under[i] = line.at[0][i] +
-                       (line.at[1][i] - line.at[0][i]) * (along - line.along[0]) / (line.along[1] - line.along[0]) +
+            under[i] = line->at[0][i] + (line->at[1][i] - line->at[0][i]) * (along - line->along[0]) /
+                                            (line->along[1] - line->along[0]) +
                        axis[i] * along + back[i] * 0.1f;
-        const float over[3] = { under[0], under[1] + radius, under[2] };
-        if (Meets(thing, under, back, radius * 1.2f, &far, &behind) ||
-            Ground(thing->snapshot, over) > under[1] - radius - 0.5f)
+        const float over[3] = { under[0], under[1] + bend->radius, under[2] };
+        if (Meets(thing, under, back, bend->radius * 1.2f, &far, &behind) ||
+            Ground(thing->snapshot, over) > under[1] - bend->radius - 0.5f)
             return false;
     }
+    return true;
+}
+
+// Makes a part round that is round but for its back, as a tank and a pipe are and a crate or a house is not. Each face
+// is made once more, turned half about the line, where the part is not there already. The line goes the way given; the
+// back is open between two places along it, and there the faces are looked at
+static bool Round(Thing *thing, u32 part, const float axis[3], float from, float to) {
+    Bend bend = { .part = part, .axis = { axis[0], axis[1], axis[2] } };
+    if (!FindLine(thing, &bend) || !Steady(thing, &bend, from, to) || !Fits(thing, &bend))
+        return false;
+    const u32 faces = thing->faceCount;
     for (u32 f = 0; f < faces && !thing->failed; f++) {
         const Face *face = &thing->faces[f];
         if (face->part != part || face->flat || face->vertex == NONE)
@@ -863,10 +995,10 @@ static bool Round(Thing *thing, u32 part, const float axis[3], float from, float
         float middle[3] = { 0, 0, 0 };
         for (int c = 0; c < 3; c++) {
             t[c] = thing->vertices[face->vertex + c];
-            Turn(&line, face->at[c], t[c].clip);
+            Turn(&bend.line, face->at[c], t[c].clip);
             // The under half of a pipe that lies has the picture of its lit top at the bottom: it goes darker down to
             // there, and is as light as the half over it where they meet
-            const float down = (face->at[c][1] - t[c].clip[1]) / (2 * radius),
+            const float down = (face->at[c][1] - t[c].clip[1]) / (2 * bend.radius),
                         dark = axis[1] == 0 ? 1 - 0.6f * fminf(fmaxf(down, 0), 1) : shade;
             for (int i = 0; i < 3; i++) {
                 middle[i] += t[c].clip[i] / 3;
@@ -875,10 +1007,7 @@ static bool Round(Thing *thing, u32 part, const float axis[3], float from, float
             t[c].polygon |= 0xc0;
         }
         // Not where the part is whole already, as a lid is
-        bool there = false;
-        for (u32 other = 0; other < faces && !there; other++)
-            there = thing->faces[other].part == part && On(&thing->faces[other], middle, 0.15f);
-        PcGxVertex *made = there ? NULL : Room(thing, 3);
+        PcGxVertex *made = OnPart(thing, faces, part, middle, 0.15f) ? NULL : Room(thing, 3);
         if (made) {
             SDL_memcpy(made, t, sizeof(t));
             Note(thing, made);
@@ -893,12 +1022,88 @@ static bool Unseen(const float out[3], bool hangs) {
     return out[2] < (hangs ? -0.3f : 0.3f);
 }
 
+// The most ends of one kind that a level cut's lines have
+enum { ENDS = 64 };
+// Two ends this near are one place: a seam, where the faces were not joined
+static const float seam = 0.2f;
+
+// Those of a cut: the rails that go through it, and where
+typedef struct {
+    u32 rails[ENDS], count;
+    float at[ENDS][3];
+} Ends;
+
+static void AddEnd(Ends *ends, const Rail *rails, u32 rail, float height) {
+    if (ends->count == ENDS)
+        return;
+    RailAt(&rails[rail], height, ends->at[ends->count]);
+    ends->rails[ends->count++] = rail;
+}
+
+// The ends a wall may join, the nearest first
+static u32 PairUp(const Thing *thing, const Rail *rails, const Ends *downs, const Ends *ups, Pair *pairs) {
+    u32 count = 0;
+    for (u32 a = 0; a < downs->count; a++)
+        for (u32 b = 0; b < ups->count; b++) {
+            const Rail *down = &rails[downs->rails[a]], *up = &rails[ups->rails[b]];
+            const float *d = downs->at[a], *u = ups->at[b], apart = hypotf(u[0] - d[0], u[2] - d[2]);
+            float out[3];
+            // The faces a wall joins lie behind it or in it, and the camera never saw its front
+            bool fits = apart < seam;
+            if (!fits && Outward(d, u, out) && Unseen(out, false)) {
+                const float *sides[2] = { Beside(thing, &thing->open[down->edge]),
+                                          Beside(thing, &thing->open[up->edge]) };
+                fits = true;
+                for (int side = 0; side < 2; side++) {
+                    const float *end = side ? u : d;
+                    const float to[3] = { sides[side][0] - end[0], sides[side][1] - end[1], sides[side][2] - end[2] };
+                    fits &= Dot(to, out) <= 0.1f * sqrtf(Dot(to, to));
+                }
+            }
+            // Sooner an end of the same part
+            if (fits)
+                pairs[count++] = (Pair){ apart < seam || down->part == up->part ? apart : apart * 1.5f + 1, a, b };
+        }
+    SDL_qsort(pairs, count, sizeof(*pairs), Nearest);
+    return count;
+}
+
+// Whether the wall between two rails is missing, over all the height they share
+static bool MissingBetween(Thing *thing, const Rail *down, const Rail *up) {
+    const float foot = fmaxf(down->low[1], up->low[1]), top = fminf(down->high[1], up->high[1]);
+    float corners[4][3];
+    RailAt(down, foot, corners[0]);
+    RailAt(down, top, corners[1]);
+    RailAt(up, top, corners[2]);
+    RailAt(up, foot, corners[3]);
+    return Missing(thing, corners[0], corners[1], corners[2], corners[3], false);
+}
+
+static bool Has(const u32 *parts, u32 count, u32 part) {
+    for (u32 i = 0; i < count; i++)
+        if (parts[i] == part)
+            return true;
+    return false;
+}
+
+// Makes a part round instead of closing it, if it is one for that. Each is tried once
+static bool TryRound(Thing *thing, const Rail *down, const Rail *up) {
+    const float upright[3] = { 0, 1, 0 };
+    if (down->part != up->part || thing->roundCount == SDL_arraysize(thing->round) ||
+        thing->squareCount == SDL_arraysize(thing->square) || Has(thing->square, thing->squareCount, down->part))
+        return false;
+    if (Round(thing, down->part, upright, fmaxf(down->low[1], up->low[1]), fminf(down->high[1], up->high[1]))) {
+        thing->round[thing->roundCount++] = down->part;
+        return true;
+    }
+    thing->square[thing->squareCount++] = down->part;
+    return false;
+}
+
 // Closes the level cuts through the thing. Between two heights where corners are, each of the rails that go through is
 // an end of a cut's line: a wall joins each end where a line stops to the nearest where one starts
 static void Close(Thing *thing, const Rail *rails, u32 count) {
-    enum { ENDS = 64, JUDGED = 256 };
-    // Two ends this near are one place: a seam, where the faces were not joined
-    const float seam = 0.2f;
+    enum { JUDGED = 256 };
     float *heights = SDL_malloc(count * 2 * sizeof(*heights));
     Pair *pairs = SDL_malloc(ENDS * ENDS * sizeof(*pairs));
     // What was found of a pair of edges holds for all their height
@@ -921,53 +1126,21 @@ static void Close(Thing *thing, const Rail *rails, u32 count) {
         const float low = heights[level], high = heights[level + 1], middle = (low + high) / 2;
         if (high - low < 0.05f)
             continue;
-        u32 downs[ENDS], ups[ENDS], downCount = 0, upCount = 0;
-        float downAt[ENDS][3], upAt[ENDS][3];
-        for (u32 i = 0; i < count; i++) {
-            const Rail *rail = &rails[i];
-            if (rail->low[1] > low + 0.01f || rail->high[1] < high - 0.01f)
-                continue;
-            if (rail->down && downCount < ENDS) {
-                RailAt(rail, middle, downAt[downCount]);
-                downs[downCount++] = i;
-            } else if (!rail->down && upCount < ENDS) {
-                RailAt(rail, middle, upAt[upCount]);
-                ups[upCount++] = i;
-            }
-        }
-        u32 pairCount = 0;
-        for (u32 a = 0; a < downCount; a++)
-            for (u32 b = 0; b < upCount; b++) {
-                const float *d = downAt[a], *u = upAt[b], apart = hypotf(u[0] - d[0], u[2] - d[2]);
-                float out[3];
-                // The faces a wall joins lie behind it or in it, and the camera never saw its front
-                bool fits = apart < seam;
-                if (!fits && Outward(d, u, out) && Unseen(out, false)) {
-                    const float *sides[2] = { Beside(thing, &thing->open[rails[downs[a]].edge]),
-                                              Beside(thing, &thing->open[rails[ups[b]].edge]) };
-                    fits = true;
-                    for (int side = 0; side < 2; side++) {
-                        const float *end = side ? u : d;
-                        const float to[3] = { sides[side][0] - end[0], sides[side][1] - end[1],
-                                              sides[side][2] - end[2] };
-                        fits &= Dot(to, out) <= 0.1f * sqrtf(Dot(to, to));
-                    }
-                }
-                // Sooner an end of the same part
-                if (fits)
-                    pairs[pairCount++] =
-                        (Pair){ apart < seam || rails[downs[a]].part == rails[ups[b]].part ? apart : apart * 1.5f + 1,
-                                a, b };
-            }
-        SDL_qsort(pairs, pairCount, sizeof(*pairs), Nearest);
+        Ends downs, ups;
+        downs.count = ups.count = 0;
+        for (u32 i = 0; i < count; i++)
+            if (rails[i].low[1] <= low + 0.01f && rails[i].high[1] >= high - 0.01f)
+                AddEnd(rails[i].down ? &downs : &ups, rails, i, middle);
+        const u32 pairCount = PairUp(thing, rails, &downs, &ups, pairs);
         bool downDone[ENDS] = { false }, upDone[ENDS] = { false };
         for (u32 p = 0; p < pairCount; p++) {
             if (downDone[pairs[p].d] || upDone[pairs[p].u])
                 continue;
-            const Rail *down = &rails[downs[pairs[p].d]], *up = &rails[ups[pairs[p].u]];
+            const u32 downRail = downs.rails[pairs[p].d], upRail = ups.rails[pairs[p].u];
+            const Rail *down = &rails[downRail], *up = &rails[upRail];
             // Each end closes once, with the nearest that fits it, or stays as it is
             downDone[pairs[p].d] = true;
-            const float *d = downAt[pairs[p].d], *u = upAt[pairs[p].u];
+            const float *d = downs.at[pairs[p].d], *u = ups.at[pairs[p].u];
             if (hypotf(u[0] - d[0], u[2] - d[2]) < seam) {
                 upDone[pairs[p].u] = true;
                 continue;
@@ -975,45 +1148,23 @@ static void Close(Thing *thing, const Rail *rails, u32 count) {
             u32 known = 0;
             while (known < judgedCount && (judged[known].d != down->edge || judged[known].u != up->edge))
                 known++;
-            bool missing;
-            if (known < judgedCount) {
-                missing = judged[known].missing;
-            } else {
-                const float foot = fmaxf(down->low[1], up->low[1]), top = fminf(down->high[1], up->high[1]);
-                float corners[4][3];
-                RailAt(down, foot, corners[0]);
-                RailAt(down, top, corners[1]);
-                RailAt(up, top, corners[2]);
-                RailAt(up, foot, corners[3]);
-                missing = Missing(thing, corners[0], corners[1], corners[2], corners[3], false);
-                if (judgedCount < JUDGED)
-                    judged[judgedCount++] = (struct Judged){ down->edge, up->edge, missing };
-            }
-            for (u32 i = 0; i < thing->roundCount; i++)
-                missing &= thing->round[i] != down->part && thing->round[i] != up->part;
-            if (!missing)
+            const bool missing = known < judgedCount ? judged[known].missing : MissingBetween(thing, down, up);
+            if (known == judgedCount && judgedCount < JUDGED)
+                judged[judgedCount++] = (struct Judged){ down->edge, up->edge, missing };
+            if (!missing || Has(thing->round, thing->roundCount, down->part) ||
+                Has(thing->round, thing->roundCount, up->part))
                 continue;
             upDone[pairs[p].u] = true;
-            const float upright[3] = { 0, 1, 0 };
-            bool tried = down->part != up->part || thing->roundCount == SDL_arraysize(thing->round) ||
-                         thing->squareCount == SDL_arraysize(thing->square);
-            for (u32 i = 0; i < thing->squareCount; i++)
-                tried |= thing->square[i] == down->part;
-            if (!tried &&
-                Round(thing, down->part, upright, fmaxf(down->low[1], up->low[1]), fminf(down->high[1], up->high[1]))) {
-                thing->round[thing->roundCount++] = down->part;
+            if (TryRound(thing, down, up))
                 continue;
-            }
-            if (!tried)
-                thing->square[thing->squareCount++] = down->part;
             u32 same = 0;
-            while (same < goingCount && (going[same].d != downs[pairs[p].d] || going[same].u != ups[pairs[p].u] ||
+            while (same < goingCount && (going[same].d != downRail || going[same].u != upRail ||
                                          fabsf(going[same].high - low) > 0.06f))
                 same++;
             if (same < goingCount) {
                 going[same].high = high;
             } else if (goingCount < ENDS) {
-                going[goingCount++] = (struct Going){ downs[pairs[p].d], ups[pairs[p].u], low, high };
+                going[goingCount++] = (struct Going){ downRail, upRail, low, high };
             } else {
                 Band(thing, down, up, low, high);
             }
@@ -1034,10 +1185,66 @@ static void Close(Thing *thing, const Rail *rails, u32 count) {
     SDL_free(pairs);
 }
 
+// What a wall may come down to: from where to where along the edge it hangs from, in shares of that, and how high at
+// each
+enum { FLOORS = 24 };
+typedef struct {
+    float from, to, heights[2];
+} Floor;
+
+// Where other edges lie under one that goes from d to u, in its own upright plane. run is how long it is in plan
+static u32 FloorsUnder(const Thing *thing, u32 index, const float d[3], const float u[3], const float out[3], float run,
+                       Floor *floors) {
+    u32 count = 0;
+    for (u32 other = 0; other < thing->ledgeCount && count < FLOORS; other++) {
+        const Ledge *lower = &thing->ledges[other];
+        const float *ends[2] = { lower->from, lower->to };
+        float along[2];
+        bool beside = other != index;
+        for (int end = 0; end < 2 && beside; end++) {
+            const float to[3] = { ends[end][0] - d[0], 0, ends[end][2] - d[2] };
+            beside = fabsf(Dot(to, out)) < 0.3f;
+            along[end] = (to[0] * (u[0] - d[0]) + to[2] * (u[2] - d[2])) / (run * run);
+        }
+        if (!beside || fabsf(along[1] - along[0]) * run < 0.1f)
+            continue;
+        const int near = along[1] < along[0];
+        Floor floor = { fmaxf(along[near], 0), fminf(along[!near], 1), { 0, 0 } };
+        if ((floor.to - floor.from) * run < 0.25f)
+            continue;
+        for (int end = 0; end < 2; end++) {
+            const float at = end ? floor.to : floor.from;
+            floor.heights[end] = ends[near][1] +
+                                 (ends[!near][1] - ends[near][1]) * (at - along[near]) / (along[!near] - along[near]);
+        }
+        const float middle = (floor.from + floor.to) / 2;
+        if ((floor.heights[0] + floor.heights[1]) / 2 > d[1] + (u[1] - d[1]) * middle - 0.05f)
+            continue;
+        floors[count++] = floor;
+    }
+    return count;
+}
+
+// The highest of them at a place along the edge, or NULL
+static const Floor *Highest(const Floor *floors, u32 count, float at) {
+    const Floor *best = NULL;
+    float highest = -1e30f;
+    for (const Floor *floor = floors; floor < floors + count; floor++) {
+        if (floor->from > at || floor->to < at)
+            continue;
+        const float height = floor->heights[0] +
+                             (floor->heights[1] - floor->heights[0]) * (at - floor->from) / (floor->to - floor->from);
+        if (height > highest) {
+            highest = height;
+            best = floor;
+        }
+    }
+    return best;
+}
+
 // Hangs a wall from each edge that the inside shows under: down to the edge under it, to what of the thing lies under
 // it, or to the thing's foot
 static void Hang(Thing *thing) {
-    enum { FLOORS = 24 };
     const float down[3] = { 0, -1, 0 };
     // Those made here hang too: more are added while this goes
     for (u32 index = 0; index < thing->ledgeCount && !thing->failed; index++) {
@@ -1051,51 +1258,20 @@ static void Hang(Thing *thing) {
         if (ledge.face != NONE) {
             // Not the back of its own face, where that goes down from it
             const Face *face = &thing->faces[ledge.face];
-            float lowest = 1e30f;
-            for (int c = 0; c < 3; c++)
-                lowest = fminf(lowest, face->at[c][1]);
-            bool round = false;
-            for (u32 i = 0; i < thing->roundCount; i++)
-                round |= thing->round[i] == face->part;
-            if (round || face->clear || (fabsf(Dot(face->normal, out)) > 0.9f && lowest < fminf(d[1], u[1]) - 0.05f))
+            if (Has(thing->round, thing->roundCount, face->part) || face->clear ||
+                (fabsf(Dot(face->normal, out)) > 0.9f && face->low < fminf(d[1], u[1]) - 0.05f))
                 continue;
         }
         const float under[2][3] = { { d[0], d[1] - 0.5f, d[2] }, { u[0], u[1] - 0.5f, u[2] } };
         if (!Missing(thing, under[0], under[0], under[1], under[1], true))
             continue;
-        // Where other edges lie under it, in its own upright plane: from where to where along it, and how high
-        struct Floor {
-            float from, to, heights[2];
-        } floors[FLOORS];
+        Floor floors[FLOORS];
         float cuts[FLOORS * 2 + 2] = { 0, 1 };
-        u32 floorCount = 0, cutCount = 2;
-        for (u32 other = 0; other < thing->ledgeCount && floorCount < FLOORS; other++) {
-            const Ledge *lower = &thing->ledges[other];
-            const float *ends[2] = { lower->from, lower->to };
-            float along[2];
-            bool beside = other != index;
-            for (int end = 0; end < 2 && beside; end++) {
-                const float to[3] = { ends[end][0] - d[0], 0, ends[end][2] - d[2] };
-                beside = fabsf(Dot(to, out)) < 0.3f;
-                along[end] = (to[0] * (u[0] - d[0]) + to[2] * (u[2] - d[2])) / (run * run);
-            }
-            if (!beside || fabsf(along[1] - along[0]) * run < 0.1f)
-                continue;
-            const int near = along[1] < along[0];
-            struct Floor floor = { fmaxf(along[near], 0), fminf(along[!near], 1), { 0, 0 } };
-            if ((floor.to - floor.from) * run < 0.25f)
-                continue;
-            for (int end = 0; end < 2; end++) {
-                const float at = end ? floor.to : floor.from;
-                floor.heights[end] = ends[near][1] + (ends[!near][1] - ends[near][1]) * (at - along[near]) /
-                                                         (along[!near] - along[near]);
-            }
-            const float middle = (floor.from + floor.to) / 2;
-            if ((floor.heights[0] + floor.heights[1]) / 2 > d[1] + (u[1] - d[1]) * middle - 0.05f)
-                continue;
-            floors[floorCount++] = floor;
-            cuts[cutCount++] = floor.from;
-            cuts[cutCount++] = floor.to;
+        const u32 floorCount = FloorsUnder(thing, index, d, u, out, run, floors);
+        u32 cutCount = 2;
+        for (u32 i = 0; i < floorCount; i++) {
+            cuts[cutCount++] = floors[i].from;
+            cuts[cutCount++] = floors[i].to;
         }
         SDL_qsort(cuts, cutCount, sizeof(*cuts), Rising);
         // Its picture: its own, if it is the foot of a wall made here
@@ -1115,19 +1291,7 @@ static void Hang(Thing *thing) {
             float tops[2][3], feet[2];
             Along(d, u, from, tops[0]);
             Along(d, u, to, tops[1]);
-            const struct Floor *best = NULL;
-            float highest = -1e30f;
-            for (u32 i = 0; i < floorCount; i++) {
-                const struct Floor *floor = &floors[i];
-                if (floor->from > middle || floor->to < middle)
-                    continue;
-                const float height = floor->heights[0] + (floor->heights[1] - floor->heights[0]) *
-                                                             (middle - floor->from) / (floor->to - floor->from);
-                if (height > highest) {
-                    highest = height;
-                    best = floor;
-                }
-            }
+            const Floor *best = Highest(floors, floorCount, middle);
             for (int end = 0; end < 2; end++) {
                 const float at = end ? to : from;
                 if (best) {
@@ -1337,6 +1501,10 @@ static bool Hangs(const PcBwSnapshot *snapshot, const PcGxVertex *vertices, u32 
                 return false;
             sides = true;
         }
+    }
+    // The ground last: it is all looked through for each
+    for (u32 v = 0; v < count && sides; v += 3) {
+        const PcGxVertex *t = &vertices[v];
         const float under[3] = { (t[0].clip[0] + t[1].clip[0] + t[2].clip[0]) / 3, low + 0.5f,
                                  (t[0].clip[2] + t[1].clip[2] + t[2].clip[2]) / 3 };
         if (Ground(snapshot, under) > low - PC_BW_TILE / 4)

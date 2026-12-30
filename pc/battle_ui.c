@@ -32,6 +32,7 @@
 #include "ui_motion.h"
 #include "ui_space.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 static MsgData *moveNames;
 // The lower screens the port draws itself, by the game's numbers
@@ -992,7 +993,7 @@ static void DrawMessageBar(void) {
     messageBox.width = bounds[2] - 384 - messageBox.x;
     // The strip under the hints is one of the pictures the keycaps are, and lies under them: a shape would cover them.
     // It grows and shrinks with them.
-    if (SDL_fabsf(bounds[2] - PC_UI_WIDTH) < 0.5f && SDL_fabsf(bounds[0]) < 0.5f) {
+    if (fabsf(bounds[2] - PC_UI_WIDTH) < 0.5f && fabsf(bounds[0]) < 0.5f) {
         // The bar's own picture, box and strip, is drawn for a scene 1280 wide
         PcMenuSkin_Add(PC_BATTLE_NOTICE, 0, 570, PC_UI_WIDTH, 150, 0);
     } else {

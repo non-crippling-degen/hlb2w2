@@ -22,6 +22,7 @@
 #include "ui_frame.h"
 #include "ui_motion.h"
 #include "ui_widgets.h"
+#include <math.h>
 #include <stddef.h>
 
 // The trainer card keeps its original process and save data. Only its presentation and pointer coordinates change.
@@ -52,6 +53,12 @@ static struct {
     PMSData greetingData;
     bool greetingRead;
     u16 className[128], personality[128], greeting[256];
+    // The Medal Rally's, which nothing changes while the card is open: each of the three words is a file to open
+    u16 rank[256], medalName[256], medalTitle[256];
+    u32 received[PC_MEDAL_KINDS], ofKind[PC_MEDAL_KINDS];
+    // What the chosen badge's Gym was, read when another badge is chosen
+    u32 gymBadge;
+    u16 gymName[256], gymLeader[256];
 } card;
 
 // What the player has done since the game last read its keys; forgotten while neither screen is up
@@ -130,14 +137,29 @@ static void LoadBadges(void) {
     PcCellArt_Close(&art);
 }
 
+static void ReadMedals(const TrainerCardWork *wk) {
+    const TrainerCardData *data = wk->data;
+    PcMedal_Text(TEXT_BANK_MEDAL_RANKS, SDL_min(data->medalRank, MEDAL_RANK_MAX), card.rank, SDL_arraysize(card.rank));
+    if (data->lastMedal < MEDAL_COUNT) {
+        PcMedal_Text(TEXT_BANK_MEDAL_NAMES, data->lastMedal, card.medalName, SDL_arraysize(card.medalName));
+        PcMedal_Text(TEXT_BANK_TITLE_11, data->lastMedal, card.medalTitle, SDL_arraysize(card.medalTitle));
+    }
+    MedalBox *box = SaveControl_GetMedalBox(GameData_GetSaveControl(wk->param->gameData));
+    for (u32 i = 0; data->canEdit && i < PC_MEDAL_KINDS; i++) {
+        card.received[i] = PcMedal_KindReceived(box, i);
+        card.ofKind[i] = PcMedal_KindCount(i);
+    }
+}
+
 static void Open(TrainerCardWork *wk) {
     SDL_zero(card);
     card.owner = wk;
     card.page = wk->side ? PAGE_RECORDS : PAGE_PROFILE;
-    card.classId = card.personalityId = ~0u;
+    card.classId = card.personalityId = card.gymBadge = ~0u;
     SDL_zero(pictures);
     LoadPortrait(wk);
     LoadBadges();
+    ReadMedals(wk);
 }
 
 static void ReadWords(TrainerCardWork *wk) {
@@ -195,7 +217,7 @@ static void Sidebar(TrainerCardWork *wk) {
 }
 
 static void ProfileStats(const TrainerCardData *data) {
-    const float half = SDL_floorf((lw - PC_UI_SPACE_LG) / 2), second = lx + half + PC_UI_SPACE_LG;
+    const float half = floorf((lw - PC_UI_SPACE_LG) / 2), second = lx + half + PC_UI_SPACE_LG;
     char text[80];
     SDL_snprintf(text, sizeof(text), "$%u", data->money);
     PcUi_StatCard(font, "MONEY", text, (PcUiRect){ lx, upper.y + 62, half, 68 });
@@ -212,7 +234,7 @@ static void ProfileStats(const TrainerCardData *data) {
 
 static void DrawProfile(TrainerCardWork *wk) {
     const TrainerCardData *data = wk->data;
-    const float half = SDL_floorf((lw - PC_UI_SPACE_LG) / 2), second = lx + half + PC_UI_SPACE_LG;
+    const float half = floorf((lw - PC_UI_SPACE_LG) / 2), second = lx + half + PC_UI_SPACE_LG;
     const u32 at = card.at[PAGE_PROFILE];
     Heading("TRAINER PROFILE", upper.y, PC_UI_DEFAULT_COLOR);
     ProfileStats(data);
@@ -385,18 +407,20 @@ static void BadgeDetail(TrainerCardWork *wk, u32 badge) {
     const TimeSigBadgeDate date = TimeSigSave_GetBadgeDate(getTimeSigSaveBlock(wk->param->gameData), badge);
     SDL_snprintf(text, sizeof(text), "Obtained %04u-%02u-%02u", date.year + 2000, date.month, date.day);
     PcUi_LineLabel(font, text, lx, lower.y + 52, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-    u16 words[256];
-    GFL_MsgDataLoadRawStr(wk->msgData, 90 + badge * 3, words, SDL_arraysize(words));
-    PcUi_RoleParagraph(font, words, lx, lower.y + 92, lr, lower.y + 142, PC_UI_WHITE, PC_UI_TEXT_LABEL);
-    GFL_MsgDataLoadRawStr(wk->msgData, 65 + badge * 3, words, SDL_arraysize(words));
-    PcUi_LineText(font, words, lx, lower.y + 152, lr, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
+    if (card.gymBadge != badge) {
+        GFL_MsgDataLoadRawStr(wk->msgData, 90 + badge * 3, card.gymName, SDL_arraysize(card.gymName));
+        GFL_MsgDataLoadRawStr(wk->msgData, 65 + badge * 3, card.gymLeader, SDL_arraysize(card.gymLeader));
+        card.gymBadge = badge;
+    }
+    PcUi_RoleParagraph(font, card.gymName, lx, lower.y + 92, lr, lower.y + 142, PC_UI_WHITE, PC_UI_TEXT_LABEL);
+    PcUi_LineText(font, card.gymLeader, lx, lower.y + 152, lr, PC_UI_MUTED, PC_UI_TEXT_STAT_VALUE);
 }
 
 static void DrawBadges(TrainerCardWork *wk) {
     const u32 at = card.at[PAGE_BADGES];
     Heading("UNOVA GYM BADGES", upper.y, PC_UI_DEFAULT_COLOR);
     // Eight tiles, four to a row, with gutters of 8
-    const float tile = SDL_floorf((lw - 3 * PC_UI_SPACE_SM) / 4);
+    const float tile = floorf((lw - 3 * PC_UI_SPACE_SM) / 4);
     for (u32 i = 0; i < BADGES; i++) {
         const float x = lx + (i % 4) * (tile + PC_UI_SPACE_SM), y = upper.y + 56 + (i / 4) * 92;
         const bool obtained = (wk->data->badges & (1u << i)) != 0;
@@ -413,7 +437,6 @@ static void DrawBadges(TrainerCardWork *wk) {
 
 static void FavoriteMedal(const TrainerCardData *data) {
     char text[80];
-    u16 words[256];
     Heading("FAVORITE MEDAL", lower.y, PcUi_Category()->accent);
     if (data->lastMedal >= MEDAL_COUNT) {
         PcUi_LineLabel(font, data->medalCount ? "None chosen." : "No medals yet.", lx, lower.y + 60, lr,
@@ -428,33 +451,29 @@ static void FavoriteMedal(const TrainerCardData *data) {
     PcMedal_CopyPicture(PcMedal_Picture(data->lastMedal), pictures + MEDAL_LEFT, PC_UI_PICTURE_SIDE);
     Picture((PcUiRect){ lx, lower.y + 48, 3 * PC_MEDAL_WIDTH, 3 * PC_MEDAL_HEIGHT }, MEDAL_LEFT, 0, PC_MEDAL_WIDTH,
             PC_MEDAL_HEIGHT, 1);
-    PcMedal_Text(TEXT_BANK_MEDAL_NAMES, data->lastMedal, words, SDL_arraysize(words));
-    PcUi_LineText(font, words, left, lower.y + 52, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_CARD_TITLE);
+    PcUi_LineText(font, card.medalName, left, lower.y + 52, lr, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_CARD_TITLE);
     SDL_snprintf(text, sizeof(text), "%s  ·  Received %04u-%02u-%02u", PcMedalKindNames[PcMedal_Kind(data->lastMedal)],
                  data->medalYear + 2000, data->medalMonth, data->medalDay);
     PcUi_LineLabel(font, text, left, lower.y + 86, lr, PC_UI_MUTED, PC_UI_TEXT_CAPTION);
-    PcMedal_Text(TEXT_BANK_TITLE_11, data->lastMedal, words, SDL_arraysize(words));
-    PcUi_RoleParagraph(font, words, left, lower.y + 112, lr, lower.y + 194, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+    PcUi_RoleParagraph(font, card.medalTitle, left, lower.y + 112, lr, lower.y + 194, PC_UI_DEFAULT_COLOR,
+                       PC_UI_TEXT_BODY);
 }
 
 // The Medal Rally: what the card's rank opens in the game (overlay 187), with the count of each kind for the player's
 // own
 static void DrawMedals(TrainerCardWork *wk) {
     const TrainerCardData *data = wk->data;
-    const float half = SDL_floorf((lw - PC_UI_SPACE_LG) / 2), second = lx + half + PC_UI_SPACE_LG;
+    const float half = floorf((lw - PC_UI_SPACE_LG) / 2), second = lx + half + PC_UI_SPACE_LG;
     char text[80];
-    u16 words[256];
     Heading("MEDAL RALLY", upper.y, PC_UI_DEFAULT_COLOR);
     SDL_snprintf(text, sizeof(text), "%u / %u", data->medalCount, MEDAL_COUNT);
     PcUi_StatCard(font, "MEDALS RECEIVED", text, (PcUiRect){ lx, upper.y + 52, half, 68 });
-    PcMedal_Text(TEXT_BANK_MEDAL_RANKS, SDL_min(data->medalRank, MEDAL_RANK_MAX), words, SDL_arraysize(words));
     PcUi_StatCard(font, "RANK", "", (PcUiRect){ second, upper.y + 52, half, 68 });
-    PcUi_LineText(font, words, second, upper.y + 78, lr, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
-    MedalBox *box = SaveControl_GetMedalBox(GameData_GetSaveControl(wk->param->gameData));
+    PcUi_LineText(font, card.rank, second, upper.y + 78, lr, PC_UI_INK, PC_UI_TEXT_CARD_TITLE);
     for (u32 i = 0; data->canEdit && i < PC_MEDAL_KINDS; i++) {
         const float x = i % 2 ? second : lx, y = upper.y + 136 + i / 2 * 38;
         PcUi_LineLabel(font, PcMedalKindNames[i], x, y + 2, x + half - 100, PC_UI_MUTED, PC_UI_TEXT_CAPTION);
-        SDL_snprintf(text, sizeof(text), "%u / %u", PcMedal_KindReceived(box, i), PcMedal_KindCount(i));
+        SDL_snprintf(text, sizeof(text), "%u / %u", card.received[i], card.ofKind[i]);
         PcUi_RightLabel(font, text, x + half - 100, y, x + half, y + 24, PC_UI_WHITE, PC_UI_TEXT_STAT_VALUE);
     }
     FavoriteMedal(data);
@@ -470,7 +489,7 @@ static void LoadSignature(const TrainerCardWork *wk) {
 }
 
 static void SignatureButtons(void) {
-    const float width = SDL_floorf((lw - 3 * PC_UI_SPACE_SM) / 4), y = lower.y + lower.height - PC_UI_SPACE_LG - 36;
+    const float width = floorf((lw - 3 * PC_UI_SPACE_SM) / 4), y = lower.y + lower.height - PC_UI_SPACE_LG - 36;
     const struct {
         const char *text;
         bool selected;

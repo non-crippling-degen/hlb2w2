@@ -14,6 +14,7 @@
 #include "system/game_system.h"
 #include <SDL3/SDL.h>
 #include <math.h>
+#include <stdlib.h>
 
 static struct {
     PcBwSnapshot *snapshot;
@@ -90,9 +91,92 @@ static float Lean(float along) {
     return a * a * (3 - 2 * a) + (b * b * (3 - 2 * b) - a * a * (3 - 2 * a)) * (step - under);
 }
 
+// Room at the end of the placed map for so many vertices more
+static bool Reserve(u32 more) {
+    if (scene.vertexCount + more <= scene.vertexCapacity)
+        return true;
+    const u32 room = scene.vertexCapacity + scene.vertexCapacity / 2 + 9;
+    PcGxVertex *grown = SDL_realloc(scene.vertices, room * sizeof(*grown));
+    if (!grown)
+        return false;
+    scene.vertices = grown;
+    scene.vertexCapacity = room;
+    return true;
+}
+
+// How far along the lean a corner is
+static float Along(const PcBwGroundSpan *span, const PcGxVertex *corner) {
+    return (span->ownZ - corner->clip[2]) / (span->ownZ - span->foeZ);
+}
+
+// A placed triangle that lies over more than one step of the lean, cut where they meet
+static bool Cut(const PcBwGroundSpan *span, const PcGxVertex t[3], int first, int last) {
+    for (int step = first; step <= last; step++) {
+        PcGxVertex nearer[4], part[5];
+        const float to = span->ownZ - (span->ownZ - span->foeZ) * (step + 1) / LEANS;
+        const float from = span->ownZ - (span->ownZ - span->foeZ) * step / LEANS;
+        u32 corners = 3;
+        if (step > first)
+            corners = PcBwShape_Cut(t, 3, 2, from, span->ownZ < span->foeZ, nearer);
+        else
+            SDL_memcpy(nearer, t, 3 * sizeof(*t));
+        if (step < last)
+            corners = PcBwShape_Cut(nearer, corners, 2, to, span->ownZ > span->foeZ, part);
+        else
+            SDL_memcpy(part, nearer, corners * sizeof(*part));
+        if (corners < 3)
+            continue;
+        if (!Reserve((corners - 2) * 3))
+            return false;
+        for (u32 corner = 0; corner < corners; corner++)
+            part[corner].clip[1] -= scene.place.foeLift * Lean(Along(span, &part[corner]));
+        for (u32 corner = 2; corner < corners; corner++) {
+            scene.vertices[scene.vertexCount++] = part[0];
+            scene.vertices[scene.vertexCount++] = part[corner - 1];
+            scene.vertices[scene.vertexCount++] = part[corner];
+        }
+    }
+    return true;
+}
+
+// Adds a triangle of the map where it stands in the battle. cosine and sine are those of the place's angle: with them
+// this is PcBwPlace_ToBattle, which would work them out again for every corner
+static bool PlaceTriangle(const PcBwGroundSpan *span, const PcGxVertex from[3], float cosine, float sine) {
+    if (!Reserve(3))
+        return false;
+    const PcBwLayout *layout = &scene.layout;
+    const PcBwPlacement *place = &scene.place;
+    PcGxVertex *t = &scene.vertices[scene.vertexCount];
+    SDL_memcpy(t, from, 3 * sizeof(*t));
+    for (int corner = 0; corner < 3; corner++) {
+        const float x = t[corner].clip[0] - place->x, z = t[corner].clip[2] - place->z;
+        t[corner].clip[0] = layout->scale * (cosine * x - sine * z) + layout->slots[0][0];
+        t[corner].clip[2] = layout->scale * (sine * x + cosine * z) + layout->slots[0][2];
+        t[corner].clip[1] = layout->scale * (t[corner].clip[1] - place->ground) + layout->slots[0][1];
+        t[corner].clip[3] = 1;
+    }
+    if (fabsf(place->foeLift) > 0.01f) {
+        float far = -1e30f, near = 1e30f;
+        for (int corner = 0; corner < 3; corner++) {
+            far = SDL_max(far, Along(span, &t[corner]) * LEANS);
+            near = SDL_min(near, Along(span, &t[corner]) * LEANS);
+        }
+        // Step -1 is the player's side, which does not lean, and step LEANS the foe's, which is all level again
+        const int first = (int)SDL_clamp(floorf(near), -1.0f, (float)LEANS);
+        const int last = (int)SDL_clamp(ceilf(far) - 1, (float)first, (float)LEANS);
+        if (first != last) {
+            const PcGxVertex whole[3] = { t[0], t[1], t[2] };
+            return Cut(span, whole, first, last);
+        }
+    }
+    for (int corner = 0; corner < 3 && place->foeLift != 0; corner++)
+        t[corner].clip[1] -= place->foeLift * Lean(Along(span, &t[corner]));
+    scene.vertexCount += 3;
+    return true;
+}
+
 static bool PlaceMap(void) {
     const PcBwSnapshot *snapshot = scene.snapshot;
-    const PcBwLayout *layout = &scene.layout;
     u32 count = 0;
     for (u32 i = 0; i < snapshot->objectCount; i++)
         if (!(snapshot->objects[i].flags & PC_BW_OBJECT_HIDDEN))
@@ -107,7 +191,8 @@ static bool PlaceMap(void) {
     scene.draws = SDL_malloc((count / 3 + 1) * sizeof(*scene.draws));
     if (!scene.vertices || !scene.draws)
         return false;
-    PcBwGroundSpan span = PcBwLayout_GroundSpan(layout);
+    const PcBwGroundSpan span = PcBwLayout_GroundSpan(&scene.layout);
+    const float cosine = cosf(scene.place.angle), sine = sinf(scene.place.angle);
     scene.vertexCount = scene.drawCount = scene.tuftCount = 0;
     // Solid triangles first, then the ones that blend, each in the order the field drew them
     for (int blended = 0; blended < 2; blended++) {
@@ -116,57 +201,16 @@ static bool PlaceMap(void) {
             if (object->flags & PC_BW_OBJECT_HIDDEN)
                 continue;
             for (u32 v = object->firstVertex; v + 2 < object->firstVertex + object->vertexCount; v += 3) {
-                int pipeline = Pipeline(&snapshot->vertices[v]);
+                const int pipeline = Pipeline(&snapshot->vertices[v]);
                 if ((pipeline != 0) != (blended != 0))
                     continue;
-                PcGxVertex t[3];
-                float far = -1e30f, near = 1e30f;
-                for (u32 corner = 0; corner < 3; corner++) {
-                    t[corner] = snapshot->vertices[v + corner];
-                    PcBwPlace_ToBattle(layout, &scene.place, snapshot->vertices[v + corner].clip, t[corner].clip);
-                    t[corner].clip[3] = 1;
-                    far = SDL_max(far, (span.ownZ - t[corner].clip[2]) / (span.ownZ - span.foeZ) * LEANS);
-                    near = SDL_min(near, (span.ownZ - t[corner].clip[2]) / (span.ownZ - span.foeZ) * LEANS);
-                }
-                // Step -1 is the player's side, which does not lean, and step LEANS the foe's, which is all level again
-                const bool leans = SDL_fabsf(scene.place.foeLift) > 0.01f;
-                const int first = leans ? (int)SDL_clamp(floorf(near), -1.0f, (float)LEANS) : 0;
-                const int last = leans ? (int)SDL_clamp(ceilf(far) - 1, (float)first, (float)LEANS) : 0;
                 const u32 start = scene.vertexCount;
-                for (int step = first; step <= last; step++) {
-                    PcGxVertex nearer[4], part[5];
-                    const float to = span.ownZ - (span.ownZ - span.foeZ) * (step + 1) / LEANS;
-                    const float from = span.ownZ - (span.ownZ - span.foeZ) * step / LEANS;
-                    u32 corners = 3;
-                    SDL_memcpy(nearer, t, sizeof(t));
-                    if (step > first)
-                        corners = PcBwShape_Cut(t, 3, 2, from, span.ownZ < span.foeZ, nearer);
-                    if (step < last)
-                        corners = PcBwShape_Cut(nearer, corners, 2, to, span.ownZ > span.foeZ, part);
-                    else
-                        SDL_memcpy(part, nearer, corners * sizeof(*part));
-                    if (corners < 3)
-                        continue;
-                    if (scene.vertexCount + (corners - 2) * 3 > scene.vertexCapacity) {
-                        const u32 room = scene.vertexCapacity + scene.vertexCapacity / 2 + 9;
-                        PcGxVertex *grown = SDL_realloc(scene.vertices, room * sizeof(*grown));
-                        if (!grown)
-                            return false;
-                        scene.vertices = grown;
-                        scene.vertexCapacity = room;
-                    }
-                    for (u32 corner = 0; corner < corners; corner++)
-                        part[corner].clip[1] -= scene.place.foeLift * Lean((span.ownZ - part[corner].clip[2]) / (span.ownZ - span.foeZ));
-                    for (u32 corner = 2; corner < corners; corner++) {
-                        scene.vertices[scene.vertexCount++] = part[0];
-                        scene.vertices[scene.vertexCount++] = part[corner - 1];
-                        scene.vertices[scene.vertexCount++] = part[corner];
-                    }
-                }
+                if (!PlaceTriangle(&span, &snapshot->vertices[v], cosine, sine))
+                    return false;
                 if (scene.vertexCount == start)
                     continue;
-                PcBwClearing_Note(snapshot, layout, &scene.place, v, start, scene.vertexCount - start, scene.tufts,
-                                  &scene.tuftCount);
+                PcBwClearing_Note(snapshot, &scene.layout, &scene.place, v, start, scene.vertexCount - start,
+                                  scene.tufts, &scene.tuftCount);
                 PcBwDraw *draw = scene.drawCount ? &scene.draws[scene.drawCount - 1] : NULL;
                 if (draw && draw->pipeline == pipeline)
                     draw->count += scene.vertexCount - start;
@@ -176,6 +220,176 @@ static bool PlaceMap(void) {
         }
     }
     return scene.vertexCount != 0;
+}
+
+// Surfaces of the field that lie in one place, a floor on the ground or a mark on a road, are not quite in one place
+// once they are placed: a ten-thousandth of a unit is enough for the battle's low camera to see one through the other
+// in patches. The later of two is meant to be seen, so it is lifted toward the eye by a step for each surface it lies
+// on (gx_polygon.vert). The steps are counted here, on the worker: the drawing thread would stop for them.
+enum { LIFT_MOST = 63 };
+// How far apart two may be, in battle units
+static const float together = 0.001f;
+typedef struct {
+    float low[3], high[3], normal[3];
+    // The axis it faces along most; -1 for one too small to be a surface something lies on, such as a leaf
+    int axis;
+    // The last triangle that was held against it: two meet in every cell they both lie over
+    u32 asked;
+} Face;
+
+static Face FaceOf(const PcGxVertex corners[3]) {
+    Face face = { .asked = 0 };
+    float one[3], two[3];
+    for (int i = 0; i < 3; i++) {
+        const float a = corners[0].clip[i], b = corners[1].clip[i], c = corners[2].clip[i];
+        face.low[i] = SDL_min(SDL_min(a, b), c);
+        face.high[i] = SDL_max(SDL_max(a, b), c);
+        one[i] = b - a;
+        two[i] = c - a;
+    }
+    for (int i = 0; i < 3; i++) {
+        face.normal[i] = one[(i + 1) % 3] * two[(i + 2) % 3] - one[(i + 2) % 3] * two[(i + 1) % 3];
+        if (fabsf(face.normal[i]) > fabsf(face.normal[face.axis]))
+            face.axis = i;
+    }
+    const float *n = face.normal, length = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (length < 0.02f)
+        face.axis = -1;
+    for (int i = 0; i < 3; i++)
+        face.normal[i] /= SDL_max(length, 1e-12f);
+    return face;
+}
+
+// Whether a line along one of a's sides has all of b, seen along the axis, on its other side. Triangles that only share
+// a side are apart.
+static bool Apart(const PcGxVertex a[3], const PcGxVertex b[3], int axis) {
+    const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+    for (int side = 0; side < 3; side++) {
+        const float *from = a[side].clip, *to = a[(side + 1) % 3].clip, *own = a[(side + 2) % 3].clip;
+        const float x = from[v] - to[v], y = to[u] - from[u], length = sqrtf(x * x + y * y);
+        const float inside = (own[u] - from[u]) * x + (own[v] - from[v]) * y;
+        const float most = 0.01f * length, sign = inside < 0 ? -1 : 1;
+        bool past = false;
+        for (int i = 0; i < 3 && !past; i++)
+            past = ((b[i].clip[u] - from[u]) * x + (b[i].clip[v] - from[v]) * y) * sign > most;
+        if (!past)
+            return true;
+    }
+    return false;
+}
+
+// Whether every corner of a triangle is in the plane of a face, a corner of which is given
+static bool Within(const PcGxVertex corners[3], const Face *face, const float *origin) {
+    for (int corner = 0; corner < 3; corner++) {
+        float off = 0;
+        for (int i = 0; i < 3; i++)
+            off += (corners[corner].clip[i] - origin[i]) * face->normal[i];
+        if (fabsf(off) > together)
+            return false;
+    }
+    return true;
+}
+
+static bool InOnePlace(const PcGxVertex *a, const Face *one, const PcGxVertex *b, const Face *two) {
+    bool meet = one->axis == two->axis;
+    for (int i = 0; i < 3; i++)
+        meet &= (one->low[i] <= two->high[i] + together) & (one->high[i] >= two->low[i] - together);
+    // The larger has the truer plane: a narrow one's leans too far to be followed to the other's corners
+    return meet && (Within(a, two, b[0].clip) || Within(b, one, a[0].clip)) &&
+           !Apart(a, b, one->axis) &&
+           !Apart(b, a, one->axis);
+}
+
+// The triangles by the cells of the plane they lie nearest to, seen along their axis, and by how far along it they pass
+// through the cell's middle: only what can lie in one place meets in a cell
+typedef struct {
+    u32 heads[1 << 16];
+    struct Entry {
+        u32 triangle, next;
+    } *entries;
+    u32 used, room;
+} Grid;
+
+static u32 *Cell(Grid *grid, int axis, int x, int y, int level) {
+    const u32 key = (u32)x * 73856093u ^ (u32)y * 19349663u ^ (u32)level * 83492791u ^
+                       (u32)axis * 2654435761u;
+    return &grid->heads[(key ^ key >> 16) & (SDL_arraysize(grid->heads) - 1)];
+}
+
+static bool Enter(Grid *grid, u32 *head, u32 triangle) {
+    if (grid->used == grid->room) {
+        const u32 room = SDL_max(grid->room * 2, 1 << 16);
+        struct Entry *grown = SDL_realloc(grid->entries, room * sizeof(*grown));
+        if (!grown)
+            return false;
+        grid->entries = grown;
+        grid->room = room;
+    }
+    // The first entry is nobody's: 0 ends a list
+    grid->used = SDL_max(grid->used, 1);
+    grid->entries[grid->used] = (struct Entry){ triangle, *head };
+    *head = grid->used++;
+    return true;
+}
+
+// How many surfaces each triangle lies on: one more than the most that one under it does. Without the memory to find
+// out, what was found so far.
+static void FindLifts(const PcGxVertex *vertices, u32 count, u8 *lifts) {
+    const float cell = 8, level = 0.05f;
+    // The cells asked about on each side of the battle, which stands in the middle: past those nothing is told apart
+    const int edge = 20;
+    Face *faces = SDL_malloc(count * sizeof(*faces));
+    Grid *grid = SDL_calloc(1, sizeof(*grid));
+    bool room = faces && grid;
+    for (u32 i = 0; room && i < count; i++) {
+        const PcGxVertex *corners = &vertices[i * 3];
+        Face *face = &faces[i];
+        *face = FaceOf(corners);
+        face->asked = i;
+        if (face->axis < 0)
+            continue;
+        const int axis = face->axis, u = (axis + 1) % 3, v = (axis + 2) % 3;
+        const int left = SDL_max((int)floorf(face->low[u] / cell), -edge),
+                  right = SDL_min((int)floorf(face->high[u] / cell), edge);
+        const int top = SDL_max((int)floorf(face->low[v] / cell), -edge),
+                  bottom = SDL_min((int)floorf(face->high[v] / cell), edge);
+        for (int y = top; y <= bottom; y++)
+            for (int x = left; room && x <= right; x++) {
+                const float across = (x + 0.5f) * cell - corners[0].clip[u],
+                            down = (y + 0.5f) * cell - corners[0].clip[v];
+                const float along = corners[0].clip[axis] - (across * face->normal[u] + down * face->normal[v]) /
+                                    face->normal[axis];
+                const int own = (int)floorf(along / level), first = (int)floorf(along / level - 0.1f),
+                          last = (int)floorf(along / level + 0.1f);
+                for (int at = first; at <= last; at++)
+                    for (u32 entry = *Cell(grid, axis, x, y, at); entry; entry = grid->entries[entry].next) {
+                        const u32 under = grid->entries[entry].triangle;
+                        if (faces[under].asked == i || lifts[under] < lifts[i] || lifts[under] == LIFT_MOST)
+                            continue;
+                        faces[under].asked = i;
+                        if (InOnePlace(corners, face, &vertices[under * 3], &faces[under]))
+                            lifts[i] = lifts[under] + 1;
+                    }
+                room = Enter(grid, Cell(grid, axis, x, y, own), i);
+            }
+    }
+    if (grid)
+        SDL_free(grid->entries);
+    SDL_free(grid);
+    SDL_free(faces);
+}
+
+// The placed vertices get the number of lifts where the console has a polygon's number, bits 24 to 29, which nothing
+// reads of them
+static void Lift(void) {
+    u8 *lifts = SDL_calloc(scene.vertexCount / 3, 1);
+    if (lifts)
+        FindLifts(scene.vertices, scene.vertexCount / 3, lifts);
+    for (u32 i = 0; i < scene.vertexCount; i++) {
+        PcGxVertex *vertex = &scene.vertices[i];
+        vertex->polygon = (vertex->polygon & ~(63u << 24)) | (lifts ? (u32)lifts[i / 3] << 24 : 0);
+    }
+    SDL_free(lifts);
 }
 
 // How much of what lies far off along a bearing of the map is sea, 0 to 1, weighed over what a view takes in
@@ -263,6 +477,8 @@ static int SDLCALL Work(void *unused) {
         PcBwDeadwood_Stand(snapshot, &scene.place);
         PcBwExtend_Land(snapshot);
         scene.standing = PlaceMap();
+        if (scene.standing)
+            Lift();
     }
     scene.placeMs = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();
     return 0;
@@ -475,6 +691,135 @@ void PcBattleWorld_Unclear(void) {
     PcBwClearing_Close(&scene.clearing);
 }
 
+// The battle's camera and projection, as the geometry engine multiplies them, with the wide view's scale
+static void SetView(PcBwFrame *frame, float camera[4][4], float projection[4][4]) {
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 3; j++)
+            camera[i][j] = NNS_G3dGlb.cameraMtx.m[i][j] / 4096.0f;
+        camera[i][3] = i == 3;
+        for (int j = 0; j < 4; j++)
+            projection[i][j] = NNS_G3dGlb.projMtx.m[i][j] / 4096.0f;
+    }
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            frame->view[i][j] = 0;
+            for (int k = 0; k < 4; k++)
+                frame->view[i][j] += camera[i][k] * projection[k][j];
+        }
+        frame->view[i][0] *= PcGx.projection_scale_x;
+        frame->view[i][1] = frame->view[i][1] * PcGx.projection_scale_y + frame->view[i][3] * PcGx.projection_shift_y;
+    }
+}
+
+// How far down the scene the sea ends, along the camera's heading: at its own distance or where the camera sees no
+// further
+static float SeaEnds(const PcBwFrame *frame, const float camera[4][4], const float projection[4][4],
+                     const float ahead[3], float length) {
+    float map[3] = { scene.place.x, scene.seaLevel, scene.place.z }, end[4] = { 0, 0, 0, 1 }, at[4] = { 0 };
+    PcBwPlace_ToBattle(&scene.layout, &scene.place, map, end);
+    float far = projection[3][2] / (projection[2][2] + 1);
+    far = SDL_min(fabsf(far), PC_BW_SEA_ENDS * scene.layout.scale);
+    for (int axis = 0; axis < 3; axis += 2) {
+        float eye = 0;
+        for (int i = 0; i < 3; i++)
+            eye -= camera[3][i] * camera[axis][i];
+        end[axis] = eye + ahead[axis] / length * far;
+    }
+    end[1] -= scene.place.foeLift;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            at[j] += end[i] * frame->view[i][j];
+    return at[3] > 0.0001f ? (1 - at[1] / at[3]) / 2 : 0;
+}
+
+// Out of doors the field's clear colour was never meant to be seen (its camera looks down), and past the loaded
+// map it would stand as a flat wall. The battle looks along the ground, so there it sees a sky of the hour and
+// the weather over a horizon, with the far ground in haze under it.
+static void SetSky(PcBwFrame *frame, const float camera[4][4], const float projection[4][4]) {
+    static const float skies[5][3] = {
+        { 0.52f, 0.70f, 0.93f }, { 0.34f, 0.57f, 0.90f }, { 0.80f, 0.50f, 0.36f },
+        { 0.07f, 0.11f, 0.26f }, { 0.03f, 0.05f, 0.15f },
+    };
+    static const float overcast[3] = { 0.50f, 0.54f, 0.60f };
+    const PcBwEncounter *encounter = &scene.snapshot->encounter;
+    u8 hour = SDL_min(encounter->timeZone, 4);
+    bool clouded = encounter->weather >= 2;
+    for (int i = 0; i < 3; i++)
+        frame->sky[i] = clouded ? overcast[i] * (hour >= 3 ? 0.25f : 1) : skies[hour][i];
+    // Where level ground ahead of the camera meets the sky: a point infinitely far along the camera's heading
+    float ahead[3] = { -camera[0][2], 0, -camera[2][2] };
+    float length = sqrtf(ahead[0] * ahead[0] + ahead[2] * ahead[2]);
+    if (length <= 0.001f)
+        return;
+    float y = (ahead[0] * frame->view[0][1] + ahead[2] * frame->view[2][1]) / length;
+    float w = (ahead[0] * frame->view[0][3] + ahead[2] * frame->view[2][3]) / length;
+    // The heading on the map itself, so that the sky keeps still however the battle is turned
+    // (and measured from the foe's side, which the camera swings about, so that it never jumps a full turn)
+    float bearing = SDL_PI_F + atan2f(-ahead[0], -ahead[2]) + scene.place.angle;
+    float sea = Seaward(bearing), top = sea > 0 ? SeaEnds(frame, camera, projection, ahead, length) : 0;
+    if (w > 0.0001f)
+        // The battle's camera often looks down so far that the horizon is over the picture's top. What is past
+        // the map would then be haze of one colour: it is kept in sight, for the sky to show over it. Where
+        // the sea lies the sky begins at its end.
+        frame->horizon = SDL_clamp((1 - y / w) / 2, 0.30f, 4.0f) * (1 - sea) + top * sea;
+    frame->clouds[0] = -bearing * projection[1][1] * PcGx.projection_scale_y / 2 + encounter->zone * 0.37f;
+    frame->clouds[1] = clouded ? 0 : 1;
+    // The sun and the moon keep their place over the map, as the clouds do
+    static const float stands[5] = { 1.2f, 2.6f, 4.4f, 2.0f, 3.4f };
+    frame->heavens[0] =
+        remainderf(bearing - stands[hour], 2 * SDL_PI_F) * projection[1][1] * PcGx.projection_scale_y / 2;
+    frame->heavens[1] = hour;
+    frame->heavens[2] = 1 - sea;
+    frame->heavens[3] = 1;
+}
+
+// Soft and Sharp lay a shadow on whatever ground is under each Pokémon, where the Pokémon is this frame: it
+// follows a lunge, a switch and a faint, shrinks with one that shrinks or leaves the ground, and goes when the
+// sprite does. Original leaves the game's own.
+static void SetShadows(PcBwFrame *frame) {
+    const unsigned quality = ShadowQuality();
+    BtlvMcss *sprites = BtlvEffect_GetMcss();
+    // A wild foe is there before the game is told to draw no shadows, and kept its own through the opening
+    for (int position = 0; quality != 1 && position < BTLV_MCSS_POS_TRAINER; position++)
+        if (BtlvMcss_Exists(sprites, position))
+            BtlvMcss_SetShadowVanish(sprites, position, 1);
+    if (quality < 2)
+        return;
+    const PcBwLayout *layout = &scene.layout;
+    for (int position = 0; position < BTLV_MCSS_POS_TRAINER && frame->shadowCount < 8; position++) {
+        VecFx32 at;
+        if (!sprites || !BtlvMcss_Exists(sprites, position)) {
+            shadowGone[position] = false;
+            continue;
+        }
+        if (shadowGone[position] || !BtlvMcss_GetNativePos(sprites, position, &at))
+            continue;
+        // One that digs itself in takes its shadow along. Measured in the game's own steps, so one that stands is at 0
+        float height = (at.y - (int)(layout->slots[0][1] * 4096)) / 4096.0f;
+        if (height <= -1 || spriteSize == 0)
+            continue;
+        float *shadow = frame->shadows[frame->shadowCount++];
+        shadow[0] = at.x / 4096.0f;
+        shadow[1] = layout->slots[0][1];
+        shadow[2] = at.z / 4096.0f;
+        shadow[3] = 1.35f * spriteSize * (height < 0 ? 1 + height : 1 / (1 + height * 0.25f));
+    }
+    frame->shadowSoftness = quality == 2 ? 0.75f : 0.08f;
+    frame->shadowStrength = 0.42f;
+}
+
+// Test aid: POKEBW2_BATTLE_WORLD_CAMERA=1 logs the battle camera whenever it has moved, to learn its ways
+static void LogCamera(void) {
+    static VecFx32 last;
+    VecFx32 eye, target;
+    BtlvCamera_GetPosTarget(BtlvEffect_GetCamera(), &eye, &target);
+    if (abs(eye.x - last.x) + abs(eye.y - last.y) + abs(eye.z - last.z) > 0x800) {
+        SDL_Log("Battle world camera: eye (%.1f, %.1f, %.1f) target (%.1f, %.1f, %.1f)", eye.x / 4096.0f,
+                eye.y / 4096.0f, eye.z / 4096.0f, target.x / 4096.0f, target.y / 4096.0f, target.z / 4096.0f);
+        last = eye;
+    }
+}
+
 void PcBattleWorld_Compose(void) {
     u32 start = scene.arenaStart, end = scene.arenaEnd;
     scene.arenaStart = scene.arenaEnd = 0;
@@ -495,83 +840,13 @@ void PcBattleWorld_Compose(void) {
     frame->palettes = scene.snapshot->palettes;
     const PcBwPlaced map = Placed();
     frame->draws = PcBwClearing_Draws(&scene.clearing, &map, &frame->drawCount);
-    // The battle's camera and projection, as the geometry engine multiplies them, with the wide view's scale
-    float cameraMatrix[4][4] = { 0 }, projection[4][4];
-    for (int i = 0; i < 4; i++) {
-        for (int j = 0; j < 3; j++)
-            cameraMatrix[i][j] = NNS_G3dGlb.cameraMtx.m[i][j] / 4096.0f;
-        for (int j = 0; j < 4; j++)
-            projection[i][j] = NNS_G3dGlb.projMtx.m[i][j] / 4096.0f;
-    }
-    cameraMatrix[3][3] = 1;
-    for (int i = 0; i < 4; i++) {
-        for (int j = 0; j < 4; j++) {
-            frame->view[i][j] = 0;
-            for (int k = 0; k < 4; k++)
-                frame->view[i][j] += cameraMatrix[i][k] * projection[k][j];
-        }
-        frame->view[i][0] *= PcGx.projection_scale_x;
-        frame->view[i][1] = frame->view[i][1] * PcGx.projection_scale_y + frame->view[i][3] * PcGx.projection_shift_y;
-    }
+    float camera[4][4], projection[4][4];
+    SetView(frame, camera, projection);
     const PcBwLight *light = &scene.snapshot->light;
     SDL_memcpy(frame->sky, light->sky, sizeof(frame->sky));
-    // Out of doors the field's clear colour was never meant to be seen (its camera looks down), and past the loaded
-    // map it would stand as a flat wall. The battle looks along the ground, so there it sees a sky of the hour and
-    // the weather over a horizon, with the far ground in haze under it.
-    u8 environment = scene.snapshot->encounter.environment;
-    if (environment == PC_BW_LAND || environment == PC_BW_SURF) {
-        static const float skies[5][3] = {
-            { 0.52f, 0.70f, 0.93f }, { 0.34f, 0.57f, 0.90f }, { 0.80f, 0.50f, 0.36f },
-            { 0.07f, 0.11f, 0.26f }, { 0.03f, 0.05f, 0.15f },
-        };
-        static const float overcast[3] = { 0.50f, 0.54f, 0.60f };
-        u8 hour = SDL_min(scene.snapshot->encounter.timeZone, 4);
-        bool clouded = scene.snapshot->encounter.weather >= 2;
-        for (int i = 0; i < 3; i++)
-            frame->sky[i] = clouded ? overcast[i] * (hour >= 3 ? 0.25f : 1) : skies[hour][i];
-        // Where level ground ahead of the camera meets the sky: a point infinitely far along the camera's heading
-        float ahead[3] = { -cameraMatrix[0][2], 0, -cameraMatrix[2][2] };
-        float length = SDL_sqrtf(ahead[0] * ahead[0] + ahead[2] * ahead[2]);
-        if (length > 0.001f) {
-            float y = (ahead[0] * frame->view[0][1] + ahead[2] * frame->view[2][1]) / length;
-            float w = (ahead[0] * frame->view[0][3] + ahead[2] * frame->view[2][3]) / length;
-            // The heading on the map itself, so that the sky keeps still however the battle is turned
-            // (and measured from the foe's side, which the camera swings about, so that it never jumps a full turn)
-            float bearing = SDL_PI_F + atan2f(-ahead[0], -ahead[2]) + scene.place.angle;
-            float sea = Seaward(bearing), top = 0;
-            if (sea > 0) {
-                // Where the sea ends: at its own distance or where the camera sees no further
-                float map[3] = { scene.place.x, scene.seaLevel, scene.place.z }, end[4] = { 0, 0, 0, 1 }, at[4] = { 0 };
-                PcBwPlace_ToBattle(&scene.layout, &scene.place, map, end);
-                float far = projection[3][2] / (projection[2][2] + 1);
-                far = SDL_min(fabsf(far), PC_BW_SEA_ENDS * scene.layout.scale);
-                for (int axis = 0; axis < 3; axis += 2) {
-                    float eye = 0;
-                    for (int i = 0; i < 3; i++)
-                        eye -= cameraMatrix[3][i] * cameraMatrix[axis][i];
-                    end[axis] = eye + ahead[axis] / length * far;
-                }
-                end[1] -= scene.place.foeLift;
-                for (int i = 0; i < 4; i++)
-                    for (int j = 0; j < 4; j++)
-                        at[j] += end[i] * frame->view[i][j];
-                top = at[3] > 0.0001f ? (1 - at[1] / at[3]) / 2 : 0;
-            }
-            if (w > 0.0001f)
-                // The battle's camera often looks down so far that the horizon is over the picture's top. What is past
-                // the map would then be haze of one colour: it is kept in sight, for the sky to show over it. Where
-                // the sea lies the sky begins at its end.
-                frame->horizon = SDL_clamp((1 - y / w) / 2, 0.30f, 4.0f) * (1 - sea) + top * sea;
-            frame->clouds[0] = -bearing * projection[1][1] * PcGx.projection_scale_y / 2 + scene.snapshot->encounter.zone * 0.37f;
-            frame->clouds[1] = clouded ? 0 : 1;
-            // The sun and the moon keep their place over the map, as the clouds do
-            static const float stands[5] = { 1.2f, 2.6f, 4.4f, 2.0f, 3.4f };
-            frame->heavens[0] = remainderf(bearing - stands[hour], 2 * SDL_PI_F) * projection[1][1] * PcGx.projection_scale_y / 2;
-            frame->heavens[1] = hour;
-            frame->heavens[2] = 1 - sea;
-            frame->heavens[3] = 1;
-        }
-    }
+    const u8 environment = scene.snapshot->encounter.environment;
+    if (environment == PC_BW_LAND || environment == PC_BW_SURF)
+        SetSky(frame, camera, projection);
     if (light->fog) {
         SDL_memcpy(frame->fog, light->fogColor, sizeof(light->fogColor));
         frame->fog[3] = 1;
@@ -588,48 +863,10 @@ void PcBattleWorld_Compose(void) {
             frame->tint[i] = ((fadeColor >> (i * 5)) & 31) / 31.0f;
         frame->tint[3] = SDL_min(evy, 16u) / 16.0f;
     }
-    // Soft and Sharp lay a shadow on whatever ground is under each Pokémon, where the Pokémon is this frame: it
-    // follows a lunge, a switch and a faint, shrinks with one that shrinks or leaves the ground, and goes when the
-    // sprite does. Original leaves the game's own.
-    unsigned quality = ShadowQuality();
-    // A wild foe is there before the game is told to draw no shadows, and kept its own through the opening
-    for (int position = 0; quality != 1 && BtlvEffect_GetWork() && position < BTLV_MCSS_POS_TRAINER; position++)
-        if (BtlvMcss_Exists(BtlvEffect_GetMcss(), position))
-            BtlvMcss_SetShadowVanish(BtlvEffect_GetMcss(), position, 1);
-    if (quality >= 2 && BtlvEffect_GetWork()) {
-        const PcBwLayout *layout = &scene.layout;
-        BtlvMcss *sprites = BtlvEffect_GetMcss();
-        for (int position = 0; position < BTLV_MCSS_POS_TRAINER && frame->shadowCount < 8; position++) {
-            VecFx32 at;
-            if (!sprites || !BtlvMcss_Exists(sprites, position)) {
-                shadowGone[position] = false;
-                continue;
-            }
-            if (shadowGone[position] || !BtlvMcss_GetNativePos(sprites, position, &at))
-                continue;
-            // One that digs itself in takes its shadow along. Measured in the game's own steps, so one that stands is at 0
-            float height = (at.y - (int)(layout->slots[0][1] * 4096)) / 4096.0f;
-            if (height <= -1 || spriteSize == 0)
-                continue;
-            float *shadow = frame->shadows[frame->shadowCount++];
-            shadow[0] = at.x / 4096.0f;
-            shadow[1] = layout->slots[0][1];
-            shadow[2] = at.z / 4096.0f;
-            shadow[3] = 1.35f * spriteSize * (height < 0 ? 1 + height : 1 / (1 + height * 0.25f));
-        }
-        frame->shadowSoftness = quality == 2 ? 0.75f : 0.08f;
-        frame->shadowStrength = 0.42f;
-    }
-    // Test aid: POKEBW2_BATTLE_WORLD_CAMERA=1 logs the battle camera whenever it has moved, to learn its ways
-    if (SDL_getenv("POKEBW2_BATTLE_WORLD_CAMERA") && BtlvEffect_GetWork()) {
-        static VecFx32 last;
-        VecFx32 eye, target;
-        BtlvCamera_GetPosTarget(BtlvEffect_GetCamera(), &eye, &target);
-        if (SDL_abs(eye.x - last.x) + SDL_abs(eye.y - last.y) + SDL_abs(eye.z - last.z) > 0x800) {
-            SDL_Log("Battle world camera: eye (%.1f, %.1f, %.1f) target (%.1f, %.1f, %.1f)", eye.x / 4096.0f,
-                    eye.y / 4096.0f, eye.z / 4096.0f, target.x / 4096.0f, target.y / 4096.0f, target.z / 4096.0f);
-            last = eye;
-        }
+    if (BtlvEffect_GetWork()) {
+        SetShadows(frame);
+        if (SDL_getenv("POKEBW2_BATTLE_WORLD_CAMERA"))
+            LogCamera();
     }
     scene.frameValid = true;
     PcBwDebug_Draw(scene.snapshot, &scene.layout, &scene.place);

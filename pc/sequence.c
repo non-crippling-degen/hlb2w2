@@ -21,17 +21,20 @@ static PcBank banks[SND_PLAYER_NUM];
 
 typedef struct {
     // What is played, and the memory of the channel's own it lies in, if any
-    const float *samples;
-    float *owned;
+    const int16_t *samples;
+    int16_t *owned;
     // A wave is decoded as far as it has been played: most notes end long before their wave does
     const uint8_t *source;
     size_t decoded;
-    int format, sample, predictor;
+    int format;
+    PcAdpcm adpcm;
     size_t count, loop_start;
     bool loop;
     // What the driver changes while the note sounds
     double step;
     float gain, pan;
+    // What a sample is multiplied by to lie between -1 and 1: a power of two, so that nothing is rounded
+    float unit;
     // Where it has got to
     double position;
     bool active;
@@ -233,15 +236,13 @@ static PcVoice *NewVoice(int index, int volume, SNDChannelDataShift shift, int t
 }
 // Memory of the voice's own for its samples; without it the voice stays silent
 static bool Reserve(PcVoice *voice, size_t count) {
-    voice->samples = voice->owned = SDL_malloc(count * sizeof(float));
+    voice->samples = voice->owned = SDL_malloc(count * sizeof(*voice->owned));
     voice->count = voice->owned ? count : 0;
     return voice->owned != NULL;
 }
 static void Decode(PcVoice *voice, size_t end) {
-    for (size_t i = voice->decoded; i < end; i++)
-        voice->owned[i] =
-            (float)PcAudio_WaveSample(voice->source, voice->format, i, &voice->sample, &voice->predictor) / 32768;
-    voice->decoded = SDL_max(voice->decoded, end);
+    PcAudio_DecodeWave(voice->source, voice->format, voice->decoded, end, voice->owned + voice->decoded, &voice->adpcm);
+    voice->decoded = end;
 }
 
 void SND_SetupChannelPcm7(int index, const void *data, SNDWaveFormat format, SNDChannelLoop loop, int loopStart,
@@ -256,10 +257,9 @@ void SND_SetupChannelPcm7(int index, const void *data, SNDWaveFormat format, SND
     voice->loop = loop == SND_CHANNEL_LOOP_REPEAT;
     // The loop's start is in words; ADPCM has eight samples to the word and its header takes the first
     voice->loop_start = format == 0 ? loopStart * 4 : format == 1 ? loopStart * 2 : SDL_max(loopStart * 8 - 8, 0);
-    if (format == 2) {
-        voice->sample = (int16_t)PcSound_Read16(bytes);
-        voice->predictor = SDL_clamp(bytes[2] & 127, 0, 88);
-    }
+    voice->unit = 1.0f / 32768;
+    if (format == 2)
+        voice->adpcm = PcAudio_AdpcmStart(bytes);
     // The archive stays in memory for the session; a wave put in its place is the game's, which may free it while the
     // note still sounds
     for (size_t i = 0; i < replacement_count; i++)
@@ -274,10 +274,11 @@ void SND_SetupChannelPsg7(int index, SNDDuty duty, int volume, SNDChannelDataShi
     for (unsigned i = 0; i < 8; i++)
         voice->owned[i] = i <= (unsigned)duty ? 1 : -1;
     voice->decoded = 8;
+    voice->unit = 1;
 }
 void SND_SetupChannelNoise7(int index, int volume, SNDChannelDataShift shift, int timer, int pan) {
     // The generator always starts from the same state: one table serves every note
-    static float samples[32767];
+    static int16_t samples[32767];
     if (!samples[0]) {
         unsigned noise = 0x7fff;
         for (unsigned i = 0; i < SDL_arraysize(samples); i++) {
@@ -288,6 +289,7 @@ void SND_SetupChannelNoise7(int index, int volume, SNDChannelDataShift shift, in
     PcVoice *voice = NewVoice(index, volume, shift, timer, pan);
     voice->samples = samples;
     voice->count = voice->decoded = SDL_arraysize(samples);
+    voice->unit = 1;
     voice->loop = true;
 }
 
@@ -399,6 +401,13 @@ void PcSequence_TrackParams(unsigned player, unsigned mask, int tempo, int pitch
 // The player whose track started each sounding channel, or SND_PLAYER_NUM. A channel's callback data is its track
 // until the note is released, and it goes on sounding after that, so the owner is kept until the channel stops.
 static void FindOwners(void) {
+    // Of a track that two players have, the later one counts
+    uint8_t players[SND_TRACK_NUM];
+    SDL_memset(players, SND_PLAYER_NUM, sizeof(players));
+    for (unsigned player = 0; player < SND_PLAYER_NUM; player++)
+        for (unsigned i = 0; SNDi_Work.player[player].active_flag && i < SND_TRACK_NUM_PER_PLAYER; i++)
+            if (SNDi_Work.player[player].tracks[i] < SND_TRACK_NUM)
+                players[SNDi_Work.player[player].tracks[i]] = (uint8_t)player;
     for (unsigned index = 0; index < SND_CHANNEL_NUM; index++) {
         if (!voices[index].active) {
             owners[index] = SND_PLAYER_NUM;
@@ -407,11 +416,9 @@ static void FindOwners(void) {
         const SNDTrack *track = SNDi_Work.channel[index].callback_data;
         if (track < SNDi_Work.track || track >= SNDi_Work.track + SND_TRACK_NUM)
             continue;
-        unsigned number = (unsigned)(track - SNDi_Work.track);
-        for (unsigned player = 0; player < SND_PLAYER_NUM; player++)
-            for (unsigned i = 0; i < SND_TRACK_NUM_PER_PLAYER; i++)
-                if (SNDi_Work.player[player].active_flag && SNDi_Work.player[player].tracks[i] == number)
-                    owners[index] = player;
+        const unsigned player = players[track - SNDi_Work.track];
+        if (player != SND_PLAYER_NUM)
+            owners[index] = player;
     }
 }
 void PcSequence_SetGain(unsigned player, float gain) {
@@ -427,25 +434,34 @@ float PcSequence_TakePeak(unsigned player) {
 }
 // Adds a channel's next frames to the mix. No sound driver call falls among them, so its volume, pan and pitch hold.
 static void Mix(PcVoice *voice, float *stereo, size_t frames, unsigned owner) {
-    const float gain = voice->gain, playerGain = playerGains[owner], pan = voice->pan;
+    const int16_t *samples = voice->samples;
+    const double step = voice->step;
+    const float gain = voice->gain * 0.25f * voice->unit, playerGain = playerGains[owner], pan = voice->pan;
     float peak = playerPeaks[owner];
     double position = voice->position;
-    for (size_t frame = 0; frame < frames; frame++) {
-        if (position >= voice->count) {
-            if (!voice->loop || voice->loop_start >= voice->count) {
-                voice->active = false;
-                break;
-            }
-            position = voice->loop_start + SDL_fmod(position - voice->loop_start, voice->count - voice->loop_start);
+    for (size_t frame = 0;;) {
+        // The one limit to look at while mixing: the end is never before it
+        const double decoded = (double)voice->decoded;
+        for (; frame < frames && position < decoded; frame++) {
+            const float value = samples[(size_t)position] * gain * playerGain, size = fabsf(value);
+            peak = size > peak ? size : peak;
+            stereo[frame * 2] += value * (1 - pan);
+            stereo[frame * 2 + 1] += value * pan;
+            position += step;
         }
-        size_t index = (size_t)position;
-        if (index >= voice->decoded)
-            Decode(voice, SDL_min(index + 256, voice->count));
-        float value = voice->samples[index] * gain * 0.25f * playerGain;
-        peak = fabsf(value) > peak ? fabsf(value) : peak;
-        stereo[frame * 2] += value * (1 - pan);
-        stereo[frame * 2 + 1] += value * pan;
-        position += voice->step;
+        if (frame == frames)
+            break;
+        if (position < voice->count) {
+            Decode(voice, SDL_min((size_t)position + 256, voice->count));
+        } else if (voice->loop && voice->loop_start < voice->count) {
+            // Taking off a whole number is exact, however often it is done
+            do
+                position -= (double)(voice->count - voice->loop_start);
+            while (position >= voice->count);
+        } else {
+            voice->active = false;
+            break;
+        }
     }
     voice->position = position;
     playerPeaks[owner] = peak;

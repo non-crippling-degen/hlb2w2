@@ -55,6 +55,27 @@ int main(void) {
     const u32 cut = to[17 * 2 * SIZE + 16] & 255;
     Check(cut > (dark & 255) && cut < (light & 255), "a slanting edge cuts its texels");
     Check(to[16 * 2 * SIZE + 17] == light, "and leaves their far quarters");
+
+    // 8 x 8 of sixteen colours, its place told from its content
+    enum { AT = 0x400, PALETTE = 0x40, WORD = AT | 3u << 26 };
+    static u8 textures[PC_GX_TEX_BYTES], palettes[PC_GX_PLTT_BYTES];
+    for (int i = 0; i < 32; i++) {
+        textures[AT * 8 + i] = textures[AT * 16 + i] = (u8)(i * 7);
+        palettes[PALETTE * 16 + i] = palettes[PALETTE * 32 + i] = (u8)(i * 5);
+    }
+    const u64 hash = PcTextureDetail_Hash(WORD, PALETTE, textures, palettes);
+    Check(hash && PcTextureDetail_Hash(WORD + AT, PALETTE * 2, textures, palettes) == hash,
+          "a picture is known again in another place");
+    Check(PcTextureDetail_Hash(WORD | 1u << 29, PALETTE, textures, palettes) != hash &&
+              PcTextureDetail_Hash(WORD | 1u << 16, PALETTE, textures, palettes) != hash,
+          "not when it is read another way");
+    Check(!PcTextureDetail_Hash(0xffff | 7u << 20 | 7u << 23 | 3u << 26, PALETTE, textures, palettes),
+          "nor one that runs past the memory");
+    textures[AT * 8 + 31] ^= 0x10;
+    Check(PcTextureDetail_Hash(WORD, PALETTE, textures, palettes) != hash, "nor with its last texel changed");
+    textures[AT * 8 + 31] ^= 0x10;
+    palettes[PALETTE * 16 + 31] ^= 1;
+    Check(PcTextureDetail_Hash(WORD, PALETTE, textures, palettes) != hash, "nor with its last colour changed");
     if (!failures)
         puts("texture detail: ok");
     return failures != 0;

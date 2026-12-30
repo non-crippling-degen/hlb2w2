@@ -16,6 +16,7 @@
 #include "ui_frame.h"
 #include "ui_motion.h"
 #include "ui_widgets.h"
+#include <math.h>
 
 // The game's message banks the pages read, held from the screen's first tick to its last
 enum { ITEM_NAMES, MOVE_NAMES, ABILITY_NAMES, ABILITY_ABOUT, MOVE_ABOUT, BANKS };
@@ -248,7 +249,7 @@ static void DrawStats(PartyPkm *pkm) {
     } stats[] = { { "HP", PKM_PARAM_MAX_HP },         { "Sp. Atk", PKM_PARAM_SP_ATTACK },
                   { "Attack", PKM_PARAM_ATTACK },     { "Sp. Def", PKM_PARAM_SP_DEFENSE },
                   { "Defense", PKM_PARAM_DEFENSE },   { "Speed", PKM_PARAM_SPEED } };
-    const float gutter = 2 * PC_UI_SPACE_XL, statWidth = SDL_floorf((lw - gutter) / 2);
+    const float gutter = 2 * PC_UI_SPACE_XL, statWidth = floorf((lw - gutter) / 2);
     for (u32 i = 0; i < SDL_arraysize(stats); i++) {
         const float x = lx + (i % 2) * (statWidth + gutter), y = ly + 444 + (i / 2) * 30;
         char text[48];

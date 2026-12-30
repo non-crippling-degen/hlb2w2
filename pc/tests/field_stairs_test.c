@@ -125,6 +125,18 @@ int main(void) {
               skewed ? "what has its picture askew stays" : "the winding piece goes on with the same steps");
     }
 
+    // A part of the flight that ends half way down a step, 160 in plan
+    PcGx.vertex_count = 0;
+    AddFlight(-16, false);
+    Add(16, 16, -116, 32, 0);
+    Add(48, 16, -116, 64, 0);
+    Add(16, 6, -106, 32, 40);
+    PcFieldStairs_NoteTexture("kaidan01a", WORD);
+    PcFieldStairs_Give(0, projection, world);
+    Check(!Level(0, true) && Level(4, true) > 1 &&
+              fabsf(Level(4, true) + Level(8, true) + Level(12, true) - 160) < 0.1f,
+          "a part that ends within a step has all its treads");
+
     // The top of a rail beside the steps, two wide
     PcGx.vertex_count = 0;
     AddFlight(-16, false);
@@ -209,6 +221,29 @@ int main(void) {
     Check(fabsf(sides - 2 * 4 * 8) < 1, "the flight is closed at its sides, between the slope and the steps");
     Check(low, "no side stands over the slope");
     Check(behind, "what the slope hid the steps hide, and what hid the slope hides them");
+
+    // The same place in memory with its colours changed over: the light half of a step is now the other
+    {
+        static PcGxVertex first[256];
+        const u32 count = PcGx.vertex_count;
+        bool drawn[2];
+        memcpy(first, PcGx.vertices, count * sizeof(first[0]));
+        for (int turn = 0; turn < 2; turn++) {
+            for (int i = 0; i < 2; i++) {
+                u8 *color = &PcGx.palettes[PALETTE * 16 + 2 + i];
+                const u8 kept = color[0];
+                color[0] = color[2];
+                color[2] = kept;
+            }
+            PcGx.vertex_count = 0;
+            AddFlight(-16, false);
+            PcFieldStairs_NoteTexture("kaidan01a", WORD);
+            PcFieldStairs_Give(0, projection, world);
+            drawn[turn] = PcGx.vertex_count == count && !memcmp(PcGx.vertices, first, count * sizeof(first[0]));
+        }
+        Check(!drawn[0], "a picture that changes is looked at again");
+        Check(drawn[1], "and is as before when it changes back");
+    }
 
     // A flight that the map has twice is closed at its sides all the same
     PcGx.vertex_count = 0;

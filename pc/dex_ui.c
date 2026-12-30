@@ -34,6 +34,7 @@
 #include "ui_motion.h"
 #include "ui_widgets.h"
 #include <SDL3/SDL.h>
+#include <stdlib.h>
 
 // The form-name chain used by pokedex_detail_form.c and pokedex_info.c.
 enum { DEX_FORM_NAME_ARC = 97 };
@@ -42,6 +43,7 @@ enum {
     DEX_SEARCH,
     DEX_FILTERS,
     DEX_LANGUAGE,
+    DEX_WAVE,
     DEX_ANIMATION,
     DEX_BACK_VIEW,
     DEX_COMPARE,
@@ -109,15 +111,57 @@ static Uint64 cryStarted;
 static u32 cryHandle;
 static bool cryOwned;
 
-// What is read from the game once and freed when the screen closes
-static MsgData *categories, *entries, *translatedNames, *formNames, *placeNames;
+// What is read from the game once and freed when the screen closes. The first three are the chosen language's.
+enum { BANK_NAMES, BANK_CATEGORIES, BANK_ENTRIES, BANK_FORMS, BANK_PLACES, BANK_COUNT };
+static MsgData *banks[BANK_COUNT];
 static u16 *formNameTable;
 static u32 loadedLanguage = 0xff;
+// Neither these banks nor the species' names are held in memory, so asking for a message reads the file twice: the last
+// ones asked for are kept, more than a frame shows. Emptied whenever a bank is freed.
+static struct {
+    MsgData *bank;
+    u32 id;
+    u16 words[256];
+} kept[32];
+static u32 nextKept;
 static void *townmap;
 static PokedexHabitatListParam *habitatList;
+// The Town Map's places, read with it: where each stands on the screen, its zone and whether it is on the map as the
+// game now is, none of which changes while the Pokédex is open. The colour is the species' and set by ComposeMap.
+static struct {
+    float x, y;
+    u16 zone;
+    bool visible;
+    u32 color;
+} places[TOWNMAP_PLACE_COUNT];
+// The map with the areas lit, put together again when the species, the season or what is shown changes
+static u16 mapPicture[PC_UI_PICTURE_SIDE * PC_UI_PICTURE_SIDE];
+static bool mapComposed;
 static u16 mapPlace = TOWNMAP_PLACE_NONE;
 static bool habitatsMode;
 static bool areaPaged; // whether the area's list, as last drawn, has another page to turn to
+
+static const u16 *Message(MsgData *bank, u32 id) {
+    for (u32 i = 0; i < SDL_arraysize(kept); i++)
+        if (kept[i].bank == bank && kept[i].id == id)
+            return kept[i].words;
+    const u32 slot = nextKept++ % SDL_arraysize(kept);
+    kept[slot].bank = bank;
+    kept[slot].id = id;
+    GFL_MsgDataLoadRawStr(bank, id, kept[slot].words, SDL_arraysize(kept[slot].words));
+    return kept[slot].words;
+}
+
+static void LoadBank(u32 bank, u32 file) {
+    banks[bank] = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, file, HEAPID_USER);
+}
+
+static void FreeBank(u32 bank) {
+    if (banks[bank])
+        GFL_MsgDataFree(banks[bank]);
+    banks[bank] = NULL;
+    SDL_zeroa(kept);
+}
 
 static void StopCry(void) {
     if (cryOwned) {
@@ -136,6 +180,10 @@ static void BeginSearch(SDL_Window *window) {
     searching = true;
     if (window)
         SDL_StartTextInput(window);
+}
+
+static void Hit(PcUiRect rect, PcUiActionKind kind, int value) {
+    PcUi_Control((PcUiShape){ .rect = rect }, (PcUiAction){ kind, value });
 }
 
 // ---- The list ----
@@ -249,13 +297,7 @@ static void ChangeSelection(int direction) {
 
 // Whether a species of that sex ratio has the sex: 0 male, 1 female, 2 none
 static bool SexExists(u32 ratio, u32 sex) {
-    if (ratio == 255)
-        return sex == 2;
-    if (ratio == 0)
-        return sex == 0;
-    if (ratio == 254)
-        return sex == 1;
-    return sex != 2;
+    return ratio == 255 ? sex == 2 : ratio == 0 ? sex == 0 : ratio == 254 ? sex == 1 : sex != 2;
 }
 
 // Lists an appearance once. A species with several forms shows each form's colours once, whatever its sex.
@@ -292,6 +334,7 @@ static void LoadDetails(const PokedexNativeListState *state, u16 species) {
         (species > 493 || !PokeDex_HasLanguage(state->pokedex, species, languageIds[view.language])))
         view.language = DEX_ENGLISH;
     StopCry();
+    mapComposed = false;
     SDL_zero(cryWave);
     cryDuration = 0;
     variantCount = variantIndex = view.areaPage = areaCount = 0;
@@ -322,7 +365,7 @@ static void PlayCry(const PokedexNativeListState *state) {
     for (u32 column = 0; column < columns; column++) {
         cryWave[column] = 0;
         for (u32 i = column * count / columns; samples && i < (column + 1) * count / columns; i++)
-            cryWave[column] = SDL_max(cryWave[column], SDL_abs(samples[i]) / 128.0f);
+            cryWave[column] = SDL_max(cryWave[column], abs(samples[i]) / 128.0f);
     }
     view.showWave = true;
     if (SDL_getenv("POKEBW2_TRACE_DEX"))
@@ -336,6 +379,13 @@ static void ToggleWave(void) {
         PcUi_Sound(PC_UI_SOUND_CHOOSE);
 }
 
+// A square picture into the icons' part of the atlas; stride is the pixels from one of its rows to the next
+static void ToAtlas(u32 u, u32 v, const u16 *pixels, u32 side, u32 stride) {
+    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
+    for (u32 y = 0; y < side; y++)
+        SDL_memcpy(atlas + (v + y) * PC_UI_ATLAS_WIDTH + u, pixels + y * stride, side * sizeof(u16));
+}
+
 // The front picture standing on the stage, over its reflection
 static void DrawStill(const PokedexNativeListState *state, u16 species) {
     SDL_Rect shown;
@@ -344,10 +394,7 @@ static void DrawStill(const PokedexNativeListState *state, u16 species) {
                                variants[variantIndex].rare, &shown))
         return;
     // Copied to the atlas: the list's icons and the map use the screen's own picture
-    const u16 *picture = (const u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    for (u32 y = 0; y < 96; y++)
-        SDL_memcpy(atlas + (128 + y) * PC_UI_ATLAS_WIDTH, picture + y * PC_UI_PICTURE_SIDE, 96 * sizeof(u16));
+    ToAtlas(0, 128, (const u16 *)(PcUiTextures + PC_UI_PICTURE_BASE), 96, PC_UI_PICTURE_SIDE);
     float width = 170, height = width * shown.h / shown.w;
     if (height > 190) {
         height = 190;
@@ -437,34 +484,17 @@ static void ChangeLanguage(const PokedexNativeListState *state) {
     }
 }
 
-static void FreeMsg(MsgData **data) {
-    if (*data)
-        GFL_MsgDataFree(*data);
-    *data = NULL;
-}
-
 static void LoadLanguage(void) {
     if (loadedLanguage == view.language)
         return;
-    FreeMsg(&translatedNames);
-    FreeMsg(&categories);
-    FreeMsg(&entries);
-    u16 namesBank, categoryBank, entryBank;
-    PokedexInfo_GetNativeLanguageBanks(view.language, &namesBank, &categoryBank, &entryBank);
-    translatedNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, namesBank, HEAPID_USER);
-    categories = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, categoryBank, HEAPID_USER);
-    entries = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, entryBank, HEAPID_USER);
+    u16 files[3];
+    PokedexInfo_GetNativeLanguageBanks(view.language, &files[BANK_NAMES], &files[BANK_CATEGORIES],
+                                       &files[BANK_ENTRIES]);
+    for (u32 bank = BANK_NAMES; bank <= BANK_ENTRIES; bank++) {
+        FreeBank(bank);
+        LoadBank(bank, files[bank]);
+    }
     loadedLanguage = view.language;
-}
-
-static bool EntryKey(const PokedexNativeListState *state, SDL_Scancode key) {
-    if (key == SDL_SCANCODE_L)
-        ChangeLanguage(state);
-    else if (key == SDL_SCANCODE_C)
-        ToggleWave();
-    else
-        return false;
-    return true;
 }
 
 static void DrawWave(Font *font) {
@@ -488,10 +518,7 @@ static void EntryStage(const PokedexNativeListState *state, u16 species) {
 }
 
 static void DrawFootprint(u16 species, u32 form) {
-    const u16 *footprint = PcDexUi_Footprint(species, form);
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    for (u32 y = 0; y < 16; y++)
-        SDL_memcpy(atlas + (224 + y) * PC_UI_ATLAS_WIDTH + 128, footprint + y * 16, 16 * sizeof(u16));
+    ToAtlas(128, 224, PcDexUi_Footprint(species, form), 16, 16);
     PcUi_Quad(1188, 293, 48, 48, -0.45f, 1, 1, 1, PcUi_FontTexture(), 128, 224, 16, 16);
 }
 
@@ -523,15 +550,14 @@ static void EntryPanel(const PokedexNativeListState *state, u16 species) {
     static const char *const languages[] = { "JA", "FR", "DE", "IT", "ES", "KO", "EN" };
     Font *font = state->font;
     const PcUiRect box = { 1134, 165, 106, 33 };
-    PcUi_Control((PcUiShape){ .rect = box }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_LANGUAGE });
+    Hit(box, PC_UI_ACTION_CUSTOM, DEX_LANGUAGE);
     PcUi_RoleLabel(font, languages[view.language], box.x + 36, box.y + 4, box.x + 86, box.y + box.height,
                    PcUi_Category()->second, PC_UI_TEXT_LABEL);
     PcUi_RoleLabel(font, "L:", box.x, box.y + 4, box.x + 36, box.y + box.height, PC_UI_INK_MUTED, PC_UI_TEXT_LABEL);
     const bool caught = PokeDex_IsCaught(state->pokedex, species);
     const u32 form = variants[variantIndex].form;
-    u16 text[256];
-    GFL_MsgDataLoadRawStr(categories, caught ? species : 0, text, SDL_arraysize(text));
-    PcUi_RoleText(font, text, 850, 252, 1248, 294, PC_UI_INK, PC_UI_TEXT_VALUE);
+    PcUi_RoleText(font, Message(banks[BANK_CATEGORIES], caught ? species : 0), 850, 252, 1248, 294, PC_UI_INK,
+                  PC_UI_TEXT_VALUE);
     if (caught) {
         const u32 type = PML_PersonalGetParamSingle(species, form, PERSONAL_TYPE_1);
         PcUi_TypeBadge(type, 0, view.language, 850, 297, 132, 40);
@@ -541,50 +567,58 @@ static void EntryPanel(const PokedexNativeListState *state, u16 species) {
         DrawFootprint(species, form);
     }
     DrawMeasurements(font, species, form, caught);
-    GFL_MsgDataLoadRawStr(entries, caught ? species : 0, text, SDL_arraysize(text));
-    PcUi_RoleParagraph(font, text, 853, 445, 1238, 613, PC_UI_WHITE, PC_UI_TEXT_BODY);
+    PcUi_RoleParagraph(font, Message(banks[BANK_ENTRIES], caught ? species : 0), 853, 445, 1238, 613, PC_UI_WHITE,
+                       PC_UI_TEXT_BODY);
 }
 
 // ---- The Area page ----
 
-static bool MapPlaceVisible(const PokedexNativeListState *state, u16 place) {
-    const u16 flag = TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_FLAG);
-    return flag == TOWNMAP_NO_FLAG || TownMap_CheckFlag(state->gameData, flag);
+static void LoadMap(const PokedexNativeListState *state) {
+    if (townmap)
+        return;
+    townmap = TownMapData_Load(HEAPID_USER);
+    habitatList = GFL_HeapAllocate(HEAPID_USER, sizeof(*habitatList), FALSE, __FILE__, __LINE__);
+    SDL_memset(habitatList, 0, sizeof(*habitatList));
+    habitatList->gameData = state->gameData;
+    PokedexCommon_BuildHabitatList(SaveControl_GetPokedexHabitatSave(GameData_GetSaveControl(state->gameData)),
+                                   habitatList, FALSE);
+    for (u16 place = 0; place < TOWNMAP_PLACE_COUNT; place++) {
+        const u16 flag = TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_FLAG);
+        places[place].x = mapRect.x + TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_X) * DEX_MAP_SCALE;
+        places[place].y = mapRect.y + TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_Y) * DEX_MAP_SCALE;
+        places[place].zone = TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_ZONE);
+        places[place].visible = flag == TOWNMAP_NO_FLAG || TownMap_CheckFlag(state->gameData, flag);
+    }
 }
 
-static float MapPlaceX(u16 place) {
-    return mapRect.x + TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_X) * DEX_MAP_SCALE;
+static void GoToPlace(u16 place) {
+    mapPlace = place;
+    view.areaPage = 0;
 }
 
-static float MapPlaceY(u16 place) {
-    return mapRect.y + TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_Y) * DEX_MAP_SCALE;
-}
-
-static void PickMapPlace(const PokedexNativeListState *state, float x, float y) {
+static void PickMapPlace(float x, float y) {
     if (!townmap)
         return;
     float nearest = 24 * 24;
     u16 picked = TOWNMAP_PLACE_NONE;
     for (u16 place = 0; place < TOWNMAP_PLACE_COUNT; place++) {
-        const float dx = MapPlaceX(place) - x, dy = MapPlaceY(place) - y;
-        if (dx * dx + dy * dy < nearest && MapPlaceVisible(state, place)) {
+        const float dx = places[place].x - x, dy = places[place].y - y;
+        if (dx * dx + dy * dy < nearest && places[place].visible) {
             nearest = dx * dx + dy * dy;
             picked = place;
         }
     }
-    mapPlace = picked;
-    view.areaPage = 0;
+    GoToPlace(picked);
 }
 
-static void NextMapPlace(const PokedexNativeListState *state) {
+static void NextMapPlace(void) {
     for (u32 i = 1; i <= TOWNMAP_PLACE_COUNT; i++) {
         const u16 place = mapPlace == TOWNMAP_PLACE_NONE ? i - 1 : (mapPlace + i) % TOWNMAP_PLACE_COUNT;
-        if (!MapPlaceVisible(state, place))
+        if (!places[place].visible)
             continue;
         if (mapPlace != place)
             PcUi_Sound(PC_UI_SOUND_MOVE);
-        mapPlace = place;
-        view.areaPage = 0;
+        GoToPlace(place);
         return;
     }
 }
@@ -600,18 +634,8 @@ static void TurnAreaPage(void) {
 
 static void ToggleHabitats(void) {
     habitatsMode = !habitatsMode;
+    mapComposed = false;
     PcUi_Sound(PC_UI_SOUND_CHOOSE);
-}
-
-static bool AreaKey(const PokedexNativeListState *state, SDL_Scancode key) {
-    (void)state;
-    if (key == SDL_SCANCODE_C)
-        ToggleWave();
-    else if (key == SDL_SCANCODE_H)
-        ToggleHabitats();
-    else
-        return false;
-    return true;
 }
 
 static void AreaTurn(int direction) {
@@ -622,40 +646,14 @@ static void AreaTurn(int direction) {
     detailsSpecies = 0;
 }
 
-static void AreaPress(const PokedexNativeListState *state, Uint16 pressed) {
+static void AreaPress(Uint16 pressed) {
     if ((pressed & PAD_BUTTON_Y) && townmap)
-        NextMapPlace(state);
+        NextMapPlace();
     if (pressed & PAD_BUTTON_SELECT) {
         view.areaPage++;
         if (areaPaged)
             PcUi_Sound(PC_UI_SOUND_PAGE);
     }
-}
-
-static void LoadMap(const PokedexNativeListState *state) {
-    if (townmap)
-        return;
-    townmap = TownMapData_Load(HEAPID_USER);
-    habitatList = GFL_HeapAllocate(HEAPID_USER, sizeof(*habitatList), FALSE, __FILE__, __LINE__);
-    SDL_memset(habitatList, 0, sizeof(*habitatList));
-    habitatList->gameData = state->gameData;
-    PokedexCommon_BuildHabitatList(SaveControl_GetPokedexHabitatSave(GameData_GetSaveControl(state->gameData)),
-                                   habitatList, FALSE);
-}
-
-// Only the areas with a place on the map as it is now are listed
-static void KeepVisibleAreas(const PokedexNativeListState *state) {
-    u32 kept = 0;
-    for (u32 i = 0; i < areaCount; i++) {
-        for (u16 place = 0; place < TOWNMAP_PLACE_COUNT; place++) {
-            if (TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_ZONE) == areaZones[i] &&
-                MapPlaceVisible(state, place)) {
-                areaZones[kept++] = areaZones[i];
-                break;
-            }
-        }
-    }
-    areaCount = kept;
 }
 
 // A place's colour and whether its area is lit: where the species lives, or with the habitat list how complete it is
@@ -676,19 +674,37 @@ static bool MapPlaceColor(u16 zone, u32 *color) {
     return found;
 }
 
-static void DrawMapPlaces(const PokedexNativeListState *state, bool picture) {
+// Only the areas with a place on the map as it is now stay listed. Then the places get their colours, and the lit ones
+// are tinted on a copy of the map, in their order.
+static void ComposeMap(const u16 *map) {
+    u32 listed = 0;
+    for (u32 i = 0; i < areaCount; i++) {
+        for (u16 place = 0; place < TOWNMAP_PLACE_COUNT; place++) {
+            if (places[place].zone == areaZones[i] && places[place].visible) {
+                areaZones[listed++] = areaZones[i];
+                break;
+            }
+        }
+    }
+    areaCount = listed;
+    if (map)
+        SDL_memcpy(mapPicture, map, sizeof(mapPicture));
     for (u16 place = 0; place < TOWNMAP_PLACE_COUNT; place++) {
-        if (!MapPlaceVisible(state, place))
-            continue;
-        u32 color;
-        const bool lit = MapPlaceColor(TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_ZONE), &color);
-        const float x = MapPlaceX(place), y = MapPlaceY(place);
-        if (lit && picture)
-            PcDexMedia_HighlightArea((u16 *)(PcUiTextures + PC_UI_PICTURE_BASE),
-                                     TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_AREA_ANIM),
+        if (places[place].visible && MapPlaceColor(places[place].zone, &places[place].color) && map)
+            PcDexMedia_HighlightArea(mapPicture, TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_AREA_ANIM),
                                      TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_AREA_X),
-                                     TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_AREA_Y), color);
-        PcUi_Solid(x - 2, y - 2, 4, 4, color, 1);
+                                     TownMapData_GetParam(townmap, place, TOWNMAP_PARAM_AREA_Y), places[place].color);
+    }
+    // A map that could not be read is tried again
+    mapComposed = map != NULL;
+}
+
+static void DrawMapPlaces(void) {
+    for (u16 place = 0; place < TOWNMAP_PLACE_COUNT; place++) {
+        if (!places[place].visible)
+            continue;
+        const float x = places[place].x, y = places[place].y;
+        PcUi_Solid(x - 2, y - 2, 4, 4, places[place].color, 1);
         if (place == mapPlace) {
             PcUi_Solid(x - 7, y - 7, 14, 2, PC_UI_PURE_WHITE, 1);
             PcUi_Solid(x - 7, y + 5, 14, 2, PC_UI_PURE_WHITE, 1);
@@ -700,12 +716,10 @@ static void DrawMapPlaces(const PokedexNativeListState *state, bool picture) {
 
 static void DrawMapWords(Font *font) {
     const float right = DEX_STAGE_X + DEX_STAGE_WIDTH;
-    if (mapPlace != TOWNMAP_PLACE_NONE) {
-        u16 name[80];
-        const u16 zone = TownMapData_GetParam(townmap, mapPlace, TOWNMAP_PARAM_ZONE);
-        GFL_MsgDataLoadRawStr(placeNames, ZoneData_GetPlaceNameID(zone), name, SDL_arraysize(name));
-        PcUi_RoleCenteredText(font, name, DEX_STAGE_X, 513, right, 545, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
-    } else
+    if (mapPlace != TOWNMAP_PLACE_NONE)
+        PcUi_RoleCenteredText(font, Message(banks[BANK_PLACES], ZoneData_GetPlaceNameID(places[mapPlace].zone)),
+                              DEX_STAGE_X, 513, right, 545, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+    else
         PcUi_RoleCenteredLabel(font, "Click a location", DEX_STAGE_X, 513, right, 545, PC_UI_MUTED, PC_UI_TEXT_BODY);
     PcUi_RoleLabel(font, PcUi_Hint("{Y}:"), 407, 548, 435, 577, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
     PcUi_RoleLabel(font, "Next location", 439, 548, 680, 577, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_LABEL);
@@ -719,19 +733,20 @@ static void AreaStage(const PokedexNativeListState *state, u16 species) {
     // The map keeps its own place
     PcUi_Origin(0, 0);
     LoadMap(state);
-    KeepVisibleAreas(state);
-    const u16 *pixels = PcDexMedia_Map();
-    if (pixels) {
-        SDL_memcpy(PcUiTextures + PC_UI_PICTURE_BASE, pixels, 256 * 256 * sizeof(u16));
+    const u16 *map = PcDexMedia_Map();
+    if (!mapComposed)
+        ComposeMap(map);
+    if (map) {
+        SDL_memcpy(PcUiTextures + PC_UI_PICTURE_BASE, mapPicture, sizeof(mapPicture));
         PcUi_Quad(mapRect.x, mapRect.y, mapRect.width, mapRect.height, -0.4f, 1, 1, 1, PcUi_PictureTexture(), 0, 0, 256,
                   168);
     }
-    PcUi_Control((PcUiShape){ .rect = mapRect }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_MAP });
-    PcUi_Control((PcUiShape){ .rect = { 407, 548, 273, 29 } }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_Y });
-    PcUi_Control((PcUiShape){ .rect = { 407, 580, 273, 29 } }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_HABITATS });
+    Hit(mapRect, PC_UI_ACTION_CUSTOM, DEX_MAP);
+    Hit((PcUiRect){ 407, 548, 273, 29 }, PC_UI_ACTION_KEY, PAD_BUTTON_Y);
+    Hit((PcUiRect){ 407, 580, 273, 29 }, PC_UI_ACTION_CUSTOM, DEX_HABITATS);
     PcUi_RoleCenteredLabel(state->font, "UNOVA HABITATS", DEX_STAGE_X, 171, DEX_STAGE_X + DEX_STAGE_WIDTH, 208,
                            PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
-    DrawMapPlaces(state, pixels != NULL);
+    DrawMapPlaces();
     DrawMapWords(state->font);
 }
 
@@ -750,9 +765,7 @@ static void DrawHabitatArea(const PokedexNativeListState *state, const PokedexHa
             const u32 row = total - view.areaPage * 4;
             const float y = 450 + row * 28, bottom = 483 + row * 28;
             if (PokeDex_IsSeen(state->pokedex, species)) {
-                u16 name[32];
-                GFL_MsgDataLoadRawStr(g_PMLSpeciesNamesResident, species, name, SDL_arraysize(name));
-                PcUi_RoleText(font, name, 850, y, 1238, bottom,
+                PcUi_RoleText(font, Message(g_PMLSpeciesNamesResident, species), 850, y, 1238, bottom,
                               PokeDex_IsCaught(state->pokedex, species) ? PC_UI_SUCCESS : PC_UI_WHITE, PC_UI_TEXT_BODY);
             } else
                 PcUi_RoleLabel(font, "?????", 850, y, 1238, bottom, PC_UI_MUTED, PC_UI_TEXT_BODY);
@@ -780,8 +793,7 @@ static void DrawHabitatList(const PokedexNativeListState *state) {
                        PC_UI_TEXT_BODY);
         return;
     }
-    const u16 zone =
-        mapPlace == TOWNMAP_PLACE_NONE ? 0xffff : TownMapData_GetParam(townmap, mapPlace, TOWNMAP_PARAM_ZONE);
+    const u16 zone = mapPlace == TOWNMAP_PLACE_NONE ? 0xffff : places[mapPlace].zone;
     for (u32 i = 0; habitatList && i < habitatList->count; i++) {
         if (habitatList->areas[i].zone == zone) {
             DrawHabitatArea(state, &habitatList->areas[i]);
@@ -807,9 +819,7 @@ static void DrawAreaNames(Font *font) {
         return;
     }
     for (u32 row = 0; row < 5 && view.areaPage * 5 + row < areaCount; row++) {
-        u16 name[80];
-        GFL_MsgDataLoadRawStr(placeNames, ZoneData_GetPlaceNameID(areaZones[view.areaPage * 5 + row]), name,
-                              SDL_arraysize(name));
+        const u16 *name = Message(banks[BANK_PLACES], ZoneData_GetPlaceNameID(areaZones[view.areaPage * 5 + row]));
         PcUi_RoleText(font, name, 850, 449 + row * 26, 1238, 480 + row * 26, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_VALUE);
     }
     if (areaCount > 5) {
@@ -823,7 +833,7 @@ static void AreaPanel(const PokedexNativeListState *state, u16 species) {
     (void)species;
     static const char *const seasons[] = { "SPRING", "SUMMER", "AUTUMN", "WINTER" };
     Font *font = state->font;
-    PcUi_Control((PcUiShape){ .rect = { 850, 445, 388, 185 } }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_AREA_PAGE });
+    Hit((PcUiRect){ 850, 445, 388, 185 }, PC_UI_ACTION_CUSTOM, DEX_AREA_PAGE);
     areaPaged = !habitatsMode && areaCount > 5;
     PcUi_RoleLabel(font, "HABITAT", 850, 257, 1248, 292, PC_UI_INK, PC_UI_TEXT_VALUE);
     PcUi_RoleLabel(font, seasons[view.season], 850, 302, 1248, 338, PC_UI_INK, PC_UI_TEXT_VALUE);
@@ -847,19 +857,6 @@ static void ToggleOption(int option) {
         view.compareForms = variantCount > 1 && !view.compareForms;
     if (variantCount)
         PcUi_Sound(option == DEX_COMPARE && variantCount == 1 ? PC_UI_SOUND_REFUSE : PC_UI_SOUND_CHOOSE);
-}
-
-static bool FormsKey(const PokedexNativeListState *state, SDL_Scancode key) {
-    (void)state;
-    if (key == SDL_SCANCODE_SPACE)
-        ToggleOption(DEX_ANIMATION);
-    else if (key == SDL_SCANCODE_V)
-        ToggleOption(DEX_BACK_VIEW);
-    else if (key == SDL_SCANCODE_C)
-        ToggleOption(DEX_COMPARE);
-    else
-        return false;
-    return true;
 }
 
 static void FormsTurn(int direction) {
@@ -934,11 +931,10 @@ static void DrawVariantRow(Font *font, u16 species, u32 i, float y) {
         SDL_snprintf(text, sizeof(text), "Form %c", "ABCDEFGHIJKLMNOPQRSTUVWXYZ!?"[variants[i].form]);
         PcUi_RoleLabel(font, text, 874, y, 1162, y + 34, color, PC_UI_TEXT_LABEL);
     } else {
-        u16 message = species, name[64];
+        u16 message = species;
         for (u32 form = 0; form < variants[i].form && message; form++)
             message = formNameTable[message];
-        GFL_MsgDataLoadRawStr(formNames, message, name, SDL_arraysize(name));
-        PcUi_RoleText(font, name, 874, y, 1162, y + 34, color, PC_UI_TEXT_LABEL);
+        PcUi_RoleText(font, Message(banks[BANK_FORMS], message), 874, y, 1162, y + 34, color, PC_UI_TEXT_LABEL);
     }
     if (variants[i].rare)
         PcUi_RoleLabel(font, "Shiny", 1168, y, 1240, y + 34, PC_UI_WARNING, PC_UI_TEXT_CAPTION);
@@ -946,8 +942,8 @@ static void DrawVariantRow(Font *font, u16 species, u32 i, float y) {
 
 static void FormsPanel(const PokedexNativeListState *state, u16 species) {
     Font *font = state->font;
-    if (!formNames) {
-        formNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_POKEDEX_DETAIL_FORM, HEAPID_USER);
+    if (!banks[BANK_FORMS]) {
+        LoadBank(BANK_FORMS, TEXT_BANK_POKEDEX_DETAIL_FORM);
         formNameTable = GFL_ArcSysReadHeapNew(DEX_FORM_NAME_ARC, 0, HEAPID_USER);
     }
     char text[64];
@@ -958,28 +954,37 @@ static void FormsPanel(const PokedexNativeListState *state, u16 species) {
     const u32 first = variantIndex / 5 * 5;
     for (u32 row = 0; row < 5 && first + row < variantCount; row++) {
         const PcUiRect rect = PcUi_RowRect((PcUiRect){ 850, 449, 398, 26 }, 26, row);
-        PcUi_Control((PcUiShape){ .rect = rect }, (PcUiAction){ PC_UI_ACTION_MENU, (int)(first + row) });
+        Hit(rect, PC_UI_ACTION_MENU, (int)(first + row));
         DrawVariantRow(font, species, first + row, rect.y);
     }
 }
 
-// A page's own keys, controls of the game's and drawing
+// A page's controls of the game's and drawing
 typedef struct {
     const char *label, *footer;
-    bool (*key)(const PokedexNativeListState *state, SDL_Scancode key);
     // Left and right; NULL where they do nothing
     void (*turn)(int direction);
     // The game's buttons that are this page's alone, or NULL
-    void (*press)(const PokedexNativeListState *state, Uint16 pressed);
+    void (*press)(Uint16 pressed);
     void (*stage)(const PokedexNativeListState *state, u16 species);
     void (*panel)(const PokedexNativeListState *state, u16 species);
 } DexPage;
 static const DexPage pages[PC_DEX_TAB_COUNT] = {
-    [PC_DEX_ENTRY] = { "ENTRY", "Tab: Page   /: Search   {X}: Filters", EntryKey, NULL, NULL, EntryStage, EntryPanel },
-    [PC_DEX_AREA] = { "AREA", "{Y}: Location   H: Completion   {SELECT}: List page", AreaKey, AreaTurn, AreaPress,
-                      AreaStage, AreaPanel },
-    [PC_DEX_FORMS] = { "FORMS", "Tab: Page   /: Search   {X}: Filters", FormsKey, FormsTurn, NULL, FormsStage,
-                       FormsPanel },
+    [PC_DEX_ENTRY] = { "ENTRY", "Tab: Page   /: Search   {X}: Filters", NULL, NULL, EntryStage, EntryPanel },
+    [PC_DEX_AREA] = { "AREA", "{Y}: Location   H: Completion   {SELECT}: List page", AreaTurn, AreaPress, AreaStage,
+                      AreaPanel },
+    [PC_DEX_FORMS] = { "FORMS", "Tab: Page   /: Search   {X}: Filters", FormsTurn, NULL, FormsStage, FormsPanel },
+};
+// The keys of each page's own, and the control each works
+static const struct {
+    PcDexTab tab;
+    SDL_Scancode key;
+    int control;
+} pageKeys[] = {
+    { PC_DEX_ENTRY, SDL_SCANCODE_L, DEX_LANGUAGE },      { PC_DEX_ENTRY, SDL_SCANCODE_C, DEX_WAVE },
+    { PC_DEX_AREA, SDL_SCANCODE_C, DEX_WAVE },           { PC_DEX_AREA, SDL_SCANCODE_H, DEX_HABITATS },
+    { PC_DEX_FORMS, SDL_SCANCODE_SPACE, DEX_ANIMATION }, { PC_DEX_FORMS, SDL_SCANCODE_V, DEX_BACK_VIEW },
+    { PC_DEX_FORMS, SDL_SCANCODE_C, DEX_COMPARE },
 };
 
 // ---- The filters ----
@@ -1085,8 +1090,8 @@ static void DrawFilterRow(Font *font, u32 row) {
     // The words stand in the rectangles the clicks are taken in.
     const PcUiRect less = { 848, filters[row].top - 3, 182, 32 },
                    more = { less.x + less.width, less.y, 400 - less.width, 32 };
-    PcUi_Control((PcUiShape){ .rect = less }, (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2) });
-    PcUi_Control((PcUiShape){ .rect = more }, (PcUiAction){ PC_UI_ACTION_MARK, (int)(row * 2 + 1) });
+    Hit(less, PC_UI_ACTION_MARK, (int)(row * 2));
+    Hit(more, PC_UI_ACTION_MARK, (int)(row * 2 + 1));
     const u32 color = row == filterRow ? PcUi_Category()->second : row < 4 ? PC_UI_INK : PC_UI_WHITE;
     const float top = less.y + 3, bottom = top + less.height;
     PcUi_RoleLabel(font, filters[row].label, less.x + 14, top, less.x + 152, bottom, color, PC_UI_TEXT_STAT_VALUE);
@@ -1103,8 +1108,8 @@ static void DrawFilters(Font *font, PokeDexSave *pokedex) {
     for (u32 row = 0; row < DEX_FILTER_COUNT; row++)
         DrawFilterRow(font, row);
     const PcUiRect reset = { 850, 590, 180, 35 }, apply = { 1105, 590, 135, 35 };
-    PcUi_Control((PcUiShape){ .rect = reset }, (PcUiAction){ PC_UI_ACTION_CUSTOM, DEX_RESET_FILTERS });
-    PcUi_Control((PcUiShape){ .rect = apply }, (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+    Hit(reset, PC_UI_ACTION_CUSTOM, DEX_RESET_FILTERS);
+    Hit(apply, PC_UI_ACTION_KEY, PAD_BUTTON_A);
     PcUi_RoleLabel(font, "R: Reset", reset.x, reset.y + 3, reset.x + reset.width, reset.y + reset.height, PC_UI_MUTED,
                    PC_UI_TEXT_BODY);
     PcUi_RoleLabel(font, PcUi_Hint("{A}: Apply"), apply.x, apply.y + 3, apply.x + apply.width, apply.y + apply.height,
@@ -1151,7 +1156,7 @@ static Uint16 ListPress(const PokedexNativeListState *state, Uint16 pressed, Uin
     if (pressed & PAD_BUTTON_A)
         PlayCry(state);
     if (pages[view.tab].press)
-        pages[view.tab].press(state, pressed);
+        pages[view.tab].press(pressed);
     if (pressed & PAD_BUTTON_B) {
         if (view.tab != PC_DEX_ENTRY) {
             view.tab = PC_DEX_ENTRY;
@@ -1227,6 +1232,35 @@ static void SearchKey(const PokedexNativeListState *state, SDL_Scancode key) {
     }
 }
 
+// What a control of the screen's own does, by key or by click. The search and the map are only clicked.
+static void Work(const PokedexNativeListState *state, int control) {
+    switch (control) {
+    case DEX_FILTERS:
+        OpenFilters(state->pokedex);
+        break;
+    case DEX_LANGUAGE:
+        ChangeLanguage(state);
+        break;
+    case DEX_WAVE:
+        ToggleWave();
+        break;
+    case DEX_ANIMATION:
+    case DEX_BACK_VIEW:
+    case DEX_COMPARE:
+        ToggleOption(control);
+        break;
+    case DEX_HABITATS:
+        ToggleHabitats();
+        break;
+    case DEX_AREA_PAGE:
+        TurnAreaPage();
+        break;
+    case DEX_RESET_FILTERS:
+        ResetFilters(state->pokedex);
+        break;
+    }
+}
+
 static bool HandleKey(const PokedexNativeListState *state, const SDL_Event *event) {
     const SDL_Scancode key = event->key.scancode;
     const bool fresh = !event->key.repeat;
@@ -1248,8 +1282,12 @@ static bool HandleKey(const PokedexNativeListState *state, const SDL_Event *even
         backRequested = true;
         return true;
     }
-    if (fresh && PcUi_KeyFree(key) && pages[view.tab].key(state, key))
-        return true;
+    for (u32 i = 0; fresh && PcUi_KeyFree(key) && i < SDL_arraysize(pageKeys); i++) {
+        if (pageKeys[i].tab == view.tab && pageKeys[i].key == key) {
+            Work(state, pageKeys[i].control);
+            return true;
+        }
+    }
     if (PcUi_HostShortcut(event, SDL_SCANCODE_TAB)) {
         ChangeTab(event->key.mod & SDL_KMOD_SHIFT ? -1 : 1);
         return true;
@@ -1285,44 +1323,23 @@ static void ClickKey(const PokedexNativeListState *state, int button) {
         view.pendingKeys |= button;
 }
 
-static void ClickOwn(const PokedexNativeListState *state, PcVideo *video, const SDL_Event *event, int control,
-                     bool wasSearching) {
-    switch (control) {
-    case DEX_SEARCH:
-        BeginSearch(video->window);
-        if (!wasSearching)
-            PcUi_Sound(PC_UI_SOUND_OPEN);
-        break;
-    case DEX_FILTERS:
-        OpenFilters(state->pokedex);
-        break;
-    case DEX_LANGUAGE:
-        ChangeLanguage(state);
-        break;
-    case DEX_ANIMATION:
-    case DEX_BACK_VIEW:
-    case DEX_COMPARE:
-        ToggleOption(control);
-        break;
-    case DEX_MAP: {
-        float x, y;
-        const u16 before = mapPlace;
-        if (PcVideo_PointerLogical(video, event->button.x, event->button.y, PC_UI_ANCHOR_FRAME, &x, &y))
-            PickMapPlace(state, x, y);
-        if (mapPlace != before)
-            PcUi_Sound(PC_UI_SOUND_MOVE);
-        break;
-    }
-    case DEX_HABITATS:
-        ToggleHabitats();
-        break;
-    case DEX_AREA_PAGE:
-        TurnAreaPage();
-        break;
-    case DEX_RESET_FILTERS:
-        ResetFilters(state->pokedex);
-        break;
-    }
+static void ClickMap(PcVideo *video, const SDL_Event *event) {
+    float x, y;
+    const u16 before = mapPlace;
+    if (PcVideo_PointerLogical(video, event->button.x, event->button.y, PC_UI_ANCHOR_FRAME, &x, &y))
+        PickMapPlace(x, y);
+    if (mapPlace != before)
+        PcUi_Sound(PC_UI_SOUND_MOVE);
+}
+
+// A clicked row of a list: the list stops its cry and takes that row
+static void Choose(u32 *chosen, u32 row, u32 count) {
+    if (row >= count)
+        return;
+    StopCry();
+    if (*chosen != row)
+        PcUi_Sound(PC_UI_SOUND_MOVE);
+    *chosen = row;
 }
 
 static void HandleClick(const PokedexNativeListState *state, PcVideo *video, const SDL_Event *event) {
@@ -1342,20 +1359,10 @@ static void HandleClick(const PokedexNativeListState *state, PcVideo *video, con
         view.tab = action.value;
         break;
     case PC_UI_ACTION_ROW:
-        if ((u32)action.value < view.resultCount) {
-            StopCry();
-            if (view.selected != (u32)action.value)
-                PcUi_Sound(PC_UI_SOUND_MOVE);
-            view.selected = action.value;
-        }
+        Choose(&view.selected, action.value, view.resultCount);
         break;
     case PC_UI_ACTION_MENU:
-        if ((u32)action.value < variantCount) {
-            StopCry();
-            if (variantIndex != (u32)action.value)
-                PcUi_Sound(PC_UI_SOUND_MOVE);
-            variantIndex = action.value;
-        }
+        Choose(&variantIndex, action.value, variantCount);
         break;
     case PC_UI_ACTION_MARK:
         if (action.value / 2 || PokeDex_IsNationalObtained(state->pokedex)) {
@@ -1365,7 +1372,14 @@ static void HandleClick(const PokedexNativeListState *state, PcVideo *video, con
             PcUi_Sound(PC_UI_SOUND_REFUSE);
         break;
     case PC_UI_ACTION_CUSTOM:
-        ClickOwn(state, video, event, action.value, wasSearching);
+        if (action.value == DEX_SEARCH) {
+            BeginSearch(video->window);
+            if (!wasSearching)
+                PcUi_Sound(PC_UI_SOUND_OPEN);
+        } else if (action.value == DEX_MAP)
+            ClickMap(video, event);
+        else
+            Work(state, action.value);
         break;
     default:
         break;
@@ -1409,7 +1423,10 @@ bool PcDexUi_IsActive(void) {
 
 static void Close(void) {
     StopCry();
+    // Every frame outside the Pokédex comes here; the other screens' sprites in PcDexMedia go with it too
     PcDexMedia_Free();
+    if (!sourceList)
+        return;
     if (townmap)
         TownMapData_Free(townmap);
     if (habitatList)
@@ -1418,14 +1435,11 @@ static void Close(void) {
     habitatList = NULL;
     mapPlace = TOWNMAP_PLACE_NONE;
     habitatsMode = false;
-    if (formNames)
+    if (banks[BANK_FORMS])
         GFL_HeapFree(formNameTable);
     formNameTable = NULL;
-    FreeMsg(&formNames);
-    FreeMsg(&translatedNames);
-    FreeMsg(&categories);
-    FreeMsg(&entries);
-    FreeMsg(&placeNames);
+    for (u32 bank = 0; bank < BANK_COUNT; bank++)
+        FreeBank(bank);
     loadedLanguage = 0xff;
     sourceList = NULL;
     EndSearch();
@@ -1463,38 +1477,40 @@ static PcUiMenuFrame DrawFrame(Font *font) {
     return frame;
 }
 
-// The list's small pictures, 32 across, one kept for each row
+// The list's small pictures, 32 across. A row of the list keeps its place among the nine as the list scrolls, so only
+// the row that comes into view is read
 static u16 iconSpecies[DEX_LIST_ROWS];
 static u16 iconPixels[DEX_LIST_ROWS][32 * 32];
 
 // Before the stage is drawn: a front picture is read into the screen's own picture, which the map also uses
 static void LoadIcons(const PokedexNativeListState *state, u32 start) {
     const u16 *picture = (const u16 *)(PcUiTextures + PC_UI_PICTURE_BASE);
-    for (u32 row = 0; row < DEX_LIST_ROWS && start + row < view.resultCount; row++) {
-        const u16 species = view.results[start + row];
-        if (iconSpecies[row] == species || !PokeDex_IsSeen(state->pokedex, species))
+    for (u32 row = start; row < start + DEX_LIST_ROWS && row < view.resultCount; row++) {
+        const u16 species = view.results[row];
+        const u32 slot = row % DEX_LIST_ROWS;
+        if (iconSpecies[slot] == species || !PokeDex_IsSeen(state->pokedex, species))
             continue;
         u32 sex, rare, form;
         PokeDex_GetShownSexRareForm(state->pokedex, species, &sex, &rare, &form, HEAPID_USER);
-        SDL_zero(iconPixels[row]);
+        SDL_zero(iconPixels[slot]);
         SDL_Rect shown;
-        if (!PcUi_LoadPokemonFront(species, form, sex, rare, &shown))
+        if (!PcUi_LoadPokemonFront(species, form, sex, rare, &shown)) {
+            iconSpecies[slot] = 0;
             continue;
+        }
         const u32 extent = SDL_max(shown.w, shown.h);
         const u32 width = SDL_max(1u, shown.w * 32 / extent), height = SDL_max(1u, shown.h * 32 / extent);
         for (u32 y = 0; y < height; y++)
             for (u32 x = 0; x < width; x++)
-                iconPixels[row][(y + (32 - height) / 2) * 32 + x + (32 - width) / 2] =
+                iconPixels[slot][(y + (32 - height) / 2) * 32 + x + (32 - width) / 2] =
                     picture[(shown.y + y * shown.h / height) * PC_UI_PICTURE_SIDE + shown.x + x * shown.w / width];
-        iconSpecies[row] = species;
+        iconSpecies[slot] = species;
     }
 }
 
-static void DrawIcon(u32 row, float x, float y) {
-    const u32 tx = 96 + (row % 4) * 32, ty = 128 + (row / 4) * 32;
-    u16 *atlas = (u16 *)(PcUiTextures + PC_UI_ATLAS_BASE);
-    for (u32 line = 0; line < 32; line++)
-        SDL_memcpy(atlas + (ty + line) * PC_UI_ATLAS_WIDTH + tx, iconPixels[row] + line * 32, 32 * sizeof(u16));
+static void DrawIcon(u32 slot, float x, float y) {
+    const u32 tx = 96 + (slot % 4) * 32, ty = 128 + (slot / 4) * 32;
+    ToAtlas(tx, ty, iconPixels[slot], 32, 32);
     PcUi_Quad(x, y, 48, 48, -0.45f, 1, 1, 1, PcUi_FontTexture(), tx, ty, 32, 32);
 }
 
@@ -1509,7 +1525,7 @@ static void DrawList(const PokedexNativeListState *state, u32 start) {
                           view.filtersOpen ? (PcUiAction){ 0 } : (PcUiAction){ PC_UI_ACTION_ROW, (int)(start + row) });
         const bool seen = PokeDex_IsSeen(state->pokedex, species);
         if (seen)
-            DrawIcon(row, rect.x + 10, rect.y + 1);
+            DrawIcon((start + row) % DEX_LIST_ROWS, rect.x + 10, rect.y + 1);
         char number[16];
         SDL_snprintf(number, sizeof(number), "%03u", dexNumbers[species]);
         PcUi_RoleLabel(font, number, rect.x + 66, rect.y + 13, rect.x + 116, rect.y + rect.height, PC_UI_MUTED,
@@ -1517,9 +1533,8 @@ static void DrawList(const PokedexNativeListState *state, u32 start) {
         const float left = rect.x + 122, top = rect.y + 11, right = rect.x + rect.width - 10,
                     bottom = rect.y + rect.height;
         if (seen) {
-            u16 name[32];
-            GFL_MsgDataLoadRawStr(g_PMLSpeciesNamesResident, species, name, SDL_arraysize(name));
-            PcUi_RoleText(font, name, left, top, right, bottom, PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
+            PcUi_RoleText(font, Message(g_PMLSpeciesNamesResident, species), left, top, right, bottom,
+                          PC_UI_DEFAULT_COLOR, PC_UI_TEXT_BODY);
         } else
             PcUi_RoleLabel(font, "?????", left, top, right, bottom, PC_UI_MUTED, PC_UI_TEXT_BODY);
     }
@@ -1530,14 +1545,13 @@ static void DrawList(const PokedexNativeListState *state, u32 start) {
 static void DrawStageControls(PcUiRect stage) {
     for (int side = 0; side < 2; side++) {
         const PcUiRect arrow = { side ? stage.x + stage.width - 40 : stage.x + 4, 300, 36, 80 };
-        PcUi_Control((PcUiShape){ .rect = arrow }, (PcUiAction){ PC_UI_ACTION_KEY, side ? PAD_KEY_DOWN : PAD_KEY_UP });
+        Hit(arrow, PC_UI_ACTION_KEY, side ? PAD_KEY_DOWN : PAD_KEY_UP);
         for (unsigned i = 0; view.tab != PC_DEX_AREA && i < 4; i++)
             PcUi_Fill(side ? arrow.x + 12 + i * 4 : arrow.x + 20 - i * 4, arrow.y + 28 + i * 3, 4, 24 - i * 6, -0.43f,
                       PC_UI_WHITE, 0.8f);
     }
     if (view.tab != PC_DEX_AREA)
-        PcUi_Control((PcUiShape){ .rect = { stage.x + 44, 250, stage.width - 88, 285 } },
-                     (PcUiAction){ PC_UI_ACTION_KEY, PAD_BUTTON_A });
+        Hit((PcUiRect){ stage.x + 44, 250, stage.width - 88, 285 }, PC_UI_ACTION_KEY, PAD_BUTTON_A);
 }
 
 // The right column: the number and name over the page's panels
@@ -1556,7 +1570,7 @@ static void DrawInfo(const PokedexNativeListState *state, u16 species) {
         return;
     }
     u16 name[32];
-    GFL_MsgDataLoadRawStr(translatedNames, species, name, SDL_arraysize(name));
+    SDL_memcpy(name, Message(banks[BANK_NAMES], species), sizeof(name));
     for (u32 i = 0; i < SDL_arraysize(name) && name[i] != 0xffff && name[i] != 0; i++) {
         if (name[i] >= 'a' && name[i] <= 'z')
             name[i] -= 'a' - 'A';
@@ -1568,8 +1582,8 @@ static void DrawInfo(const PokedexNativeListState *state, u16 species) {
 
 static void DrawScreen(const PokedexNativeListState *state) {
     Font *font = state->font;
-    if (!placeNames)
-        placeNames = GFL_MsgSysLoadData(FALSE, ARCID_SYSTEM_MESSAGE, TEXT_BANK_PLACE_NAMES, HEAPID_USER);
+    if (!banks[BANK_PLACES])
+        LoadBank(BANK_PLACES, TEXT_BANK_PLACE_NAMES);
     PcGx.vertex_count = 0;
     if (!PcUi_Begin()) {
         PcGx.failed = true;

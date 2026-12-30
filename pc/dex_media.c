@@ -9,6 +9,7 @@
 #include "ui_draw.h"
 #include "ui_space.h"
 #include <SDL3/SDL.h>
+#include <math.h>
 
 enum { SPINDA = 327 };
 // Half a unit of a weight at a triangle's edge still counts as inside it
@@ -154,7 +155,7 @@ static void CoverTriangle(const PcGxVertex v[3], Bounds *bounds) {
     const float du2 = v[2].uv[0] - v[0].uv[0], dv2 = v[2].uv[1] - v[0].uv[1];
     const float determinant = du1 * dv2 - du2 * dv1;
     // Format 3 is the 16-colour one, which the sprites' characters are
-    if (SDL_fabsf(determinant) < 0.001f || ((v->texture >> 26) & 7) != 3)
+    if (fabsf(determinant) < 0.001f || ((v->texture >> 26) & 7) != 3)
         return;
     const u32 width = 8u << ((v->texture >> 20) & 7), height = 8u << ((v->texture >> 23) & 7);
     const u32 base = (v->texture & 0xffff) * 8;
@@ -163,10 +164,10 @@ static void CoverTriangle(const PcGxVertex v[3], Bounds *bounds) {
         screen[k][0] = v[k].clip[0] / v[k].clip[3] * 128;
         screen[k][1] = -v[k].clip[1] / v[k].clip[3] * 96;
     }
-    const int left = SDL_max(0, (int)SDL_floorf(SDL_min(v[0].uv[0], SDL_min(v[1].uv[0], v[2].uv[0]))));
-    const int top = SDL_max(0, (int)SDL_floorf(SDL_min(v[0].uv[1], SDL_min(v[1].uv[1], v[2].uv[1]))));
-    const int right = SDL_min((int)width, (int)SDL_ceilf(SDL_max(v[0].uv[0], SDL_max(v[1].uv[0], v[2].uv[0]))));
-    const int bottom = SDL_min((int)height, (int)SDL_ceilf(SDL_max(v[0].uv[1], SDL_max(v[1].uv[1], v[2].uv[1]))));
+    const int left = SDL_max(0, (int)floorf(SDL_min(v[0].uv[0], SDL_min(v[1].uv[0], v[2].uv[0]))));
+    const int top = SDL_max(0, (int)floorf(SDL_min(v[0].uv[1], SDL_min(v[1].uv[1], v[2].uv[1]))));
+    const int right = SDL_min((int)width, (int)ceilf(SDL_max(v[0].uv[0], SDL_max(v[1].uv[0], v[2].uv[0]))));
+    const int bottom = SDL_min((int)height, (int)ceilf(SDL_max(v[0].uv[1], SDL_max(v[1].uv[1], v[2].uv[1]))));
     for (int y = top; y < bottom; y++) {
         // The three corners' weights at a texel u to the right of the first corner are start + step * u
         const float t = y + 0.5f - v[0].uv[1];
@@ -185,7 +186,7 @@ static void CoverTriangle(const PcGxVertex v[3], Bounds *bounds) {
         }
         if (from > to)
             continue;
-        int first = (int)SDL_ceilf(from + v[0].uv[0] - 0.5f), last = (int)SDL_floorf(to + v[0].uv[0] - 0.5f);
+        int first = (int)ceilf(from + v[0].uv[0] - 0.5f), last = (int)floorf(to + v[0].uv[0] - 0.5f);
         while (first <= last && !Opaque(base, width, first, y))
             first++;
         if (first > last)

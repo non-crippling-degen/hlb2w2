@@ -11,10 +11,9 @@ layout(location=2) flat in uvec3 attributes;
 const uint UI_TEXTURE = 1u << 8, FOOTAGE = 1u << 9, FOOTAGE_HALF = 1u << 10, REAR_PLANE = 1u << 22;
 const uint WIPE = 1u << 21 | 1u << 23, SPRITE = 1u << 30, LAYER = 1u << 31;
 
-// The port's own pictures are read from memory of their own, so that drawing them never touches the game's textures.
-bool picture = (attributes.z & UI_TEXTURE) != 0u;
-uint textureWord(uint at) { return picture ? uiTexels[at & 131071u] : texels[at & 131071u]; }
+uint textureWord(uint at) { return texels[at & 131071u]; }
 uint paletteWord(uint at) { return palettes[at]; }
+const bool SHADES = true, BLOCKS = true, DIRECT = true;
 #include "gx_texture.glsl"
 
 // An engine's memory by the byte. The second engine has 128K of each kind, which its addresses go round in.
@@ -287,20 +286,35 @@ bool wiped() {
     }
     return false;
 }
-// The port's own pictures, and what of the game's stands among them
-vec4 polygonPixel() {
-    if ((attributes.z & (gl_FrontFacing ? 128u : 64u)) == 0u) return vec4(0);
+// A texel on the polygon's colour; as a decal the texture lies over it. The pictures below are never decals, but with
+// the product alone the compiler rounds it another way, and some of their colours come out a step off.
+vec4 shaded(vec4 tex) {
+    return (attributes.z >> 4u & 3u) == 1u ? vec4(mix(vertexColor.rgb, tex.rgb, tex.a), vertexColor.a) :
+           tex * vertexColor;
+}
+// The port's own pictures (Emit in pc/ui_draw.c): in direct colour, never repeated, and seen from both sides. They fill
+// the menus, several over one another, so they have a way of their own that asks nothing else, and are read from memory
+// of their own, so that drawing them never touches the game's textures.
+vec4 picturePixel() {
     // A letter's row or column whose edge falls on the middle of a pixel is taken from the same side every time:
     // left to the interpolation it depended on where in the atlas the letter had been put
     // (by a fiftieth of a pixel, so that a plain panel, one texel drawn wide, keeps its last column)
     vec2 pixelStep = abs(dFdx(texcoord)) + abs(dFdy(texcoord));
-    vec4 tex = texel(ivec2(floor(picture ? texcoord + 0.02 * pixelStep : texcoord)));
-    // As a decal the texture lies on the polygon's colour
-    return (attributes.z >> 4u & 3u) == 1u ? vec4(mix(vertexColor.rgb, tex.rgb, tex.a), vertexColor.a) :
-           tex * vertexColor;
+    ivec2 at = clamp(ivec2(floor(texcoord + 0.02 * pixelStep)), ivec2(0), textureSize - 1);
+    uint place = uint(at.y * textureSize.x + at.x);
+    uint value = uiTexels[(base + (place >> 1u)) & 131071u] >> ((place & 1u) * 16u);
+    return shaded(vec4(rgb(value), (value >> 15u) & 1u));
+}
+// What of the game's polygons stands among them
+vec4 polygonPixel() {
+    if ((attributes.z & (gl_FrontFacing ? 128u : 64u)) == 0u) return vec4(0);
+    return shaded(texel(ivec2(floor(texcoord))));
 }
 void main() {
-    if ((attributes.z & WIPE) == WIPE) {
+    bool wipe = (attributes.z & WIPE) == WIPE;
+    if ((attributes.z & UI_TEXTURE) != 0u && !wipe) {
+        outColor = picturePixel();
+    } else if (wipe) {
         outColor = vec4(0, 0, 0, wiped() ? 1 : 0);
     } else if ((attributes.z & (SPRITE | LAYER)) != 0u) {
         // The 3D layer by itself has none of them

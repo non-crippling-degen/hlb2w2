@@ -9,6 +9,7 @@
 #include "gfl/ui.h"
 #include "gx_backend.h"
 #include "menu_apps.h"
+#include "row_text.h"
 #include "nitro/gx.h"
 #include "save/event_work.h"
 #include "save/save_control.h"
@@ -181,14 +182,6 @@ static const u16 *Text(u32 id, int first, int second, int third) {
     return text;
 }
 
-// A line of text on the middle of a row, from its left edge or to its right one
-static void RowText(const u16 *text, PcUiRect rect, u32 color, PcUiTextRole role, float alignment) {
-    const PcUiTextStyle *style = PcUi_Style(role);
-    const float y = PcUi_RoleLineTop(font, role, style->scale, rect.y + rect.height / 2);
-    PcUi_AlignedText(font, text, rect.x, y, rect.x + rect.width, y + 16 * style->scale + 1, color, style->scale, style->font,
-                     alignment);
-}
-
 // A text of several lines, broken where the game breaks it
 static void Lines(const u16 *text, float x, float y, float right, float bottom) {
     const PcUiTextStyle *style = PcUi_Style(PC_UI_TEXT_VALUE);
@@ -199,12 +192,12 @@ static void StatRow(u32 label, const u16 *value, const char *number, PcUiRect re
     u16 text[NAME_LENGTH];
     GFL_MsgDataLoadRawStr(wk->msgMonolith, label, text, SDL_arraysize(text));
     if (value)
-        RowText(value, rect, PC_UI_WHITE, PC_UI_TEXT_BUTTON, 1);
+        RowText(font, value, rect, PC_UI_WHITE, PC_UI_TEXT_BUTTON, 1);
     else if (number)
         PcUi_RightLabel(font, number, rect.x + rect.width / 2,
                         PcUi_RoleLineTop(font, PC_UI_TEXT_BUTTON, PcUi_Style(PC_UI_TEXT_BUTTON)->scale, rect.y + rect.height / 2),
                         rect.x + rect.width, rect.y + rect.height, PC_UI_WHITE, PC_UI_TEXT_BUTTON);
-    RowText(text, rect, PC_UI_SECONDARY, PC_UI_TEXT_BODY, 0);
+    RowText(font, text, rect, PC_UI_SECONDARY, PC_UI_TEXT_BODY, 0);
 }
 
 static void Heading(u32 text, float x, float y, float right) {
@@ -236,7 +229,7 @@ static void DrawStatus(PcUiRect rect) {
     const u32 count = visited ? GetUnlockedPassPowerCount(wk->passPowerData, (PassPowerLevel *)levels, wk->screen.param->powerFlags) : 0;
     DrawCard(rect);
     const float x = rect.x + PC_UI_SPACE_XL, width = rect.width - 2 * PC_UI_SPACE_XL;
-    RowText(Text(TEXT_TOTAL_LEVEL, white + black, 0, 0), (PcUiRect){ x, rect.y + 24, width, 44 }, PC_UI_WHITE,
+    RowText(font, Text(TEXT_TOTAL_LEVEL, white + black, 0, 0), (PcUiRect){ x, rect.y + 24, width, 44 }, PC_UI_WHITE,
             PC_UI_TEXT_SCREEN_TITLE, 0);
     // The two levels' shares, black from the left as on the console
     const PcUiRect bar = { x, rect.y + 92, width, 24 };
@@ -245,10 +238,10 @@ static void DrawStatus(PcUiRect rect) {
     PcUi_Fill(bar.x, bar.y, bar.width, bar.height, -0.385f, PC_UI_WHITE, 1);
     PcUi_Fill(bar.x, bar.y, bar.width * share, bar.height, -0.39f, PC_UI_CANVAS, 1);
     const PcUiRect under = { x, rect.y + 128, width, 32 };
-    RowText(Text(TEXT_BLACK_LEVEL, black, 0, 0), under, PC_UI_WHITE, PC_UI_TEXT_VALUE, 0);
-    RowText(Text(TEXT_WHITE_LEVEL, white, 0, 0), under, PC_UI_WHITE, PC_UI_TEXT_VALUE, 1);
-    RowText(Text(TEXT_AVAILABLE_POWERS, (int)count, 0, 0), (PcUiRect){ x, rect.y + rect.height - 64, width, 40 }, PC_UI_WHITE,
-            PC_UI_TEXT_VALUE, 0);
+    RowText(font, Text(TEXT_BLACK_LEVEL, black, 0, 0), under, PC_UI_WHITE, PC_UI_TEXT_VALUE, 0);
+    RowText(font, Text(TEXT_WHITE_LEVEL, white, 0, 0), under, PC_UI_WHITE, PC_UI_TEXT_VALUE, 1);
+    RowText(font, Text(TEXT_AVAILABLE_POWERS, (int)count, 0, 0),
+            (PcUiRect){ x, rect.y + rect.height - 64, width, 40 }, PC_UI_WHITE, PC_UI_TEXT_VALUE, 0);
 }
 
 static u32 CurrentPower(u32 slot) {
@@ -315,7 +308,7 @@ static void DrawMenu(void) {
                          (PcUiAction){ menu ? PC_UI_ACTION_ROW : PC_UI_ACTION_NONE, i });
         u16 text[NAME_LENGTH];
         GFL_MsgDataLoadRawStr(wk->msgMonolith, items[i], text, SDL_arraysize(text));
-        RowText(text, (PcUiRect){ rect.x + PC_UI_SPACE_XL, rect.y, rect.width - 2 * PC_UI_SPACE_XL, rect.height },
+        RowText(font, text, (PcUiRect){ rect.x + PC_UI_SPACE_XL, rect.y, rect.width - 2 * PC_UI_SPACE_XL, rect.height },
                 !enabled || (!menu && !chosen) ? PC_UI_DISABLED : PC_UI_WHITE, PC_UI_TEXT_CARD_TITLE, 0);
     }
     if (menu)
@@ -391,7 +384,8 @@ static void DrawPowers(void) {
         char price[8];
         u16 name[NAME_LENGTH];
         GFL_MsgDataLoadRawStr(wk->msgPowerNames, power->name, name, SDL_arraysize(name));
-        RowText(name, (PcUiRect){ rect.x + PC_UI_SPACE_LG, rect.y, rect.width - 130, rect.height }, color, PC_UI_TEXT_BUTTON, 0);
+        RowText(font, name, (PcUiRect){ rect.x + PC_UI_SPACE_LG, rect.y, rect.width - 130, rect.height }, color,
+                PC_UI_TEXT_BUTTON, 0);
         SDL_snprintf(price, sizeof(price), "%u", power->unk02);
         // The orb is small in its picture
         PcUi_ItemIcon(ITEM_PASS_ORB, 0, rect.x + rect.width - 104, rect.y + rect.height / 2 - 24, 64);
@@ -417,8 +411,8 @@ static void DrawPowers(void) {
             u16 text[TEXT_LENGTH];
             GFL_MsgDataLoadRawStr(wk->msgPowerInfo, power->info, text, SDL_arraysize(text));
             Lines(text, x, info.y + 68, edge, info.y + info.height - 50);
-            RowText(Text(TEXT_ORBS_NEEDED, power->unk02, 0, 0), (PcUiRect){ x, info.y + info.height - 50, edge - x, 36 },
-                    PcUi_Category()->pale, PC_UI_TEXT_BUTTON, 1);
+            RowText(font, Text(TEXT_ORBS_NEEDED, power->unk02, 0, 0),
+                    (PcUiRect){ x, info.y + info.height - 50, edge - x, 36 }, PcUi_Category()->pale, PC_UI_TEXT_BUTTON, 1);
         } else {
             const bool white = power->level1 > levels->level1;
             Lines(Text(white ? TEXT_WHITE_NEEDED : TEXT_BLACK_NEEDED, white ? power->level1 : power->level2, levels->level1, levels->level2),
@@ -445,7 +439,7 @@ static void DrawPowers(void) {
                 GFL_MsgDataLoadRawStr(wk->msgMonolith, TEXT_NONE, name, SDL_arraysize(name));
             else
                 GFL_MsgDataLoadRawStr(wk->msgPowerNames, wk->passPowerData[id].name, name, SDL_arraysize(name));
-            RowText(name, line, empty ? PC_UI_DISABLED : PC_UI_WHITE, PC_UI_TEXT_BUTTON, powers.message ? 1 : 0);
+            RowText(font, name, line, empty ? PC_UI_DISABLED : PC_UI_WHITE, PC_UI_TEXT_BUTTON, powers.message ? 1 : 0);
         }
     }
     if (powers.message) {
@@ -471,7 +465,7 @@ static void DrawMissions(void) {
         listStart = PcUi_ListStart(listStart, (unsigned)missions.cursor, ROWS, (unsigned)missions.count);
     for (int i = (int)listStart; i < missions.count && i < (int)listStart + ROWS; i++) {
         const PcUiRect rect = Row(frame.left, i, missions.cursor, !missions.message);
-        RowText(i == mission.row ? mission.name : missionNames[i],
+        RowText(font, i == mission.row ? mission.name : missionNames[i],
                 (PcUiRect){ rect.x + PC_UI_SPACE_LG, rect.y, rect.width - 172, rect.height }, PC_UI_WHITE, PC_UI_TEXT_BUTTON, 0);
         DrawStars(SDL_min(missions.clearedLevels[i], 3), rect.x + rect.width - PC_UI_SPACE_MD, rect.y + rect.height / 2);
         if (missions.isNew[i]) {

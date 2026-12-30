@@ -14,6 +14,8 @@
 #include "ui_frame.h"
 #include "ui_space.h"
 #include "ui_widgets.h"
+#include <math.h>
+#include <stdlib.h>
 
 enum {
     TAB_CATEGORIES,
@@ -130,12 +132,12 @@ static void DrawPicture(u16 image, PcUiRect area) {
     const PcUiSpace *space = PcUiSpace_Get();
     const float unit = PcUiSpace_PixelsPerUnit(space, PC_UI_ANCHOR_FRAME);
     float scale = area.width / PICTURE_WIDTH;
-    if (SDL_floorf(scale * unit) >= 0.8f * scale * unit)
-        scale = SDL_floorf(scale * unit) / unit;
+    if (floorf(scale * unit) >= 0.8f * scale * unit)
+        scale = floorf(scale * unit) / unit;
     const PcUiRect rect = PcUi_CenterRect(area, PICTURE_WIDTH * scale, PICTURE_HEIGHT * scale);
     float x, y;
     PcUiSpace_ToPixels(space, PC_UI_ANCHOR_FRAME, rect.x, rect.y, &x, &y);
-    PcUiSpace_ToLogical(space, PC_UI_ANCHOR_FRAME, SDL_roundf(x), SDL_roundf(y), &x, &y);
+    PcUiSpace_ToLogical(space, PC_UI_ANCHOR_FRAME, roundf(x), roundf(y), &x, &y);
     PcUi_Quad(x, y, rect.width, rect.height, -0.42f, 1, 1, 1, PcUi_PictureTexture(), 0, 0, PICTURE_WIDTH, PICTURE_HEIGHT);
 }
 
@@ -156,7 +158,7 @@ static void DrawContents(u16 category, int current, PcUiRect area) {
 // The list, whose first row stands at the panel's top but for a heading
 static void DrawList(const Entries *rows, bool categories, u32 cursor, bool inHand, PcUiRect area) {
     const u32 shown = categories ? CATEGORY_ROWS : TITLE_ROWS;
-    const float step = SDL_floorf((area.height + PC_UI_SPACE_SM) / shown);
+    const float step = floorf((area.height + PC_UI_SPACE_SM) / shown);
     listStart = PcUi_ListStart(listStart, cursor, shown, rows->count);
     scrollCount = rows->count > shown ? rows->count : 0;
     const float width = area.width - (scrollCount ? SCROLL_WIDTH + PC_UI_SPACE_MD : 0);
@@ -379,7 +381,7 @@ static Uint16 Filter(Uint16 keys) {
     }
     if (walk.target < 0 || (manual.scene != MANUAL_NATIVE_CATEGORY && manual.scene != MANUAL_NATIVE_TITLE))
         return keys;
-    const bool far = SDL_abs(walk.target - manual.cursor) >= GAME_ROWS;
+    const bool far = abs(walk.target - manual.cursor) >= GAME_ROWS;
     keys = PcUiWalk_Keys(&walk, manual.cursor, keys, far ? PAD_BUTTON_L : PAD_KEY_UP, far ? PAD_BUTTON_R : PAD_KEY_DOWN);
     return walkOpens ? keys : keys & ~PAD_BUTTON_A;
 }

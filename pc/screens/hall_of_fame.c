@@ -17,6 +17,7 @@
 #include "ui_assets.h"
 #include "ui_frame.h"
 #include "ui_motion.h"
+#include <math.h>
 
 enum {
     GAP = PC_UI_SPACE_SM,
@@ -71,7 +72,7 @@ static const HallOfFamePCWork *Sync(u32 *view) {
 static void Ellipse(float x, float y, float radiusX, float radiusY, float depth, u32 color, float alpha) {
     const float step = 2;
     for (float at = -radiusY; at < radiusY; at += step) {
-        const float level = (at + step / 2) / radiusY, half = radiusX * SDL_sqrtf(SDL_max(0, 1 - level * level));
+        const float level = (at + step / 2) / radiusY, half = radiusX * sqrtf(SDL_max(0, 1 - level * level));
         PcUi_Fill(x - half, y + at, 2 * half, step, depth, color, alpha);
     }
 }
@@ -192,7 +193,7 @@ static void Species(Font *font, const HallOfFamePokemon *pokemon, float x, float
 
 static void DrawTeam(const HallOfFamePCWork *work, u32 view, PcUiRect area) {
     const HallOfFamePCTeam *team = &work->teams[page];
-    const PcUiRect first = { area.x, area.y, area.width, SDL_floorf((area.height - (HALL_OF_FAME_TEAM_SIZE - 1) * GAP) / HALL_OF_FAME_TEAM_SIZE) };
+    const PcUiRect first = { area.x, area.y, area.width, floorf((area.height - (HALL_OF_FAME_TEAM_SIZE - 1) * GAP) / HALL_OF_FAME_TEAM_SIZE) };
     if (!team->count) {
         PcUiFrame_SubPanel(area);
         PcUi_BoxLabel(work->font, "There is no record yet.", area, PC_UI_SPACE_LG, PC_UI_MUTED, PC_UI_TEXT_VALUE);
@@ -299,7 +300,7 @@ static void TapPokemon(const HallOfFamePCWork *work, int wanted) {
                 const float angle = work->angle[i] * SDL_PI_F / 180, centerX = 128 + 100 * SDL_cosf(angle), centerY = 88 + 44 * SDL_sinf(angle);
                 // Some way inside the area of the one wanted, and well clear of the others'
                 const float reach = i == wanted ? REACH : 2 * 48 - REACH;
-                if (SDL_fabsf(x - centerX) < reach && SDL_fabsf(y - centerY) < reach && (hit < 0 || centerY > lowest)) {
+                if (fabsf(x - centerX) < reach && fabsf(y - centerY) < reach && (hit < 0 || centerY > lowest)) {
                     hit = i;
                     lowest = centerY;
                 }

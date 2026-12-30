@@ -17,7 +17,9 @@ typedef struct {
     float top, foot;
 } PcStairs_Paint;
 // How far down from the slope's top the first painted step begins, with the brightness of each row of texels from there
-// down: the lighter half of a step is its tread. most is as far as it may be.
+// down: the lighter half of a step is its tread. most is as far as it may be. Neither rows nor most is over
+// PC_STAIRS_ROWS.
+enum { PC_STAIRS_ROWS = 128 };
 float PcStairs_Begin(const float *bright, int rows, float step, int most);
 // The texel where the painted step at a height begins, given where one of them does
 float PcStairs_StepAt(const PcStairs_Paint *paint, float begin, float height);
