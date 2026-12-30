@@ -1170,8 +1170,70 @@ static void Hang(Thing *thing) {
     }
 }
 
+// The back of a thin panel that slopes, as the rail of a flight of stairs: walls are made level by level and would lay the
+// rail's picture flat across the slope. Where the strip along its top is open behind, what stands under the strip's other
+// edge is made once more on this one, turned about
+static void Slant(Thing *thing) {
+    const u32 faces = thing->faceCount;
+    for (u32 i = 0; i < thing->openCount && !thing->failed; i++) {
+        const Edge *edge = &thing->open[i];
+        const Face *strip = &thing->faces[edge->face];
+        const float *from = thing->corners[edge->from], *to = thing->corners[edge->to];
+        const float run = hypotf(to[0] - from[0], to[2] - from[2]);
+        if (strip->flat || strip->clear || strip->normal[1] < 0.3f || fabsf(to[1] - from[1]) < 1 || run < 1 ||
+            Shut(thing, edge))
+            continue;
+        for (u32 f = 0; f < faces; f++) {
+            const Face *front = &thing->faces[f];
+            const float off[3] = { front->at[0][0] - from[0], 0, front->at[0][2] - from[2] };
+            const float way[3] = { (to[0] - from[0]) / run, 0, (to[2] - from[2]) / run };
+            const float deep = Dot(off, front->normal);
+            if (!Steep(front) || front->part != strip->part || fabsf(Dot(way, front->normal)) > 0.02f || deep < 0.5f ||
+                deep > PC_BW_TILE / 4)
+                continue;
+            // The strip's other edge is the front's
+            int ends = 0;
+            for (int c = 0; c < 3; c++)
+                for (int end = 0; end < 2; end++) {
+                    const float *at = end ? to : from;
+                    ends += fabsf(front->at[c][0] - at[0] - front->normal[0] * deep) < 0.15f &&
+                            fabsf(front->at[c][1] - at[1]) < 0.15f &&
+                            fabsf(front->at[c][2] - at[2] - front->normal[2] * deep) < 0.15f;
+                }
+            if (ends < 2)
+                continue;
+            const float normal[3] = { front->normal[0], 0, front->normal[2] }, plane = Dot(front->at[0], normal);
+            // The list of faces may move as the back's are added
+            const u32 part = strip->part;
+            for (u32 other = 0; other < faces; other++) {
+                const Face *face = &thing->faces[other];
+                bool under = Steep(face) && face->part == part && Dot(face->normal, normal) > 0.98f;
+                for (int c = 0; c < 3 && under; c++) {
+                    const float past[3] = { face->at[c][0] - from[0], 0, face->at[c][2] - from[2] };
+                    const float along = Dot(past, way);
+                    under = fabsf(Dot(face->at[c], normal) - plane) < 0.15f && along > -0.15f && along < run + 0.15f;
+                }
+                PcGxVertex *t = under ? Room(thing, 3) : NULL;
+                if (!t)
+                    continue;
+                for (int c = 0; c < 3; c++) {
+                    t[c] = thing->vertices[face->vertex + (c ? 3 - c : 0)];
+                    for (int axis = 0; axis < 3; axis++) {
+                        t[c].clip[axis] -= normal[axis] * deep;
+                        t[c].color[axis] *= shade;
+                    }
+                    t[c].polygon |= 0xc0;
+                }
+                Note(thing, t);
+            }
+            break;
+        }
+    }
+}
+
 // Gives one thing its walls: they are thing->made
 static void Mend(Thing *thing) {
+    Slant(thing);
     Rail *rails = SDL_malloc((thing->openCount + 1) * sizeof(*rails));
     u32 count = 0;
     for (u32 i = 0; rails && i < thing->openCount; i++) {

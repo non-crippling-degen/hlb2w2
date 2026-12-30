@@ -276,9 +276,11 @@ field painted them and, where the roots' picture was, a torn-out root end. A tru
 squares a tree has fewer parts, for they are many: about 50000 triangles in the fullest place seen.
 
 `stairs.c` gives stairs their steps, also after the place is found and before anything grows. The field draws a flight as one slope with
-steps painted on it. `pictures` says which textures are steps and how many one repeat shows; the slope's height over that is how many
-steps are made, all inside the slope's own length, the lighter half of a painted step on the tread and the darker on the riser. The
-flight's open sides are closed down to its foot. Curbs that rise as wedges at a flight's head get a level top, 1.3 units over the
+steps painted on it. `../stair_pictures.c`, which the field's steps use too, says which textures are steps and how many the whole
+picture has room for; the slope's height over that is how many steps are made. A flight may wind or turn a corner. What is under 3
+units wide, or has its picture askew, is a rail and stays. The steps are all inside the slope's own length, the lighter half of a painted step on the tread and the
+darker on the riser. The flight's open sides are closed down to its foot. The steps stand on
+the slope, or are cut into it where a curb beside it is lower than they would come to (`HasLowCurb`). Curbs that rise as wedges at a flight's head get a level top, 1.3 units over the
 landing, and an upright end, and their feet reach the ground. What stairs lie over is kept (`covers`), and no grass, flower or stone
 stands there. A battle's place is still looked for on the slope.
 

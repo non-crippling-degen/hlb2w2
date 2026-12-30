@@ -233,6 +233,34 @@ int main(void) {
         CHECK(map->objectCount == 1 && map->vertexCount == vertices);
         PcBwSnapshot_Free(map);
     }
+    // The rail of a flight of stairs, its front, its top and its ends: its back slopes as its front does
+    {
+        PcBwSnapshot *map = Floor();
+        const u32 rail = Begin(map);
+        const float south[4][3] = { { 0, 34, 2 }, { 32, 3, 2 }, { 32, 11, 2 }, { 0, 42, 2 } };
+        const float top[4][3] = { { 0, 42, 2 }, { 32, 11, 2 }, { 32, 11, 0 }, { 0, 42, 0 } };
+        const float west[4][3] = { { 0, 34, 0 }, { 0, 34, 2 }, { 0, 42, 2 }, { 0, 42, 0 } };
+        const float east[4][3] = { { 32, 3, 2 }, { 32, 3, 0 }, { 32, 11, 0 }, { 32, 11, 2 } };
+        Quad(map, rail, south, FRONT);
+        Quad(map, rail, top, ROOF);
+        Quad(map, rail, west, SIDE);
+        Quad(map, rail, east, SIDE);
+        const u32 old = map->objects[rail].vertexCount, gained = Gained(map, rail);
+        const PcGxVertex *made = map->vertices + map->objects[rail].firstVertex + old;
+        float area = 0;
+        for (u32 v = 0; v < gained; v += 3) {
+            float normal[3];
+            Normal(&made[v], normal);
+            area -= normal[2] / 2;
+            for (int c = 0; c < 3; c++) {
+                const float *at = made[v + c].clip, foot = 34 - at[0] * 31 / 32;
+                CHECK(normal[2] < 0 && fabsf(at[2]) < 1e-3f && made[v + c].texture == FRONT);
+                CHECK(at[1] > foot - 1e-2f && at[1] < foot + 8.01f);
+            }
+        }
+        CHECK(fabsf(area - 32 * 8) < 0.1f);
+        PcBwSnapshot_Free(map);
+    }
     // What has nothing missing gains nothing
     {
         PcBwSnapshot *map = Floor();

@@ -1370,7 +1370,7 @@ int main(void) {
         }
         PcBwStairs_Stand(map);
         for (u32 v = curbs; v < curbs + (uphill ? 0 : 12); v++)
-            CHECK(fabsf(map->vertices[v].clip[1] - 17.3f) < 0.01f && map->vertices[v].clip[2] < z + 2.01f);
+            CHECK(fabsf(map->vertices[v].clip[1] - 17.3f) < 0.01f && map->vertices[v].clip[2] < z + 2.71f);
         CHECK(map->objects[1].vertexCount == 0 && map->objects[2].vertexCount == 6);
         const PcBwObject *steps = &map->objects[map->objectCount - 1];
         CHECK(steps->kind == PC_BW_TERRAIN && steps->flags & PC_BW_OBJECT_ADDED && steps->vertexCount);
@@ -1398,6 +1398,55 @@ int main(void) {
             CHECK(fabsf(level[i] - 128) < 0.5f);
         CHECK(fabsf(risen - 16 * 32) < 0.5f);
         CHECK(PcBwStairs_Cover(map, x + 16, z + 8) && PcBwStairs_Cover(map, x + 16, z - 4) && !PcBwStairs_Cover(map, x + 16, z + 20));
+        PcBwSnapshot_Free(map);
+    }
+    // Beside a curb as high as the slope the steps are cut into it, so that none stands over the curb, and the flight is closed at
+    // its sides, though the map has it twice
+    {
+        static const u32 bits = 1u << 16 | 1u << 17 | 2u << 20 | 1u << 23 | 3u << 26;
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        map->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        map->textureNames[0].texture = bits & PC_BW_TEXTURE_BITS;
+        SDL_strlcpy(map->textureNames[0].name, "kaidan01a", sizeof(map->textureNames[0].name));
+        map->textureNameCount = 1;
+        const float x = map->encounter.player[0], z = map->encounter.player[2];
+        for (int twice = 0; twice < 2; twice++)
+            Picture(map, PC_BW_TERRAIN, "stairs", bits, (float[3]){ x, 16, z }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, -0.25f, 0.25f }, 32, 64);
+        Picture(map, PC_BW_TERRAIN, "curb", 0, (float[3]){ x + 32, 16, z }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, -0.25f, 0.25f }, 8, 64);
+        PcBwStairs_Stand(map);
+        const PcBwObject *steps = &map->objects[map->objectCount - 1];
+        float sides[2] = { 0 };
+        CHECK(steps->flags & PC_BW_OBJECT_ADDED && steps->vertexCount);
+        for (u32 v = steps->firstVertex; v < steps->firstVertex + steps->vertexCount; v += 3) {
+            const float *a = map->vertices[v].clip, *b = map->vertices[v + 1].clip, *c = map->vertices[v + 2].clip;
+            for (int i = 0; i < 3; i++)
+                CHECK(map->vertices[v + i].clip[1] < 16 - (map->vertices[v + i].clip[2] - z) + 0.01f);
+            if (fabsf(a[0] - b[0]) < 0.01f && fabsf(a[0] - c[0]) < 0.01f)
+                sides[a[0] > x + 16] += fabsf((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1])) / 2;
+        }
+        // Each copy closes both
+        CHECK(fabsf(sides[0] - 256) < 0.5f && fabsf(sides[1] - 256) < 0.5f);
+        PcBwSnapshot_Free(map);
+    }
+    // The top of a rail that goes down beside stairs has their picture too, and stays smooth
+    {
+        static const u32 bits = 1u << 16 | 1u << 17 | 1u << 20 | 1u << 23 | 3u << 26 | 1u << 29;
+        PcBwSnapshot *map = Field();
+        map->textures = SDL_calloc(1, PC_GX_TEX_BYTES);
+        map->palettes = SDL_calloc(1, PC_GX_PLTT_BYTES);
+        map->textureNames[0].texture = bits & PC_BW_TEXTURE_BITS;
+        SDL_strlcpy(map->textureNames[0].name, "kaidan01a", sizeof(map->textureNames[0].name));
+        map->textureNameCount = 1;
+        const float x = map->encounter.player[0], z = map->encounter.player[2];
+        Picture(map, PC_BW_TERRAIN, "rail", bits, (float[3]){ x, 16, z }, (float[3]){ 1, 0, 0 }, (float[3]){ 0, -0.25f, 0.25f }, 2, 64);
+        const PcBwObject *rail = &map->objects[map->objectCount - 1];
+        PcGxVertex before[6];
+        CHECK(rail->vertexCount == 6);
+        SDL_memcpy(before, &map->vertices[rail->firstVertex], sizeof(before));
+        PcBwStairs_Stand(map);
+        const PcBwObject *kept = &map->objects[map->objectCount - 1];
+        CHECK(kept->vertexCount == 6 && !SDL_memcmp(before, &map->vertices[kept->firstVertex], sizeof(before)));
         PcBwSnapshot_Free(map);
     }
     // Rows of lavender become plants where their pictures stood; one that was left out, or is far off, stays as it was

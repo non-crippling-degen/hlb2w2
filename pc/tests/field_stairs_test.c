@@ -2,6 +2,7 @@
 // the same ground, and nothing else touched.
 #include "../field_stairs.h"
 #include "../gx_backend.h"
+#include "../stair_pictures.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdio.h>
@@ -27,14 +28,17 @@ static void DrawPicture(void) {
 }
 
 static const float projection[4][4] = { { 1.5f, 0, 0, 0 }, { 0, 2, 0, 0 }, { 0, 0, -1.01f, -1 }, { 0, 0, -2, 0 } };
-static const float up[3] = { 0, 1, 0 };
+static float world[4][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+
+// How far under the camera the ground is
+static float under = 150;
 
 static void Add(float x, float y, float z, float u, float v) {
     PcGxVertex *to = &PcGx.vertices[PcGx.vertex_count++];
     *to = (PcGxVertex){
         .uv = { u, v }, .color = { 1, 1, 1, 1 }, .texture = WORD, .palette = PALETTE, .polygon = 0x1f0080
     };
-    const float at[4] = { x, y, z, 1 };
+    const float at[4] = { x, y - under, z, 1 };
     for (int j = 0; j < 4; j++)
         for (int i = 0; i < 4; i++)
             to->clip[j] += at[i] * projection[i][j];
@@ -52,8 +56,24 @@ static void AddFlight(float left, bool away) {
 
 static void At(const PcGxVertex *v, float at[3]) {
     at[0] = v->clip[0] / 1.5f;
-    at[1] = v->clip[1] / 2;
+    at[1] = v->clip[1] / 2 + under;
     at[2] = -v->clip[3];
+}
+
+// How much ground the level triangles at a height cover, on one side of x = 16
+static float Level(float height, bool right) {
+    float area = 0;
+    for (u32 i = 0; i + 2 < PcGx.vertex_count; i += 3) {
+        float at[3][3];
+        for (int k = 0; k < 3; k++)
+            At(&PcGx.vertices[i + k], at[k]);
+        if (fabsf(at[0][1] - height) < 0.01f && fabsf(at[1][1] - height) < 0.01f && fabsf(at[2][1] - height) < 0.01f &&
+            (at[0][0] + at[1][0] + at[2][0] > 48) == right)
+            area +=
+                fabsf((at[1][0] - at[0][0]) * (at[2][2] - at[0][2]) - (at[2][0] - at[0][0]) * (at[1][2] - at[0][2])) /
+                2;
+    }
+    return area;
 }
 
 static bool Untouched(const PcGxVertex *before, u32 count) {
@@ -67,40 +87,78 @@ int main(void) {
     memcpy(before, PcGx.vertices, 6 * sizeof(before[0]));
 
     PcFieldStairs_NoteTexture("other", WORD);
-    PcFieldStairs_Give(0, projection, up);
+    PcFieldStairs_Give(0, projection, world);
     Check(Untouched(before, 6), "another texture's name changes nothing");
 
     SDL_Environment *environment = SDL_GetEnvironment();
     SDL_SetEnvironmentVariable(environment, "POKEBW2_FIELD_STAIRS", "0", true);
     PcFieldStairs_NoteTexture("kaidan01a", WORD);
-    PcFieldStairs_Give(0, projection, up);
+    PcFieldStairs_Give(0, projection, world);
     Check(Untouched(before, 6), "switched off, the slope stays");
     SDL_UnsetEnvironmentVariable(environment, "POKEBW2_FIELD_STAIRS");
 
     PcGx.eye_capture = true;
     PcFieldStairs_NoteTexture("kaidan01a", WORD);
-    PcFieldStairs_Give(0, projection, up);
+    PcFieldStairs_Give(0, projection, world);
     Check(Untouched(before, 6), "not when a battle takes the map");
     PcGx.eye_capture = false;
 
-    // Folded along an edge, as the pieces of a winding stair are
+    // Folded along an edge, as the pieces of a winding stair are. The second time its picture does not lie square on
+    // it.
+    for (int skewed = 0; skewed < 2; skewed++) {
+        PcGx.vertex_count = 0;
+        AddFlight(-16, false);
+        Add(16, 16, -116, 32, 0);
+        Add(40, 16, -100, 56, skewed ? 64 : 0);
+        Add(16, 0, -100, 32, 64);
+        memcpy(before, &PcGx.vertices[6], 3 * sizeof(before[0]));
+        PcFieldStairs_NoteTexture("kaidan01a", WORD);
+        PcFieldStairs_Give(0, projection, world);
+        bool even = true, wound = true;
+        for (int step = 0; step < 4; step++) {
+            even &= fabsf(Level(4 * (float)step, false) - 128) < 0.1f;
+            // Its triangle is 192 in plan, and as wide as it is high
+            wound &= fabsf(Level(4 * (float)step, true) - 192 * (float)(2 * step + 1) / 16) < 0.1f;
+        }
+        Check(even, "the flight beside it has its steps");
+        Check(skewed ? !memcmp(PcGx.vertices, before, 3 * sizeof(before[0])) : wound,
+              skewed ? "what has its picture askew stays" : "the winding piece goes on with the same steps");
+    }
+
+    // The top of a rail beside the steps, two wide
     PcGx.vertex_count = 0;
     AddFlight(-16, false);
-    Add(16, 16, -116, 32, 0);
-    Add(40, 16, -100, 56, 64);
-    Add(16, 0, -100, 32, 64);
-    memcpy(before, PcGx.vertices, 9 * sizeof(before[0]));
+    for (int i = 0; i < 6; i++)
+        PcGx.vertices[i].clip[0] /= 16;
+    memcpy(before, PcGx.vertices, 6 * sizeof(before[0]));
     PcFieldStairs_NoteTexture("kaidan01a", WORD);
-    PcFieldStairs_Give(0, projection, up);
-    Check(Untouched(before, 9), "what is not a plain slope stays");
+    PcFieldStairs_Give(0, projection, world);
+    Check(Untouched(before, 6), "a rail stays smooth");
+
+    // A flight on part of a picture that shows other things too: its steps are 5 texels, and begin at the 12th
+    {
+        const PcStairs_Paint paint = { .zero = 27, .rate = 1.25f, .step = 5, .top = 12, .foot = 0 };
+        static const float bright[15] = { 9, 9, 1, 1, 1, 9, 9, 9, 1, 1, 9, 9, 1, 1, 1 };
+        Check(PcStairs_Count("kaidan01a") == 1 && fabsf(PcStairs_Count("c04_002") - 32 / 7.0f) < 1e-5f &&
+                  !PcStairs_Count("grass"),
+              "pictures of stairs are known by name");
+        Check(PcStairs_Begin(bright, 15, 5, 10) == 0, "a step begins with its lighter half");
+        bool each = true;
+        for (int step = 0; step < 3; step++)
+            each &= fabsf(PcStairs_StepAt(&paint, 12, 12 - 4 * (float)step) - (12 + 5 * (float)step)) < 0.01f;
+        Check(each, "each step has its own part of the picture");
+        Check(PcStairs_StepAt(&paint, 12, 20) == 12 && PcStairs_StepAt(&paint, 12, -8) == 22,
+              "none has what lies past the flight");
+    }
 
     PcGx.vertex_count = 0;
     AddFlight(-16, false);
     PcFieldStairs_NoteTexture("kaidan01a", WORD);
-    PcFieldStairs_Give(0, projection, up);
+    PcFieldStairs_Give(0, projection, world);
     float treads = 0, risers = 0;
-    u32 heights = 0, sides = 0;
-    bool square = PcGx.vertex_count > 6, placed = true, light = true, painted = true;
+    float sides = 0;
+    u32 heights = 0;
+    bool square = PcGx.vertex_count > 6, placed = true, light = true, painted = true, low = true, behind = true;
     for (u32 i = 0; i + 2 < PcGx.vertex_count; i += 3) {
         const PcGxVertex *v = &PcGx.vertices[i];
         float at[3][3], a[3], b[3];
@@ -115,13 +173,22 @@ int main(void) {
         const bool tread = fabsf(n[1]) > 0.999f * length, riser = fabsf(n[2]) > 0.999f * length,
                    side = fabsf(n[0]) > 0.999f * length;
         square &= tread || riser || side;
-        sides += side;
+        sides += side ? fabsf(n[0]) / 2 : 0;
+        // A side comes up to the slope and no further
+        for (int k = 0; k < 3 && side; k++)
+            low &= at[k][1] < -at[k][2] - 100 + 0.01f;
+        // As deep as the slope, but for a tenth of its own depth: the slope is where y + z is -100
+        for (int k = 0; k < 3; k++) {
+            const float far = -at[k][2], slope = far * (under + 100) / (under - at[k][1] + far);
+            behind &= fabsf(2 / (1.01f - v[k].clip[2] / v[k].clip[3]) - (slope * 0.9f + far * 0.1f)) < 0.05f;
+        }
         for (int k = 0; k < 3 && !side; k++) {
             // Across the flight the picture is where it was
             placed &= fabsf(v[k].uv[0] - at[k][0] - 16) < 0.02f && at[k][0] > -16.01f && at[k][0] < 16.01f;
             light &= fabsf(v[k].color[0] - (tread ? 1 : 0.78f)) < 0.01f && v[k].color[3] == 1;
             // A tread has the light half of the step, a riser the dark one
-            painted &= tread ? v[k].uv[1] > -0.02f && v[k].uv[1] < 8.02f : v[k].uv[1] > 7.98f && v[k].uv[1] < 16.02f;
+            const float row = v[k].uv[1] - 16 * floorf((v[0].uv[1] + v[1].uv[1] + v[2].uv[1]) / 48);
+            painted &= tread ? row > -0.02f && row < 8.02f : row > 7.98f && row < 16.02f;
         }
         if (tread) {
             treads += fabsf(n[1]) / 2;
@@ -139,13 +206,45 @@ int main(void) {
     Check(fabsf(risers - 512) < 1, "the risers make up the whole height");
     Check(placed && painted, "the game's texels, over the same ground");
     Check(light, "risers are darker");
-    Check(sides > 0, "the flight is closed at its sides");
+    Check(fabsf(sides - 2 * 4 * 8) < 1, "the flight is closed at its sides, between the slope and the steps");
+    Check(low, "no side stands over the slope");
+    Check(behind, "what the slope hid the steps hide, and what hid the slope hides them");
+
+    // A flight that the map has twice is closed at its sides all the same
+    PcGx.vertex_count = 0;
+    AddFlight(-16, false);
+    AddFlight(-16, false);
+    PcFieldStairs_NoteTexture("kaidan01a", WORD);
+    PcFieldStairs_Give(0, projection, world);
+    int closing = 0;
+    for (u32 i = 0; i + 2 < PcGx.vertex_count; i += 3) {
+        const PcGxVertex *v = &PcGx.vertices[i];
+        closing += fabsf(v[1].clip[0] - v[0].clip[0]) < 0.01f && fabsf(v[2].clip[0] - v[0].clip[0]) < 0.01f;
+    }
+    Check(closing == 16, "each copy of a doubled flight has its sides");
+
+    // Where the map's next piece begins, or half a tile past that, the flight goes on and has no side
+    for (int past = -8; past <= 8; past += 8) {
+        PcGx.vertex_count = 0;
+        AddFlight(-16, false);
+        world[3][0] = (float)(16 - 512 - past);
+        PcFieldStairs_NoteTexture("kaidan01a", WORD);
+        PcFieldStairs_Give(0, projection, world);
+        world[3][0] = 0;
+        int ends[2] = { 0, 0 };
+        for (u32 i = 0; i + 2 < PcGx.vertex_count; i += 3) {
+            const PcGxVertex *v = &PcGx.vertices[i];
+            if (fabsf(v[1].clip[0] - v[0].clip[0]) < 0.01f && fabsf(v[2].clip[0] - v[0].clip[0]) < 0.01f)
+                ends[v[0].clip[0] > 0]++;
+        }
+        Check(ends[0] == 4 && ends[1] == (past < 0 ? 4 : 0), "no side where the next piece of the map goes on");
+    }
 
     // Seen from its head, the treads keep the whole painted step, light and dark
     PcGx.vertex_count = 0;
     AddFlight(-16, true);
     PcFieldStairs_NoteTexture("kaidan01a", WORD);
-    PcFieldStairs_Give(0, projection, up);
+    PcFieldStairs_Give(0, projection, world);
     float most = 0;
     for (u32 i = 0; i + 2 < PcGx.vertex_count; i += 3) {
         const PcGxVertex *v = &PcGx.vertices[i];
@@ -156,8 +255,30 @@ int main(void) {
     }
     Check(fabsf(most - 16) < 0.02f, "a flight going away keeps its lines on the treads");
 
+    // From so low that its treads hardly show, the risers have some of the light half, as light as it was
+    PcGx.vertex_count = 0;
+    under = 20;
+    AddFlight(-16, false);
+    PcFieldStairs_NoteTexture("kaidan01a", WORD);
+    PcFieldStairs_Give(0, projection, world);
+    float lit = 0, dark = 0;
+    for (u32 i = 0; i + 2 < PcGx.vertex_count; i += 3) {
+        const PcGxVertex *v = &PcGx.vertices[i];
+        float at[3][3];
+        for (int k = 0; k < 3; k++)
+            At(&v[k], at[k]);
+        if (fabsf(at[0][2] - at[1][2]) > 0.01f || fabsf(at[0][2] - at[2][2]) > 0.01f)
+            continue;
+        const float row = fmodf((v[0].uv[1] + v[1].uv[1] + v[2].uv[1]) / 3, 16);
+        *(row < 8 ? &lit : &dark) +=
+            fabsf((at[1][0] - at[0][0]) * (at[2][1] - at[0][1]) - (at[2][0] - at[0][0]) * (at[1][1] - at[0][1])) / 2;
+        Check(fabsf(v->color[0] - (row < 8 ? 1 : 0.78f)) < 0.01f, "only the dark half is darker");
+    }
+    Check(lit > 100 && dark > 256 && fabsf(lit + dark - 512) < 1, "risers seen from low down are light at the top");
+    under = 150;
+
     const u32 count = PcGx.vertex_count;
-    PcFieldStairs_Give(0, projection, up);
+    PcFieldStairs_Give(0, projection, world);
     Check(PcGx.vertex_count == count, "once for each time it is named");
     if (!failures)
         puts("field stairs: ok");

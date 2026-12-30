@@ -101,7 +101,7 @@ target_sources(bw2_g3d PRIVATE
     ../src/gfl/gf_standard.c ../lib/nitro/src/math/math_crc.c
     sdk/cp.c sdk/memory.c sdk/gx.c sdk/bg.c sdk/obj.c sdk/fs.c sdk/g2d_resources.c sdk/display.c sdk/card.c sdk/power.c sdk/mic.c
     sdk/rtc.c sdk/wireless.c sdk/network.c sdk/math.c texture_detail.c
-    field_fences.c fence_art.c fence_depth.c field_stairs.c)
+    field_fences.c fence_art.c fence_depth.c field_stairs.c stair_pictures.c)
 target_link_libraries(bw2_g3d PUBLIC SDL3::SDL3)
 include(game_sources.cmake)
 if(WIN32)
