@@ -25,14 +25,17 @@
 #include "field/event_battle_lose.h"
 #include "field/event_egg_demo.h"
 #include "field/event_game_clear.h"
+#include "field/event_pokewood.h"
 #include "field/field_event.h"
 #include "field/scrcmd_shop.h"
+#include "field/pokewood_system.h"
 #include "field/trcard_sys.h"
 #include "gfl/key.h"
 #include "pml/personal.h"
 #include "save/c_gear_savedata.h"
 #include "save/event_work.h"
 #include "save/pokedex_savedata.h"
+#include "save/pokewood.h"
 #include "system/season.h"
 #include "field/event_mapchange.h"
 #include "field/event_fly.h"
@@ -92,6 +95,7 @@ enum {
     CALL_EGG,
     CALL_PARTY,
     MAP,
+    FILM,
     MEDALS,
     MEDALS_KEEP,
     MEDALS_VIEWER,
@@ -787,6 +791,17 @@ static bool TestCall(Switch *self) {
                                                                                &param, NULL, NULL));
     return true;
 }
+// The game reads the film from a file laid out as on the DS
+SDL_COMPILE_TIME_ASSERT(film, sizeof(PokewoodBlock) == 0x4b4);
+// Test aid: POKEBW2_TEST_FILM=TICK plays the film that Pokéstar Studios shows on the first visit
+static bool TestFilm(Switch *self) {
+    (void)self;
+    // As the studios' script does before it
+    *GameData_GetPokewoodSystemPtr(GSYS_GetGameData(g_GameSystem)) = PokewoodSystem_Create(HEAPID_GAMEEVENT);
+    GSYS_SetNowEvent(g_GameSystem,
+                     GameEvent_CreateOverlayDelegate(g_GameSystem, OVERLAY_EVENT_POKEWOOD, EventPokewood_CreateWatchBlockEvent, NULL));
+    return true;
+}
 static bool TestMap(Switch *self) {
     (void)self;
     static TownMapParam param;
@@ -1152,6 +1167,7 @@ static Switch switches[SWITCH_COUNT] = {
     [CALL_EGG] = { .name = "POKEBW2_TEST_CALL_EGG" },
     [CALL_PARTY] = { .name = "POKEBW2_TEST_CALL_PARTY" },
     [MAP] = { .name = "POKEBW2_TEST_MAP", .read = AtTick, .when = FIELD_IDLE, .act = TestMap },
+    [FILM] = { .name = "POKEBW2_TEST_FILM", .read = AtTick, .when = FIELD_IDLE, .act = TestFilm },
     [MEDALS] = { .name = "POKEBW2_TEST_MEDALS", .read = AtTick, .when = FIELD_IDLE, .act = TestMedals },
     [MEDALS_KEEP] = { .name = "POKEBW2_TEST_MEDALS_KEEP" },
     [MEDALS_VIEWER] = { .name = "POKEBW2_TEST_MEDALS_VIEWER" },

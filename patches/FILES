@@ -50,6 +50,7 @@ include/field/scrcmd_shop.h
 include/field/talkmsgwin.h
 include/pml/move_reminder.h
 include/save/adventure.h
+include/save/battle_rec.h
 include/save/box.h
 include/save/high_link.h
 include/save/records.h

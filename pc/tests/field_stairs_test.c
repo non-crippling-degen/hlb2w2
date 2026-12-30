@@ -218,7 +218,8 @@ int main(void) {
     Check(fabsf(risers - 512) < 1, "the risers make up the whole height");
     Check(placed && painted, "the game's texels, over the same ground");
     Check(light, "risers are darker");
-    Check(fabsf(sides - 2 * 4 * 8) < 1, "the flight is closed at its sides, between the slope and the steps");
+    // As high as a step all the way down, but for what would be under the ground
+    Check(fabsf(sides - 2 * (16 * 4 - 8)) < 1, "the flight is closed at its sides, past all that shows of the steps");
     Check(low, "no side stands over the slope");
     Check(behind, "what the slope hid the steps hide, and what hid the slope hides them");
 
@@ -256,7 +257,7 @@ int main(void) {
         const PcGxVertex *v = &PcGx.vertices[i];
         closing += fabsf(v[1].clip[0] - v[0].clip[0]) < 0.01f && fabsf(v[2].clip[0] - v[0].clip[0]) < 0.01f;
     }
-    Check(closing == 16, "each copy of a doubled flight has its sides");
+    Check(closing == 8, "each copy of a doubled flight has its sides");
 
     // Where the map's next piece begins, or half a tile past that, the flight goes on and has no side
     for (int past = -8; past <= 8; past += 8) {
@@ -272,7 +273,44 @@ int main(void) {
             if (fabsf(v[1].clip[0] - v[0].clip[0]) < 0.01f && fabsf(v[2].clip[0] - v[0].clip[0]) < 0.01f)
                 ends[v[0].clip[0] > 0]++;
         }
-        Check(ends[0] == 4 && ends[1] == (past < 0 ? 4 : 0), "no side where the next piece of the map goes on");
+        Check(ends[0] == 2 && ends[1] == (past < 0 ? 2 : 0), "no side where the next piece of the map goes on");
+    }
+
+    // One on whose slope six and a half steps are painted, in two halves that differ a little: it has as many steps
+    // wherever the camera is
+    {
+        u32 most_steps = 0, fewest_steps = ~0u;
+        for (int moved = 0; moved < 200; moved++) {
+            PcGx.vertex_count = 0;
+            under = 150 + (float)moved * 0.037f;
+            for (int half = 0; half < 2; half++) {
+                const float head = half ? 0 : 24, down = (half ? 3.26f : 3.19f) * 16, z = half ? -124 : -148;
+                static const float corner[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+                for (int i = 0; i < 6; i++)
+                    Add(-16 + 32 * corner[i][0], head - 24 * corner[i][1], z + 24 * corner[i][1], 32 * corner[i][0],
+                        down * corner[i][1]);
+            }
+            PcFieldStairs_NoteTexture("kaidan01a", WORD);
+            PcFieldStairs_Give(0, projection, world);
+            float levels[16];
+            u32 steps = 0;
+            for (u32 i = 0; i + 2 < PcGx.vertex_count; i += 3) {
+                float at[3][3];
+                for (int k = 0; k < 3; k++)
+                    At(&PcGx.vertices[i + k], at[k]);
+                if (fabsf(at[0][1] - at[1][1]) > 0.01f || fabsf(at[0][1] - at[2][1]) > 0.01f)
+                    continue;
+                u32 known = 0;
+                while (known < steps && fabsf(levels[known] - at[0][1]) > 0.1f)
+                    known++;
+                if (known == steps && steps < 16)
+                    levels[steps++] = at[0][1];
+            }
+            most_steps = SDL_max(most_steps, steps);
+            fewest_steps = SDL_min(fewest_steps, steps);
+        }
+        Check(most_steps == 6 && fewest_steps == 6, "a flight has as many steps wherever the camera is");
+        under = 150;
     }
 
     // Seen from its head, the treads keep the whole painted step, light and dark

@@ -5,3 +5,5 @@
 # ZONE X0 Z0 X1 Z1 rock
 # Reversal Mountain's ledges: a trainer's battle fits nowhere without rock at the side of the picture
 540 0 0 999 999 rock
+# Virbank City's Gym: between the tables, before the stage. The search finds only the stage's edge, with a wall behind the camera
+502 0 0 999 999 spot 9 10 -30

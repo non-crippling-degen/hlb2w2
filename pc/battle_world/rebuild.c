@@ -1428,36 +1428,96 @@ static float Fall(Floor *floor, Standing *all, u32 count, u32 group, bool *rubbl
     return !known || (!stands && (stays || drop > LOOSE)) || drop <= 0 ? 0 : drop;
 }
 
-// Lets down what was left with the ground of a group's pieces, once each, while the pieces are where they were
-static void LowerParts(PcBwSnapshot *snapshot, Floor *floor, const Standing *all, u32 count, u32 group, float drop) {
-    // Where any of it can be: no part reaches out further than that (Within)
-    enum { BEYOND = 8 };
-    float min[2] = { 1e30f, 1e30f }, max[2] = { -1e30f, -1e30f }, foot = 1e30f;
+// Whether two triangles have a corner in common
+static bool Joined(const PcGxVertex a[3], const PcGxVertex b[3]) {
+    for (int i = 0; i < 9; i++) {
+        const float *at = a[i / 3].clip, *by = b[i % 3].clip;
+        if (fabsf(at[0] - by[0]) < 0.05f && fabsf(at[1] - by[1]) < 0.05f && fabsf(at[2] - by[2]) < 0.05f)
+            return true;
+    }
+    return false;
+}
+
+// Lets down what was left with the ground of a group's pieces, once each, while the pieces are where they were. What would be torn
+// from the rest of what it is a part of stays: the edge of a table that reaches over a stool. false, and nothing moves, where a
+// piece is what holds that up: the table's leg
+static bool LowerParts(PcBwSnapshot *snapshot, Floor *floor, const Standing *all, u32 count, u32 group, float drop) {
+    // Where any of it can be: no part reaches out further than that (Within). And how high over the foot what stays has to be for
+    // another to be torn from it: a side that reaches down is only pushed in
+    enum { BEYOND = 8, CLEAR = 4, LEG = PC_BW_TILE / 2 };
+    typedef struct {
+        u32 vertex;
+        bool goes;
+    } Part;
+    float min[2] = { 1e30f, 1e30f }, max[2] = { -1e30f, -1e30f }, foot = 1e30f, top = -1e30f;
     for (u32 i = Next(all, count, group, 0); i < count; i = Next(all, count, group, i + 1)) {
         const PcBwObject *piece = &snapshot->objects[all[i].object];
+        top = all[i].held ? top : fmaxf(top, piece->max[1]);
         for (int axis = 0; axis < 2 && !all[i].held; axis++) {
             min[axis] = fminf(min[axis], piece->min[axis * 2] - BEYOND);
             max[axis] = fmaxf(max[axis], piece->max[axis * 2] + BEYOND);
         }
         foot = all[i].held ? foot : fminf(foot, all[i].foot - 0.1f);
     }
-    bool moved = false;
-    for (u32 i = 0; i < snapshot->objectCount; i++) {
+    Part *parts = SDL_malloc((snapshot->vertexCount / 3 + 1) * sizeof(*parts));
+    u32 partCount = 0;
+    for (u32 i = 0; parts && i < snapshot->objectCount; i++) {
         const PcBwObject *ground = &snapshot->objects[i];
         for (u32 v = ground->firstVertex; ground->kind == PC_BW_TERRAIN && v + 2 < ground->firstVertex + ground->vertexCount; v += 3) {
-            const float *at = snapshot->vertices[v].clip;
-            if (at[1] <= foot || at[0] <= min[0] || at[0] >= max[0] || at[2] <= min[1] || at[2] >= max[1])
+            const PcGxVertex *t = &snapshot->vertices[v];
+            float low[3], high[3];
+            Extent(t, low, high);
+            if (high[1] <= foot || high[0] <= min[0] || low[0] >= max[0] || high[2] <= min[1] || low[2] >= max[1])
                 continue;
             bool goes = false;
             for (u32 member = Next(all, count, group, 0); member < count && !goes; member = Next(all, count, group, member + 1))
-                goes = !all[member].held && Within(&snapshot->vertices[v], &snapshot->objects[all[member].object], all[member].foot);
-            for (int corner = 0; goes && corner < 3; corner++)
-                snapshot->vertices[v + corner].clip[1] -= drop;
-            moved |= goes;
+                goes = !all[member].held && Within(t, &snapshot->objects[all[member].object], all[member].foot);
+            if (goes || low[1] > foot + CLEAR)
+                parts[partCount++] = (Part){ v, goes };
         }
+    }
+    // What is kept, the place it takes up
+    float from[2] = { 1e30f, 1e30f }, to[2] = { -1e30f, -1e30f };
+    for (bool more = true; more;) {
+        more = false;
+        for (u32 i = 0; i < partCount; i++) {
+            const PcGxVertex *t = &snapshot->vertices[parts[i].vertex];
+            // Only what is over the pieces is a part of something else
+            const bool over = parts[i].goes && Low(t) > top - 1;
+            bool torn = false;
+            for (u32 by = 0; by < partCount && over && !torn; by++) {
+                const PcGxVertex *other = &snapshot->vertices[parts[by].vertex];
+                torn = !parts[by].goes && Low(other) > foot + CLEAR && Joined(t, other);
+            }
+            if (!torn)
+                continue;
+            float low[3], high[3];
+            Extent(t, low, high);
+            for (int axis = 0; axis < 2; axis++) {
+                from[axis] = fminf(from[axis], low[axis * 2]);
+                to[axis] = fmaxf(to[axis], high[axis * 2]);
+            }
+            parts[i].goes = false;
+            more = true;
+        }
+    }
+    // A fence under a roof's edge is no leg
+    bool holds = !parts;
+    for (u32 i = Next(all, count, group, 0); i < count && !holds; i = Next(all, count, group, i + 1)) {
+        const PcBwObject *piece = &snapshot->objects[all[i].object];
+        const float x = (piece->min[0] + piece->max[0]) / 2, z = (piece->min[2] + piece->max[2]) / 2;
+        holds = !all[i].held && fmaxf(piece->max[0] - piece->min[0], piece->max[2] - piece->min[2]) < LEG && x > from[0] && x < to[0] && z > from[1] && z < to[1];
+    }
+    bool moved = false;
+    for (u32 i = 0; i < partCount && !holds; i++) {
+        for (int corner = 0; corner < 3 && parts[i].goes; corner++)
+            snapshot->vertices[parts[i].vertex + corner].clip[1] -= drop;
+        moved |= parts[i].goes;
     }
     if (moved)
         Forget(floor);
+    SDL_free(parts);
+    return !holds;
 }
 
 // Lets the pieces of the blocks' meshes that stand a little over the ground down to it. Pieces in one another's place are
@@ -1473,8 +1533,8 @@ static void LowerPieces(PcBwSnapshot *snapshot, Floor *floor, const PcBwRule *ru
         if (drop <= 0)
             continue;
         // What lies beside rubble is other rubble
-        if (!rubble)
-            LowerParts(snapshot, floor, all, count, group, drop);
+        if (!rubble && !LowerParts(snapshot, floor, all, count, group, drop))
+            continue;
         for (u32 i = Next(all, count, group, 0); i < count; i = Next(all, count, group, i + 1)) {
             if (all[i].held)
                 continue;

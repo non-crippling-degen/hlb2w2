@@ -1,0 +1,19 @@
+151a
+#ifdef POKEBW2_PC
+    // Keeps the videos that the port has saved readable: it always had 4 bytes more here than the card
+    u32 hostPadding;
+#endif
+.
+114a
+#ifdef POKEBW2_PC
+#pragma pack(pop)
+#endif
+.
+99a
+#ifdef POKEBW2_PC
+// The DS compiler aligns 64-bit members to 4 bytes. Keep the card's layout (0x34 bytes) on hosts that align them to 8.
+#pragma pack(push, 4)
+#endif
+.
+w
+q
